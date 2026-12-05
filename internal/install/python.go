@@ -295,25 +295,23 @@ func (p python) updating() string {
 	return p.tool + " installed icebath for every user, so update it with " + p.typed(p.pipCommand()+" install --upgrade "+PyPIName)
 }
 
-// Words of what removes the program, whole sentences with the command of the tool that installed it
+// removal returns why an uninstall keeps the program, as one statement that ends with the installing tool's command. A
+// program pip installed for every user needs sudo, or an administrator terminal on Windows.
 func (p python) removal() string {
 	switch p.tool {
 	case pipx:
-		return "pipx installed icebath, so remove it with " + p.typed("pipx uninstall "+PyPIName)
+		return removedBy("pipx", "pipx uninstall "+PyPIName, false)
 	case uvTool:
-		return "uv installed icebath as a tool, so remove it with " + p.typed("uv tool uninstall "+PyPIName)
+		return removedBy("uv", "uv tool uninstall "+PyPIName, false)
 	case uvPip:
-		return "uv installed icebath into the Python environment at " + p.prefix + ", so remove it with " +
-			p.typed("uv pip uninstall --python "+p.prefix+" "+PyPIName)
+		return removedBy("uv", "uv pip uninstall --python "+p.prefix+" "+PyPIName, false)
 	}
-	where := "for every user"
-	switch {
-	case p.venv:
-		where = "into the Python environment at " + p.prefix
-	case p.user:
-		where = "for this user"
+	command := p.pipCommand() + " uninstall " + PyPIName
+	system := !p.venv && !p.user && p.tool == pip && !proc.Termux()
+	if system && runtime.GOOS != "windows" {
+		command = "sudo " + command
 	}
-	return p.tool + " installed icebath " + where + ", so remove it with " + p.typed(p.pipCommand()+" uninstall "+PyPIName)
+	return removedBy(p.tool, command, system && runtime.GOOS == "windows")
 }
 
 // Words of what installs the program into the environment again, whole sentences with the command

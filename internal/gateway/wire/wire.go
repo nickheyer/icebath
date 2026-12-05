@@ -25,14 +25,11 @@ import (
 // Most of an answer that is read, far more than any service's JSON
 const maxAnswer = 32 << 20
 
-// Most of a failed answer kept to say what went wrong
-const shownBody = 600
-
-// An answer of a service that is no success
+// Error is a service's unsuccessful answer.
 type Error struct {
 	Status int
 	Header http.Header
-	// Start of what the service said
+	// Body is everything the service answered.
 	Body string
 }
 
@@ -48,8 +45,8 @@ func (e *Error) Wait() (time.Duration, bool) {
 	return httpx.RetryAfter(e.Header.Get("Retry-After"))
 }
 
-// Sends the request and reads its answer into out: JSON decoded into a value, the bytes as they are into a *[]byte, nothing kept for nil.
-// An answer that is no success is an *Error
+// Do sends the request and reads its answer into out: JSON decoded into a value, the raw bytes into a *[]byte, and nothing saved for nil.
+// An unsuccessful answer is an *Error with the whole body.
 func Do(client *http.Client, request *http.Request, out any) error {
 	response, err := client.Do(request)
 	if err != nil {
@@ -61,7 +58,7 @@ func Do(client *http.Client, request *http.Request, out any) error {
 		return err
 	}
 	if response.StatusCode/100 != 2 {
-		return &Error{Status: response.StatusCode, Header: response.Header, Body: strs.Head(string(data), shownBody)}
+		return &Error{Status: response.StatusCode, Header: response.Header, Body: string(data)}
 	}
 	switch into := out.(type) {
 	case nil:
@@ -147,14 +144,15 @@ func Form(ctx context.Context, client *http.Client, address string, header http.
 	return Do(client, request, out)
 }
 
-// Opens a socket to the address through the proxy and with the authorities of the environment
+// Dial opens a socket to the address through the environment's proxy and certificate authorities. A refused handshake is an error with
+// the whole answer.
 func Dial(ctx context.Context, env httpx.Env, address string, header http.Header) (*websocket.Conn, error) {
 	dialer := websocket.Dialer{Proxy: httpx.Proxy(env), HandshakeTimeout: 30 * time.Second, NetDialContext: httpx.Dial,
 		TLSClientConfig: &tls.Config{RootCAs: httpx.Pool(env), MinVersion: tls.VersionTLS12}}
 	conn, response, err := dialer.DialContext(ctx, address, header)
 	if err != nil {
 		if response != nil {
-			data, _ := io.ReadAll(io.LimitReader(response.Body, shownBody))
+			data, _ := io.ReadAll(io.LimitReader(response.Body, maxAnswer))
 			response.Body.Close()
 			return nil, &Error{Status: response.StatusCode, Header: response.Header, Body: string(data)}
 		}

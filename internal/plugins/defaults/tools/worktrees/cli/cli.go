@@ -226,7 +226,7 @@ func list(cmd *cobra.Command, service worktreesv1connect.WorktreeServiceClient, 
 	}
 	trees, external := audit.GetTrees(), audit.GetExternal()
 	if len(trees) == 0 && len(external) == 0 {
-		con.Say("This repository has no worktrees under .worktrees, so there is nothing to clean up. /worktree new makes one.")
+		con.Say("This repository has no worktrees under .worktrees, so there is nothing to clean up.")
 		return nil
 	}
 	if len(trees) > 0 {
@@ -266,7 +266,7 @@ func list(cmd *cobra.Command, service worktreesv1connect.WorktreeServiceClient, 
 		}
 		con.Table([]string{"Folder", "Branch", "State"}, rows)
 		if stale {
-			con.Say("  A prune in /worktree forgets the missing ones. It deletes no files.")
+			con.Say("  A prune in /worktree forgets the missing worktrees without deleting any files.")
 		}
 	}
 	deletable := 0
@@ -376,9 +376,9 @@ func prune(service worktreesv1connect.WorktreeServiceClient) *cobra.Command {
 				return nil
 			}
 			if dry {
-				con.Say("What this command would clean up, besides the automatic cleanup above:")
+				con.Say("Would clean up, besides the automatic cleanup above:")
 			} else {
-				con.Say("What this command cleaned up, besides the automatic cleanup above:")
+				con.Say("Cleaned up, besides the automatic cleanup above:")
 			}
 			for _, line := range actions {
 				con.Say("  " + line)

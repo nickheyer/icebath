@@ -52,13 +52,13 @@ func (s *Scheduler) Changes() []Change {
 // File of the profile's cron folder its incidents are kept in
 func (s *Store) incidentsPath() string { return filepath.Join(s.dir, incidents.File) }
 
-// The incidents of the profile as their file keeps them
+// Incidents reads the profile's incidents from their file
 func (s *Scheduler) Incidents(cfg *config.Config) *incidents.Book {
 	data, _ := os.ReadFile(storeOf(cfg).incidentsPath())
 	return incidents.Read(data)
 }
 
-// Changes the incidents of the profile under the lock of their file, kept when change returns no error
+// changeIncidents applies change to the profile's incidents under their file's lock, and saves them when change returns nil
 func (s *Store) changeIncidents(ctx context.Context, change func(book *incidents.Book) error) error {
 	release, err := fsx.Lock(ctx, filepath.Join(s.dir, ".incidents.lock"), lockWait)
 	if err != nil {

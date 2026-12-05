@@ -295,17 +295,20 @@ enum PendingState {
   PENDING_STATE_HELD = 3;
 }
 
-// A message the user sent that the agent has not read yet
+// A message the agent has not read yet: a message the user sent, or a background result that waits for the user
 message Pending {
   // Stable while it waits, which a change of it names
   string id = 1;
-  // As the user typed it
+  // As the user typed it. A background result's title
   string text = 2;
   PendingState state = 3;
   // Subagent a steering message is for, by its goal. Empty for the session's own agent and every subagent running under it
   string subagent = 4;
   // Subagents that read a steering message so far, by their goals
   repeated string reached = 5;
+  // A background subagent's result that was not sent to the agent automatically. It waits until the user sends a message or sends the
+  // queue. It can be moved or removed, and its text can't be changed
+  bool result = 6;
 }
 
 message ListQueueRequest {
@@ -604,7 +607,8 @@ message Approval {
   google.protobuf.Timestamp deadline = 7;
   // Heading of a prompt that is no approval of a command, such as the confirmation of a slash command. Empty for the usual one
   string title = 8;
-  // Changes to files the action makes, which a surface that draws changes shows as such. None for an action that changes no file
+  // edits lists the action's file changes, which a surface that draws diffs shows as diffs. It is empty when the action does not change
+  // any file.
   repeated Edit edits = 9;
 }
 
@@ -683,7 +687,8 @@ message State {
   bool context_estimated = 8;
   // Compressions of the session's context so far
   int32 compressions = 9;
-  // Dollars the session's model calls cost so far, the provider's figure where it gave one; 0 when not known
+  // cost is the session's model call cost so far in dollars, using the provider's figure when the provider gave a figure. It is 0 when
+  // the cost is not known.
   double cost = 10;
   // What a message sent while the session's agent works does: queue, steer or interrupt
   string busy_input_mode = 11;
@@ -1203,7 +1208,7 @@ message TreesRequest {
   string session_id = 1;
   // Trees of every session of the profile
   bool every = 2;
-  // Most trees listed, 50 when 0
+  // Number of trees to list. Every tree is listed when it is 0
   int32 limit = 3;
   // Profile the session runs on, the one in use when empty: a session of another profile is not found
   string profile = 4;

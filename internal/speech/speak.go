@@ -13,7 +13,6 @@ import (
 	"github.com/rs/zerolog/log"
 
 	speechconfig "github.com/nickheyer/icebath/v2/internal/speech/config"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // Most bytes of PCM one sentence streams before the rest is dropped
@@ -51,9 +50,9 @@ func (j *Job) Streams() bool {
 	return ok
 }
 
-// Speaks one sentence of speech text for the app to play: as PCM while it is made when asked and a voice streams, otherwise as the files
-// text_to_speech writes, each sent as a clip and removed. The app cleaned the sentence with the whole of its reply, as Spoken does, so it is
-// read as it is: cleaning a sentence alone again would read it unlike the reply it was cut from
+// Speak speaks one sentence of speech text for the app to play: as PCM while it is made, when asked and a voice streams, otherwise as
+// the files text_to_speech writes, each sent as a clip and removed. The app already cleaned the sentence with its whole reply, the way
+// Spoken does, so it is read unchanged: cleaning one sentence again would read it differently from its reply.
 func (j *Job) Speak(ctx context.Context, text string, live bool, sink Sink) error {
 	text = strings.TrimSpace(text)
 	if text == "" {
@@ -86,9 +85,19 @@ func (j *Job) Speak(ctx context.Context, text string, live bool, sink Sink) erro
 	return nil
 }
 
-// PCM of one sentence as the voice makes it, the sentence cut to the configured voice's limit and the stream to its byte cap
+// stream speaks one sentence as PCM from the voice. A sentence longer than the voice accepts in one request is split into pieces under its
+// limit, so no word is lost.
 func (j *Job) stream(ctx context.Context, voice Voice, text string, sink Sink) error {
-	text = strs.Head(text, j.speakerLimit())
+	for _, piece := range Split(text, j.speakerLimit()) {
+		if err := j.streamPiece(ctx, voice, piece, sink); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// streamPiece speaks one piece of a sentence as PCM from the voice, and stops its stream at the sentence's byte cap.
+func (j *Job) streamPiece(ctx context.Context, voice Voice, text string, sink Sink) error {
 	pcm, err := voice.Stream.Open(ctx, j, text)
 	if err != nil {
 		return fmt.Errorf("streaming TTS synthesis failed: %w", err)

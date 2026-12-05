@@ -21,8 +21,8 @@ const (
 	evidenceBytes = 128 << 10
 )
 
-// What a record of the work of a room does not tell, which every record says
-var evidenceLimits = []string{"Approvals waiting on the user are not in it.", "What a reply did outside the room is not in it.",
+// evidenceLimits lists the gaps that every room work record states
+var evidenceLimits = []string{"Approvals waiting on the user are not in it.", "A reply's actions outside the room are not in it.",
 	"A reply missing from it may still have run."}
 
 // Why a record of the work of a room lists nothing

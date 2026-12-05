@@ -27,9 +27,6 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
 )
 
-// Characters /history shows of each message unless told otherwise
-const recap = 400
-
 type command struct {
 	name    string
 	aliases []string
@@ -67,7 +64,7 @@ func locals() []command {
 		{name: "queue", aliases: []string{"q"}, usage: agentslash.QueueUsage,
 			help: "Queue a message or edit the queue", run: (*chat).queue},
 		{name: "moa", usage: agentslash.MoaUsage, help: "Send a message through a mixture of agents", run: (*chat).moa},
-		{name: "history", usage: "[characters]", help: "Show a shortened session history", run: (*chat).history},
+		{name: "history", help: "Show this session's messages", run: (*chat).history},
 		{name: "prompt", usage: "[text]", help: "Write your next message in your editor, then send it", run: (*chat).compose},
 		{name: "copy", usage: copyUsage, help: "Copy selected text or a previous reply",
 			run: (*chat).copy},
@@ -289,11 +286,8 @@ func (c *chat) reasoning(argument string) (tea.Cmd, bool) {
 	return nil, true
 }
 
-func (c *chat) history(argument string) (tea.Cmd, bool) {
-	limit, err := strconv.Atoi(argument)
-	if err != nil || limit < 80 {
-		limit = recap
-	}
+// history opens a page with every message the user and the agent wrote in the session, each in full.
+func (c *chat) history(string) (tea.Cmd, bool) {
 	var lines []string
 	turn := 0
 	for _, e := range c.log.entries {
@@ -315,16 +309,13 @@ func (c *chat) history(argument string) (tea.Cmd, bool) {
 		default:
 			body = "*No messages.*"
 		}
-		ellipsis := c.kit.Env.Theme.Glyphs.Ellipsis
-		body = strs.Fit(body, limit+utf8.RuneCountInString(ellipsis), ellipsis)
 		lines = append(lines, fmt.Sprintf("**%s · %d**", who, turn), "", body, "")
 	}
 	if len(lines) == 0 {
 		c.say("/history", "This session has no messages yet.")
 		return nil, true
 	}
-	head := fmt.Sprintf("*Each message is cut after %d characters. /history %d shows more of each.*", limit, max(limit*4, 2000))
-	text := strings.Join(append([]string{head, ""}, lines...), "\n")
+	text := strings.Join(lines, "\n")
 	// The messages are rendered off the UI loop for the width and the look, which takes a while for a long session, one rendering at a time
 	// with a renderer of the page's own: the page says so beside a spinner until they come, then shows the same lines on every frame, and
 	// those of before while the lines of another width or look are rendered
@@ -441,7 +432,7 @@ func (c *chat) help(filter string) (tea.Cmd, bool) {
 	case out.Len() > 0:
 		c.say(echo, out.String())
 	case only:
-		c.say(echo, "No skills installed. Open /skills to add one.")
+		c.say(echo, "No skills installed. Open /skills to add a skill.")
 	default:
 		c.say(echo, "No command matches “"+filter+"”. /help lists them all.")
 	}

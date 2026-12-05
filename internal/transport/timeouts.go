@@ -213,7 +213,7 @@ func EffortFloor(effort string) time.Duration {
 // hops of a long decode, and capped at half what is left of the run
 func (l Limits) Call(ctx context.Context, effort string, hops int) time.Duration {
 	base, implicit := 90*time.Second, true
-	// An empty Silent request limit picks the limit from the model and the request, and a 0 sets no limit
+	// An empty Response timeout picks the limit from the model and the request, and 0 turns the limit off
 	given := l.Config.Present(transportconfig.CallStaleTimeout)
 	if length, ok := l.provider(providerconfig.ModelStaleTimeout, providerconfig.StaleTimeout); ok {
 		base, implicit = length, false

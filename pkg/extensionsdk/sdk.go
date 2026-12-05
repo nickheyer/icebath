@@ -245,7 +245,7 @@ type Host interface {
 	//
 	//	where, err := host.SessionFolder(ctx, turn.SessionID)
 	//	if err == nil && where.Worktree {
-	//		host.Log(extensionsdk.LevelInfo, "Working in a worktree of "+where.Repository+" on "+where.GitBranch)
+	//		host.Log(extensionsdk.LevelInfo, "Working in a "+where.Repository+" worktree on "+where.GitBranch)
 	//	}
 	SessionFolder(ctx context.Context, sessionID string) (SessionWhere, error)
 	// Moves a session of the profile to work in another folder, whole or relative to its own, for a manifest whose requests name cd, under
@@ -265,7 +265,7 @@ type Host interface {
 	Log(level Level, message string)
 }
 
-// Whether icebath refused what the extension asked because the grants of its manifest do not allow it, so asking again does no good
+// Denied reports whether icebath refused the extension's request because its manifest's grants do not allow it, so retrying does not help
 func Denied(err error) bool {
 	answered, ok := errors.AsType[*wire.Error](err)
 	return ok && answered.Code == protocolv1.Code_CODE_DENIED

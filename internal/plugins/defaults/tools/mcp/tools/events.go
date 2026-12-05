@@ -50,7 +50,7 @@ func (m *Manager) Subscriptions(cfg *config.Config) *events.State {
 	return events.Read(data)
 }
 
-// Changes the event subscriptions of the profile under the lock of their file, kept when change returns no error
+// changeEvents changes the profile's event subscriptions while it holds their file's lock, and saves them when change returns nil
 func (m *Manager) changeEvents(ctx context.Context, cfg *config.Config, change func(state *events.State) error) error {
 	path := eventsFile(cfg)
 	release, err := fsx.Lock(ctx, path+".lock", eventsWait)
@@ -188,7 +188,7 @@ func eventShown(server, key string, args, result map[string]any) string {
 	case listEvents:
 		listed, _ := result["events"].([]any)
 		subscribed, _ := result["subscriptions"].([]any)
-		return fmt.Sprintf("The %s server tells of %s; %s.", server, strs.Count(len(listed), "event type"), strs.Count(len(subscribed), "subscription"))
+		return fmt.Sprintf("The %s server reports %s and %s.", server, strs.Count(len(listed), "event type"), strs.Count(len(subscribed), "subscription"))
 	case subscribe:
 		return "Subscribed to " + name + " of the " + server + " server. Each time it happens a run follows your instructions."
 	}
@@ -218,7 +218,7 @@ func (p *pool) consent(ctx context.Context, call *tools.Call, s *spec, args map[
 	dumped, _ := json.Marshal(events.Arguments(args))
 	message := fmt.Sprintf("Subscribe to MCP event '%s' from server '%s'? Each event starts an unattended agent run that follows the "+
 		"instructions below and sends its result to %s.", name, s.Name, target)
-	detail := fmt.Sprintf("Instructions: %s\nArguments: %s", instructions, strs.Head(string(dumped), 500))
+	detail := fmt.Sprintf("Instructions: %s\nArguments: %s", instructions, dumped)
 	// The approval hooks hear of the consent asked and of the answer, as of any approval
 	points, turn := p.m.helpers.Hooks, hooks.TurnOf(ctx)
 	asked := hooks.Approval{Command: message, Description: detail, Key: "mcp_event_subscription", Keys: []string{"mcp_event_subscription"},

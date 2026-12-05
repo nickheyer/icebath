@@ -2,11 +2,11 @@ package config
 
 const (
 	Key = "hooks"
-	// Longest a hook may take before it is cut off, in seconds; 0 for no limit
+	// CallbackTimeout is the time limit for a hook, in seconds. Zero leaves hooks unlimited.
 	CallbackTimeout = Key + ".callback_timeout"
-	// Hooks are handed the model's reasoning as it streams
+	// StreamReasoning passes the model's reasoning to hooks while it streams.
 	StreamReasoning = Key + ".stream_reasoning"
-	// Most characters of the request and response views a hook is handed
+	// PayloadMaxChars is the character limit for the request and response views passed to a hook. Zero leaves the views unlimited.
 	PayloadMaxChars = Key + ".payload_max_chars"
 )
 

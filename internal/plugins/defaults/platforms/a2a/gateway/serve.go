@@ -274,7 +274,7 @@ func (a *agent) begin(params object, peer string) (object, *waiting) {
 			talk = conversation(a.slug+"\x00"+peer, message)
 		}
 	}
-	// A message an agent sends again, having heard no answer, is no further request of the talk
+	// A message that an agent resends because it did not get an answer is not a new request in the conversation
 	again := message != "" && a.again(talk+"\x00"+message)
 	id := fresh("task")
 	created := a.tasks.create(id, talk, peer)
@@ -355,7 +355,7 @@ func (a *agent) notify(task, talk, state, said string) {
 			Msg("A task notice was not sent because its target address is inside this network")
 		return
 	}
-	signature, body := a.security.sign(statusUpdate(task, talk, state, strs.Clip(said, 2000)))
+	signature, body := a.security.sign(statusUpdate(task, talk, state, said))
 	sending, cancel := context.WithTimeout(a.link.Context(), 10*time.Second)
 	defer cancel()
 	request, err := http.NewRequestWithContext(sending, http.MethodPost, address, bytes.NewReader(body))

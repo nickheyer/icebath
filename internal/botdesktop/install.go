@@ -15,6 +15,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/rs/zerolog/log"
+
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/packages"
 	"github.com/nickheyer/icebath/v2/internal/terminal"
@@ -81,9 +83,9 @@ type Installed struct {
 // Most of the package manager's output an install keeps for the log of a failure
 const outputKept = 2 << 20
 
-// Installs the screen's packages with the distribution's package manager under the profile's slot, claimed here unless the caller did,
-// asking for the sudo password when sudo needs one. Each line the package manager prints is handed to line as its progress, and the whole
-// of it is kept in the profile's logs folder when the install fails
+// Install installs the screen's packages with the distribution's package manager under the profile's slot, claiming the slot unless the
+// caller already claimed it, and asks for the sudo password when sudo requires a password. Each output line from the package manager is
+// passed to line as progress, and the full output is saved in the profile's logs folder when the install fails
 func (d *Desktop) Install(ctx context.Context, cfg *config.Config, claimed bool, password func() (string, error),
 	line func(string)) (Installed, error) {
 	if !claimed {
@@ -168,6 +170,7 @@ func (d *Desktop) Install(ctx context.Context, cfg *config.Config, claimed bool,
 	// What the install ends with: its code, and for a failure why and the log of all it printed
 	end := func(code int, reason string) Installed {
 		if code == 0 {
+			keepInstalled(cfg)
 			return Installed{}
 		}
 		mu.Lock()
@@ -237,4 +240,34 @@ func exitOf(cmd *exec.Cmd, err error) int {
 		return 1
 	}
 	return proc.ExitCode(cmd.ProcessState)
+}
+
+// installedRecord is the file in the settings folder that lists the package manager and the system packages a successful agent desktop
+// install asked for, one per line with the manager first.
+const installedRecord = "bot-desktop-packages.txt"
+
+// keepInstalled records the package manager and the packages a successful install asked for, so an uninstall can list them.
+func keepInstalled(cfg *config.Config) {
+	manager := Manager()
+	if manager == "" {
+		return
+	}
+	lines := append([]string{manager}, Packages[manager]...)
+	if err := fsx.Write(filepath.Join(cfg.Dir(), installedRecord), []byte(strings.Join(lines, "\n")+"\n"), 0o600); err != nil {
+		log.Warn().Err(err).Msg("The agent desktop's installed packages could not be recorded, so an uninstall does not list them")
+	}
+}
+
+// InstalledPackages returns the package manager and the system packages a successful agent desktop install asked for. It returns false
+// when no install succeeded on this computer or the desktop's programs are missing now.
+func InstalledPackages(cfg *config.Config) (string, []string, bool) {
+	data, err := os.ReadFile(filepath.Join(cfg.Dir(), installedRecord))
+	if err != nil || len(Missing()) > 0 {
+		return "", nil, false
+	}
+	lines := strings.Fields(string(data))
+	if len(lines) < 2 {
+		return "", nil, false
+	}
+	return lines[0], lines[1:], true
 }

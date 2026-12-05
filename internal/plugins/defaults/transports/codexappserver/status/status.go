@@ -45,13 +45,13 @@ func (r report) Sections(ctx context.Context, ask status.Ask) []status.Section {
 	}
 	signIn := status.Row{Label: "Sign-in", Value: "The provider's account"}
 	if standing.SignIn == codexappconfig.ByCodex {
-		signIn.Value = "Codex's own"
+		signIn.Value = "Codex's own account"
 		if ask.Depth == status.Deep {
 			switch account, err := r.codex.Account(ctx, cfg); {
 			case err != nil:
 				signIn.Mark, signIn.Notes = status.Warn, []string{strs.Full(err.Error())}
 			case !account.Signed:
-				signIn.Value, signIn.Mark = "Codex's own, signed out", status.Bad
+				signIn.Value, signIn.Mark = "Codex's own account, signed out", status.Bad
 				signIn.Notes = []string{"Type /codex signin to sign Codex in."}
 				row.Mark = status.Bad
 			case account.Email != "":
@@ -73,7 +73,7 @@ func (r report) Sections(ctx context.Context, ask status.Ask) []status.Section {
 			if live.Working {
 				doing = "working"
 			}
-			running.Rows = append(running.Rows, status.Row{Label: "Session " + strs.Head(live.Session, 8),
+			running.Rows = append(running.Rows, status.Row{Label: "Session " + live.Session,
 				Value: fmt.Sprintf("process %d on %s, %s", live.PID, live.Model, doing)})
 		}
 	}

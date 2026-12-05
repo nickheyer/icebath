@@ -2,5 +2,5 @@ package cards
 
 import "github.com/nickheyer/icebath/v2/pkg/ui/render"
 
-// Width a card needs before it spends its last two columns on a scrollbar, a space and the bar
+// ScrollbarWidth is the width that a card needs before it gives the scrollbar's rail its last columns.
 const ScrollbarWidth = render.ScrollbarWidth

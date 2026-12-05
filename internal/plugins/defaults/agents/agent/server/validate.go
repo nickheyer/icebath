@@ -75,15 +75,15 @@ func (a *Agent) vet(r *run, env *tools.Env, reply *sessionsv1.Message, history [
 	case len(invalid) > 0 && len(invalid) < len(calls):
 		// A batch with some calls the model can run: those run, the others are answered as unavailable by the executor
 		strike.names = 0
-		a.tell(r, fmt.Sprintf("The model asked for %s, a tool that %s. The other %s run, and the model gets an error for that one.", strs.Fit(invalid[0], 80, "..."),
+		a.tell(r, fmt.Sprintf("The model asked for %s, a tool that %s. The other %s run, and the model gets an error for that one.", invalid[0],
 			a.label(env, invalid[0], offered), strs.Count(len(calls)-len(invalid), "tool call")))
 	case len(invalid) > 0:
 		strike.names++
-		a.tell(r, fmt.Sprintf("The model asked for %s, a tool that %s. It gets a correction and can retry (attempt %d of %d).", strs.Fit(invalid[0], 80, "..."),
+		a.tell(r, fmt.Sprintf("The model asked for %s, a tool that %s. It gets a correction and can retry (attempt %d of %d).", invalid[0],
 			a.label(env, invalid[0], offered), strike.names, strikes))
 		if strike.names >= strikes {
 			strike.names = 0
-			return halted, nil, "The model kept asking for a tool that doesn't exist: " + strs.Fit(invalid[0], 80, "...") + ". Send your message again, or pick " +
+			return halted, nil, "The model kept asking for a tool that doesn't exist: " + invalid[0] + ". Send your message again, or pick " +
 				"another model with /model."
 		}
 		results := map[string]string{}

@@ -127,7 +127,7 @@ message SnapshotsRequest {
 message SnapshotsResponse {
   // Newest first
   repeated Snapshot snapshots = 1;
-  // Whether a run takes one first, and how many are kept
+  // enabled means each run takes a snapshot first, and keep is the number of snapshots kept.
   bool enabled = 2;
   int32 keep = 3;
 }

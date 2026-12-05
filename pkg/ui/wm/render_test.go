@@ -145,8 +145,9 @@ func TestPictureGoesUnderTheVeilWithEachOfItsCellsWrittenOnce(t *testing.T) {
 	if _, cells := most(written); cells < 500 {
 		t.Fatalf("only %d cells of the picture changed as the veil came, so the picture was not on the stage", cells)
 	}
-	// Three fades run as an overlay opens: the veil comes over the picture, the card of the picture dims as it loses the focus, and the
-	// overlay comes in over a part of it. Each writes a cell of the picture once at most, where a fade drawn in steps wrote it eight times
+	// Three fades run as an overlay opens: the veil comes over the picture, the picture's card dims as it loses the focus, and the overlay
+	// comes in over a part of the picture. Each fade writes a picture cell once at most, where a fade drawn in steps wrote it eight times.
+	// Only the first two fades write a picture cell outside the overlay's frame.
 	x, y, w, h := m.overlay.rect.Cells()
 	y += barHeight
 	for at, times := range written {

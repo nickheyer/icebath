@@ -291,7 +291,7 @@ type ProviderServiceClient interface {
 	Add(context.Context, *v1.AddRequest) (*v1.AddResponse, error)
 	// Removes a provider with its accounts, then clears every setting and session that named it
 	Remove(context.Context, *v1.RemoveRequest) (*v1.RemoveResponse, error)
-	// Gives a provider the name a person typed: the name shown changes and the key it is kept under follows it
+	// Gives a provider the name a user typed: the name shown changes and the key it is kept under follows it
 	Rename(context.Context, *v1.RenameRequest) (*v1.RenameResponse, error)
 	// Keeps a credential in an account, which is made with it when the provider has none of the name: written whole at once, so that no
 	// account stands without the credential that makes it one
@@ -348,7 +348,7 @@ type ProviderServiceHandler interface {
 	Add(context.Context, *v1.AddRequest) (*v1.AddResponse, error)
 	// Removes a provider with its accounts, then clears every setting and session that named it
 	Remove(context.Context, *v1.RemoveRequest) (*v1.RemoveResponse, error)
-	// Gives a provider the name a person typed: the name shown changes and the key it is kept under follows it
+	// Gives a provider the name a user typed: the name shown changes and the key it is kept under follows it
 	Rename(context.Context, *v1.RenameRequest) (*v1.RenameResponse, error)
 	// Keeps a credential in an account, which is made with it when the provider has none of the name: written whole at once, so that no
 	// account stands without the credential that makes it one

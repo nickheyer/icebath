@@ -25,6 +25,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/profile"
 	profileconfig "github.com/nickheyer/icebath/v2/internal/profile/config"
+	"github.com/nickheyer/icebath/v2/internal/server"
 	appv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/app/v1"
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/app/v1/appv1connect"
 	configv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/config/v1"
@@ -291,8 +292,8 @@ func (a *App) StartupWait() time.Duration {
 	return a.config.GetDuration(appconfig.StartupWait)
 }
 
-// Runs the screens until the user quits, then closes the registrants. It returns a *Reconnect when the terminal must move to another
-// server
+// Run runs the screens until the user quits, then closes the registrants. It returns a *Reconnect when the terminal must move to another
+// server.
 func (a *App) Run(ctx context.Context, conn *connect.Client) (err error) {
 	ctx, end := context.WithCancelCause(ctx)
 	defer end(nil)
@@ -404,15 +405,19 @@ func (a *App) Run(ctx context.Context, conn *connect.Client) (err error) {
 	if options.FrameLog && options.FrameLogFile == "" {
 		options.FrameLogFile = a.frameLog()
 	}
-	// Reopen the layout carried over from a reconnect, otherwise the saved one while Reopen windows is on. The layout is saved either way
+	// The window opens the layout carried over from a reconnect, otherwise the saved layout. The saved windows reopen only while Reopen
+	// windows is on, and the layout is saved either way
 	reopen, err := get(appconfig.Reopen)
 	if err != nil {
 		return err
 	}
 	if carried := a.takeCarried(); carried != nil {
 		options.Layout = carried
-	} else if On(reopen) {
-		options.Layout = a.windows()
+	} else if saved := a.windows(); saved != nil {
+		if !On(reopen) {
+			*saved = saved.Preferences()
+		}
+		options.Layout = saved
 	}
 	options.Keep = a.keepWindows
 	for _, key := range tui.Followed(screens) {
@@ -550,15 +555,17 @@ const windowScreen = "window"
 // Screen that keeps the look of the window to the settings and holds the kit of the window
 const lookScreen = "look"
 
-// Pause before a window attends its profile again once its stream broke, such as when its server restarts, doubled each time to the most
+// attendPause is the pause before a window attends its profile again once its stream broke, such as when its server restarts. It doubles
+// with each stream that broke soon after it opened, up to the pause limit that the server allows a window that is still connected
+// (server.AttendPauseMost), and starts over after a stream that stayed open.
 const (
 	attendPause     = time.Second
-	attendPauseMost = 30 * time.Second
+	attendPauseMost = server.AttendPauseMost
 )
 
-// Keeps the window counted on its server as working on the profile until the cancel, and follows what becomes of that profile: renamed,
-// the window works on it under its new name; deleted, or gone while the window could not hear of it, the window works on the default
-// profile. Each is said as it happens. A stream that breaks is opened again after a pause
+// attend keeps the window counted on its server as working on the profile until the cancel, and follows that profile: when it is renamed,
+// the window works on it under its new name, and when it is deleted, or removed while the window could not hear about it, the window works
+// on the default profile. Each change is shown as it happens. A stream that breaks is opened again after a pause.
 func attend(kit *tui.Kit, profiles profilev1connect.ProfileServiceClient, window *client.Window, name string) context.CancelFunc {
 	ctx, cancel := context.WithCancel(kit.Env.Ctx)
 	// Moves the window to the profile, on the app's loop, unless the window left the profile it attended meanwhile
@@ -573,6 +580,7 @@ func attend(kit *tui.Kit, profiles profilev1connect.ProfileServiceClient, window
 	go func() {
 		pause := attendPause
 		for ctx.Err() == nil {
+			opened := time.Now()
 			stream, err := profiles.Attend(ctx, &profilev1.AttendRequest{Profile: name})
 			if err == nil {
 				for {
@@ -589,6 +597,10 @@ func attend(kit *tui.Kit, profiles profilev1connect.ProfileServiceClient, window
 					}
 				}
 				stream.Close()
+				// A stream that stayed open longer than the pause before it reached the server, so the next attempt waits the shortest pause
+				if time.Since(opened) > pause {
+					pause = attendPause
+				}
 			}
 			if ctx.Err() != nil {
 				return

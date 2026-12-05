@@ -59,8 +59,8 @@ func (r *run) updateTaps(ctx context.Context, change func(taps []tap) ([]tap, bo
 	return true, fsx.Replace(r.tapsPath(), append(data, '\n'), 0o644)
 }
 
-// Adds a repository to the taps with the folder of its skills, skills/ for none, or gives one there already the folder, its own kept for
-// none. false when that changed nothing
+// addTap adds a repository to the taps with its skills folder (default skills/), or sets the folder on a repository already in the taps,
+// keeping its current folder when no folder is given. It returns false when nothing changed
 func (r *run) addTap(ctx context.Context, repo, path string) (bool, error) {
 	return r.updateTaps(ctx, func(taps []tap) ([]tap, bool) {
 		at := slices.IndexFunc(taps, func(t tap) bool { return t.Repo == repo })

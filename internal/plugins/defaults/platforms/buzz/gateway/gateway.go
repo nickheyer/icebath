@@ -49,15 +49,14 @@ const (
 	discoverEvery = 5
 )
 
-// Ids of the messages of a channel remembered as heard, messages whose thread is remembered for the answers that go into it, and the
-// characters of a message kept for the messages that answer it
+// seenKept is how many of a channel's message ids are remembered as heard, with each message's author and full text for the messages
+// that answer it. rootsKept is how many messages have their thread remembered for the answers that go into it.
 const (
-	seenKept     = 500
-	rootsKept    = 512
-	snippetLimit = 500
+	seenKept  = 500
+	rootsKept = 512
 )
 
-// Characters one message holds, a longer reply going in parts
+// messageLimit is the most characters icebath puts in one Buzz message. The host splits a longer reply into several messages.
 const messageLimit = 4096
 
 // What the agent is told of writing in Buzz
@@ -154,7 +153,7 @@ func (c *channel) remember(id, author, content string) {
 	if _, held := c.meta[id]; !held {
 		c.order = append(c.order, id)
 	}
-	c.meta[id] = known{Author: author, Snippet: strs.Clip(content, snippetLimit)}
+	c.meta[id] = known{Author: author, Snippet: content}
 	for len(c.order) > seenKept {
 		delete(c.meta, c.order[0])
 		c.order = c.order[1:]
@@ -355,7 +354,7 @@ func connect(ctx context.Context, link *gateway.Link, host *terminal.Terminal) (
 			"/settings buzz.")
 	}
 	if a.key == "" {
-		return nil, errors.New("Buzz has no private key to sign in with. Set one in /settings buzz.")
+		return nil, errors.New("Buzz needs a private key to sign in. Set Private key in /settings buzz.")
 	}
 	if _, err := publicKey(a.key); err != nil {
 		return nil, err
@@ -453,7 +452,7 @@ func (a *account) start(ctx context.Context) error {
 func (a *account) Identity() gateway.Person {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	return gateway.Person{ID: a.self, Name: strs.Filled(a.displayName, strs.Clip(a.selfNpub, 16)), Aliases: []string{a.selfNpub}, Bot: true}
+	return gateway.Person{ID: a.self, Name: strs.Filled(a.displayName, a.selfNpub), Aliases: []string{a.selfNpub}, Bot: true}
 }
 
 func (a *account) Close() error {
@@ -556,7 +555,7 @@ func failure(result ran, hide string) error {
 	if hide != "" {
 		said = strings.ReplaceAll(said, hide, filepath.Base(hide))
 	}
-	return &refusal{said: strs.Clip(strings.TrimRight(said, ". \n"), 900), later: result.code == 2 || result.code == 124}
+	return &refusal{said: strings.TrimRight(said, ". \n"), later: result.code == 2 || result.code == 124}
 }
 
 // Runs the buzz program and reads the list it prints

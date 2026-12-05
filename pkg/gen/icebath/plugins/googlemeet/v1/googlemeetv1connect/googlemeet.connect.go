@@ -135,7 +135,7 @@ type MeetServiceClient interface {
 	Calls(context.Context, *v1.NodeRequest) (*v1.CallsResponse, error)
 	// Opens the bot's own browser at Google's sign-in page for a person to sign in to the account the bot joins as
 	SignIn(context.Context, *v1.ProfileRequest) (*v1.SignInResponse, error)
-	// Closes the browser a person signed in with, noting whether it holds a Google sign-in now
+	// Closes the browser a user signed in with, noting whether it holds a Google sign-in now
 	SignedIn(context.Context, *v1.ProfileRequest) (*v1.SignInResponse, error)
 	// Forgets the Google sign-in of the bot, which joins as a guest from then on
 	SignOut(context.Context, *v1.ProfileRequest) (*v1.SignInResponse, error)
@@ -165,7 +165,7 @@ type MeetServiceHandler interface {
 	Calls(context.Context, *v1.NodeRequest) (*v1.CallsResponse, error)
 	// Opens the bot's own browser at Google's sign-in page for a person to sign in to the account the bot joins as
 	SignIn(context.Context, *v1.ProfileRequest) (*v1.SignInResponse, error)
-	// Closes the browser a person signed in with, noting whether it holds a Google sign-in now
+	// Closes the browser a user signed in with, noting whether it holds a Google sign-in now
 	SignedIn(context.Context, *v1.ProfileRequest) (*v1.SignInResponse, error)
 	// Forgets the Google sign-in of the bot, which joins as a guest from then on
 	SignOut(context.Context, *v1.ProfileRequest) (*v1.SignInResponse, error)

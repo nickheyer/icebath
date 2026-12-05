@@ -141,12 +141,12 @@ func templateOfString(spelled string, specials map[string][]int) ([]templatePiec
 	return out, nil
 }
 
-// The id of a token written as [token, id], as BertProcessing and RobertaProcessing write cls and sep
+// tokenPair returns a token's id from its [token, id] form, which BertProcessing and RobertaProcessing use for cls and sep.
 func tokenPair(raw json.RawMessage) (int, error) {
 	var pair []json.RawMessage
 	var id int
 	if err := json.Unmarshal(raw, &pair); err != nil || len(pair) != 2 || json.Unmarshal(pair[1], &id) != nil {
-		return 0, fmt.Errorf("tokenizers: %s is not a token with its id", truncate(raw))
+		return 0, fmt.Errorf("tokenizers: %s is not a token with its id", raw)
 	}
 	return id, nil
 }

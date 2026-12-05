@@ -22,8 +22,8 @@ import (
 // How long a fallback that failed for a reason that passes is skipped
 const quarantineTTL = time.Minute
 
-// Calls of tasks for one session or job, on the providers of its profile. The agent makes one for each turn, following the session's main
-// model
+// Client calls helper tasks for one session or job, using the profile's providers. The agent creates a Client for each turn, following
+// the session's main model.
 type Client struct {
 	Tasks       *Registry
 	Config      *config.Config
@@ -349,7 +349,8 @@ func (c *Client) mayAnswer(ctx context.Context, route provider.Route) bool {
 	return sees || !known
 }
 
-// The session's main model, with the task's model in its place when it names one. A vision task takes the vision model of the main kind
+// main returns the session's main model, replaced by the task's model when the task sets a model. A vision task without a model uses the
+// vision helper model for the main model's provider kind.
 func (c *Client) main(model string, vision bool) (candidate, bool) {
 	route := c.Main
 	if route.Model == "" {
@@ -460,7 +461,8 @@ func (c *Client) named(ctx context.Context, id, model string, vision, mainModel 
 		model = c.Main.Model
 	}
 	if model == "" {
-		return provider.Route{}, fmt.Errorf("No model is set for %s. Pick one for the job under Helper models in /settings.", instance.Label())
+		return provider.Route{}, fmt.Errorf("No model is set for %s. Pick a model for the job under Helper models in /settings.",
+			instance.Label())
 	}
 	if err := c.free(instance.Spec, model); err != nil {
 		return provider.Route{}, err
@@ -512,8 +514,8 @@ func missing(name string, spec provider.Spec) error {
 		return fmt.Errorf("%s is set for this helper job, but it has no account that can be used. Sign in in /providers, or pick another "+
 			"model for the job under Helper models in /settings.", name)
 	}
-	return fmt.Errorf("%s is set for this helper job, but it has no account that can be used. Add one in /providers, or pick another model "+
-		"for the job under Helper models in /settings.", name)
+	return fmt.Errorf("%s is set for this helper job, but it has no account that can be used. Add an account in /providers, or pick another "+
+		"model for the job under Helper models in /settings.", name)
 }
 
 // Refusal of a helper job no provider can do
@@ -527,5 +529,5 @@ func (e *NoProvider) Error() string {
 	if e.Job != "" {
 		job = "the helper job " + e.Job
 	}
-	return "No provider can do " + job + ". Connect one in /providers, or pick a model for the job under Helper models in /settings."
+	return "No provider can do " + job + ". Connect a provider in /providers, or pick a model for the job under Helper models in /settings."
 }

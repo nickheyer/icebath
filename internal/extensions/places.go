@@ -694,7 +694,7 @@ func (h *Extensions) placesDue() (time.Time, bool) {
 	return first, !first.IsZero()
 }
 
-// Ends the code of the extensions of projects no session worked in for the idle time of its profile
+// sweepPlaces stops project extension code for projects that were idle longer than the profile's idle time
 func (h *Extensions) sweepPlaces() {
 	h.projects.mu.Lock()
 	var idle []placeKey
@@ -901,8 +901,9 @@ func typedOf(declared config.Setting, value any) string {
 	return fmt.Sprint(value)
 }
 
-// The items of a list as the one line a user types back to keep them, which the list's Split reads as the same items: words and names
-// with commas between, arguments as a shell writes them, and one line alone as itself. false for items no such line holds
+// listLine returns the list's items as the single line a user would type to keep them, which the list's Split reads back as the same
+// items: words and names joined with commas, arguments quoted for a shell, and a single line unchanged. It returns false when a single
+// line can't represent the items
 func listLine(declared config.Setting, items []any) (string, bool) {
 	texts := make([]string, len(items))
 	for i, item := range items {
@@ -987,10 +988,11 @@ func (h *Extensions) LocalAt(cfg *config.Config, folder, dir string) (*Local, er
 	return nil, errors.New("The project at " + folder + " has no extension at " + dir + ".")
 }
 
-// The extensions of projects in effect for the profile: each the user allowed and left on whose folder is the one they allowed, its files
-// still those they allowed and no one else able to change them, read from its folder with its project as its Place. What of them needs
-// no code, such as the prompts their manifests ship, the sessions of their projects have whether or not their code runs yet, and each
-// stands in place of the profile's own extension of its name there. Read again once older than a moment, or once the user said something
+// PlacedOn returns the project extensions in effect for the profile: each extension the user allowed and left on, in its allowed folder,
+// with its files unchanged since the user allowed it and not writable by anyone else, read from its folder with its project as its
+// Place. Parts that do not need code, such as the prompts in their manifests, apply to the sessions in their projects whether or not
+// their code runs yet, and each replaces the profile's extension with the same name there. The list is read again when it is older
+// than a moment, or after the user changes a choice
 func (h *Extensions) PlacedOn(cfg *config.Config) []*Extension {
 	if !ProjectsOn(cfg) || Safe(cfg) {
 		return nil

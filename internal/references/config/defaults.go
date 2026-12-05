@@ -8,7 +8,7 @@ func Register(cfg *config.Config) {
 	cfg.Register(config.Sections{{
 		Key:   Key,
 		Title: "References",
-		About: "Attach files, diffs and other references",
+		About: "Attach files, diffs and URLs",
 		Group: config.GroupSessions,
 		Order: 25,
 		Settings: []config.Setting{

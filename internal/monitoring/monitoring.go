@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -323,14 +324,16 @@ func (m *Monitoring) metrics() []Metric {
 	return out
 }
 
-// The value the label keeps of what it was given: the value itself when the label allows it, otherwise other. Empty for none
+// bound returns the value the label keeps: the value itself when the label allows it, otherwise other. An empty value stays empty.
 func (m *Monitoring) bound(l Label, value string) string {
 	switch {
 	case value == "":
 		return ""
 	case l.Opaque:
+		// Metric backends cap a label value's length (Cortex and Mimir default max_label_value_length to 2048 bytes), so an opaque value
+		// keeps at most 256 bytes, never cutting a character in two.
 		if len(value) > 256 {
-			return value[:256]
+			return strings.ToValidUTF8(value[:256], "")
 		}
 		return value
 	case l.Values != nil:

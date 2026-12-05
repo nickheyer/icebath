@@ -98,8 +98,8 @@ type Startup struct {
 	First bool
 }
 
-// Folder the configuration of a program is kept in: XDG_CONFIG_HOME's when it names one, otherwise ~/.config, or on macOS and Windows the
-// folder those systems give when the program keeps it there
+// configFolder returns the program's configuration folder: under XDG_CONFIG_HOME when it is an absolute path, otherwise under
+// ~/.config, or on macOS and Windows the system's native folder when the program uses it
 func configFolder(home, program string, native bool) string {
 	if xdg := strings.TrimSpace(os.Getenv("XDG_CONFIG_HOME")); filepath.IsAbs(xdg) {
 		return filepath.Join(xdg, program)
@@ -230,7 +230,8 @@ func (s Shell) Used(home, login string) bool {
 	return false
 }
 
-// Characters a folder of a marked line may hold, so the line needs no quoting beyond its own quotes in any shell
+// plainFolder matches the characters allowed in a marked line's folder, so the line does not need any quoting beyond its own quotes in
+// any shell
 var plainFolder = regexp.MustCompile(`^[A-Za-z0-9 _./+,@%~=-]+$`)
 
 // Folder as a line of the family writes it: under the home through $HOME, ${HOME} for csh, for the shells that read it so. The whole
@@ -253,8 +254,9 @@ func written(s Shell, dir, home string) string {
 	return prefix + "/" + filepath.ToSlash(rel)
 }
 
-// Line that puts the folder first on the PATH of a shell of the family, once however often the file is read. Empty for a folder whose
-// name holds characters no line of every shell takes plainly, such as a quote, a dollar or a colon
+// PathLine returns the line that puts the folder first on the PATH for a shell in the family, only once however often the file is read.
+// It returns an empty line when the folder name contains a character that some shell can't accept unquoted, such as a quote, a dollar
+// or a colon
 func PathLine(s Shell, dir, home string) string {
 	if !plainFolder.MatchString(dir) || !filepath.IsAbs(dir) {
 		return ""

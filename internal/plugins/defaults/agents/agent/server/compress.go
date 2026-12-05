@@ -318,8 +318,8 @@ func (a *Agent) watched(ctx context.Context, r *run, settings *config.Config, en
 			log.Info().Msg("Context compression recovered on fallback_chain[0] after the primary summary route stalled")
 			return got, nil
 		case got != nil:
-			log.Warn().Msg("Context compression fallback attempt on fallback_chain[0] produced no compression, continuing without " +
-				"compression")
+			log.Warn().Msg("Context compression fallback attempt on fallback_chain[0] did not compress anything, so compression was " +
+				"skipped")
 		}
 		if restore != nil {
 			restore()

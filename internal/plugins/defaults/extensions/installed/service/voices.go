@@ -191,15 +191,15 @@ func (v voice) synthesize(ctx context.Context, job *speech.Job, request speech.R
 		return "", err
 	}
 	if len(audio.GetAudio()) == 0 {
-		return "", fmt.Errorf("the voice %s of the extension %s made no speech", v.title, v.guest.Extension().Title())
+		return "", fmt.Errorf("the voice %s from the extension %s did not make any speech", v.title, v.guest.Extension().Title())
 	}
 	path := request.Path
 	format := strings.ToLower(strings.TrimPrefix(strings.TrimSpace(audio.GetFormat()), "."))
 	switch {
 	case format == "" || "."+format == ending:
 	case !formatWord.MatchString(format):
-		return "", fmt.Errorf("the voice %s of the extension %s answered with speech of the format %q, which no file can be named for",
-			v.title, v.guest.Extension().Title(), strs.Head(audio.GetFormat(), 32))
+		return "", fmt.Errorf("the voice %s from the extension %s answered with speech in the format %q, which is not valid in a file name",
+			v.title, v.guest.Extension().Title(), audio.GetFormat())
 	default:
 		path = strings.TrimSuffix(path, ending) + "." + format
 	}
@@ -227,10 +227,10 @@ func (v voice) open(ctx context.Context, job *speech.Job, text string) (*speech.
 	rate := int(cmp.Or(opened.GetRate(), v.spec.GetRate()))
 	switch {
 	case handle == "":
-		return nil, fmt.Errorf("The voice %s of the extension %s began a stream with no handle to ask for its speech by.", v.title, title)
+		return nil, fmt.Errorf("The voice %s from the extension %s began a stream without a handle for requesting its speech.", v.title, title)
 	case rate <= 0:
 		v.cancel(handle)
-		return nil, fmt.Errorf("The voice %s of the extension %s streams at no rate, so its speech can't be played.", v.title, title)
+		return nil, fmt.Errorf("The voice %s from the extension %s streams without a rate, so its speech can't be played.", v.title, title)
 	}
 	pieces := speech.NewPieces(rate, streamHeld, streamFirst, streamStall)
 	go v.pump(ctx, handle, pieces, began)
@@ -284,7 +284,7 @@ func (v voice) pump(ctx context.Context, handle string, pieces *speech.Pieces, b
 		var why error
 		if failure := strings.TrimSpace(got.GetFailure()); failure != "" {
 			failed = true
-			why = fmt.Errorf("The voice %s of the extension %s failed mid-sentence: %s", v.title, v.guest.Extension().Title(),
+			why = fmt.Errorf("The voice %s from the extension %s failed mid-sentence: %s", v.title, v.guest.Extension().Title(),
 				strs.Lower(strs.Full(failure)))
 		}
 		pieces.End(int(after), why)
@@ -301,7 +301,7 @@ func (v voice) pump(ctx context.Context, handle string, pieces *speech.Pieces, b
 	case stalled:
 		outcome = streamStalled
 		log.Warn().Str("extension", v.guest.Extension().Name).Str("voice", v.name).
-			Msgf("The voice %s of the extension %s stalled mid-sentence, so the sentence ends with what was said", v.title, v.guest.Extension().Title())
+			Msgf("The voice %s from the extension %s stalled mid-sentence, so the sentence ends with the speech so far", v.title, v.guest.Extension().Title())
 	case stopped:
 		outcome = streamStopped
 	case failed:
@@ -322,7 +322,7 @@ func (v voice) lost(err error) error {
 	case !v.guest.Running():
 		return fmt.Errorf("The extension %s stopped while its voice %s spoke, so the rest of the sentence was not said.", title, v.title)
 	}
-	return fmt.Errorf("The voice %s of the extension %s stopped mid-sentence: %s", v.title, title, strs.Lower(strs.Full(err.Error())))
+	return fmt.Errorf("The voice %s from the extension %s stopped mid-sentence: %s", v.title, title, strs.Lower(strs.Full(err.Error())))
 }
 
 // Lets go of a stream at the extension while its code runs, so it stops making what nobody plays
@@ -418,15 +418,15 @@ func voiceFaults(spec proto.Message) []string {
 	}
 	var out []string
 	if v.GetStreams() && v.GetRate() <= 0 {
-		out = append(out, "It streams speech but names no rate, so each stream must name its own or it can't be played.")
+		out = append(out, "It streams speech without a rate, so each stream must give its own rate or it can't be played.")
 	}
 	for _, format := range v.GetFormats() {
 		if !formatWord.MatchString(strings.ToLower(strings.TrimPrefix(strings.TrimSpace(format), "."))) {
-			out = append(out, fmt.Sprintf("It says it writes %q, which is no format a file can be named for, so it is left out.", format))
+			out = append(out, fmt.Sprintf("It says it writes %q, which is not valid in a file name, so it is left out.", format))
 		}
 	}
 	if v.GetPicks() && !v.GetLists() {
-		out = append(out, "It lets the model pick a voice but lists none, so the model has none to pick from.")
+		out = append(out, "It lets the model pick a voice but does not list any voices.")
 	}
 	if v.GetLimit() < 0 {
 		out = append(out, "It takes fewer than no characters a request, so icebath's own limit is taken.")

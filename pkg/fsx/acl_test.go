@@ -38,7 +38,7 @@ func TestTheRepairPlansGrantsOfTheTreeAlone(t *testing.T) {
 	whys := map[string]string{
 		at("h", "a", "link"):      "a link, a junction",
 		at("h", "a", "link", "x"): "below " + at("h", "a", "link"),
-		at("h", "c"):              "file of 2 names",
+		at("h", "c"):              "file with 2 hard links",
 		at("h", "d"):              "places it at " + at("other", "d"),
 		at("elsewhere", "z"):      "not in " + root,
 	}

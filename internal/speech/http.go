@@ -21,7 +21,6 @@ import (
 	"time"
 
 	"github.com/nickheyer/icebath/v2/pkg/httpx"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // Largest reply body a speech service may send
@@ -116,14 +115,14 @@ func (e *StatusError) Error() string {
 	}
 	message := fmt.Sprintf("%d %s Error: %s for url: %s", e.Status, kind, e.Reason, e.URL)
 	if detail := strings.TrimSpace(e.Body); detail != "" {
-		message += ": " + Prefix(detail, 300)
+		message += ": " + Readable(detail)
 	}
 	return message
 }
 
-// First n characters of text, any bytes that are no text shown as �, such as of the body of a failed reply
-func Prefix(text string, n int) string {
-	return strs.Head(strings.ToValidUTF8(text, "�"), n)
+// Readable returns the whole text with any bytes that are not UTF-8 shown as �, such as the body of a failed reply.
+func Readable(text string) string {
+	return strings.ToValidUTF8(text, "�")
 }
 
 // The failure of a 4xx or 5xx reply, its body read and closed, nil for any other
@@ -176,7 +175,7 @@ func Save(response *http.Response, path, label string) (string, error) {
 		return "", err
 	}
 	if len(data) == 0 {
-		return "", fmt.Errorf("%s returned no audio", label)
+		return "", fmt.Errorf("%s did not return any audio", label)
 	}
 	return path, os.WriteFile(path, data, 0o644)
 }

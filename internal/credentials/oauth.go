@@ -30,7 +30,7 @@ type Reply struct {
 	Body   []byte
 }
 
-// Body as a JSON object, an empty one for JSON of another shape, an error for anything that isn't JSON
+// JSON returns the body as a JSON object, an empty object for other JSON shapes, and an error for anything that isn't JSON.
 func (r *Reply) JSON() (map[string]any, error) {
 	var payload any
 	if err := json.Unmarshal(r.Body, &payload); err != nil {
@@ -43,13 +43,9 @@ func (r *Reply) JSON() (map[string]any, error) {
 	return object, nil
 }
 
-// Body as text, cut to limit characters with a mark when longer
-func (r *Reply) Text(limit int) string {
-	text := strings.TrimSpace(strings.ToValidUTF8(string(r.Body), "�"))
-	if limit > 0 {
-		return strs.Fit(text, limit+1, "...")
-	}
-	return text
+// Text returns the whole body as text.
+func (r *Reply) Text() string {
+	return strings.TrimSpace(strings.ToValidUTF8(string(r.Body), "�"))
 }
 
 // Wait the answer asks for before trying again, false when it asks none
@@ -174,7 +170,8 @@ func Identity(token string) string {
 	return ""
 }
 
-// Short mark of a secret that tells two apart without showing either: the last six hex characters of its SHA-256
+// Fingerprint returns a short mark that tells two secrets apart without showing either: the last six hex characters of the secret's
+// SHA-256.
 func Fingerprint(secret string) string {
 	if strings.TrimSpace(secret) == "" {
 		return ""
@@ -184,7 +181,8 @@ func Fingerprint(secret string) string {
 	return text[len(text)-6:]
 }
 
-// PKCE code verifier made of n random bytes, at most 128 characters, and its S256 challenge
+// PKCE returns a code verifier made of n random bytes and its S256 challenge. The verifier keeps at most 128 characters, the limit RFC 7636
+// sets for a code verifier.
 func PKCE(n int) (verifier, challenge string) {
 	verifier = strs.Token(n)
 	if len(verifier) > 128 {

@@ -398,7 +398,7 @@ func (m models) Sections(values *config.Config) []config.Section {
 		if !made[parent] {
 			made[parent] = true
 			out = append(out, config.Section{Key: parent, Parent: extensionsconfig.Section(e.Name), Title: "Images",
-				About: "The image services of " + e.Title() + " and what each draws with", Into: extensionsconfig.Key})
+				About: "Models for " + e.Title() + " image services", Into: extensionsconfig.Key})
 		}
 		settings := []config.Setting{{Key: o.model(), Title: "Model", About: "The model " + o.title() + " draws with.", Default: "",
 			Empty: true, Picks: generationconfig.ImageModelOf(o.name)}}
@@ -416,7 +416,7 @@ func (m models) Sections(values *config.Config) []config.Section {
 		if !made[key] {
 			made[key] = true
 			out = append(out, config.Section{Key: key, Parent: extensionsconfig.Section(v.extension.Name), Title: "Videos",
-				About: "The models the video services of " + v.extension.Title() + " make videos with", Into: extensionsconfig.Key})
+				About: "Models for " + v.extension.Title() + " video services", Into: extensionsconfig.Key})
 		}
 		for i := range out {
 			if out[i].Key == key {
@@ -439,7 +439,7 @@ func argumentSetting(key, name string, property map[string]any) (config.Setting,
 	if given := strings.TrimSpace(cast.ToString(property["title"])); given != "" {
 		title = given
 	}
-	about := "What it takes as " + name + "."
+	about := "Value for the " + name + " argument."
 	if given := strs.Line(cast.ToString(property["description"])); given != "" {
 		about = strs.Full(given)
 	}

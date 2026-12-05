@@ -32,7 +32,8 @@ const maxRedirects = 5
 // How the files of a kind are kept and fetched
 type store struct {
 	folder string
-	// Extensions of the content types it takes, and of the URL endings that name one when the type names none
+	// types maps each accepted content type to its file extension, and extensions lists the URL endings that set the extension when the
+	// content type is unknown
 	types      map[string]string
 	extensions []string
 	fallback   string

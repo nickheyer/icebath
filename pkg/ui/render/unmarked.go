@@ -2,9 +2,9 @@ package render
 
 import "regexp"
 
-// Marks of markdown taken out of a text, each step in turn as alpha's plain text takes them, the structure that quotes, lists and checkboxes
-// carry kept: rules, the marks of headings and code fences, code spans, images and links to their text, emphasis, strikes, and runs of
-// blank lines to one. An underscore marks emphasis only outside a word, so names such as snake_case stay whole
+// unmarking has the steps that take markdown markup out of a text, in turn, the way alpha's plain text does, and keep the structure of
+// quotes, lists and checkboxes: rules, heading and code fence marks, code spans, images and links down to their text, emphasis, strikes,
+// and runs of blank lines down to one. An underscore marks emphasis only outside a word, so names such as snake_case stay complete.
 var unmarking = []struct {
 	pattern *regexp.Regexp
 	with    string
@@ -26,8 +26,8 @@ var unmarking = []struct {
 	{regexp.MustCompile(`\n{3,}`), "\n\n"},
 }
 
-// The text of markdown with its marks taken out, the words and the lines kept. Emphasis that touches emphasis is taken out on a second
-// pass, as one pass leaves the second of two marks that share the space between them
+// Unmarked returns the markdown's text without its markup, with the words and the lines kept. Emphasis next to emphasis comes out on a
+// second pass, because one pass leaves the second of two marks that share the space between them.
 func Unmarked(markdown string) string {
 	for range 2 {
 		for _, step := range unmarking {
@@ -37,8 +37,9 @@ func Unmarked(markdown string) string {
 	return markdown
 }
 
-// Offset in the text where the block that later text can still change starts, so everything before it may be printed as it stands: the
-// start of the last paragraph or heading after a blank line, outside fenced code and raw HTML; 0 while no block is closed yet
+// Settled returns the offset where the text's block that later text can still change starts, so everything before it can print
+// unchanged: the start of the last paragraph or heading after a blank line, outside fenced code and raw HTML. It returns 0 while no block
+// is closed yet.
 func Settled(text string) int {
 	return settled(text, 0)
 }

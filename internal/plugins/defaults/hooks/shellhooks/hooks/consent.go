@@ -55,8 +55,8 @@ func (p pair) written() string {
 	return command
 }
 
-// Pair of an approval of the allowlist: its event, and its command with the digest of what it runs where it keeps one. false for an
-// approval that is not well formed
+// approval reads an allowlist approval as a pair: its event, and its command joined with the digest of the script it runs, when the
+// approval has a digest. It returns false for a malformed approval
 func approval(item any) (pair, bool) {
 	entry, _ := item.(map[string]any)
 	event, ok := entry["event"].(string)

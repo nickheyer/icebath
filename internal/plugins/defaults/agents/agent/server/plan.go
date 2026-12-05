@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // Plan mode turn wording: the rules of the turn, then the task or the ask to infer it, then how a good plan is written
@@ -112,7 +113,7 @@ func (a *Agent) Plan(ctx context.Context, id, task string) (string, error) {
 	task = strings.TrimSpace(task)
 	note := "Planning from this session's context..."
 	if task != "" {
-		note = "Planning: " + steerPreview(task)
+		note = "Planning: " + strs.Line(task)
 	}
 	target, where := a.planTarget(a.settings(r))
 	return a.enqueue(ctx, id, queued{text: planPrompt(task, target, where), display: strings.TrimSpace("/plan " + task)}, note, note)

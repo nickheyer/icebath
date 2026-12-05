@@ -38,7 +38,7 @@ const (
 	changedKept = 200
 	// Checks of a session and workspace remembered whose own status the shell hid
 	unattributedKept = 256
-	// Command a run of verify is recorded as, wherever it ran from: the tool the agent runs one with
+	// verifyCommand is the command recorded for every verify run, wherever the run started: the tool the agent uses to run verify
 	verifyCommand = Project
 )
 

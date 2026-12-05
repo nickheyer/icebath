@@ -112,21 +112,21 @@ type page struct {
 	}
 }
 
-// Reads voice, its services and the option rows, then draws every list again and runs then once both are read, so the rows it goes to are
-// the rows shown. Whatever this machine adds, such as how its listeners stand, is found off the UI loop with the answer. A read that fails
-// while a change waits on it says why in place of the wait
+// load reads voice, its services and the option rows, then draws every list again and runs then after both are read, so the rows it goes
+// to are the rows shown. Whatever this machine adds, such as its listeners' state, is found off the UI loop with the answer. A failed
+// read raises one toast with the reason when the failure is new or a change waits on it, unless the option rows failed too and raised it.
 func (p *page) load(then func() tea.Cmd) tea.Cmd {
 	ctx := p.kit.Env.Ctx
 	key := p.kit.Env.Keys.Reach(RecordAction)
 	p.reads++
 	asked := p.reads
-	waiting := 2
+	waiting, noted, fresh := 2, p.hub.Waiting(), false
 	done := func() tea.Cmd {
 		if waiting--; waiting > 0 {
 			return nil
 		}
 		switch {
-		case p.err != nil && p.hub.Waiting():
+		case p.err != nil && (fresh || noted) && p.options.Err() == nil:
 			return p.hub.Fail(tui.Reason(p.err))
 		case p.err != nil, then == nil:
 			return nil
@@ -159,6 +159,7 @@ func (p *page) load(then func() tea.Cmd) tea.Cmd {
 			if asked != p.reads {
 				return done()
 			}
+			fresh = err != nil && (p.err == nil || tui.Reason(err) != tui.Reason(p.err))
 			p.loaded, p.err = true, err
 			if err == nil {
 				p.voice, p.services, p.hearing, p.wake, p.live, p.listen = reply, services, hearing, wake, live, heard

@@ -18,8 +18,9 @@ func Register(cfg *config.Config) {
 				Empty: true, Min: config.Bound(0), Max: config.Bound(10 * time.Minute), DefaultBelow: true, Advanced: true},
 			{Key: StreamReasoning, Title: "Share reasoning", About: "Send streamed model reasoning to hooks.", Default: false,
 				Advanced: true},
-			{Key: PayloadMaxChars, Title: "Data limit", About: "Maximum characters from each request and reply passed to hooks.", Default: 50000,
-				Counts: "characters", Least: config.Num(1000), Env: []string{"ICEBATH_PLUGIN_PAYLOAD_MAX_CHARS"}, Advanced: true},
+			{Key: PayloadMaxChars, Title: "Data limit", About: "Maximum characters from each request and reply passed to hooks.",
+				Help: "Leave empty for no limit.", Default: 0, Empty: true, Counts: "characters", Least: config.Num(1000),
+				Env: []string{"ICEBATH_PLUGIN_PAYLOAD_MAX_CHARS"}, Advanced: true},
 		},
 	}, {
 		Key:    SpillKey,

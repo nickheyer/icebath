@@ -23,7 +23,7 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
-// Where a message the person sent that the agent has not read yet is
+// Where a message the user sent that the agent has not read yet is
 type PendingState int32
 
 const (
@@ -32,7 +32,7 @@ const (
 	PendingState_PENDING_STATE_QUEUED PendingState = 1
 	// Read at the next step of the reply running
 	PendingState_PENDING_STATE_STEERING PendingState = 2
-	// Waits out of line until the person sends another message or sends it from the queue
+	// Waits out of line until the user sends another message or sends it from the queue
 	PendingState_PENDING_STATE_HELD PendingState = 3
 )
 
@@ -521,7 +521,7 @@ type SetGoalRequest struct {
 	Draft bool `protobuf:"varint,3,opt,name=draft,proto3" json:"draft,omitempty"`
 	// Profile the session runs on, the one in use when empty: a session of another profile is not found
 	Profile string `protobuf:"bytes,4,opt,name=profile,proto3" json:"profile,omitempty"`
-	// The goal set anew keeps the subgoals and quality gates of the one it replaces, and its completion contract but for the parts the text or
+	// The goal set again keeps the subgoals and quality gates of the one it replaces, and its completion contract but for the parts the text or
 	// the draft gives
 	Keep          bool `protobuf:"varint,5,opt,name=keep,proto3" json:"keep,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -595,7 +595,7 @@ func (x *SetGoalRequest) GetKeep() bool {
 
 type SetGoalResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// What the person is told
+	// What the user is told
 	Said string `protobuf:"bytes,1,opt,name=said,proto3" json:"said,omitempty"`
 	// The goal as it stands after, unset when the session has none
 	Goal          *Goal `protobuf:"bytes,2,opt,name=goal,proto3" json:"goal,omitempty"`
@@ -1724,18 +1724,21 @@ func (x *ClearGatesResponse) GetGoal() *Goal {
 	return nil
 }
 
-// A message the person sent that the agent has not read yet
+// A message the agent has not read yet: a message the user sent, or a background result that waits for the user
 type Pending struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Stable while it waits, which a change of it names
 	Id string `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
-	// As the person typed it
+	// As the user typed it. A background result's title
 	Text  string       `protobuf:"bytes,2,opt,name=text,proto3" json:"text,omitempty"`
 	State PendingState `protobuf:"varint,3,opt,name=state,proto3,enum=icebath.plugins.agent.v1.PendingState" json:"state,omitempty"`
-	// Subagent a steering message is for, by its goal; empty for the session's own agent and every subagent running under it
+	// Subagent a steering message is for, by its goal. Empty for the session's own agent and every subagent running under it
 	Subagent string `protobuf:"bytes,4,opt,name=subagent,proto3" json:"subagent,omitempty"`
 	// Subagents that read a steering message so far, by their goals
-	Reached       []string `protobuf:"bytes,5,rep,name=reached,proto3" json:"reached,omitempty"`
+	Reached []string `protobuf:"bytes,5,rep,name=reached,proto3" json:"reached,omitempty"`
+	// A background subagent's result that was not sent to the agent automatically. It waits until the user sends a message or sends the
+	// queue. It can be moved or removed, and its text can't be changed
+	Result        bool `protobuf:"varint,6,opt,name=result,proto3" json:"result,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1803,6 +1806,13 @@ func (x *Pending) GetReached() []string {
 		return x.Reached
 	}
 	return nil
+}
+
+func (x *Pending) GetResult() bool {
+	if x != nil {
+		return x.Result
+	}
+	return false
 }
 
 type ListQueueRequest struct {
@@ -2643,7 +2653,7 @@ func (x *ChatRequest) GetProfile() string {
 type ChatResponse struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Profile string                 `protobuf:"bytes,2,opt,name=profile,proto3" json:"profile,omitempty"`
-	// Provider of the model in effect, by its name in the profile and as a person knows it, and the model; no model while none is known
+	// Provider of the model in effect, by its name in the profile and as a user knows it, and the model. No model while none is known
 	Provider      string `protobuf:"bytes,3,opt,name=provider,proto3" json:"provider,omitempty"`
 	ProviderTitle string `protobuf:"bytes,4,opt,name=provider_title,json=providerTitle,proto3" json:"provider_title,omitempty"`
 	Model         string `protobuf:"bytes,5,opt,name=model,proto3" json:"model,omitempty"`
@@ -2652,16 +2662,16 @@ type ChatResponse struct {
 	// Effort in effect, empty for the model's own, and whether the session holds one of its own
 	Effort    string `protobuf:"bytes,7,opt,name=effort,proto3" json:"effort,omitempty"`
 	OwnEffort bool   `protobuf:"varint,8,opt,name=own_effort,json=ownEffort,proto3" json:"own_effort,omitempty"`
-	// What a message sent while the agent works does: queue, steer or interrupt; and whether the session holds a choice of its own
+	// What a message sent while the agent works does: queue, steer or interrupt. And whether the session holds a choice of its own
 	Busy    string `protobuf:"bytes,9,opt,name=busy,proto3" json:"busy,omitempty"`
 	OwnBusy bool   `protobuf:"varint,10,opt,name=own_busy,json=ownBusy,proto3" json:"own_busy,omitempty"`
 	// Account of the provider the session is held to, @rotate for the accounts that take turns, empty for the provider's own choice; and
-	// the name a person knows it by
+	// the name a user knows it by
 	Account      string `protobuf:"bytes,11,opt,name=account,proto3" json:"account,omitempty"`
 	AccountTitle string `protobuf:"bytes,12,opt,name=account_title,json=accountTitle,proto3" json:"account_title,omitempty"`
 	// Accounts the provider of the model in effect has
 	Accounts int32 `protobuf:"varint,13,opt,name=accounts,proto3" json:"accounts,omitempty"`
-	// Speed the session asks its model for: normal, fast, ultrafast, auto or cold; whether the session holds one of its own; and the service
+	// Speed the session asks its model for: normal, fast, ultrafast, auto or cold. Whether the session holds one of its own. And the service
 	// tier its requests carry for it, the fast one while the window of auto and cold is open, empty at normal speed or where its model has no
 	// faster tier
 	Speed    string `protobuf:"bytes,14,opt,name=speed,proto3" json:"speed,omitempty"`
@@ -2680,9 +2690,9 @@ type ChatResponse struct {
 	// Where the speed in effect comes from: subagent (its task's route), run (what a run asks of the reply running), chat (its own), profile
 	// (Speed)
 	SpeedFrom string `protobuf:"bytes,22,opt,name=speed_from,json=speedFrom,proto3" json:"speed_from,omitempty"`
-	// When the window of auto and cold speed closes, the requests asking for the fast tier until then; unset while it is closed
+	// When the window of auto and cold speed closes, the requests asking for the fast tier until then. Unset while it is closed
 	FastUntil *timestamppb.Timestamp `protobuf:"bytes,23,opt,name=fast_until,json=fastUntil,proto3" json:"fast_until,omitempty"`
-	// Model the person picked for their next reply alone, empty for none
+	// Model the user picked for their next reply alone, empty for none
 	ModelOnce     string `protobuf:"bytes,24,opt,name=model_once,json=modelOnce,proto3" json:"model_once,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -2882,24 +2892,24 @@ func (x *ChatResponse) GetModelOnce() string {
 type SetModelRequest struct {
 	state     protoimpl.MessageState `protogen:"open.v1"`
 	SessionId string                 `protobuf:"bytes,1,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
-	// Provider of the profile, by its name there; none for a model shortcut, which says where it runs
+	// Provider of the profile, by its name there. None for a model shortcut, which says where it runs
 	Provider string `protobuf:"bytes,2,opt,name=provider,proto3" json:"provider,omitempty"`
-	// Model or model shortcut; none takes the provider's default model
+	// Model or model shortcut. None takes the provider's default model
 	Model string `protobuf:"bytes,3,opt,name=model,proto3" json:"model,omitempty"`
 	// Lets go of the session's own model, the one of new sessions applying again
 	Clear bool `protobuf:"varint,4,opt,name=clear,proto3" json:"clear,omitempty"`
 	// Profile the session runs on, the one in use when empty: a session of another profile is not found
 	Profile string `protobuf:"bytes,5,opt,name=profile,proto3" json:"profile,omitempty"`
-	// Token of the confirmation the person gave where they picked the model, as the provider service's Guard made it for this pick: what the
-	// guards of the models host warn of is not asked again; empty asks the person in the session's window or chat app
+	// Token of the confirmation the user gave where they picked the model, as the provider service's Guard made it for this pick: what the
+	// guards of the models host warn of is not asked again. Empty asks the user in the session's window or chat app
 	Confirm string `protobuf:"bytes,6,opt,name=confirm,proto3" json:"confirm,omitempty"`
 	// Nobody is there to answer what the guards ask, such as a query of the command line: a pick they warn of goes ahead only where the
 	// settings let a run nobody watches use it, and is refused otherwise
 	Unattended bool `protobuf:"varint,7,opt,name=unattended,proto3" json:"unattended,omitempty"`
 	// How far the pick reaches: session (this session, the reach when empty), global (the model of the profile, of new sessions and of this
-	// one) or once (the person's next reply alone, after which the session goes back to the model it had)
+	// one) or once (the user's next reply alone, after which the session goes back to the model it had)
 	Reach string `protobuf:"bytes,8,opt,name=reach,proto3" json:"reach,omitempty"`
-	// Effort the pick comes with, none, minimal, low, medium, high, xhigh or max, as far as the pick reaches; empty leaves the effort as it is
+	// Effort the pick comes with, none, minimal, low, medium, high, xhigh or max, as far as the pick reaches. Empty leaves the effort as it is
 	Effort        string `protobuf:"bytes,9,opt,name=effort,proto3" json:"effort,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -3000,7 +3010,7 @@ func (x *SetModelRequest) GetEffort() string {
 
 type SetModelResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// What the person is told, the note the control gives
+	// What the user is told, the note the control gives
 	Said          string `protobuf:"bytes,1,opt,name=said,proto3" json:"said,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -3053,7 +3063,7 @@ type SetEffortRequest struct {
 	// Profile the session runs on, the one in use when empty: a session of another profile is not found
 	Profile string `protobuf:"bytes,4,opt,name=profile,proto3" json:"profile,omitempty"`
 	// Sets the effort of the model the session runs on in every session of the profile, as Reasoning by model keeps it, ultra among the
-	// efforts; with clear the model thinks as Reasoning effort says again
+	// efforts. With clear the model thinks as Reasoning effort says again
 	ForModel      bool `protobuf:"varint,5,opt,name=for_model,json=forModel,proto3" json:"for_model,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -3286,7 +3296,7 @@ func (x *SetBusyResponse) GetSaid() string {
 type SetSpeedRequest struct {
 	state     protoimpl.MessageState `protogen:"open.v1"`
 	SessionId string                 `protobuf:"bytes,1,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
-	// normal, fast, ultrafast, auto (fast for a while after each message the person sends) or cold (the same on the session's first reply
+	// normal, fast, ultrafast, auto (fast for a while after each message the user sends) or cold (the same on the session's first reply
 	// alone)
 	Speed string `protobuf:"bytes,2,opt,name=speed,proto3" json:"speed,omitempty"`
 	// Lets go of the session's own speed, the speed of new sessions applying again
@@ -3588,7 +3598,7 @@ func (x *FinalizeRequest) GetProfile() string {
 
 type FinalizeResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// What the hooks have to tell the person, in the order of the sessions
+	// What the hooks have to tell the user, in the order of the sessions
 	Messages      []string `protobuf:"bytes,1,rep,name=messages,proto3" json:"messages,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -3750,7 +3760,7 @@ type Delta struct {
 	state     protoimpl.MessageState `protogen:"open.v1"`
 	Text      string                 `protobuf:"bytes,1,opt,name=text,proto3" json:"text,omitempty"`
 	Reasoning string                 `protobuf:"bytes,2,opt,name=reasoning,proto3" json:"reasoning,omitempty"`
-	// The reply streamed so far was dropped, such as one asked for again; what streams next starts it over
+	// The reply streamed so far was dropped, such as one asked for again. What streams next starts it over
 	Restart       bool `protobuf:"varint,3,opt,name=restart,proto3" json:"restart,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -3877,9 +3887,10 @@ type Approval struct {
 	SmartDenied bool `protobuf:"varint,6,opt,name=smart_denied,json=smartDenied,proto3" json:"smart_denied,omitempty"`
 	// When it stops waiting and counts as denied
 	Deadline *timestamppb.Timestamp `protobuf:"bytes,7,opt,name=deadline,proto3" json:"deadline,omitempty"`
-	// Heading of a prompt that is no approval of a command, such as the confirmation of a slash command; empty for the usual one
+	// Heading of a prompt that is no approval of a command, such as the confirmation of a slash command. Empty for the usual one
 	Title string `protobuf:"bytes,8,opt,name=title,proto3" json:"title,omitempty"`
-	// Changes to files the action makes, which a surface that draws changes shows as such; none for an action that changes no file
+	// edits lists the action's file changes, which a surface that draws diffs shows as diffs. It is empty when the action does not change
+	// any file.
 	Edits         []*Edit `protobuf:"bytes,9,rep,name=edits,proto3" json:"edits,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -4041,7 +4052,7 @@ func (x *Edit) GetAfter() string {
 	return ""
 }
 
-// Approval prompts of the session waiting for an answer, oldest first; none when nothing waits
+// Approval prompts of the session waiting for an answer, oldest first. None when nothing waits
 type Approvals struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Pending       []*Approval            `protobuf:"bytes,1,rep,name=pending,proto3" json:"pending,omitempty"`
@@ -4092,7 +4103,7 @@ type Question struct {
 	// Stable within the set, the key of its answer
 	Id   string `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
 	Text string `protobuf:"bytes,2,opt,name=text,proto3" json:"text,omitempty"`
-	// Choices to pick from as shown, the recommended one first; none for an open question, which takes typed text
+	// Choices to pick from as shown, the recommended one first. None for an open question, which takes typed text
 	Choices []string `protobuf:"bytes,3,rep,name=choices,proto3" json:"choices,omitempty"`
 	// Whether any number of the choices may be picked
 	MultiSelect bool `protobuf:"varint,4,opt,name=multi_select,json=multiSelect,proto3" json:"multi_select,omitempty"`
@@ -4228,7 +4239,7 @@ type Questions struct {
 	Id        string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
 	Questions []*Question            `protobuf:"bytes,2,rep,name=questions,proto3" json:"questions,omitempty"`
 	Answers   map[string]*Answer     `protobuf:"bytes,3,rep,name=answers,proto3" json:"answers,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
-	// Who asks, as a person reads it, such as the extension Foo; empty for the agent
+	// Who asks, as a user reads it, such as the extension Foo. Empty for the agent
 	From          string `protobuf:"bytes,4,opt,name=from,proto3" json:"from,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -4432,11 +4443,12 @@ type State struct {
 	ContextEstimated bool `protobuf:"varint,8,opt,name=context_estimated,json=contextEstimated,proto3" json:"context_estimated,omitempty"`
 	// Compressions of the session's context so far
 	Compressions int32 `protobuf:"varint,9,opt,name=compressions,proto3" json:"compressions,omitempty"`
-	// Dollars the session's model calls cost so far, the provider's figure where it gave one; 0 when not known
+	// cost is the session's model call cost so far in dollars, using the provider's figure when the provider gave a figure. It is 0 when
+	// the cost is not known.
 	Cost float64 `protobuf:"fixed64,10,opt,name=cost,proto3" json:"cost,omitempty"`
 	// What a message sent while the session's agent works does: queue, steer or interrupt
 	BusyInputMode string `protobuf:"bytes,11,opt,name=busy_input_mode,json=busyInputMode,proto3" json:"busy_input_mode,omitempty"`
-	// Name a person knows the provider by
+	// Name a user knows the provider by
 	ProviderTitle string `protobuf:"bytes,12,opt,name=provider_title,json=providerTitle,proto3" json:"provider_title,omitempty"`
 	// The session runs on the profile of the terminal watching it, the profile in use for a watcher that names none
 	ProfileInUse bool `protobuf:"varint,13,opt,name=profile_in_use,json=profileInUse,proto3" json:"profile_in_use,omitempty"`
@@ -4451,19 +4463,19 @@ type State struct {
 	// Where reasoning_effort comes from: subagent, run, chat (its own), model (Reasoning by model), profile (Reasoning effort), empty for the
 	// model's own default
 	EffortFrom string `protobuf:"bytes,18,opt,name=effort_from,json=effortFrom,proto3" json:"effort_from,omitempty"`
-	// The session's model takes the images a message attaches as they are; false for one they are left out for, to which the pages of a PDF
+	// The session's model takes the images a message attaches as they are. false for one they are left out for, to which the pages of a PDF
 	// go as their text
 	Images bool `protobuf:"varint,19,opt,name=images,proto3" json:"images,omitempty"`
-	// Speed the session's requests ask for: fast, ultrafast, auto or cold; empty at normal speed, where its model has no faster tier, where its
+	// Speed the session's requests ask for: fast, ultrafast, auto or cold. Empty at normal speed, where its model has no faster tier, where its
 	// provider refused the faster tier for the account, and for cold once its first reply's window closed
 	Speed string `protobuf:"bytes,20,opt,name=speed,proto3" json:"speed,omitempty"`
-	// When the window of auto and cold speed closes, its requests asking for the fast tier until then; unset while it is closed
+	// When the window of auto and cold speed closes, its requests asking for the fast tier until then. Unset while it is closed
 	FastUntil *timestamppb.Timestamp `protobuf:"bytes,21,opt,name=fast_until,json=fastUntil,proto3" json:"fast_until,omitempty"`
 	// Where the model comes from: once (picked for the next reply only) or session (the session's own)
 	ModelFrom string `protobuf:"bytes,22,opt,name=model_from,json=modelFrom,proto3" json:"model_from,omitempty"`
-	// Model the person picked for their next reply only, which the session goes back from once that reply ends; empty for none
+	// Model the user picked for their next reply only, which the session goes back from once that reply ends. Empty for none
 	ModelOnce string `protobuf:"bytes,23,opt,name=model_once,json=modelOnce,proto3" json:"model_once,omitempty"`
-	// Start of the session's conversation; unset while not known
+	// Start of the session's conversation. Unset while not known
 	Started *timestamppb.Timestamp `protobuf:"bytes,24,opt,name=started,proto3" json:"started,omitempty"`
 	// Share in percent of the prompt tokens of the session's model calls that the provider read from its cache; 0 while none was
 	CacheHit int32 `protobuf:"varint,25,opt,name=cache_hit,json=cacheHit,proto3" json:"cache_hit,omitempty"`
@@ -4481,11 +4493,11 @@ type State struct {
 	Holder string `protobuf:"bytes,31,opt,name=holder,proto3" json:"holder,omitempty"`
 	// The terminal or code editor asking may write it
 	Mine bool `protobuf:"varint,32,opt,name=mine,proto3" json:"mine,omitempty"`
-	// continuation, branch, subagent, fork or spawned; empty for none
+	// continuation, branch, subagent, fork or spawned. Empty for none
 	Relation       string `protobuf:"bytes,33,opt,name=relation,proto3" json:"relation,omitempty"`
 	ParentId       string `protobuf:"bytes,34,opt,name=parent_id,json=parentId,proto3" json:"parent_id,omitempty"`
 	ConversationId string `protobuf:"bytes,35,opt,name=conversation_id,json=conversationId,proto3" json:"conversation_id,omitempty"`
-	// Why its calls run where model and provider say: fallback, mixture or voice; empty for its own model
+	// Why its calls run where model and provider say: fallback, mixture or voice. Empty for its own model
 	RouteFrom     string `protobuf:"bytes,36,opt,name=route_from,json=routeFrom,proto3" json:"route_from,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -4784,11 +4796,11 @@ type SendRequest struct {
 	ClientHost string `protobuf:"bytes,4,opt,name=client_host,json=clientHost,proto3" json:"client_host,omitempty"`
 	// The session runs every command without asking from this message on, as a one-shot run of the command line does, kept with the session
 	Yolo bool `protobuf:"varint,5,opt,name=yolo,proto3" json:"yolo,omitempty"`
-	// What the launch of the command line asks of the session from this message on, kept with it; each field set replaces what it held
+	// What the launch of the command line asks of the session from this message on, kept with it. Each field set replaces what it held
 	Launch *Launch `protobuf:"bytes,6,opt,name=launch,proto3" json:"launch,omitempty"`
-	// The person spoke the message in voice mode: its turn runs on the voice mode helper's model when one is set
+	// The user spoke the message in voice mode: its turn runs on the voice mode helper's model when one is set
 	Voice bool `protobuf:"varint,7,opt,name=voice,proto3" json:"voice,omitempty"`
-	// The person cut a spoken reply off before sending the message, typed or spoken, which the model is told
+	// The user cut a spoken reply off before sending the message, typed or spoken, which the model is told
 	Interrupted bool `protobuf:"varint,8,opt,name=interrupted,proto3" json:"interrupted,omitempty"`
 	// Session the window left with /new for the one this message starts, whose end and reset the session hooks hear of
 	Left string `protobuf:"bytes,9,opt,name=left,proto3" json:"left,omitempty"`
@@ -4803,11 +4815,11 @@ type SendRequest struct {
 	// session up as its own when it was another's, as a chat app or a code editor takes up the sessions people write to from there: its
 	// turns from then on carry that surface's hints, tools and approvals. None changes nothing
 	Surface string `protobuf:"bytes,13,opt,name=surface,proto3" json:"surface,omitempty"`
-	// Images the message hands the model, such as files the person dropped on the terminal: each of a type the model reads (PNG, JPEG, GIF
+	// Images the message hands the model, such as files the user dropped on the terminal: each of a type the model reads (PNG, JPEG, GIF
 	// or WebP) and at most 20 MB. A message that carries images waits its turn rather than steer the reply running
 	Media []*v1.Media `protobuf:"bytes,14,rep,name=media,proto3" json:"media,omitempty"`
-	// The message as the person typed it where long pastes went into it folded into chips, each label of a chip standing for the paste the
-	// text carries in its place; empty when the text is as typed. Kept as the message's shown, which the transcript draws it from
+	// The message as the user typed it where long pastes went into it folded into chips, each label of a chip standing for the paste the
+	// text carries in its place. Empty when the text is as typed. Kept as the message's shown, which the transcript draws it from
 	Shown         string `protobuf:"bytes,15,opt,name=shown,proto3" json:"shown,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -4961,7 +4973,7 @@ type Launch struct {
 	PassSessionId *bool `protobuf:"varint,4,opt,name=pass_session_id,json=passSessionId,proto3,oneof" json:"pass_session_id,omitempty"`
 	// No project instructions, SOUL.md, memory or preloaded skills go into its prompt
 	IgnoreRules *bool `protobuf:"varint,5,opt,name=ignore_rules,json=ignoreRules,proto3,oneof" json:"ignore_rules,omitempty"`
-	// The profile's config files are left out, the defaults standing in for them; credentials in its .env still count
+	// The profile's config files are left out, the defaults standing in for them. Credentials in its .env still count
 	IgnoreUserConfig *bool `protobuf:"varint,6,opt,name=ignore_user_config,json=ignoreUserConfig,proto3,oneof" json:"ignore_user_config,omitempty"`
 	// Every customization is left out: the config files, project instructions and memory, and MCP servers
 	SafeMode *bool `protobuf:"varint,7,opt,name=safe_mode,json=safeMode,proto3,oneof" json:"safe_mode,omitempty"`
@@ -6087,7 +6099,7 @@ type WatchResponse_Continued struct {
 }
 
 type WatchResponse_Activity struct {
-	// What the session does besides the reply, such as compacting its context, shown while it lasts; empty once it is done
+	// What the session does besides the reply, such as compacting its context, shown while it lasts. Empty once it is done
 	Activity string `protobuf:"bytes,12,opt,name=activity,proto3,oneof"`
 }
 
@@ -6102,7 +6114,7 @@ type WatchResponse_Exhausted struct {
 }
 
 type WatchResponse_Queue struct {
-	// Messages the person sent that the agent has not read yet, sent whenever they change
+	// Messages the user sent that the agent has not read yet, sent whenever they change
 	Queue *Queue `protobuf:"bytes,15,opt,name=queue,proto3,oneof"`
 }
 
@@ -6144,7 +6156,7 @@ func (*WatchResponse_Queue) isWatchResponse_Event() {}
 
 func (*WatchResponse_Changed) isWatchResponse_Event() {}
 
-// Messages the person sent that the agent has not read yet, in the order they go: those steering the reply first, then the queued and
+// Messages the user sent that the agent has not read yet, in the order they go: those steering the reply first, then the queued and
 // held ones
 type Queue struct {
 	state    protoimpl.MessageState `protogen:"open.v1"`
@@ -6202,7 +6214,7 @@ func (x *Queue) GetHeld() string {
 // One tool result among the last a subagent got
 type SubagentOutput struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Title of the tool, and a line a person reads of what it gave back, or of what the call worked on when its result is no text
+	// Title of the tool, and a line a user reads of what it gave back, or of what the call worked on when its result is no text
 	Tool          string `protobuf:"bytes,1,opt,name=tool,proto3" json:"tool,omitempty"`
 	Preview       string `protobuf:"bytes,2,opt,name=preview,proto3" json:"preview,omitempty"`
 	Error         bool   `protobuf:"varint,3,opt,name=error,proto3" json:"error,omitempty"`
@@ -6304,7 +6316,7 @@ type Subagent struct {
 	Started      *timestamppb.Timestamp `protobuf:"bytes,27,opt,name=started,proto3" json:"started,omitempty"`
 	// Live transcript it streams to
 	Transcript string `protobuf:"bytes,28,opt,name=transcript,proto3" json:"transcript,omitempty"`
-	// Kind of failure that ended it, such as rate_limit or auth; empty when it did not fail on its model
+	// Kind of failure that ended it, such as rate_limit or auth. Empty when it did not fail on its model
 	FailureReason string `protobuf:"bytes,29,opt,name=failure_reason,json=failureReason,proto3" json:"failure_reason,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -6610,7 +6622,7 @@ type AccountExhausted struct {
 	Rotation bool                   `protobuf:"varint,8,opt,name=rotation,proto3" json:"rotation,omitempty"`
 	// What the session does once the account runs out: fail or rotate
 	OnExhausted string `protobuf:"bytes,9,opt,name=on_exhausted,json=onExhausted,proto3" json:"on_exhausted,omitempty"`
-	// Name a person knows the provider by
+	// Name a user knows the provider by
 	ProviderTitle string `protobuf:"bytes,10,opt,name=provider_title,json=providerTitle,proto3" json:"provider_title,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -6777,7 +6789,7 @@ type LiveSession struct {
 	Mine bool `protobuf:"varint,6,opt,name=mine,proto3" json:"mine,omitempty"`
 	// Session it came from, as relation says
 	ParentId string `protobuf:"bytes,7,opt,name=parent_id,json=parentId,proto3" json:"parent_id,omitempty"`
-	// continuation, branch, subagent, fork or spawned; empty for none
+	// continuation, branch, subagent, fork or spawned. Empty for none
 	Relation string `protobuf:"bytes,8,opt,name=relation,proto3" json:"relation,omitempty"`
 	Title    string `protobuf:"bytes,9,opt,name=title,proto3" json:"title,omitempty"`
 	// Start of its conversation
@@ -6786,7 +6798,7 @@ type LiveSession struct {
 	// Surface that has it now, such as "tui" or a chat app
 	Surface string `protobuf:"bytes,12,opt,name=surface,proto3" json:"surface,omitempty"`
 	Model   string `protobuf:"bytes,13,opt,name=model,proto3" json:"model,omitempty"`
-	// Name a person knows its provider by
+	// Name a user knows its provider by
 	ProviderTitle string `protobuf:"bytes,14,opt,name=provider_title,json=providerTitle,proto3" json:"provider_title,omitempty"`
 	// Its last turn failed
 	Failed bool `protobuf:"varint,15,opt,name=failed,proto3" json:"failed,omitempty"`
@@ -7013,7 +7025,7 @@ type ShutRequest struct {
 	SessionId string                 `protobuf:"bytes,1,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
 	// Profile the session runs on, the one in use when empty: a session of another profile is not found
 	Profile string `protobuf:"bytes,2,opt,name=profile,proto3" json:"profile,omitempty"`
-	// Close it only while no reply runs in it and no work of it goes on; it is left as it is otherwise
+	// Close it only while no reply runs in it and no work of it goes on. It is left as it is otherwise
 	Idle          bool `protobuf:"varint,3,opt,name=idle,proto3" json:"idle,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -7113,7 +7125,7 @@ type EditRequest struct {
 	MessageId int64 `protobuf:"varint,2,opt,name=message_id,json=messageId,proto3" json:"message_id,omitempty"`
 	// Text sent in its place, none to only take it back
 	Text string `protobuf:"bytes,3,opt,name=text,proto3" json:"text,omitempty"`
-	// The person cut a spoken reply off before sending the text, which the model is told
+	// The user cut a spoken reply off before sending the text, which the model is told
 	Interrupted bool `protobuf:"varint,4,opt,name=interrupted,proto3" json:"interrupted,omitempty"`
 	// Profile the session runs on, the one in use when empty: a session of another profile is not found
 	Profile       string `protobuf:"bytes,5,opt,name=profile,proto3" json:"profile,omitempty"`
@@ -8261,7 +8273,7 @@ type TreesRequest struct {
 	SessionId string                 `protobuf:"bytes,1,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
 	// Trees of every session of the profile
 	Every bool `protobuf:"varint,2,opt,name=every,proto3" json:"every,omitempty"`
-	// Most trees listed, 50 when 0
+	// Number of trees to list. Every tree is listed when it is 0
 	Limit int32 `protobuf:"varint,3,opt,name=limit,proto3" json:"limit,omitempty"`
 	// Profile the session runs on, the one in use when empty: a session of another profile is not found
 	Profile       string `protobuf:"bytes,4,opt,name=profile,proto3" json:"profile,omitempty"`
@@ -8483,9 +8495,9 @@ type SetAccountRequest struct {
 	SessionId string                 `protobuf:"bytes,1,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
 	// Provider of the profile the choice is for, the session's current one when empty
 	Provider string `protobuf:"bytes,2,opt,name=provider,proto3" json:"provider,omitempty"`
-	// Account to use: its id or name, @rotate for the provider's rotation; empty keeps the one in use
+	// Account to use: its id or name, @rotate for the provider's rotation. Empty keeps the one in use
 	Account string `protobuf:"bytes,3,opt,name=account,proto3" json:"account,omitempty"`
-	// What the session does once that account runs out: fail or rotate; empty keeps what it does
+	// What the session does once that account runs out: fail or rotate. Empty keeps what it does
 	OnExhausted string `protobuf:"bytes,4,opt,name=on_exhausted,json=onExhausted,proto3" json:"on_exhausted,omitempty"`
 	// Sends the last turn again on the new choice
 	Retry bool `protobuf:"varint,5,opt,name=retry,proto3" json:"retry,omitempty"`
@@ -8584,9 +8596,9 @@ type SetAccountResponse struct {
 	// The choice is for the session's current provider and applies from its next turn
 	Current bool `protobuf:"varint,3,opt,name=current,proto3" json:"current,omitempty"`
 	Retried bool `protobuf:"varint,4,opt,name=retried,proto3" json:"retried,omitempty"`
-	// Why the choice could not apply now; the choice is kept
+	// Why the choice could not apply now. The choice is kept
 	Warning string `protobuf:"bytes,5,opt,name=warning,proto3" json:"warning,omitempty"`
-	// What the person is told
+	// What the user is told
 	Said          string `protobuf:"bytes,6,opt,name=said,proto3" json:"said,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -9008,13 +9020,14 @@ const file_icebath_plugins_agent_v1_agent_proto_rawDesc = "" +
 	"\aprofile\x18\x02 \x01(\tR\aprofile\"\\\n" +
 	"\x12ClearGatesResponse\x12\x12\n" +
 	"\x04said\x18\x01 \x01(\tR\x04said\x122\n" +
-	"\x04goal\x18\x02 \x01(\v2\x1e.icebath.plugins.agent.v1.GoalR\x04goal\"\xa1\x01\n" +
+	"\x04goal\x18\x02 \x01(\v2\x1e.icebath.plugins.agent.v1.GoalR\x04goal\"\xb9\x01\n" +
 	"\aPending\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04text\x18\x02 \x01(\tR\x04text\x12<\n" +
 	"\x05state\x18\x03 \x01(\x0e2&.icebath.plugins.agent.v1.PendingStateR\x05state\x12\x1a\n" +
 	"\bsubagent\x18\x04 \x01(\tR\bsubagent\x12\x18\n" +
-	"\areached\x18\x05 \x03(\tR\areached\"K\n" +
+	"\areached\x18\x05 \x03(\tR\areached\x12\x16\n" +
+	"\x06result\x18\x06 \x01(\bR\x06result\"K\n" +
 	"\x10ListQueueRequest\x12\x1d\n" +
 	"\n" +
 	"session_id\x18\x01 \x01(\tR\tsessionId\x12\x18\n" +

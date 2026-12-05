@@ -121,7 +121,7 @@ func (e *Engine) key() (string, error) {
 	}
 	key := base64.RawURLEncoding.EncodeToString(raw)
 	if err := fsx.Write(path, []byte(key), 0o600); err != nil {
-		return "", fmt.Errorf("The key of the local model server could not be kept in %s: %w", path, err)
+		return "", fmt.Errorf("The local model server's key could not be saved in %s: %w", path, err)
 	}
 	return key, nil
 }
@@ -183,7 +183,7 @@ func (e *Engine) noteFailure(backend, version, reason string) {
 		err = fsx.Write(e.failuresPath(), data, 0o644)
 	}
 	if err != nil {
-		log.Warn().Err(err).Msg("What became of a start of the local model server could not be kept")
+		log.Warn().Err(err).Msg("A local model server start's outcome could not be saved")
 	}
 }
 
@@ -301,8 +301,8 @@ func (e *Engine) Start(ctx context.Context, cfg *config.Config, tell func(string
 		return Record{}, fmt.Errorf("No installed engine of llama.cpp starts on this computer. %s Install another engine in /local.",
 			strings.Join(reasons, " "))
 	}
-	return Record{}, errors.New("No engine of llama.cpp is installed to run local models. Install one in /local, which picks the one for this " +
-		"computer.")
+	return Record{}, errors.New("No engine of llama.cpp is installed to run local models. Install an engine in /local, which picks the right " +
+		"build for this computer.")
 }
 
 // A port of this computer the server may listen on: the settings', otherwise the default, otherwise one the system hands out when that is
@@ -359,13 +359,13 @@ func directIO(binary string) []string {
 func (e *Engine) spawn(ctx context.Context, cfg *config.Config, pick Pick, tell func(string)) (Record, error) {
 	port, err := e.freePort()
 	if err != nil {
-		return Record{}, fmt.Errorf("No port of this computer is free for the local model server: %w", err)
+		return Record{}, fmt.Errorf("This computer has no free port for the local model server: %w", err)
 	}
 	if _, err := e.key(); err != nil {
 		return Record{}, err
 	}
 	if err := os.MkdirAll(e.ModelsDir(), 0o755); err != nil {
-		return Record{}, fmt.Errorf("The folder of the local models, %s, can't be made: %w", e.ModelsDir(), err)
+		return Record{}, fmt.Errorf("The local models folder %s can't be created: %w", e.ModelsDir(), err)
 	}
 	build := buildOf(pick.Version)
 	residents := e.admitted(build)
@@ -439,7 +439,8 @@ func (e *Engine) spawn(ctx context.Context, cfg *config.Config, pick Pick, tell 
 	}
 }
 
-// The last lines of the server's log after a colon, as a failure says them. Empty when it wrote none
+// tail gives the last six lines of the server's log in full, after a colon, for a failure message. The full log is at its path. It is
+// empty when the log has nothing.
 func (e *Engine) tail() string {
 	data, err := os.ReadFile(e.LogPath())
 	if err != nil {
@@ -447,7 +448,7 @@ func (e *Engine) tail() string {
 	}
 	lines := splitLines(strings.TrimSpace(string(data)))
 	lines = lines[max(0, len(lines)-6):]
-	text := strs.Tail(strings.Join(lines, " "), 400)
+	text := strings.Join(lines, " ")
 	if text == "" {
 		return ""
 	}
@@ -508,9 +509,9 @@ func splitLines(text string) []string {
 	})
 }
 
-// A failure of a program that wrote why, said with the end of what it wrote
+// said gives a program's failure with everything the program wrote.
 func said(err error, out []byte) error {
-	text := strs.Tail(strings.TrimSpace(strings.ToValidUTF8(string(out), "�")), 300)
+	text := strings.TrimSpace(strings.ToValidUTF8(string(out), "�"))
 	if text == "" {
 		return err
 	}

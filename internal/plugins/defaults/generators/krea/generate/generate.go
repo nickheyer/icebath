@@ -200,16 +200,16 @@ func headers(token string) map[string]string {
 	return map[string]string{"Authorization": "Bearer " + token, "User-Agent": agent}
 }
 
-// Message of a failed submit: its error's message, otherwise its message or detail, otherwise the head of the body
+// submitMessage gives a failed submit's error message, otherwise its message or detail, otherwise the full body.
 func submitMessage(_ int, body []byte) string {
 	var reply map[string]any
 	if json.Unmarshal(body, &reply) != nil {
-		return strs.Head(string(body), 300)
+		return string(body)
 	}
 	if message := generation.Text(reply["error"], "message"); message != "" {
 		return message
 	}
-	return strs.Filled(generation.Text(reply, "message"), generation.Text(reply, "detail"), strs.Head(string(body), 300))
+	return strs.Filled(generation.Text(reply, "message"), generation.Text(reply, "detail"), string(body))
 }
 
 // Submits, waits for, optionally enhances and keeps one Krea picture
@@ -322,7 +322,7 @@ func outcome(finished map[string]any, id string, call generation.Call) (string, 
 	if u := address(result); u != "" {
 		return u, nil
 	}
-	return fail("Krea result contained no image URL", "empty_response")
+	return fail("The Krea result did not contain an image URL", "empty_response")
 }
 
 // First address of a result: of its urls, otherwise its url

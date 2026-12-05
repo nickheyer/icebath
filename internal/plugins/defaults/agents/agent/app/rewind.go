@@ -15,6 +15,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
 	"github.com/nickheyer/icebath/v2/pkg/ui/keys"
 	"github.com/nickheyer/icebath/v2/pkg/ui/render"
+	"github.com/nickheyer/icebath/v2/pkg/ui/space"
 	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
@@ -143,9 +144,9 @@ func unsendable(number int) string {
 	return fmt.Sprintf("Message %d holds more than text, so it can't be sent again. Pick another message.", number)
 }
 
-// List of the session's messages, newest first: enter puts the one picked back in the box to change, the branch key starts a new session from
-// before it, and typing goes on in the box, since the list opens on a second esc that may have been pressed by mistake. It shows at once,
-// saying it reads the messages beside a spinner until they come
+// rewindPicker opens the list of the session's messages, newest first: enter puts the picked message back in the box to change, the branch
+// key starts a new session from before it, and typing continues in the box, because a second esc that opens the list may be a mistake. It
+// shows immediately, with a spinner beside a reading line until the messages arrive.
 func (c *chat) rewindPicker() tea.Cmd {
 	kit := c.kit
 	id, epoch, on := c.id, c.epoch, c.on()
@@ -202,7 +203,7 @@ func (c *chat) rewindPicker() tea.Cmd {
 				if at := prompts[i].GetTime(); at != nil {
 					facts += " · Sent " + at.AsTime().Local().Format("Jan 2 15:04")
 				}
-				lines = append(lines, "", render.Dim(facts, t))
+				lines = append(append(lines, make([]string, space.Gap)...), render.Dim(facts, t))
 				if prompts[i].GetMedia() {
 					lines = append(lines, render.Warm("This message holds more than text, so it can't be changed or sent again from here.", t))
 				}
@@ -210,7 +211,7 @@ func (c *chat) rewindPicker() tea.Cmd {
 			}
 			return details[i]
 		},
-		Empty: func() string { return tui.Waiting(loaded, failed, noRewind) },
+		Empty: func() string { return tui.Waiting(loaded, failed, "No messages yet.") },
 		Hints: func(_ *cards.List, i int) []wm.Hint {
 			if i < 0 || i >= len(prompts) || prompts[i].GetMedia() {
 				return nil
@@ -243,9 +244,11 @@ func (c *chat) rewindPicker() tea.Cmd {
 				return kit.WM.DismissCard(hub)
 			}
 			loaded, failed = err == nil, err
-			if err == nil {
-				prompts = response.GetPrompts()
+			if err != nil {
+				list.Refresh()
+				return hub.Fail(tui.Reason(err))
 			}
+			prompts = response.GetPrompts()
 			list.Refresh()
 			return nil
 		}

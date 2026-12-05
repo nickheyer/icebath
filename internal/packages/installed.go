@@ -77,7 +77,7 @@ func (h *Packages) Dependencies(cfg *config.Config) ([]Dependency, error) {
 	}
 	for _, tree := range h.trees(cfg) {
 		for _, d := range NodeModules(tree) {
-			out = append(out, Dependency{Ecosystem: "npm", Name: d[0], Version: d[1], Of: "the Node packages of " + tree})
+			out = append(out, Dependency{Ecosystem: "npm", Name: d[0], Version: d[1], Of: "the Node packages in " + tree})
 		}
 	}
 	return out, errors.Join(errs...)

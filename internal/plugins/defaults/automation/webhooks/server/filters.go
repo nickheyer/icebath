@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/rs/zerolog/log"
 
@@ -24,19 +25,31 @@ import (
 // A {dotted.field} of a template
 var templateField = regexp.MustCompile(`\{([a-zA-Z0-9_.]+)\}`)
 
-// JSON of a value as the agent reads it, cut to the limit
+// eventBudget and fieldBudget are the model's context budgets, in characters, for an event's JSON and for one object or list field in a
+// webhook prompt.
+const (
+	eventBudget = 4000
+	fieldBudget = 2000
+)
+
+// dumped gives a value's JSON for the agent. JSON over the limit, the model's context budget for the value, is cut and ends with a marker
+// that says how many characters are shown.
 func dumped(value any, limit int) string {
 	data, err := json.MarshalIndent(value, "", "  ")
 	if err != nil {
 		return fmt.Sprint(value)
 	}
-	return strs.Head(string(data), limit)
+	text := string(data)
+	if total := utf8.RuneCountInString(text); total > limit {
+		return strs.Head(text, limit) + fmt.Sprintf("\n... [cut: %d of %d characters shown]", limit, total)
+	}
+	return text
 }
 
 // The prompt of an event: the template filled in, or the event whole when the webhook has none
 func prompt(template string, payload any, event, hook string) string {
 	if strings.TrimSpace(template) == "" {
-		return fmt.Sprintf("The webhook %s took a %s event, which follows.\n\n```json\n%s\n```", hook, event, dumped(payload, 4000))
+		return fmt.Sprintf("The webhook %s took a %s event, which follows.\n\n```json\n%s\n```", hook, event, dumped(payload, eventBudget))
 	}
 	return fill(template, payload, event, "null")
 }
@@ -48,7 +61,7 @@ func fill(text string, payload any, event, none string) string {
 		key := match[1 : len(match)-1]
 		switch key {
 		case "__raw__":
-			return dumped(payload, 4000)
+			return dumped(payload, eventBudget)
 		case "event_type":
 			return event
 		}
@@ -64,7 +77,7 @@ func fill(text string, payload any, event, none string) string {
 		}
 		switch v := value.(type) {
 		case map[string]any, []any:
-			return dumped(v, 2000)
+			return dumped(v, fieldBudget)
 		case nil:
 			return none
 		}

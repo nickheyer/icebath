@@ -22,8 +22,6 @@ const (
 	grant = "urn:ietf:params:oauth:grant-type:user_code"
 	// How long before its expiry a MiniMax token is renewed
 	skew = time.Minute
-	// Most of an error answer shown
-	errorLimit = 16 * 1024
 )
 
 // MiniMax sign-ins kept in accounts
@@ -68,7 +66,7 @@ func (oauth) Renew(ctx context.Context, account credentials.Account) (bool, erro
 		return true, err
 	}
 	if reply.Status != 200 {
-		body := strs.Filled(reply.Text(errorLimit), fmt.Sprintf("HTTP status %d", reply.Status))
+		body := strs.Filled(reply.Text(), fmt.Sprintf("HTTP status %d", reply.Status))
 		lower := strings.ToLower(body)
 		relogin := strings.Contains(lower, "invalid_grant") || strings.Contains(lower, "refresh_token_reused") || strings.Contains(lower, "invalid_refresh_token")
 		return true, failed("MiniMax refused to renew the sign-in: "+strs.Sentence(body), "refresh_failed", relogin)
@@ -136,7 +134,7 @@ func signIn(p *credentials.Prompter) (credentials.Signed, error) {
 		return credentials.Signed{}, err
 	}
 	if reply.Status != 200 {
-		return credentials.Signed{}, failed("MiniMax refused to start the sign-in: "+strings.TrimSuffix(strs.Filled(reply.Text(errorLimit),
+		return credentials.Signed{}, failed("MiniMax refused to start the sign-in: "+strings.TrimSuffix(strs.Filled(reply.Text(),
 			fmt.Sprintf("HTTP status %d", reply.Status)), ".")+".", "authorization_failed", false)
 	}
 	var code map[string]any
@@ -175,7 +173,7 @@ func signIn(p *credentials.Prompter) (credentials.Signed, error) {
 			return credentials.Signed{}, err
 		}
 		if poll.Status != 200 {
-			message := poll.Text(errorLimit)
+			message := poll.Text()
 			var refused struct {
 				Base struct {
 					Message string `json:"status_msg"`

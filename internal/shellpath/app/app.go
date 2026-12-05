@@ -1,6 +1,7 @@
 package app
 
 import (
+	"path/filepath"
 	"slices"
 	"strings"
 
@@ -9,10 +10,8 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/app"
 	"github.com/nickheyer/icebath/v2/internal/shellpath"
-	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	shellpathv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/shellpath/v1"
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/shellpath/v1/shellpathv1connect"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
 	"github.com/nickheyer/icebath/v2/pkg/tui"
 	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
 	"github.com/nickheyer/icebath/v2/pkg/ui/render"
@@ -66,7 +65,7 @@ func (p *page) open(setup bool) tea.Cmd {
 		Key:     Screen,
 		Context: cards.HubContext,
 		Primary: "hub.use",
-		Columns: []render.Column{{}, {}, {}},
+		Columns: []render.Column{{}, {Flex: 1}, {}},
 		Rows:    p.cells,
 		Group: func(i int) string {
 			if items := p.items(); i >= 0 && i < len(items) {
@@ -75,12 +74,13 @@ func (p *page) open(setup bool) tea.Cmd {
 			return ""
 		},
 		Detail: p.detail,
-		Intro:  p.intro,
+		// The shell and the report's computer sit in the frame's trailer, so no row moves when the report is read
+		Status: p.status,
 		Empty: func() string {
 			if !p.loaded {
 				return ""
 			}
-			return tui.Waiting(p.loaded, p.err, "No icebath install was found on this computer.")
+			return tui.Waiting(p.loaded, p.err, "No icebath installs yet.")
 		},
 		Free: map[string]bool{"hub.refresh": true},
 		Hints: func(*cards.List, int) []wm.Hint {
@@ -111,27 +111,19 @@ func (p *page) items() []*shellpathv1.Item {
 	return p.report.GetItems()
 }
 
-// Lines above the rows: the computer the report is of, what the first start after an install does now, and what to do for the shell
-// this window was started from
-func (p *page) intro() []string {
+// status returns the frame's trailer: this window's starting shell, and whether the shells belong to the connected server.
+func (p *page) status() string {
 	if p.report == nil {
-		return nil
+		return ""
 	}
-	t := p.kit.Env.Theme
-	var out []string
+	said := "This shell: " + p.report.GetRunning()
 	if !p.report.GetHere() {
-		out = append(out, "Showing shells on the connected server.")
+		said += " · On the connected server"
 	}
-	if settling := p.report.GetSettling(); settling != "" {
-		out = append(out, render.Warm(settling+"...", t))
-	}
-	if running := p.report.GetRunning(); running != "" {
-		out = append(out, render.Dim("This shell: "+running, t))
-	}
-	return out
+	return said
 }
 
-// Rows of the report: what each thing is of and how it stands
+// cells returns the report's rows: each item's group and its status.
 func (p *page) cells() [][]string {
 	t := p.kit.Env.Theme
 	items := p.items()
@@ -146,7 +138,7 @@ func (p *page) cells() [][]string {
 		case shellpath.Bad:
 			state = render.Bad("Missing", t)
 		}
-		out[i] = []string{it.GetTitle(), strs.Clip(it.GetValue(), 80), state}
+		out[i] = []string{it.GetTitle(), it.GetValue(), state}
 	}
 	return out
 }
@@ -168,8 +160,7 @@ func (p *page) detail(i int) []string {
 	return lines
 }
 
-// load reads the report again, and opens the file sheet when ask is true. A refused read keeps the earlier rows and shows why along the
-// bottom.
+// load reads the report again, and opens the file sheet when ask is true. A refused read keeps the earlier rows and shows why in a toast.
 func (p *page) load(ask bool) tea.Cmd {
 	return tui.AsyncTo(p.hub, func() func() tea.Cmd {
 		report, err := p.service.Report(p.kit.Env.Ctx, &shellpathv1.ReportRequest{})
@@ -215,7 +206,7 @@ func (p *page) confirm() tea.Cmd {
 	}
 	intro := []string{"Set up writes these files:"}
 	for _, file := range files {
-		intro = append(intro, fsx.Tilde(file))
+		intro = append(intro, filepath.Clean(file))
 	}
 	choices := []tui.Choice{{ID: "write", Title: "Apply"}}
 	return p.kit.PickFrom(p.hub, "Set up the shells", intro, "choose", choices, "", func(tui.Choice) tea.Cmd {

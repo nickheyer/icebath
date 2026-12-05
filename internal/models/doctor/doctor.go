@@ -41,10 +41,10 @@ func (c checks) catalog(ctx context.Context, cfg *config.Config) ([]doctor.Findi
 		case err == nil:
 			answered++
 		case source.Provider != "":
-			out = append(out, doctor.Finding{Status: doctor.Warn, Text: "The list of models of " + source.Provider + " does not answer at " +
+			out = append(out, doctor.Finding{Status: doctor.Warn, Text: source.Provider + "'s model list is unreachable at " +
 				source.Shown, Detail: doctor.Said(err), Key: "provider:" + source.Provider,
-				Fix: "Correct its address under Provider catalogs in Model list, then Online list, in /settings, or remove it, and the " +
-					"pickers of " + source.Provider + " use the main list."})
+				Fix: "Correct its address under Provider catalogs in Model list, then Online list, in /settings, or remove it so the " +
+					source.Provider + " pickers use the main list."})
 		case source.Set:
 			out = append(out, doctor.Finding{Status: doctor.Warn, Text: "The model list at " + source.Shown + " is unreachable, so the " +
 				"pickers use the bundled list", Detail: doctor.Said(err), Key: "address",
@@ -58,8 +58,8 @@ func (c checks) catalog(ctx context.Context, cfg *config.Config) ([]doctor.Findi
 			}
 			out = append(out, doctor.Finding{Status: doctor.Warn, Text: "The model list is unreachable on both icebath.app and GitHub, " +
 				"so the pickers use the last cached copy or the bundled list", Detail: doctor.Said(err), Key: "site",
-				Fix: "Check that this computer can reach icebath.app and raw.githubusercontent.com, through the profile's proxy if it " +
-					"has one."})
+				Fix: "Check that this computer can reach icebath.app and raw.githubusercontent.com, through the profile's proxy if " +
+					"it is set."})
 		}
 	}
 	if answered == len(sources) {

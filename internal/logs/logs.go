@@ -123,8 +123,9 @@ func New(cfg *config.Config) *Logs {
 	return l
 }
 
-// What the settings call as something a profile reads changes, empty for every profile: the writer counts it once the logs are open; before,
-// the profile is kept to be learned as they open. Takes no lock of the settings and none Open holds
+// freshened handles a settings change to values a profile reads, where an empty profile means every profile. Once the logs are open, the
+// writer records the change. Before that, the profile is saved so that its secrets are learned when the logs open. It does not take the
+// settings lock or any lock that Open holds
 func (l *Logs) freshened(profile string) {
 	l.earlyMu.Lock()
 	if l.early != nil {
@@ -269,8 +270,9 @@ func (l *Logs) Alone() (back func()) {
 	return func() { r.terminal.Store(true) }
 }
 
-// Says this process stopped, stops writing the records to the files and closes them. A process that ends before its logs opened, as one
-// whose start failed, wrote records no file took: the terminal shows of them what the settings say it shows of the log of this process
+// Close logs that this process stopped, stops writing records to the files and closes them. A process that ends before its logs open,
+// such as after a failed start, has records that were never written to a file: they go to the terminal, filtered by the log settings for
+// this process
 func (l *Logs) Close() error {
 	l.mu.Lock()
 	r, stop, done, started, known := l.router, l.stop, l.done, l.started, l.known

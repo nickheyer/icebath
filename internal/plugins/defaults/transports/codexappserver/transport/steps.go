@@ -12,6 +12,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/transports/codexappserver/appserver"
 	"github.com/nickheyer/icebath/v2/internal/tools/diff"
@@ -33,11 +34,31 @@ const (
 // Start of the names of the steps of Codex's MCP servers and of its agents
 const ownPrefix = "codex_"
 
-// Most of what a result of Codex's own tools keeps for the model, and the largest picture a step carries
+// CommandSilent, CommandRefused and FilesRefused are the results a command or file change step keeps when it printed nothing or was
+// refused. The tool views match them, so they are kept here once.
+const (
+	CommandSilent  = "The command printed nothing."
+	CommandRefused = "The command did not run, because the user or an icebath rule refused it."
+	FilesRefused   = "The files were not changed, because the user or an icebath rule refused the change."
+)
+
+// resultChars is the model's context budget, in characters, for a result of Codex's own tools: a longer result is cut and ends with
+// resultCut. pictureSize is the largest picture a step carries.
 const (
 	resultChars = 100_000
 	pictureSize = 8 << 20
 )
+
+// resultCut tells the model and the user that the rest of a tool's result was left out
+const resultCut = "\n... [output cut at 100,000 characters]"
+
+// capped gives the text within resultChars, ending with resultCut when it was cut.
+func capped(text string) string {
+	if utf8.RuneCountInString(text) <= resultChars {
+		return text
+	}
+	return strs.Head(text, resultChars) + resultCut
+}
 
 // The call a tool item of the thread makes, as the session keeps a call: an id made of the item's own, so the call and its result meet;
 // false for an item that is no call of a tool, or one of icebath's own tools, which the agent keeps itself
@@ -54,6 +75,7 @@ func called(item appserver.Item) (*sessionsv1.ToolCall, bool) {
 		}
 		name, arguments = ToolPatch, map[string]any{"changes": changes}
 	case appserver.ItemMCPToolCall:
+		// A tool name is at most 64 characters in the model API's grammar, so a longer one is cut there
 		name = ownPrefix + "mcp__" + cmp.Or(item.Server, "mcp") + "__" + cmp.Or(item.Tool, "tool")
 		name, arguments = strs.Head(toolName.ReplaceAllString(name, "_"), 64), object(item.Arguments)
 	case appserver.ItemWebSearch:
@@ -102,15 +124,15 @@ func answered(item appserver.Item, call *sessionsv1.ToolCall) *sessionsv1.Messag
 	failed := slices.Contains(appserver.Unsuccessful, item.Status)
 	switch item.Type {
 	case appserver.ItemCommand:
-		message.Text = strs.Head(item.AggregatedOutput, resultChars)
+		message.Text = capped(item.AggregatedOutput)
 		switch {
 		case item.Status == "declined":
-			message.Text = "The command did not run: the user or a rule of icebath refused it."
+			message.Text = CommandRefused
 		case item.ExitCode != nil && *item.ExitCode != 0:
 			failed = true
 			message.Text = strings.TrimRight(message.Text, "\n") + fmt.Sprintf("\n[exit code %d]", *item.ExitCode)
 		case strings.TrimSpace(message.Text) == "":
-			message.Text = "The command printed nothing."
+			message.Text = CommandSilent
 		}
 	case appserver.ItemFileChange:
 		var paths, shown []string
@@ -120,9 +142,9 @@ func answered(item appserver.Item, call *sessionsv1.ToolCall) *sessionsv1.Messag
 		}
 		switch item.Status {
 		case "declined":
-			message.Text = "The files were not changed: the user or a rule of icebath refused it."
+			message.Text = FilesRefused
 		case "failed":
-			message.Text = "The change of " + strs.And(paths) + " failed."
+			message.Text = "Changing " + strs.And(paths) + " failed."
 		default:
 			message.Text = "Changed " + strs.And(paths) + "."
 		}
@@ -175,7 +197,7 @@ func answered(item appserver.Item, call *sessionsv1.ToolCall) *sessionsv1.Messag
 			json.Unmarshal(item.AgentsStates[id], &state)
 			states = append(states, strings.TrimSpace("Agent "+id+": "+state.Status+" "+state.Message))
 		}
-		message.Text = cmp.Or(strings.Join(states, "\n"), "Codex's agents were told.")
+		message.Text = cmp.Or(strings.Join(states, "\n"), "Codex's agents received the message.")
 	}
 	message.Failed = failed
 	return message
@@ -211,7 +233,7 @@ func mcpResult(item appserver.Item) (string, []*sessionsv1.Media) {
 	if text == "" && len(result.Structured) > 0 && string(result.Structured) != "null" {
 		text = string(result.Structured)
 	}
-	return strs.Head(text, resultChars), media
+	return capped(text), media
 }
 
 // A change of a file as a diff a user reads: the whole file as added or taken out, otherwise the diff Codex made, with the file it moved to
@@ -283,5 +305,5 @@ func planned(turn string, n int, plan appserver.Plan) (*sessionsv1.ToolCall, *se
 		lines = append(lines, cmp.Or(marks[step.Status], "[ ]")+" "+step.Step)
 	}
 	return call, &sessionsv1.Message{Role: sessionsv1.Role_ROLE_TOOL, ToolCallId: call.GetId(), ToolName: ToolPlan, Text: cmp.Or(strings.Join(lines,
-		"\n"), "The plan holds no steps.")}
+		"\n"), "The plan has no steps.")}
 }

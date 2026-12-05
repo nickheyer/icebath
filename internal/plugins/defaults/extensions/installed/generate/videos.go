@@ -216,8 +216,8 @@ func modality(request generation.VideoRequest) string {
 	return "text"
 }
 
-// The start of a video as the extension is asked it, its pictures handed as handing hands them, so an extension needs no grant to read
-// the files of this computer
+// start builds the video start request for the extension, with its pictures passed through handing, so the extension does not need a
+// grant to read files on this computer
 func (v video) start(handed *handing, request generation.VideoRequest) (*protocolv1.VideoStart, error) {
 	image, err := handed.picture(request.Image)
 	if err != nil {

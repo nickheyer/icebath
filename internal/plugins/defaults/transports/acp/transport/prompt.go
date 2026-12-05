@@ -35,9 +35,9 @@ const shaped = "Answer with one JSON value and nothing else around it, matching 
 var speakers = map[sessionsv1.Role]string{sessionsv1.Role_ROLE_SYSTEM: "System", sessionsv1.Role_ROLE_USER: "User",
 	sessionsv1.Role_ROLE_ASSISTANT: "Assistant", sessionsv1.Role_ROLE_TOOL: "Tool"}
 
-// The one prompt a program is sent for a request: how to answer, the tools it may ask for, everything said so far, the shape the answer
-// must take where the request names one, and to go on from there. A program keeps nothing between requests, so each prompt carries the
-// whole of it
+// prompt builds the single prompt sent to a program for a request: answer instructions, the available tools, the full conversation so
+// far, the required answer format when the request sets a format, and an instruction to continue from there. A program does not keep
+// any state between requests, so each prompt contains the full conversation.
 func prompt(messages []*sessionsv1.Message, tools []map[string]any, format *provider.Format) (string, error) {
 	sections := slices.Clone(preamble)
 	var offered []map[string]any

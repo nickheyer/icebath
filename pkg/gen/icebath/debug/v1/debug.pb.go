@@ -205,9 +205,9 @@ type Link struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Title   string                 `protobuf:"bytes,1,opt,name=title,proto3" json:"title,omitempty"`
 	Address string                 `protobuf:"bytes,2,opt,name=address,proto3" json:"address,omitempty"`
-	// Service it is on, as a person calls it
+	// Service it is on, as a user calls it
 	Service string `protobuf:"bytes,3,opt,name=service,proto3" json:"service,omitempty"`
-	// When it is deleted, or dropped by a service that can't delete it; unset for a paste kept for good
+	// When it is deleted, or dropped by a service that can't delete it. Unset for a paste kept for good
 	Until *timestamppb.Timestamp `protobuf:"bytes,4,opt,name=until,proto3" json:"until,omitempty"`
 	// It is deleted when its time is up, rather than dropped by the service
 	Deletes       bool `protobuf:"varint,5,opt,name=deletes,proto3" json:"deletes,omitempty"`
@@ -336,7 +336,7 @@ func (x *ShareRequest) GetToken() string {
 type ShareResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Links []*Link                `protobuf:"bytes,1,rep,name=links,proto3" json:"links,omitempty"`
-	// Parts no service took, each with why
+	// failures lists the parts that could not be shared on any service, each with the reason.
 	Failures      []string `protobuf:"bytes,2,rep,name=failures,proto3" json:"failures,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

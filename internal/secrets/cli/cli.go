@@ -98,7 +98,7 @@ func status(service secretsv1connect.SecretServiceClient) *cobra.Command {
 				}
 				rows := [][2]string{{"State", standing(source)}, {"Loads", loads}, {"Command", "icebath secrets " + source.GetName()}}
 				if lacks := source.GetLacks(); lacks != "" {
-					rows = append(rows, [2]string{"What it lacks", c.Paint(strs.Sentence(lacks), cli.Yellow)})
+					rows = append(rows, [2]string{"Missing", c.Paint(strs.Sentence(lacks), cli.Yellow)})
 				}
 				if n := len(source.GetApplied()); n > 0 {
 					rows = append(rows, [2]string{"Set", strs.Count(n, "variable") + ": " + strings.Join(source.GetApplied(), ", ")})

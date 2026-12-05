@@ -351,7 +351,7 @@ type Runner struct {
 	dbWatching []func() []string
 	// notices wakes the services watch when its folders or the files from Watch change. Without it the watch keeps its period alone.
 	notices *fsx.Watch
-	// dbNotices wakes the services watch when a file from WatchDatabases changes, and never opens one.
+	// dbNotices wakes the services watch when a file from WatchDatabases changes. It never opens those files.
 	dbNotices *fsx.Watch
 }
 

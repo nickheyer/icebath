@@ -2,20 +2,20 @@ package doctor
 
 import (
 	"context"
+	"path/filepath"
 	"strings"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/doctor"
 	"github.com/nickheyer/icebath/v2/internal/shellpath"
-	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// tildes returns the files with the home folder written ~.
-func tildes(files []string) []string {
+// cleaned returns every file path cleaned and written in full.
+func cleaned(files []string) []string {
 	out := make([]string, len(files))
 	for i, file := range files {
-		out[i] = fsx.Tilde(file)
+		out[i] = filepath.Clean(file)
 	}
 	return out
 }
@@ -51,7 +51,7 @@ func (c checks) command(ctx context.Context, _ *config.Config) ([]doctor.Finding
 		}
 		finding := doctor.Finding{Status: doctor.Warn, Text: strings.TrimSuffix(it.Detail, "."), Detail: it.Value, Fix: it.Fix, Key: it.Key}
 		if it.Repairs && len(it.Files) > 0 {
-			finding.Fix = "Type /path to see each change to " + strs.And(tildes(it.Files)) + " and make it."
+			finding.Fix = "Type /path to see each change to " + strs.And(cleaned(it.Files)) + " and make it."
 		}
 		out = append(out, finding)
 	}

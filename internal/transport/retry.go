@@ -173,7 +173,7 @@ func (r *retried) dropped(fn provider.StreamFunc, err error, attempt, attempts i
 	Say(fn, provider.EventActivity, fmt.Sprintf("connecting again, try %d of %d, after %s", attempt, attempts, reason))
 }
 
-// Short reason of a dropped stream
+// dropReason returns the reason a stream dropped, for the status line.
 func dropReason(err error) string {
 	switch {
 	case Phase(err) != "":
@@ -181,7 +181,7 @@ func dropReason(err error) string {
 	case unreached(err):
 		return "the connection was lost"
 	}
-	return strs.Head(strs.Line(err.Error()), 80)
+	return strs.Line(err.Error())
 }
 
 // Line once every retry of a stream failed: an empty stream, the lifetime cut, or the endpoint that couldn't be reached and why
@@ -211,7 +211,7 @@ func (r *retried) exhausted(fn provider.StreamFunc, failure *provider.APIError, 
 	case size >= largeRequest:
 		line += fmt.Sprintf(". The request was %s, and the provider or a proxy in front of it may refuse requests that large.", strs.Size(float64(size)))
 	default:
-		line += fmt.Sprintf(", and it looks unreachable with a request of %s. Try again in a moment.", strs.Size(float64(size)))
+		line += fmt.Sprintf(", and it looks unreachable with a %s request. Try again in a moment.", strs.Size(float64(size)))
 	}
 	Say(fn, provider.EventStatus, line)
 }

@@ -92,17 +92,14 @@ func (v *Verbs) catalog() []verb {
 	}
 }
 
-// Runs the words that follow /rooms: what they answered, or ok false with what the verb takes when they are not understood. Typed in a
-// session or a chat app, the answer is cut to what one message of a chat app takes
+// Run runs the words that follow /rooms: their full answer, or ok false with the verb's usage when they are not understood. A chat
+// app's gateway splits a long answer into as many messages as it needs, so nothing is cut here.
 func (v *Verbs) Run(ctx context.Context, from From, words string) (string, bool, error) {
 	said, ok, err := v.answered(ctx, from, words)
-	if !from.Chat {
-		return said, ok, err
+	if err != nil && from.Chat {
+		return "", ok, errors.New(worded(err))
 	}
-	if err != nil {
-		return "", ok, errors.New(clipped(worded(err)))
-	}
-	return clipped(said), ok, nil
+	return said, ok, err
 }
 
 // What the line answers, uncut
@@ -274,7 +271,7 @@ func seated(found room.Room, word string) (room.Member, error) {
 	for i, member := range found.Members {
 		handles[i] = "@" + member.Handle
 	}
-	return room.Member{}, refuse(room.ErrInvalid, "%s seats no member %s. Its members are %s.", found.Name, strs.Typed(word),
+	return room.Member{}, refuse(room.ErrInvalid, "%s has no member %s. Its members are %s.", found.Name, strs.Typed(word),
 		strs.And(handles))
 }
 

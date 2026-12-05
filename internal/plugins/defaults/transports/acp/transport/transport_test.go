@@ -302,7 +302,7 @@ func TestAProgramIsSetToAModelByAnOption(t *testing.T) {
 	if strings.Join(fake.picked, ",") != "option picker=large" {
 		t.Errorf("the program was set to %q", fake.picked)
 	}
-	// The models the program offers are those of the option, with none that is turned off, asked of a session that is handed no files
+	// The program offers the option's values as models, minus disabled values, read from a session without file access
 	offered, ok := r.Models(context.Background(), cfg, c.route)
 	if !ok || strings.Join(offered, ",") != "large,small" {
 		t.Errorf("the program offers %q, %v", offered, ok)

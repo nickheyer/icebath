@@ -209,7 +209,7 @@ func (w *Worktrees) classifyTree(ctx context.Context, repo, entry string, cache 
 	return "reap", "clean, and fully merged or pushed", nil
 }
 
-// Worktrees of the repository registered outside .worktrees, those whose folder is gone flagged
+// External returns the repository's worktrees registered outside .worktrees, with the missing ones flagged.
 func External(ctx context.Context, repo string) ([]ExternalTree, error) {
 	result, err := gcGit(ctx, repo, 10*time.Second, "worktree", "list", "--porcelain")
 	if err != nil || result.Code != 0 {
@@ -229,7 +229,8 @@ func External(ctx context.Context, repo string) ([]ExternalTree, error) {
 		}
 		branch := current["branch"]
 		if branch == "" && current["head"] != "" {
-			branch = "detached @" + current["head"][:min(10, len(current["head"]))]
+			// A detached head shows as the 7-character short hash git itself prints and accepts.
+			branch = "detached @" + current["head"][:min(7, len(current["head"]))]
 		}
 		_, err := os.Stat(path)
 		records = append(records, ExternalTree{Path: path, Branch: branch, Locked: locked, Missing: err != nil})
@@ -380,7 +381,7 @@ func (w *Worktrees) Reclaim(cfg *config.Config, repo string, dryRun bool, record
 				actions = append(actions, fmt.Sprintf("Kept %s, because its untracked files could not be archived.", record.Name))
 				continue
 			}
-			actions = append(actions, fmt.Sprintf("Archived %s of %s to %s.", strs.Count(len(record.Untracked), "untracked file"), record.Name, archive))
+			actions = append(actions, fmt.Sprintf("Archived %s from %s to %s.", strs.Count(len(record.Untracked), "untracked file"), record.Name, archive))
 		}
 		w.Hooks().Release(record.Path)
 		gcGit(context.Background(), repo, 10*time.Second, "worktree", "unlock", record.Path)

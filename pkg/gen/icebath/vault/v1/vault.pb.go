@@ -724,7 +724,7 @@ func (x *ItemRequest) GetHandle() string {
 	return ""
 }
 
-// One field of an item as its page shows it: its value when it is no secret, else only whether one is kept
+// One field of an item as its page shows it: its value when it is no secret, otherwise only whether one is kept
 type Value struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Field         *Field                 `protobuf:"bytes,1,opt,name=field,proto3" json:"field,omitempty"`
@@ -842,7 +842,7 @@ type ChangeRequest struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	Handle  string                 `protobuf:"bytes,2,opt,name=handle,proto3" json:"handle,omitempty"`
-	// label for its name, origin for its site, else a field of its kind
+	// label for its name, origin for its site, otherwise a field of its kind
 	Field string `protobuf:"bytes,3,opt,name=field,proto3" json:"field,omitempty"`
 	// Empty takes an optional field away
 	Value         string `protobuf:"bytes,4,opt,name=value,proto3" json:"value,omitempty"`

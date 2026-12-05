@@ -20,6 +20,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
 	"github.com/nickheyer/icebath/v2/pkg/ui/keys"
 	"github.com/nickheyer/icebath/v2/pkg/ui/render"
+	"github.com/nickheyer/icebath/v2/pkg/ui/space"
 	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
@@ -55,7 +56,7 @@ func processScreen(conn *connect.Client) tui.Screen {
 		Actions: processKeys,
 		Where:   map[string]string{processesContext: "background processes"},
 		Open: func(kit *tui.Kit, argument string) tea.Cmd {
-			r := &roster{kit: kit, processes: processes, sessions: sessions, titles: map[string]string{}}
+			r := &roster{kit: kit, processes: processes, sessions: sessions, titles: map[string]string{}, firsts: map[string]string{}}
 			if shown, ok := kit.Focused().(tui.Sessioned); ok {
 				r.first = shown.Session()
 			}
@@ -102,31 +103,41 @@ func status(p *terminalv1.Process) standing {
 	return done
 }
 
-// What became of a process that ended, as the start of a sentence: "Ended 20 seconds ago with exit code 1", "Killed 3 minutes ago"
-func ended(p *terminalv1.Process, since time.Duration) string {
-	ago := strs.Rounded(since) + " ago"
+// endedAt returns an ended process's outcome and its moment, as the start of a sentence: "Ended at 14:03 with exit code 1", "Killed at
+// 09:12". The moment never changes, so the text never goes stale between two process readings.
+func endedAt(p *terminalv1.Process, at time.Time) string {
+	when := moment(at)
 	switch status(p) {
 	case killed:
-		return "Killed " + ago
+		return "Killed " + when
 	case lost:
-		return "Lost " + ago
+		return "Lost " + when
 	}
 	if p.GetCompletionReason() == "failed_start" {
-		return "Failed to start " + ago
+		return "Failed to start " + when
 	}
 	if p.GetHasExitCode() {
-		return "Ended " + ago + " with exit code " + strconv.Itoa(int(p.GetExitCode()))
+		return "Ended " + when + " with exit code " + strconv.Itoa(int(p.GetExitCode()))
 	}
-	return "Ended " + ago
+	return "Ended " + when
 }
 
-// What a question calls a process: its command, cut short as a value, or what stands for one with none
-func name(p *terminalv1.Process, t theme.Theme) string {
+// moment returns when something happened, for after a verb: "at 14:03" for today, otherwise "on" and the day.
+func moment(at time.Time) string {
+	local, now := at.Local(), time.Now()
+	if local.Year() == now.Year() && local.YearDay() == now.YearDay() {
+		return "at " + render.When(at)
+	}
+	return "on " + render.When(at)
+}
+
+// name returns what a question calls a process: its full command in quotes, or its id when it has no command.
+func name(p *terminalv1.Process) string {
 	command := strs.Line(p.GetCommand())
 	if command == "" {
 		return p.GetId()
 	}
-	return "“" + render.Truncate(command, 48, t) + "”"
+	return "“" + command + "”"
 }
 
 // Sentence saying no process has the id
@@ -152,8 +163,9 @@ type roster struct {
 	byID     map[string]*terminalv1.Process
 	headings map[string]string
 	live     map[string]int
-	// Titles of the sessions by id, read once for each session the processes name, and again while one has none
-	titles map[string]string
+	// titles has the titles of the sessions by id, read once for each session the processes name and again while one has none, and firsts
+	// the first message each was read with, which names a session that has no title
+	titles, firsts map[string]string
 	// When the processes were last read, so times count on between two reads
 	read    time.Time
 	loaded  bool
@@ -185,7 +197,6 @@ func (r *roster) open(then func() tea.Cmd) tea.Cmd {
 		Group:  func(i int) string { return r.heading(r.rows[i].GetSessionId()) },
 		Detail: r.detail,
 		Empty:  r.empty,
-		Banner: r.banner,
 		Free:   map[string]bool{"hub.refresh": true},
 		Hints:  r.hints,
 		// Back in view, such as once the output page over it closed, the list reads the processes again. The first read is the one the
@@ -237,8 +248,8 @@ func (r *roster) busy(text string) {
 	r.hub.Busy(text)
 }
 
-// Reads the processes again on the user's word, saying so under the list until they come unless other work in flight says something
-// there already. Why they could not be read shows above the rows
+// reread reads the processes again because the user asked, with a spinner in the hub's footer until they arrive, unless other work in
+// progress already shows a spinner. A failed read raises its reason as a toast.
 func (r *roster) reread() tea.Cmd {
 	if r.hub.Waiting() {
 		return r.load(nil)
@@ -285,37 +296,21 @@ func (r *roster) runningIn(session string) int {
 	return r.live[session]
 }
 
-// What the list says while it has no rows: that it reads them, beside a spinner, what failed and how to try again, or what would be here
+// empty returns the list's static text while it has no rows: the loading text beside a spinner, the kit's failed text, or its empty text.
 func (r *roster) empty() string {
-	if r.err != nil {
-		return "Could not read the background processes. " + strs.Full(tui.Reason(r.err)) + " " + r.kit.Env.Keys.Display("hub.refresh") + " tries again."
-	}
-	return tui.Waiting(r.loaded, nil, "No background processes.")
+	return tui.Waiting(r.loaded, r.err, "No background processes yet.")
 }
 
-// Line above the rows while the processes could not be read again and the rows are those the list held before, whose times count on from
-// the last read that worked
-func (r *roster) banner() string {
-	if r.err == nil || len(r.rows) == 0 {
-		return ""
-	}
-	said := "The background processes could not be read again, so the list shows what it held before. " + strs.Full(tui.Reason(r.err))
-	return render.Warm(said, r.kit.Env.Theme)
-}
-
-// Title of a session, or what stands for one that has none
+// named returns the name a session goes by everywhere in this terminal (tui.Kit.SessionName), from its title and its first message as read,
+// and what stands for processes started outside a session.
 func (r *roster) named(id string) string {
-	switch {
-	case id == "":
+	if id == "" {
 		return "Started outside a session"
-	case r.titles[id] != "":
-		return r.titles[id]
 	}
-	// A session with no title is named by the start of its id
-	return strs.Head(id, 8)
+	return r.kit.SessionName(id, r.titles[id], r.firsts[id])
 }
 
-// Heading of the processes of a session: its title, with the start of its id where another session listed reads the same
+// heading returns a session's process heading: its title, with its id where another listed session has the same title
 func (r *roster) heading(id string) string {
 	if said, ok := r.headings[id]; ok {
 		return said
@@ -348,17 +343,17 @@ func (r *roster) uptime(p *terminalv1.Process) time.Duration {
 	return up
 }
 
-// Time since the process ended, counted on to now
-func (r *roster) since(p *terminalv1.Process) time.Duration {
-	return time.Duration(p.GetSinceExitSeconds())*time.Second + r.passed()
+// ended returns the moment the process ended, from the time since its end as read.
+func (r *roster) ended(p *terminalv1.Process) time.Time {
+	return r.read.Add(-time.Duration(p.GetSinceExitSeconds()) * time.Second)
 }
 
-// State of the process in a few words, colored by how it stands
+// state returns the process's status in a few words, colored by the status. Its running time keeps every part it reached (render.Clock).
 func (r *roster) state(p *terminalv1.Process) string {
 	t := r.kit.Env.Theme
 	switch status(p) {
 	case running:
-		return render.Warm("Running for "+strs.Rounded(r.uptime(p)), t)
+		return render.Warm("Running for "+render.Clock(r.uptime(p)), t)
 	case done:
 		return render.Good("Done", t)
 	case killed:
@@ -372,8 +367,8 @@ func (r *roster) state(p *terminalv1.Process) string {
 	return render.Bad("Failed with exit code "+strconv.Itoa(int(p.GetExitCode())), t)
 }
 
-// Lines under the list about the process in hand, beyond what its row says: its whole command where the row cuts it, when it ended, what
-// it printed last, then where it runs and its ids
+// detail returns the lines under the list about the selected process, beyond its row: when it ended, what it printed last, then where it
+// runs and its ids
 func (r *roster) detail(i int) []string {
 	if i < 0 || i >= len(r.rows) {
 		return nil
@@ -381,15 +376,12 @@ func (r *roster) detail(i int) []string {
 	t := r.kit.Env.Theme
 	p := r.rows[i]
 	var lines []string
-	if r.list.Cut(i, 0) {
-		lines = append(lines, strs.Line(p.GetCommand()))
-	}
 	switch status(p) {
 	case running:
 	case lost:
-		lines = append(lines, "Lost "+strs.Rounded(r.since(p))+" ago. icebath can no longer follow it.")
+		lines = append(lines, "Lost "+moment(r.ended(p))+". icebath can no longer follow it.")
 	default:
-		lines = append(lines, "Ended "+strs.Rounded(r.since(p))+" ago.")
+		lines = append(lines, "Ended "+moment(r.ended(p))+".")
 	}
 	if last := strs.Line(strs.Last(p.GetOutputTail())); last != "" {
 		lines = append(lines, render.Dim("Last output: "+last, t))
@@ -439,14 +431,14 @@ func (r *roster) load(then func() tea.Cmd) tea.Cmd {
 	return tui.AsyncTo(r.hub, func() func() tea.Cmd {
 		ctx := r.kit.Env.Ctx
 		response, err := r.processes.List(ctx, &terminalv1.ListRequest{})
-		// Sessions not read yet, and those that had no title then, which may have one by now
+		// unknown lists sessions not read yet, and sessions without a title at the last read, which might have a title now
 		var unknown []string
 		for _, p := range response.GetProcesses() {
 			if id := p.GetSessionId(); id != "" && known[id] == "" && !slices.Contains(unknown, id) {
 				unknown = append(unknown, id)
 			}
 		}
-		titles := map[string]string{}
+		titles, firsts := map[string]string{}, map[string]string{}
 		if len(unknown) > 0 {
 			// Each session the processes name, whatever state it is in, so an open one has its title too
 			listed, failed := r.sessions.List(ctx, &sessionsv1.ListRequest{Filter: &sessionsv1.Filter{Ids: unknown, IncludeArchived: true, IncludeHidden: true,
@@ -456,7 +448,7 @@ func (r *roster) load(then func() tea.Cmd) tea.Cmd {
 					titles[id] = ""
 				}
 				for _, session := range listed.GetSessions() {
-					titles[session.GetId()] = session.GetTitle()
+					titles[session.GetId()], firsts[session.GetId()] = session.GetTitle(), session.GetPreview()
 				}
 			}
 		}
@@ -464,12 +456,19 @@ func (r *roster) load(then func() tea.Cmd) tea.Cmd {
 		return func() tea.Cmd {
 			if err == nil {
 				maps.Copy(r.titles, titles)
+				maps.Copy(r.firsts, firsts)
 			}
+			var failed tea.Cmd
 			if at > r.heard {
 				r.heard = at
 				held := ""
 				if i := r.list.Index(); i >= 0 && i < len(r.rows) && r.loaded {
 					held = r.rows[i].GetId()
+				}
+				// The first failure after a good read, and a read the user asked for, raise the reason as a toast, so the poll's reads do not
+				// repeat it. The rows that were read stay, with their times counting from the last good read
+				if err != nil && (r.err == nil || then != nil) {
+					failed = r.hub.Fail(tui.Reason(err))
 				}
 				r.err, r.loaded = err, true
 				if err == nil {
@@ -481,15 +480,16 @@ func (r *roster) load(then func() tea.Cmd) tea.Cmd {
 				}
 			}
 			if then != nil {
-				return then()
+				return tea.Batch(failed, then())
 			}
-			return nil
+			return failed
 		}
 	})
 }
 
-// Keeps the processes as read in the order shown, with what the rows and the questions read of them: each by its id, how many of each
-// session's still run, and the heading of each session's, its title with the start of its id where another session listed reads the same
+// take keeps the processes from a reading in the order shown, with the lookups that the rows and the questions use: each process by its
+// id, each session's running count, and each session's heading, which is the session's name with its id after it where another listed
+// session has the same name.
 func (r *roster) take(processes []*terminalv1.Process, read time.Time) {
 	r.rows, r.read = r.order(processes), read
 	r.byID, r.live, r.headings = make(map[string]*terminalv1.Process, len(r.rows)), map[string]int{}, map[string]string{}
@@ -509,7 +509,7 @@ func (r *roster) take(processes []*terminalv1.Process, read time.Time) {
 	}
 	for _, session := range sessions {
 		if said := r.headings[session]; alike[said] > 1 {
-			r.headings[session] = said + " · " + session[:min(8, len(session))]
+			r.headings[session] = said + " · " + session
 		}
 	}
 }
@@ -597,15 +597,15 @@ func (r *roster) page(id string) tea.Cmd {
 	return tea.Batch(r.hub.Push(page), r.poll())
 }
 
-// Lines of the page of a process's output at the width: its command, then what it printed last, each wrapped to the width. That it is no
-// longer listed for none
+// outputLines returns the lines for a process output page at the width: its command, a gap, then its last output, each wrapped to the
+// width. It says that the process is no longer listed when p is nil.
 func outputLines(p *terminalv1.Process, w int, t theme.Theme) []string {
 	if p == nil {
 		return []string{render.Dim("This process is no longer listed.", t)}
 	}
 	width := max(w, 1)
 	lines := strings.Split(render.Wrap(render.Dim(strs.Line(p.GetCommand()), t), width), "\n")
-	lines = append(lines, "")
+	lines = append(lines, make([]string, space.Gap)...)
 	tail := strings.TrimRight(p.GetOutputTail(), "\n")
 	if strings.TrimSpace(tail) == "" {
 		return append(lines, render.Dim("No output yet.", t))
@@ -636,7 +636,7 @@ func (r *roster) ask(p *terminalv1.Process, confirm func(cards.Question, func() 
 		return r.tell(p.GetId()+" had already ended.", wm.Info)
 	}
 	id := p.GetId()
-	confirm(cards.Question{Text: "Kill " + name(p, r.kit.Env.Theme) + "? It stops at once, and only what it printed so far is kept.", Verb: "Kill"},
+	confirm(cards.Question{Text: "Kill " + name(p) + "? It stops at once, and only what it printed so far is kept.", Verb: "Kill"},
 		func() tea.Cmd { return r.kill(id) })
 	return nil
 }

@@ -77,11 +77,11 @@ func (source) Fetch(ctx context.Context, f secrets.Fetch) secrets.Result {
 	}
 	out, ok := helper(ctx, command, f.Config.GetDuration(commandconfig.Helper), f.Env)
 	if !ok {
-		return secrets.Failed("Your helper command failed, so it set no variables. The log says how it ended.", secrets.Internal)
+		return secrets.Failed("Your helper command failed, so no variables were set. The log has the reason.", secrets.Internal)
 	}
 	found := parse(out)
 	if len(found) == 0 {
-		return secrets.Result{Secrets: map[string]string{}, Warnings: []string{"Your helper command printed no NAME=value lines, so nothing was set."}}
+		return secrets.Result{Secrets: map[string]string{}, Warnings: []string{"Your helper command did not print any NAME=value lines, so nothing was set."}}
 	}
 	return secrets.Result{Secrets: found}
 }

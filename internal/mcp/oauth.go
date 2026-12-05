@@ -417,16 +417,16 @@ func HumanizeRegistration(server, msg, serverURL string) (string, bool) {
 	registration := strings.Contains(lowered, "regist") || strings.Contains(lowered, "dcr") || strings.Contains(lowered, "dynamic client")
 	if strings.Contains(msg, "404") && (strings.Contains(lowered, "not found") || strings.Contains(lowered, "/register")) && registration {
 		return fmt.Sprintf("%s does not let icebath register itself: its registration address answered 404, like Google's Gmail and Drive servers. "+
-			"Create an OAuth client at the provider and give its ID and secret as Client and Secret under Advanced, then Sign-in, on the page of %s "+
-			"in /mcp. Then sign in to it again there.", server, server), true
+			"Create an OAuth client at the provider, then open %s in /mcp, go to Advanced, then Sign-in, and enter the client's ID and secret as "+
+			"Client and Secret. Then sign in again.", server, server), true
 	}
 	if !(strings.Contains(msg, "403") || strings.Contains(lowered, "forbidden")) || !(registration || strings.Contains(msg, "403") && strings.Contains(lowered, "forbidden") || strings.TrimSpace(lowered) == "forbidden") {
 		return "", false
 	}
 	if figma(server, serverURL) {
 		return fmt.Sprintf("%s is the Figma server, which lets only some client names register, such as “%s” and “Codex”, and refuses the rest. "+
-			"icebath uses “%s” unless you set Name under Advanced, then Sign-in, on the page of %s in /mcp. Change that Name to one of those, or "+
-			"clear it, then sign in to it again there.", server, figmaClientName, figmaClientName, server), true
+			"icebath uses “%s” unless Name is set: open %s in /mcp, go to Advanced, then Sign-in, and change Name to one of those names or "+
+			"clear it. Then sign in again.", server, figmaClientName, figmaClientName, server), true
 	}
 	return fmt.Sprintf("%s accepts only OAuth clients it approved before and refused to register icebath with 403, so no sign-in can start. "+
 		"Open %s in /mcp, go to Advanced, then Sign-in, and set Name to a name that the provider accepts, or enter the Client and Secret for a "+
@@ -935,7 +935,7 @@ func (p *Provider) authorize(ctx context.Context, status int, header http.Header
 	}
 	if resp.status < 200 || resp.status >= 300 {
 		p.inspect(resp)
-		excerpt := strs.Head(strs.Line(htmlTag.ReplaceAllString(string(resp.body), " ")), 200)
+		excerpt := strs.Line(htmlTag.ReplaceAllString(string(resp.body), " "))
 		return &OAuthTokenError{strings.TrimRight(fmt.Sprintf("The server did not finish the sign-in, with HTTP status %d: %s", resp.status, Redact(excerpt)), ": ")}
 	}
 	t, err := tokenOf(resp.body)
@@ -1084,7 +1084,8 @@ func serverMetadataURLs(authServer, serverURL string) []string {
 	return []string{base + "/.well-known/oauth-authorization-server", base + "/.well-known/openid-configuration"}
 }
 
-// Presents the client ID metadata document when the server takes one, otherwise registers this client dynamically
+// identify presents the client ID metadata document when the server supports client ID metadata documents, otherwise registers this
+// client dynamically
 func (p *Provider) identify(ctx context.Context) error {
 	issuer := ""
 	if p.asm != nil {
@@ -1403,8 +1404,8 @@ func (p *Provider) registerDevice(ctx context.Context) error {
 		return p.store.SetClient(p.info)
 	}
 	if p.asm.RegistrationEndpoint == "" {
-		return errors.New("The server does not let icebath register itself. Create an OAuth client at the server, then give its ID, and its " +
-			"secret if it has one, as Client and Secret under Advanced, then Sign-in, on its page in /mcp.")
+		return errors.New("The server does not let icebath register itself. Create an OAuth client at the server, then open the server in " +
+			"/mcp, go to Advanced, then Sign-in, and enter the client's ID as Client and any client secret as Secret.")
 	}
 	metadata := map[string]any{"client_name": cmp.Or(p.config.ClientName, "icebath"), "grant_types": []string{deviceGrant, "refresh_token"},
 		"response_types": []string{}, "token_endpoint_auth_method": p.config.AuthMethod, "redirect_uris": []string{p.redirect}}

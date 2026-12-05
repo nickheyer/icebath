@@ -19,13 +19,14 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Most pictures one call hands a helper model, and the most bytes of them in all
+// The picture limits for one helper model call: the most pictures, and the most bytes for all of them.
 const (
 	MostImages     = 16
 	MostImageBytes = 20 << 20
 )
 
-// Most characters of an answer quoted where it is refused
+// quotedAnswer is the budget for the model's own answer quoted back to it when the answer is asked to be mended: a longer answer is cut
+// and ends with "...".
 const quotedAnswer = 300
 
 // Body of a code fence an answer may hold its JSON in
@@ -85,16 +86,16 @@ func jsonIn(text string) (json.RawMessage, bool) {
 	return nil, false
 }
 
-// What an answer of a request for structured output comes to: its JSON when it fits the schema. Why it does not, which the model is told
-// as it is asked to mend it. Or an error in words that ends the request, for a refusal of the model or an answer cut at its cap, or broken
-// off, before its JSON ended
+// judged returns a structured output answer's outcome: its JSON when it fits the schema, or the reason it does not, which goes to the model
+// with a request to fix it, or an error in words that ends the request, for a refusal or an answer cut at its token cap, or broken off,
+// before its JSON ended.
 func judged(response *provider.Response, text string, most int, shape map[string]any) (string, string, error) {
 	if response.FinishReason == "content_filter" {
 		said := strs.Line(text)
 		if said == "" {
 			return "", "", errors.New("The model refused to answer without a reason.")
 		}
-		return "", "", errors.New("The model refused to answer: " + strs.Full(strs.Fit(said, quotedAnswer, "...")))
+		return "", "", errors.New("The model refused to answer: " + strs.Full(said))
 	}
 	raw, found := jsonIn(text)
 	why := ""
@@ -176,8 +177,8 @@ type Picture struct {
 	Data []byte
 }
 
-// Media of the pictures a call hands a helper model, each told what it is from its bytes where it says nothing. Refused in words when one
-// is empty or no picture, or when there are more of them, or more bytes of them, than one call takes
+// Pictured returns the media for the pictures a call gives a helper model, each typed from its bytes when it has no type. It refuses in
+// words when a picture is empty or not a picture, or when the call has more pictures, or more picture bytes, than one call accepts.
 func Pictured(pictures []Picture) ([]*sessionsv1.Media, error) {
 	if len(pictures) > MostImages {
 		return nil, fmt.Errorf("The call has %d pictures, more than the limit of %d.", len(pictures), MostImages)
@@ -198,8 +199,7 @@ func Pictured(pictures []Picture) ([]*sessionsv1.Media, error) {
 		}
 		switch {
 		case !strings.HasPrefix(mime, "image/"):
-			return nil, fmt.Errorf("Picture %d has the type %s. Send pictures as image/png, image/jpeg or similar.", i+1,
-				strs.Head(mime, 64))
+			return nil, fmt.Errorf("Picture %d has the type %s. Send pictures as image/png, image/jpeg or similar.", i+1, mime)
 		case strings.HasPrefix(sniffed, "text/") && mime != "image/svg+xml":
 			return nil, fmt.Errorf("Picture %d is declared as %s but contains text, not a picture.", i+1, mime)
 		}

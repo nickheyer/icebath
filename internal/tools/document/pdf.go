@@ -21,15 +21,15 @@ import (
 )
 
 const (
-	// Characters below which a page counts as having yielded no text
+	// emptyPageChars is the character count below which a page counts as empty.
 	emptyPageChars = 20
 	// Empty pages that raise the coverage warning: at least two, and a fifth of the pages or ten of them
 	coverageMinEmpty      = 2
 	coverageMinRatio      = 0.2
 	coverageAbsoluteEmpty = 10
-	// Gaps the coverage warning lists before summing up the rest
+	// Gaps the coverage warning lists before summing up the rest, and characters of the text before a gap that label it, a cut label ending
+	// in "...": the warning is a note in the model's context beside the document's text
 	gapMapMaxEntries = 20
-	// Characters of the text before a gap that label it
 	gapContextChars  = 60
 	pageScanTimeout  = 20 * time.Second
 	ocrDPI           = "300"
@@ -91,7 +91,7 @@ func scanned(ctx context.Context, data []byte, name string, pages []int, using U
 			return strings.TrimRight(text, "\n") + "\n", nil
 		}
 		if err == nil {
-			err = errors.New("the service returned no text")
+			err = errors.New("the service did not return any text")
 		}
 		hosted = "hosted PDF parsing failed: " + err.Error()
 	}
@@ -277,7 +277,7 @@ func coverage(ctx context.Context, data []byte, name string, using Using) string
 	if len(empty) < coverageMinEmpty || !enough {
 		return ""
 	}
-	return "[EXTRACTION COVERAGE WARNING: " + fmt.Sprintf("%d of %d pages in this PDF yielded no text. ", len(empty), len(texts)) +
+	return "[EXTRACTION COVERAGE WARNING: " + fmt.Sprintf("%d of %d pages in this PDF did not yield any text. ", len(empty), len(texts)) +
 		"Those pages are likely scanned images (or blank), so their content is MISSING from the extracted text below, even where " +
 		"section headers appear with empty bodies. Unreadable gaps, each labeled with the last text extracted before it:\n" +
 		gapMap(counts, texts, empty) + "\n" +
@@ -302,7 +302,7 @@ func gapMap(counts []int, texts []string, empty []int) string {
 		label := ""
 		for prev := a - 2; prev >= 0; prev-- {
 			if counts[prev] >= emptyPageChars {
-				label = fmt.Sprintf(", after \"%s\" (p%d)", strs.Head(strs.Line(texts[prev]), gapContextChars), prev+1)
+				label = fmt.Sprintf(", after \"%s\" (p%d)", strs.Clip(strs.Line(texts[prev]), gapContextChars), prev+1)
 				break
 			}
 		}

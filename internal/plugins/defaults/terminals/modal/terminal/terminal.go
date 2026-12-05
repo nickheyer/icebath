@@ -268,10 +268,10 @@ func doctor(cfg *config.Config, _ string, _ bool) ([]terminal.Check, error) {
 	signed := credentialed(cfg)
 	checks := []terminal.Check{{OK: true, Label: "Account", State: "Ready", Detail: "Sandboxes run on your own Modal account."}}
 	if strings.TrimSpace(cfg.GetString(modalconfig.TokenID)) == "" || strings.TrimSpace(cfg.GetString(modalconfig.TokenSecret)) == "" {
-		checks[0].Detail = "Sandboxes run on the Modal account of " + shownFile(cfg) + "."
+		checks[0].Detail = "Sandboxes run on the Modal account from " + shownFile(cfg) + "."
 		if !signed {
-			checks[0] = terminal.Check{Label: "Account", State: "No token", Detail: "No Modal token is set, and " + shownFile(cfg) +
-				" holds none.", Fix: "Get a token ID and secret at modal.com/settings and set ID and Secret, or sign in with the modal program.",
+			checks[0] = terminal.Check{Label: "Account", State: "No token", Detail: "No Modal token is set in the settings or in " + shownFile(cfg) +
+				".", Fix: "Get a token ID and secret at modal.com/settings and set ID and Secret, or sign in with the modal program.",
 				Setting: modalconfig.TokenID}
 		}
 	}

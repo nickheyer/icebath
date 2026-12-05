@@ -31,12 +31,12 @@ func (c checks) reach(_ context.Context, cfg *config.Config) ([]security.Finding
 	standing := c.relay.Standing(cfg)
 	remote := !relayserver.Loopback(cfg.GetString(relayconfig.Address))
 	if remote && cfg.GetBool(relayconfig.Remote) {
-		out = append(out, security.Finding{Key: "remote", Severity: security.High, Title: "Other computers reach the relay of your sign-ins",
-			About: "The relay takes requests at " + standing.Address + ", which other computers reach, and its keys cross the network " +
-				"without TLS, so anyone who sees one uses your providers' subscriptions as you.",
-			Fix: "Set Address under Relay to " + relayconfig.DefaultAddress + " and turn Other computers off, and reach it from elsewhere " +
-				"through a tunnel of TLS.",
-			Repairs: "Sets Address under Relay to " + relayconfig.DefaultAddress + " and turns Other computers off.",
+		out = append(out, security.Finding{Key: "remote", Severity: security.High, Title: "Other computers can reach the relay for your sign-ins",
+			About: "The relay accepts requests at " + standing.Address + ", which other computers can reach, and its keys cross the network " +
+				"without TLS, so anyone who sees a key can use your providers' subscriptions as you.",
+			Fix: "Set Address under Relay to " + relayconfig.DefaultAddress + ", turn off Remote access, and reach the relay from other " +
+				"computers through a TLS tunnel.",
+			Repairs: "Sets Address under Relay to " + relayconfig.DefaultAddress + " and turns off Remote access.",
 			Repair: func(context.Context) (string, error) {
 				if err := cfg.Set(relayconfig.Address, relayconfig.DefaultAddress); err != nil {
 					return "", err
@@ -44,16 +44,16 @@ func (c checks) reach(_ context.Context, cfg *config.Config) ([]security.Finding
 				if err := cfg.Set(relayconfig.Remote, false); err != nil {
 					return "", err
 				}
-				return "The relay takes requests from this computer alone now.", nil
+				return "The relay now accepts requests only from this computer.", nil
 			}})
 		clients, _ := c.relay.Clients(cfg)
 		for _, client := range clients {
 			if client.Limit == 0 {
 				out = append(out, security.Finding{Key: "unlimited/" + client.Name, Severity: security.Low,
-					Title: "A client of the relay has no limit, on an address other computers reach",
-					About: "Whoever holds the key of " + client.Name + " may send as many requests as your providers take, using up your " +
-						"subscriptions' limits.",
-					Fix: "Give " + client.Name + " a number of requests a minute on the page of the relay, or keep the relay to this computer."})
+					Title: "A relay client has no request limit, and other computers can reach the relay",
+					About: "Anyone with the key for " + client.Name + " can send unlimited requests through your providers and use up your " +
+						"subscription limits.",
+					Fix: "Set a request limit for " + client.Name + " on the relay page, or turn off Remote access."})
 			}
 		}
 	}

@@ -35,22 +35,22 @@ func (specs) Specs() []provider.Spec {
 		RequestHeaders:     guardrailHeaders,
 		Shape:              guardrail,
 		Settings: []config.Setting{
-			{Key: bedrockconfig.Region, Title: "AWS region", About: "Which AWS region requests are signed for and sent to.",
+			{Key: bedrockconfig.Region, Title: "AWS region", About: "AWS region for signing and sending requests.",
 				Help: "Pick the region where your account has the models turned on. Leave empty to follow AWS_REGION, AWS_DEFAULT_REGION, " +
 					"then the AWS profile.", Default: "", Empty: true, Options: regions},
-			{Key: bedrockconfig.FIPS, Title: "FIPS hosts", About: "Whether every call to AWS goes to a host whose TLS is validated against FIPS 140.",
-				Help: "Leave empty to follow AWS_USE_FIPS_ENDPOINT, then use_fips_endpoint of the AWS profile. A region with no FIPS host " +
-					"is refused, never sent to another host.", Default: "", Empty: true, Advanced: true, Options: config.Options(
+			{Key: bedrockconfig.FIPS, Title: "FIPS hosts", About: "Send every AWS call to a FIPS 140 validated host.",
+				Help: "Leave empty to follow AWS_USE_FIPS_ENDPOINT, then the AWS profile's use_fips_endpoint. A region without a FIPS " +
+					"host is refused, never sent to another host.", Default: "", Empty: true, Advanced: true, Options: config.Options(
 					config.Option{Value: "true", Title: "On", About: "Every call goes to a FIPS host"},
 					config.Option{Value: "false", Title: "Off", About: "Every call goes to the ordinary hosts"})},
-			{Key: bedrockconfig.DualStack, Title: "Dual-stack hosts", About: "Whether every call to AWS goes to a host that answers over IPv4 and IPv6.",
-				Help: "Leave empty to follow AWS_USE_DUALSTACK_ENDPOINT, then use_dualstack_endpoint of the AWS profile. AWS publishes " +
-					"none for Bedrock itself, so On refuses its calls.", Default: "", Empty: true, Advanced: true, Options: config.Options(
+			{Key: bedrockconfig.DualStack, Title: "Dual-stack hosts", About: "Send every AWS call to a host that answers over IPv4 and IPv6.",
+				Help: "Leave empty to follow AWS_USE_DUALSTACK_ENDPOINT, then the AWS profile's use_dualstack_endpoint. Bedrock has " +
+					"no dual-stack host, so On refuses its calls.", Default: "", Empty: true, Advanced: true, Options: config.Options(
 					config.Option{Value: "true", Title: "On", About: "Every call goes to a dual-stack host"},
 					config.Option{Value: "false", Title: "Off", About: "Every call goes to the ordinary hosts"})},
-			{Key: bedrockconfig.Guardrail, Title: "Guardrail ID", About: "The ID of the Bedrock guardrail that checks replies.",
+			{Key: bedrockconfig.Guardrail, Title: "Guardrail ID", About: "Bedrock guardrail that checks replies.",
 				Help: "Set the guardrail version as well.", Default: "", Advanced: true},
-			{Key: bedrockconfig.GuardrailVersion, Title: "Guardrail version", About: "The version of the Bedrock guardrail that checks replies.",
+			{Key: bedrockconfig.GuardrailVersion, Title: "Guardrail version", About: "Version of the Guardrail ID.",
 				Default: "", Advanced: true},
 			{Key: bedrockconfig.GuardrailStreaming, Title: "Guardrail streaming", About: "When the guardrail checks a reply that streams in.",
 				Default: "async", Advanced: true, Options: config.Options(
@@ -63,9 +63,9 @@ func (specs) Specs() []provider.Spec {
 		},
 		// An account is a Bedrock key or a profile of the AWS settings, so two AWS identities are two accounts of one provider
 		Account: []config.Setting{providerconfig.APIKey(),
-			{Key: bedrockconfig.Profile, Title: "AWS profile", About: "Which profile of your AWS settings this account signs in with.",
-				Help: "The profiles are those of the AWS settings files the profile's environment names, ~/.aws/config and ~/.aws/credentials " +
-					"when it names none. Leave empty to follow AWS_PROFILE, then the profile named default.", Default: "", Empty: true,
+			{Key: bedrockconfig.Profile, Title: "AWS profile", About: "AWS settings profile for this account's sign-in.",
+				Help: "Profiles come from the files in AWS_CONFIG_FILE and AWS_SHARED_CREDENTIALS_FILE, by default ~/.aws/config and " +
+					"~/.aws/credentials. Leave empty to follow AWS_PROFILE, then the default profile.", Default: "", Empty: true,
 				Custom: true, OptionsOf: profiles}},
 	}}
 }

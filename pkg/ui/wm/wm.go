@@ -2,6 +2,7 @@ package wm
 
 import (
 	"image/color"
+	"math"
 	"slices"
 	"time"
 
@@ -29,15 +30,14 @@ const (
 	slideFade     = 0.55
 	maxFloatPile  = 8
 	maxToasts     = 5
-	toastGap      = 2
 	cascadeSpeed  = 6.0
 	cascadeTail   = 6.0
 	cascadeBreath = 0.85
 	gripReach     = 5.0
 	compactRows   = 24
-	// Most colors the veil and the dim of the cards keep the shades of before they start their lists again: more than a screen shows at
-	// once even where it is all pictures drawn in cells, each cell of which has two colors of its own, so the shades of what is on screen
-	// are kept from frame to frame rather than made again for every frame
+	// maxShades is the limit on the shades that the veil and the card dim keep before they start over. A screen of cell pictures has two
+	// colors in every cell, and the limit is more than a screen shows at once, so the shades on screen are kept from frame to frame
+	// instead of made again on every frame.
 	maxShades = 1 << 16
 )
 
@@ -57,9 +57,9 @@ type resizer struct {
 	split *node
 }
 
-// Window manager that tiles cards per workspace, floats dialogs, animates every move and routes input
+// Model is the window manager: it tiles cards per workspace, floats dialogs, animates every move and routes input.
 type Model struct {
-	// Tab groups made so far, numbering the next one
+	// groups counts the tab groups made so far, and numbers the next one.
 	groups  int
 	theme   theme.Theme
 	clock   anim.Clock
@@ -67,36 +67,51 @@ type Model struct {
 	active  int
 	leaving *Workspace
 	overlay *entry
-	// Sticky overlays a later overlay covered, the newest last, each shown again when the one above it closes
+	// covered lists the sticky overlays that a later overlay covered, newest last. Each shows again when the overlay above it closes.
 	covered []*entry
 	parting *entry
 	veil    anim.Value
-	// Mouse tracking every frame asks the terminal for
+	// mouse is the mouse tracking mode that every frame requests from the terminal.
 	mouse tea.MouseMode
-	// Cell of the screen the terminal last reported the pointer at, and when
+	// pointer has the screen cell and the time from the terminal's last pointer report.
 	pointer struct {
 		x, y int
 		at   time.Time
 	}
-	// readout gives the text the bar shows as its last dial, and its level. It is nil when there is none
-	readout   func() (string, Level)
+	// readout gives the text that the bar shows as its last dial, and its level. It is nil when there is no readout.
+	readout func() (string, Level)
+	// toasts lists the toasts on screen, oldest first, including those on their way out. toastHot is the live toast under the pointer.
+	// toastWake is the due time of the toast tick on its way, and zero without one. toastDue is true when a toast restarted its time during
+	// a frame and needs a tick.
 	toasts    []*toast
-	sel       *selection
-	grab      *grab
-	resizer   *resizer
-	held      *entry
+	toastHot  *toast
+	toastWake time.Time
+	toastDue  bool
+	// notes is the notification log, oldest first, and notesRev counts its changes. silenced is true while notifications only enter the
+	// log, without a toast. tray is the notification tray under the bell.
+	notes    []*note
+	notesRev uint64
+	silenced bool
+	tray     trayState
+	sel      *selection
+	grab     *grab
+	resizer  *resizer
+	held     *entry
+	// pointed is the window, sheet or dialog under the pointer at its last move. It gets each move over its content (Hoverer), and a
+	// notice when the pointer leaves. It is nil while the pointer is over no content.
+	pointed   *entry
 	hover     *entry
 	hoverEdge region
 	hoverX    int
 	hoverY    int
 	hintHot   string
 	hot       barSpot
-	// Commands the app contributes, asked for at each use
+	// commandSource returns the app's commands. It is called on each use.
 	commandSource func() []Command
 	keys          *keys.Map
-	// Terminal answered the kitty keyboard query with flags, so it reports ctrl and shift on a letter apart
+	// kittyKeys is true when the terminal answered the kitty keyboard query with flags, so it reports ctrl and shift on a letter separately.
 	kittyKeys bool
-	// The leader key: whether the keys after it wait to be pressed, how long they wait and their sheet
+	// leader is the leader key's state: whether the keys after it are waiting, their time limit and their sheet.
 	leader    leaderState
 	recent    []string
 	empty     []string
@@ -115,8 +130,8 @@ type Model struct {
 	blurred   bool
 	focusSeen bool
 	resting   bool
-	// Frames in a row nothing moved, the clock resting on the second so a view drawn after one gets a frame, and whether the last frame
-	// moved anything
+	// idle counts the frames in a row that moved nothing. The clock rests on the second such frame, so a view drawn after a moving frame
+	// still gets a frame. moved is true when the last frame moved anything.
 	idle      int
 	moved     bool
 	phase     float64
@@ -133,70 +148,77 @@ type Model struct {
 	fieldX    anim.Value
 	fieldW    anim.Value
 	caret     int
-	// Gradients of the rings by their length, for a theme whose ring runs through colors, and the one color of a ring that does not
+	// rings caches the ring gradients by ring length for a theme with a multicolored ring, and stillRing is the single color for a theme
+	// with a one-color ring.
 	rings     map[int][]color.Color
 	flowing   bool
 	stillRing []color.Color
 	glyphs    map[string]uv.Cell
 	card      screen
 	buf       screen
-	// Count of the themes and keymaps put on, which every drawing kept between frames is kept by, and the scratch row a styled string is read
-	// into cells on
+	// look counts the themes and keymaps put on, and every drawing kept between frames is keyed by it. row is the scratch row for reading a
+	// styled string into cells.
 	look uint64
 	row  screen
-	// Lines of a view being drawn again by its rows
+	// lines has a view's lines while the view is drawn again by its rows.
 	lines []string
-	// The frame is drawn right to left while the window's language is written so, unless the app keeps it left to right. The regions of
-	// cards that keep their order, and the rows as last turned, by row
+	// mirror lets the frame be drawn right to left while the window's language is written right to left, unless the app keeps it left to
+	// right. keepers lists the card regions that keep their order, and rtl has the rows as last laid out right to left.
 	mirror  bool
 	keepers []Box
 	rtl     rtlRows
-	// Count of the frames composed, which the pictures placed by position are looked for in once each
+	// composed counts the frames composed, and the pictures placed by position are looked up once in each.
 	composed uint64
-	// printed is the screen's rows as last turned into text, and emptied is the empty stage's block as last drawn
+	// printed is the screen's rows as last turned into text, and emptied is the empty stage's block as last drawn.
 	printed printed
 	emptied laidEmpty
-	// Colors faded toward the surface by the dim of a card, and darkened under the veil, by the strength they were made at
+	// faded caches colors faded toward the surface by a card's dim, and dimmed caches colors darkened under the veil, both keyed by strength.
 	faded, dimmed shadeCache
-	// Which cells of a row being drawn belong to a picture drawn in cells, of the card being drawn and of the stage under it, and the
-	// share of the veil the stage is under while what goes over the veil is drawn, none before
+	// marks and below mark which cells in the row being drawn belong to a cell picture, in the card being drawn and in the stage under it.
+	// veiled is the veil's share over the stage while the layers over the veil are drawn, and zero before.
 	marks, below []bool
 	veiled       float64
-	// The screen as last drawn, handed back while nothing that shows changed since: a pointer moving over nothing that answers it, or a
-	// frame that moved nothing. Whether the message being handled changed nothing that shows, and whether one handled since the screen
-	// was last drawn did change it: the view is asked for at most once a frame, so several messages may pass before it is, and one that
-	// changed nothing never hides what one before it changed
+	// over lists the frames painted over the window that a sweep lights, from the sweep's last paint.
+	over []Box
+	// view is the screen as last drawn, returned while nothing that shows has changed since: a pointer moving over nothing that answers it,
+	// or a frame that moved nothing. viewed is true once a screen was drawn. unmoved is true while the message being handled changed
+	// nothing that shows, and owed is true when a message handled since the last drawing changed something. The view is requested at most
+	// once a frame, so several messages can pass before it is drawn, and a message that changed nothing never hides an earlier change.
 	view    tea.View
 	viewed  bool
 	unmoved bool
 	owed    bool
-	// Bar as last fitted, kept while nothing it fits from changed, and the text of the field of an open palette as last drawn
+	// fitted is the bar as last fitted, kept while its inputs stay the same. typed is the open palette's field text as last drawn, and
+	// fieldWords is the closed field's words as last made.
 	fitted     barFit
 	typed      laidInput
 	fieldWords fieldWords
-	// The manager's own commands, made once
+	// builtins lists the manager's own commands, made once.
 	builtins []Command
-	// Text the last sweep with the mouse copied and when, kept for a copy command run after it
+	// lastSel is the text that the last mouse sweep copied, and lastSelAt is the time it copied it. A copy command run later copies it again.
 	lastSel   string
 	lastSelAt time.Time
-	// How the bar fitted last, kept until it fits more loosely with room to spare, and the widest each dial has been with its text padded to
-	// it, by the count of the fits that saw it last
+	// barShape is the bar's last fit, kept until the bar fits more loosely with room to spare. dialWidths has each dial's widest width and
+	// its text padded to that width, with the count of the fit that last saw it, and dialGen is that count.
 	barShape   barShape
 	dialWidths map[dialKey]dialWidth
 	dialGen    uint64
-	// Count of the changes of the bar's status and of what it lays out, and what the bar was last fitted from besides the status
+	// barGen counts the changes to the bar's status and layout, and barGate lists the bar's other inputs as last fitted.
 	barGen  uint64
 	barGate barGate
-	// Sessions of this terminal as placed on the bar, what opens one by its key, and the command that lists them all
+	// sessions are this terminal's sessions as placed on the bar, sessionOpen opens one by its key, and sessionMore is the command that lists
+	// them all.
 	sessions    []sessionSpot
 	sessionOpen func(key string) tea.Cmd
 	sessionMore string
-	// Rows the bar is fitted from each frame, kept from frame to frame: the dials that say something and the same padded to their widths
+	// barDials and steadied keep the bar's dial rows from frame to frame: the dials with text, and the same dials padded to their widths.
+	// barHidden has the keys of the dials the bar's last fit left out for want of room (BarHides).
 	barDials, steadied []Segment
-	// Lanes of the bar as last made, and the words of the waiting item the first waiting sheet makes
+	barHidden          map[string]bool
+	// sheetLanes has the bar's lanes as last made, and sheetNote has the waiting item's words that the first waiting sheet makes.
 	sheetLanes map[*Workspace]Lane
 	sheetNote  sheetNote
-	// The spaces, their cards, the keys of the cards, the focus or the arrangement changed since Reshaped was last asked
+	// reshaped is true when the spaces, their cards, the card keys, the focus or the arrangement changed since Reshaped was last called.
 	reshaped bool
 }
 
@@ -239,6 +261,8 @@ func New(opts ...Option) *Model {
 		glyphs: map[string]uv.Cell{},
 		mirror: true,
 	}
+	m.tray.fade = fast(0)
+	m.tray.frame.decode = 1
 	m.SetTheme(theme.Blackwall())
 	for _, o := range opts {
 		o(m)
@@ -249,7 +273,7 @@ func New(opts ...Option) *Model {
 // Starts the frame clock
 func (m *Model) Init() tea.Cmd { return m.wake() }
 
-// Routes frames to the animation, keys to the focused card, and the mouse to the card under it
+// Update routes frames to the animation, keys to the focused card, and the mouse to the card under it.
 func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	// Any message may change what shows, unless the handling of it below finds it changed nothing. One that did leaves the screen owed
 	// a drawing until it is drawn
@@ -268,6 +292,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		before := m.flow()
 		moving := m.Advance(frame.DT)
+		due := m.takeToastTick()
 		// A spring comes to rest on its target on the first frame that reports nothing moving, which may move what shows by a shade or a
 		// cell, so only a frame after one that moved nothing either is known to move nothing
 		still := !moving && !m.moved
@@ -285,27 +310,37 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		if m.idle > 1 && m.canRest() {
 			m.resting = true
-			return m, nil
+			return m, due
 		}
-		return m, m.clock.Next(moving)
+		return m, tea.Batch(m.clock.Next(moving), due)
 	case tea.KeyPressMsg:
 		return m, m.after(m.handleKey(msg))
 	case tea.KeyReleaseMsg, tea.PasteMsg, tea.PasteStartMsg, tea.PasteEndMsg:
 		return m, m.after(m.sendFocused(msg))
 	case tea.MouseMsg:
 		cmd := m.handleMouse(msg)
-		// A pointer moving over nothing that answers it changes nothing that shows, so it wakes no frames, unless the flow of the frames
-		// shows on screen, which input keeps going a while longer
+		// A pointer moving over areas that do not react to it changes nothing visible, so it does not wake any frames, unless the frame flow
+		// shows on screen, which input keeps running a while longer
 		if m.unmoved && !m.flow().shows() {
 			return m, cmd
 		}
 		return m, m.after(cmd)
 	case tea.FocusMsg:
 		m.blurred, m.focusSeen = false, true
+		// The open tray shows the notifications that arrived while the terminal was away, so the user sees them now
+		if m.tray.on {
+			m.seeAll()
+		}
 		return m, tea.Batch(m.sendFocused(msg), m.wake())
 	case tea.BlurMsg:
 		m.blurred, m.focusSeen = true, true
-		return m, m.sendFocused(msg)
+		// The pointer is somewhere else now, so no toast waits for it
+		m.pointer.at = time.Time{}
+		cmd := m.sendFocused(msg)
+		if m.hoverToasts() {
+			cmd = tea.Batch(cmd, m.armToasts())
+		}
+		return m, cmd
 	case tea.KeyboardEnhancementsMsg:
 		m.kittyKeys = msg.SupportsKeyDisambiguation()
 		m.keys.SetShiftApart(m.kittyKeys)
@@ -313,8 +348,21 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case Intent:
 		return m, m.after(m.handleIntent(msg))
 	case toastTickMsg:
-		m.pruneToasts()
-		return m, m.wake()
+		if msg.at.Equal(m.toastWake) {
+			m.toastWake = time.Time{}
+		}
+		if !m.pruneToasts() {
+			m.unmoved = true
+			return m, m.armToasts()
+		}
+		return m, tea.Batch(m.armToasts(), m.wake())
+	case trayTickMsg:
+		// Only the last tick asked for counts, and it draws the arrival times again
+		if !m.tray.on || msg.n != m.tray.ticks {
+			m.unmoved = true
+			return m, nil
+		}
+		return m, m.trayTick()
 	case sheetTickMsg:
 		return m, m.wake()
 	case leaderTickMsg:
@@ -356,10 +404,10 @@ func (m *Model) after(cmd tea.Cmd) tea.Cmd {
 // Frames with nothing moving and no input after which the ambient flow of the frames stops, eight seconds at the idle rate
 const ambientRestFrames = 240
 
-// Reports whether the clock may stop between frames: once the terminal is blurred or motion is off, at once while nothing on screen
-// follows the flow of the frames, and with the flow showing once nothing moved and nothing was typed or clicked for a while, so a window
-// left alone costs no frames. Input starts the clock again, and a toast's own tick wakes it to see the toast out. A card on the stage that
-// asks for frames or beats with an urgency keeps it going
+// canRest reports whether the clock can stop between frames: when the terminal is blurred or motion is off, immediately while nothing on
+// screen follows the frame flow, and, with the flow showing, after a while without movement, typing or clicks, so an idle window does not
+// cost any frames. Input restarts the clock, and a toast's own tick wakes it to finish the toast's exit. A card on the stage that requests
+// frames or beats with an urgency keeps the clock running
 func (m *Model) canRest() bool {
 	if m.awake() || m.beating() {
 		return false
@@ -503,7 +551,7 @@ func (m *Model) AddWorkspace(id string, cards ...Card) (*Workspace, tea.Cmd) {
 			continue
 		}
 		e := m.newEntry(c, ws)
-		ws.addTile(e)
+		ws.addTile(e, m.grid())
 		if ws.focus == nil {
 			ws.focus = e
 		}
@@ -520,7 +568,8 @@ func (m *Model) AddWorkspace(id string, cards ...Card) (*Workspace, tea.Cmd) {
 	return ws, tea.Batch(append(cmds, m.wake())...)
 }
 
-// Shows workspace i, sliding the stage toward it
+// Switch shows workspace i. The stage slides toward it: the workspace on the stage slides a screen's width out to one side, and workspace
+// i slides in from the other side, starting just out of sight since the stage has no side margin.
 func (m *Model) Switch(i int) tea.Cmd {
 	if i < 0 || i >= len(m.spaces) || i == m.active {
 		return m.nudge()
@@ -532,18 +581,19 @@ func (m *Model) Switch(i int) tea.Cmd {
 	}
 	var cmds []tea.Cmd
 	if old != nil {
-		m.letGo()
+		cmds = append(cmds, m.letGo())
+		m.pointAt(nil, 0, 0)
 		m.sel = nil
 		if old.focus != nil {
 			cmds = append(cmds, m.send(old.focus, FocusMsg{}))
 		}
-		old.shift.Set(-dir * float64(m.width+2))
+		old.shift.Set(-dir * float64(m.width))
 		m.leaving = old
 	}
 	m.active = i
 	ws := m.spaces[i]
 	ws.urgent = false
-	ws.shift.Pos, ws.shift.Vel = dir*float64(m.width+2), 0
+	ws.shift.Pos, ws.shift.Vel = dir*float64(m.width), 0
 	ws.shift.Set(0)
 	if m.motion == 0 {
 		ws.shift.Snap()
@@ -624,7 +674,7 @@ func (m *Model) adopt(ws *Workspace, c Card, origin Box) *entry {
 	e := m.newEntry(c, ws)
 	e.origin = origin
 	if !floats(c) {
-		ws.addTile(e)
+		ws.addTile(e, m.grid())
 		return e
 	}
 	e.floating = true
@@ -758,17 +808,34 @@ func (m *Model) Pointer() (x, y int, at time.Time, ok bool) {
 	return m.pointer.x, m.pointer.y, m.pointer.at, true
 }
 
-// Screen box the toasts take now, the right half of the rows they stack in, false while none shows
+// ToastRegion returns the screen box around the live toasts' frames at their resting places, from the first toast's top to the last
+// toast's bottom, and false while no live toast shows.
 func (m *Model) ToastRegion() (Box, bool) {
-	if len(m.toasts) == 0 || m.width < 12 {
+	var out Box
+	for _, tt := range m.toasts {
+		if tt.gone {
+			continue
+		}
+		d := m.toastRows(tt)
+		if d.w <= 0 {
+			continue
+		}
+		at := Box{X: max(m.width-m.edgeX()-d.w, 0), Y: int(math.Round(tt.y.Target)), W: d.w, H: d.h}
+		if out.empty() {
+			out = at
+			continue
+		}
+		x0, y0 := min(out.X, at.X), min(out.Y, at.Y)
+		x1, y1 := max(out.X+out.W, at.X+at.W), max(out.Y+out.H, at.Y+at.H)
+		out = Box{X: x0, Y: y0, W: x1 - x0, H: y1 - y0}
+	}
+	if out.empty() {
 		return Box{}, false
 	}
-	w := max(10, m.width/2) + m.edgeX() + 2
-	rows := 0
-	for _, tt := range m.toasts {
-		rows += len(m.toastRows(tt).lines) + toastGap - 1
-	}
-	return Box{X: max(m.width-w, 0), Y: barHeight, W: min(w, m.width), H: rows}, true
+	// The region is cut where the bar and the screen's sides end
+	x0, y0 := max(out.X, 0), max(out.Y, barHeight)
+	x1, y1 := min(out.X+out.W, m.width), min(out.Y+out.H, m.height)
+	return Box{X: x0, Y: y0, W: max(x1-x0, 0), H: max(y1-y0, 0)}, true
 }
 
 // Card with the key and the workspace holding it, a tab of a group included
@@ -804,6 +871,23 @@ func (m *Model) WorkspaceOf(c Card) *Workspace {
 		return e.ws
 	}
 	return nil
+}
+
+// Covered reports whether the card is out of view on its workspace: a tile behind another card zoomed to fill the stage, or a tab that its
+// group does not show.
+func (m *Model) Covered(c Card) bool {
+	e := m.entryOf(c)
+	if e == nil {
+		return false
+	}
+	if hidden(e) {
+		return true
+	}
+	if g, ok := e.card.(*Tabs); ok && e.card != c {
+		shown, _ := g.Active()
+		return shown != c
+	}
+	return false
 }
 
 // Moves focus to the nearest tile in the direction, floats first stepping back to the tiles
@@ -850,7 +934,10 @@ func (m *Model) Cycle(k int) tea.Cmd {
 	return m.focusEntry(all[((i+k)%len(all)+len(all))%len(all)])
 }
 
-// Trades the focused tile with its neighbor in the direction, or nudges a float by a few cells
+// floatStepX and floatStepY are the columns and rows a move key nudges a floating window by.
+const floatStepX, floatStepY = 4, 2
+
+// Move trades the focused tile with its neighbor in the direction, or nudges a floating window by floatStepX columns or floatStepY rows.
 func (m *Model) Move(d Dir) tea.Cmd {
 	ws := m.Active()
 	e := m.focused()
@@ -861,13 +948,13 @@ func (m *Model) Move(d Dir) tea.Cmd {
 		dx, dy := 0, 0
 		switch d {
 		case Left:
-			dx = -4
+			dx = -floatStepX
 		case Right:
-			dx = 4
+			dx = floatStepX
 		case Up:
-			dy = -2
+			dy = -floatStepY
 		case Down:
-			dy = 2
+			dy = floatStepY
 		}
 		e.fbox.X += dx
 		e.fbox.Y += dy
@@ -918,7 +1005,8 @@ func (m *Model) ToggleFloat() tea.Cmd {
 	return m.setFloat(e, !e.floating)
 }
 
-// Changes the master share of the stage by delta, or the split the focused tile was cut off by
+// Resize changes the stage's master share by delta, or the split that cut the focused tile off. A change that would take a window under
+// its minimum size stops at that size, and a change that can't move the cut at all rattles the window.
 func (m *Model) Resize(delta float64) tea.Cmd {
 	ws := m.Active()
 	if ws == nil {
@@ -929,16 +1017,25 @@ func (m *Model) Resize(delta float64) tea.Cmd {
 		if n == nil || n.parent == nil {
 			return m.nudge()
 		}
-		if n.parent.a == n {
-			n.parent.ratio = clampSplit(clampSplit(n.parent.ratio) + delta)
-		} else {
-			n.parent.ratio = clampSplit(clampSplit(n.parent.ratio) - delta)
+		p := n.parent
+		if p.b == n {
+			delta = -delta
 		}
+		lo, hi := p.splitRange(m.grid())
+		was := min(max(p.ratio, lo), hi)
+		r := min(max(was+delta, lo), hi)
+		if r == was {
+			return m.nudge()
+		}
+		p.ratio = r
 		m.retarget(ws)
 		return m.wake()
 	}
-	r := clampRatio(ws.ratio + delta)
-	if r == ws.ratio {
+	st := m.stage()
+	lo, hi := masterRange(st.W, st.H, m.grid())
+	was := min(max(ws.ratio, lo), hi)
+	r := min(max(was+delta, lo), hi)
+	if r == was {
 		return m.nudge()
 	}
 	ws.ratio = r
@@ -980,7 +1077,7 @@ func (m *Model) SetLayout(mode Mode) tea.Cmd {
 	}
 	ws.mode = mode
 	if mode == Dwindle {
-		ws.rebuildTree(m.stage(), m.gaps())
+		ws.rebuildTree(m.stage(), m.grid())
 	} else {
 		ws.syncTiles()
 		ws.tree = nil
@@ -991,21 +1088,31 @@ func (m *Model) SetLayout(mode Mode) tea.Cmd {
 
 // stage returns the box every window sits in: the full width of the screen under the bar, inside the blank rows above and below.
 func (m *Model) stage() Box {
-	my := m.marginY()
-	return Box{0, my, m.width, m.stageHeight() - 2*my}
+	top, bottom := m.margins()
+	return Box{0, top, m.width, max(m.stageHeight()-top-bottom, 0)}
 }
 
-// marginY returns the blank rows above and below the stage. A terminal of compactRows rows or fewer, or one too short to fit a window
-// otherwise, has none. The stage has no side margin.
-func (m *Model) marginY() int {
-	if m.height <= compactRows || m.stageHeight()-2*space.InsetY < minRows {
-		return 0
+// margins returns the blank rows above and below the stage, space.InsetY each. The rows above part the bar's text from the top edges of
+// the windows, so they stay at every height. The rows below are given up on a terminal of compactRows rows or fewer, and on one too short
+// to fit a minimum frame with them, since nothing lies under the stage. The stage has no side margin.
+func (m *Model) margins() (top, bottom int) {
+	room := m.stageHeight()
+	top = min(space.InsetY, room)
+	if m.height > compactRows && room-top-space.InsetY >= m.grid().minH {
+		bottom = space.InsetY
 	}
-	return space.InsetY
+	return top, bottom
 }
 
-// edgeX returns the blank columns the bar's ends and the toasts keep from the screen's sides.
-func (m *Model) edgeX() int { return space.InsetX }
+// edgeX returns the columns the bar's first and last pieces, the toasts and the tray keep from the screen's sides: edgeLead, the columns a
+// frame's top edge keeps before its first piece and after its last, so the bar lines up with the top edge of a window spanning the screen.
+func (m *Model) edgeX() int { return edgeLead }
+
+// toastTop returns the screen row the first toast starts at: the stage's top row, under the blank rows the stage keeps below the bar.
+func (m *Model) toastTop() int {
+	top, _ := m.margins()
+	return barHeight + top
+}
 
 // gap is the number of blank columns between windows side by side and the number of blank rows between windows one over the other.
 type gap struct {
@@ -1015,13 +1122,11 @@ type gap struct {
 // gaps returns the space between two windows on the stage, the same as a frame's inset so that every gap reads alike.
 func (m *Model) gaps() gap { return gap{x: m.insetX(), y: space.InsetY} }
 
+// grid returns the gap between windows and the minimum sizes the layout gives them on this terminal, with the compact inset on a narrow one.
+func (m *Model) grid() grid { return grid{gap: m.gaps(), minimums: minimumsAt(m.insetX())} }
+
 // insetX returns the number of blank columns between a vertical line and the content beside it, fewer on a narrow terminal.
-func (m *Model) insetX() int {
-	if m.width <= space.CompactCols {
-		return space.CompactInsetX
-	}
-	return space.InsetX
-}
+func (m *Model) insetX() int { return space.InsetXAt(m.width) }
 
 // Switches the workspace on the stage between the master and dwindle arrangements
 func (m *Model) ToggleLayout() tea.Cmd {
@@ -1211,7 +1316,8 @@ func (m *Model) SetEmptyHints(ids ...string) { m.empty = ids }
 // Frames a size change has to settle for before cards draw themselves at their new size
 const resizeHold = 6
 
-// Resizes the stage, snapping placed cards to their new boxes, which keep their drawing while more sizes may follow
+// SetSize resizes the stage and snaps placed cards to their new boxes, which keep their drawing while more sizes may follow. The toasts
+// take their places at the new size.
 func (m *Model) SetSize(w, h int) {
 	if (w != m.width || h != m.height) && m.motion > 0 {
 		m.hold = resizeHold
@@ -1238,6 +1344,12 @@ func (m *Model) SetSize(w, h int) {
 	m.chipW.Snap()
 	m.fieldX.Snap()
 	m.fieldW.Snap()
+	// The toasts take their places at the new width at once, and those the screen has no more room for leave
+	m.stackToasts()
+	for _, t := range m.toasts {
+		t.y.Snap()
+	}
+	m.crowdToasts()
 }
 
 // Screen size the manager was last given
@@ -1331,6 +1443,7 @@ func (m *Model) closeEntry(e *entry) tea.Cmd {
 	if m.grab != nil && m.grab.e == e {
 		m.letGo()
 	}
+	m.unpoint(e)
 	if m.sel != nil && m.sel.e == e {
 		m.sel = nil
 	}
@@ -1416,7 +1529,7 @@ func (m *Model) setFloat(e *entry, on bool) tea.Cmd {
 		ws.addFloat(e)
 	} else {
 		e.fit = Box{}
-		ws.addTile(e)
+		ws.addTile(e, m.grid())
 	}
 	ws.focus = e
 	m.retarget(ws)
@@ -1424,7 +1537,9 @@ func (m *Model) setFloat(e *entry, on bool) tea.Cmd {
 }
 
 // floatBox returns the opening box for a float inside the stage: the card's size plus the border and inset, or 90% of its previous tile
-// frame, centered on that frame. It records the card's size in the entry's fit.
+// frame, and never under the minimum frame while the stage has room for one. It is centered on that frame, or on the stage for a float with
+// no frame before, an odd leftover column going to the right and an odd leftover row going below, and clamped inside the stage. It records
+// the card's size in the entry's fit.
 func (m *Model) floatBox(e *entry, from Box) Box {
 	st := m.stage()
 	cw, ch := minSize(e.card)
@@ -1445,7 +1560,8 @@ func (m *Model) floatBox(e *entry, from Box) Box {
 	if h <= 0 {
 		h = st.H*3/5 + 2 + 2*space.InsetY
 	}
-	w, h = min(max(w, 12), st.W), min(max(h, 4), st.H)
+	least := m.grid()
+	w, h = min(max(w, least.minW), st.W), min(max(h, least.minH), st.H)
 	x, y := st.X+(st.W-w)/2, st.Y+(st.H-h)/2
 	if !from.empty() {
 		x, y = from.X+(from.W-w)/2, from.Y+(from.H-h)/2
@@ -1461,7 +1577,8 @@ func clampIn(b, area Box) Box {
 	return b
 }
 
-// Recomputes the resting boxes of a workspace and starts new cards from their pop in position
+// retarget computes the workspace's resting boxes again, the windows gaps() apart inside the stage, and starts new cards from where they
+// pop in.
 func (m *Model) retarget(ws *Workspace) {
 	m.reshape()
 	if m.width == 0 || m.height == 0 {
@@ -1474,17 +1591,18 @@ func (m *Model) retarget(ws *Workspace) {
 	}
 	st := m.stage()
 	if ws.mode == Dwindle && ws.tree != nil {
-		ws.tree.layout(st, m.gaps())
+		ws.tree.layout(st, m.grid())
 	} else {
-		boxes := arrange(st.W, st.H, len(live), ws.ratio, weights, m.gaps(), ws.MainCount())
+		boxes := arrange(st.W, st.H, len(live), ws.ratio, weights, m.grid(), ws.MainCount())
 		for i, e := range live {
 			e.box = boxes[i]
 			e.box.X += st.X
 			e.box.Y += st.Y
 		}
 	}
+	// A zoomed window fills the stage, keeping the blank rows above and below it that every window keeps
 	if ws.zoom != nil {
-		ws.zoom.box = Box{0, 0, m.width, m.stageHeight()}
+		ws.zoom.box = st
 	}
 	for _, e := range ws.floats {
 		e.fbox = clampIn(e.fbox, st)
@@ -1559,14 +1677,70 @@ func (m *Model) nudge() tea.Cmd {
 	return m.wake()
 }
 
-// Releases any dragged card so it springs back into its slot
-func (m *Model) letGo() {
+// letGo releases any carried card so it springs back into its slot, ends an edge resize, and ends a drag that a card grabbed. That card
+// gets the missed release at the pointer's last cell. It returns the card's command for the release.
+func (m *Model) letGo() tea.Cmd {
 	if m.grab != nil {
 		m.grab.e.held = false
 		m.grab = nil
 	}
 	m.resizer = nil
+	h := m.held
 	m.held = nil
+	if h == nil || h.closing {
+		return nil
+	}
+	return m.forward(h, tea.MouseReleaseMsg(tea.Mouse{X: m.pointer.x, Y: m.pointer.y, Button: tea.MouseLeft}))
+}
+
+// pointAt tells the content under the pointer where the pointer is, in that content's cells, tells the content that the pointer left,
+// and reports whether either look changed. Only a content with a changed look is drawn again. A nil entry means that the pointer is over
+// no content.
+func (m *Model) pointAt(e *entry, x, y int) bool {
+	changed := false
+	if old := m.pointed; old != nil && old != e {
+		if m.hoverAt(old, -1, -1) {
+			old.dirty, changed = true, true
+		}
+	}
+	m.pointed = e
+	if e != nil && m.hoverAt(e, x, y) {
+		e.dirty, changed = true, true
+	}
+	return changed
+}
+
+// unpoint forgets an entry that leaves the screen as the content under the pointer and as the content holding a drag, so neither the
+// pointer nor a drag reaches it any longer. The card puts its light out and releases its held control, so it shows neither when it comes
+// back, like a dialog kept beneath another.
+func (m *Model) unpoint(e *entry) {
+	if m.pointed == e {
+		m.pointed = nil
+		if m.hoverAt(e, -1, -1) {
+			e.dirty = true
+		}
+	}
+	if m.held == e {
+		m.held = nil
+		m.send(e, tea.MouseReleaseMsg(tea.Mouse{X: -1, Y: -1, Button: tea.MouseLeft}))
+	}
+}
+
+// pointedAt returns the content under a stage point and the point in that content's cells: a sheet's content where the card shows a sheet
+// there, otherwise the card's content. It returns nil over a frame's border or inset, over a sheet's border or inset, and over a frame
+// that shows only its glyph chip.
+func (m *Model) pointedAt(e *entry, sx, sy int) (*entry, int, int) {
+	if e == nil || e.closing || m.regionIn(e, sx, sy) != rContent {
+		return nil, 0, 0
+	}
+	if sf, ok := m.sheetAt(e); ok && sf.frame.contains(sx, sy) {
+		if !sf.shows || !sf.inner.contains(sx, sy) {
+			return nil, 0, 0
+		}
+		return showing(e), sx - sf.inner.X, sy - sf.inner.Y
+	}
+	c := m.contentRect(e.frame())
+	return e, sx - c.X, sy - c.Y
 }
 
 func (m *Model) send(e *entry, msg tea.Msg) tea.Cmd {
@@ -1653,7 +1827,7 @@ func (m *Model) carry(e *entry, ws *Workspace) []tea.Cmd {
 		e.fbox = m.floatBox(e, Box{})
 		ws.addFloat(e)
 	} else {
-		ws.addTile(e)
+		ws.addTile(e, m.grid())
 	}
 	m.retarget(ws)
 	return cmds
@@ -1678,8 +1852,8 @@ func (m *Model) CloseWorkspace() tea.Cmd {
 	return m.RemoveWorkspace(m.active)
 }
 
-// Advances every animation by dt seconds and reports whether anything on screen is still moving, the cards of the workspaces off the stage
-// moving on without counting
+// Advance moves every animation forward by dt seconds and reports whether anything on screen is still moving. The cards in workspaces off
+// the stage move too, without counting.
 func (m *Model) Advance(dt float64) bool {
 	moving := false
 	for i, ws := range m.spaces {
@@ -1710,6 +1884,7 @@ func (m *Model) Advance(dt float64) bool {
 		moving = m.veil.StepLevels(dt/m.motion, fadeSteps) || moving
 	}
 	moving = m.stepToasts(dt) || moving
+	moving = m.stepTray(dt) || moving
 	moving = m.stepBar(dt) || moving
 	if m.hold > 0 {
 		m.hold--

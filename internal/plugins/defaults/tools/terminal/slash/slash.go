@@ -134,9 +134,9 @@ func (c commands) list(ctx context.Context, session string, r reach) string {
 			if view.Session != id {
 				continue
 			}
-			fmt.Fprintf(&out, "- `%s` · %s · `%s`\n", view.ID, state(view), strs.Clip(strs.Line(view.Command), 80))
+			fmt.Fprintf(&out, "- `%s` · %s · `%s`\n", view.ID, state(view), strs.Line(view.Command))
 			if line := strs.Last(view.Tail); line != "" {
-				fmt.Fprintf(&out, "  Last output: %s\n", strs.Clip(strs.Line(line), 120))
+				fmt.Fprintf(&out, "  Last output: %s\n", strs.Line(line))
 			}
 		}
 	}
@@ -188,8 +188,8 @@ func heading(id string, titles map[string]string) string {
 	case titles[id] != "":
 		return titles[id]
 	}
-	// A session with no title is named by the start of its id
-	return strs.Head(id, 8)
+	// A session with no title is named by its id
+	return id
 }
 
 // How the process stands: running and for how long, or how it ended and how long ago
@@ -221,7 +221,7 @@ func (c commands) read(id string, r reach) (string, error) {
 	if !ok {
 		return "", absent(id)
 	}
-	head := fmt.Sprintf("`%s` · %s · `%s`", view.ID, state(view), strs.Clip(strs.Line(view.Command), 80))
+	head := fmt.Sprintf("`%s` · %s · `%s`", view.ID, state(view), strs.Line(view.Command))
 	if strings.TrimSpace(view.Tail) == "" {
 		return head + "\n\nNo output yet.", nil
 	}

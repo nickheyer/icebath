@@ -75,7 +75,7 @@ func pinnedNote(job *Job, ran *runner.Run) string {
 	held := job.Model
 	switch {
 	case job.Model == "":
-		held = "the default model of " + job.Provider
+		held = "the default model on " + job.Provider
 	case job.Provider != "":
 		held += " on " + job.Provider
 	}

@@ -151,7 +151,7 @@ func (r *registrant) spawnSandbox(cfg *config.Config, env terminal.Environment, 
 		pid, _ = strconv.Atoi(words[0])
 	}
 	if pid <= 0 {
-		return errors.New("Chromium could not be started in the sandbox: " + strs.Tail(strings.ToValidUTF8(string(out.Stderr), "�"), 500))
+		return errors.New("Chromium could not be started in the sandbox: " + strings.TrimSpace(strings.ToValidUTF8(string(out.Stderr), "�")))
 	}
 	start := ""
 	if len(words) > 1 {

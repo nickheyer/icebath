@@ -96,10 +96,10 @@ func Register(transports *transport.Registry, toolset *tools.Registry, kinds *ex
 	metrics.Register(c)
 }
 
-// Brings no wire of its own
+// Factories returns nil because middleware does not add any API modes
 func (*chain) Factories() map[provider.APIMode]provider.Factory { return nil }
 
-// Brings no tool of its own
+// Tools returns nil because middleware does not add any tools
 func (*chain) Tools() []tools.Def { return nil }
 
 // One middleware an extension registered, with the guest of its code
@@ -545,16 +545,16 @@ func (c *chain) check(_ context.Context, cfg *config.Config) ([]doctor.Finding, 
 	for _, l := range links(c.host.Known(profile)) {
 		if count, last := c.failing(profile, l); count > 0 {
 			level := doctor.Warn
-			fix := "Look at the log of " + l.extension.Title() + " in /extensions; its middleware is passed over while it fails."
+			fix := "Check the " + l.extension.Title() + " log in /extensions. Its middleware is skipped while it fails."
 			if l.spec.GetClosed() {
 				level = doctor.Fail
-				fix = "Look at the log of " + l.extension.Title() + " in /extensions; requests fail while it does, as it holds them closed."
+				fix = "Check the " + l.extension.Title() + " log in /extensions. Requests fail while its middleware fails, because it fails closed."
 			}
 			out = append(out, doctor.Finding{Status: level, Text: strs.Capital(l.said()) + " failed " + strs.Count(count, "time") +
 				" in the last hour", Detail: strs.Full(last), Fix: fix, Key: "failing:" + l.extension.Name + "/" + l.key})
 			continue
 		}
-		out = append(out, doctor.Finding{Status: doctor.Note, Text: strs.Capital(l.said()) + " stands in the path of " + l.takes(),
+		out = append(out, doctor.Finding{Status: doctor.Note, Text: strs.Capital(l.said()) + " intercepts " + l.takes(),
 			Key: "path:" + l.extension.Name + "/" + l.key})
 	}
 	return out, nil

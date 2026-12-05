@@ -20,14 +20,13 @@ import (
 // Word of /curator that opens the snapshots
 const snapshotsArg = "snapshots"
 
-// Width the diff of a changed file is wrapped at in the detail of its row
-const diffWidth = 100
-
-// What a snapshot was taken for, as its row reads: before the run of a time the history still holds, otherwise the reason it keeps
+// purpose returns a snapshot row's reason: the run it preceded when the history still has that run, otherwise the stored reason
 func (p *page) purpose(snap *curatorv1.Snapshot) string {
 	if id := snap.GetRun(); id != "" {
 		if run := p.find(id); run != nil {
-			return "Before the run of " + render.When(run.GetStarted().AsTime())
+			if on := render.On(run.GetStarted().AsTime()); on != "" {
+				return "Before the run " + on
+			}
 		}
 		return "Before a run"
 	}
@@ -51,9 +50,10 @@ func (p *page) snapshots() tea.Cmd {
 			response, err := p.service.Snapshots(p.kit.Env.Ctx, request)
 			return func() tea.Cmd {
 				loaded, failure = true, err
-				if err == nil {
-					listed = response
+				if err != nil {
+					return p.hub.Fail(tui.Reason(err))
 				}
+				listed = response
 				return nil
 			}
 		})
@@ -79,19 +79,12 @@ func (p *page) snapshots() tea.Cmd {
 		Key:     Screen + ":" + snapshotsArg,
 		Context: cards.HubContext,
 		Primary: "hub.use",
-		Intro: func() []string {
-			lines := []string{"Copies of your skills taken before runs changed them, and by hand. Each shows what changed since, and puts " +
-				"every skill or one skill back as it was."}
-			switch {
-			case !loaded || failure != nil:
-			case listed.GetEnabled():
-				lines = append(lines, render.Dim("A run that changes your skills takes one first. The newest "+
-					strs.Count(int(listed.GetKeep()), "snapshot")+" are kept.", t))
-			default:
-				lines = append(lines, render.Warm("Runs take none first now, as Back up first is off. Those taken before stay until "+
-					"removed.", t))
+		// The frame's trailer shows the snapshot limit while runs take a snapshot first.
+		Status: func() string {
+			if !loaded || failure != nil || !listed.GetEnabled() {
+				return ""
 			}
-			return lines
+			return "Keeps the newest " + strs.Count(int(listed.GetKeep()), "snapshot")
 		},
 		Columns: []render.Column{{}, {Flex: 1}, {}, {}},
 		Rows: func() [][]string {
@@ -111,7 +104,7 @@ func (p *page) snapshots() tea.Cmd {
 				render.Bytes(snap.GetBytes())+". Kept as "+snap.GetId()+".", t)}
 		},
 		Empty: func() string {
-			return tui.Waiting(loaded, failure, "No snapshots yet. A run that changes your skills takes one first, or take one now.")
+			return tui.Waiting(loaded, failure, "No snapshots yet.")
 		},
 		Free: map[string]bool{"hub.add": true, "hub.refresh": true},
 		Hints: func(_ *cards.List, i int) []wm.Hint {
@@ -195,12 +188,28 @@ func (p *page) snapshotPage(id string, reread func() tea.Cmd) tea.Cmd {
 			}
 			return func() tea.Cmd {
 				loaded, failure = true, err
-				if err == nil {
-					snap, diff = found, changed
+				if err != nil {
+					return p.hub.Fail(tui.Reason(err))
 				}
+				snap, diff = found, changed
 				return nil
 			}
 		})
+	}
+	// summary returns the Restore row's detail lines: what the snapshot is and has, and how many files changed since.
+	summary := func() []string {
+		lines := []string{p.purpose(snap) + ", " + render.When(snap.GetCreated().AsTime()) + ". Has " +
+			strs.Count(int(snap.GetSkillFiles()), "skill") + " in " + render.Bytes(snap.GetBytes()) + "."}
+		against := "your current skills"
+		if other := diff.GetAgainst(); other != "" {
+			against = "the snapshot taken after it, " + other
+		}
+		changed := len(diff.GetChanges())
+		if changed == 0 {
+			return append(lines, render.Dim("Nothing changed between it and "+against+".", t))
+		}
+		return append(lines, render.Dim(strs.Count(changed, "file")+" of "+strs.Count(len(diff.GetSkills()), "skill")+
+			" changed between it and "+against+".", t))
 	}
 	// Puts the folder of one skill back, or every skill for none, after a question, then reads everything the restore changed again
 	restore := func(l *cards.List, folder string) {
@@ -208,7 +217,7 @@ func (p *page) snapshotPage(id string, reread func() tea.Cmd) tea.Cmd {
 		if folder != "" {
 			text = "Put " + folder + " back as it was on " + render.When(snap.GetCreated().AsTime()) + "? A skill made there since goes."
 		}
-		l.Confirm(cards.Question{Text: text + " A snapshot of your skills as they are now is taken first, which takes this back.",
+		l.Confirm(cards.Question{Text: text + " A snapshot of your current skills is taken first, so you can undo this.",
 			Verb: "Restore"}, func() tea.Cmd {
 			p.hub.Busy("Putting back...")
 			request := &curatorv1.RestoreSnapshotRequest{Profile: p.profile, Id: id, Folder: folder}
@@ -224,8 +233,8 @@ func (p *page) snapshotPage(id string, reread func() tea.Cmd) tea.Cmd {
 			return nil
 		}
 		out := []snapRow{
-			{job: &job{title: "Restore", about: "Put every skill back as this snapshot holds it", verb: "restore",
-				run: func(l *cards.List) tea.Cmd { restore(l, ""); return nil }}},
+			{job: &job{title: "Restore", about: "Put every skill back as this snapshot has it", verb: "restore",
+				run: func(l *cards.List) tea.Cmd { restore(l, ""); return nil }, lines: summary()}},
 			{job: &job{title: "Remove", about: "Remove this snapshot", verb: "remove", run: func(l *cards.List) tea.Cmd {
 				l.Confirm(cards.Question{Text: "Remove this snapshot? It can't put your skills back then.", Verb: "Remove", Deletes: true},
 					func() tea.Cmd { return tea.Batch(p.hub.Pop(), p.removeSnapshot(id, reread)) })
@@ -254,23 +263,6 @@ func (p *page) snapshotPage(id string, reread func() tea.Cmd) tea.Cmd {
 		Key:     Screen + ":snapshot:" + id,
 		Context: cards.HubContext,
 		Primary: "hub.use",
-		Intro: func() []string {
-			if snap == nil {
-				return nil
-			}
-			lines := []string{p.purpose(snap) + ", " + render.When(snap.GetCreated().AsTime()) + ". Holds " +
-				strs.Count(int(snap.GetSkillFiles()), "skill") + " in " + render.Bytes(snap.GetBytes()) + "."}
-			against := "your skills as they are now"
-			if other := diff.GetAgainst(); other != "" {
-				against = "the snapshot taken after it, " + other
-			}
-			changed := len(diff.GetChanges())
-			if changed == 0 {
-				return append(lines, render.Dim("Nothing changed between it and "+against+".", t))
-			}
-			return append(lines, render.Dim(strs.Count(changed, "file")+" of "+strs.Count(len(diff.GetSkills()), "skill")+
-				" changed between it and "+against+". Enter on a file puts its skill back.", t))
-		},
 		Columns: []render.Column{{}, {Flex: 1}, {}},
 		Rows: func() [][]string {
 			shown = rows()
@@ -306,14 +298,11 @@ func (p *page) snapshotPage(id string, reread func() tea.Cmd) tea.Cmd {
 			if r := shown[i]; r.change != nil {
 				return diffLines(r.change, t)
 			}
-			return []string{shown[i].job.about + "."}
+			return append(append([]string(nil), shown[i].job.lines...), shown[i].job.about+".")
 		},
 		Empty: func() string {
-			if failure != nil {
-				return tui.Reason(failure)
-			}
-			if loaded && snap == nil {
-				return "That snapshot is no longer kept."
+			if loaded && failure == nil && snap == nil {
+				return "There is no snapshot " + id + " now."
 			}
 			return tui.Waiting(loaded, failure, "")
 		},
@@ -390,8 +379,8 @@ func lineCount(diff string) string {
 	return "+" + strconv.Itoa(added) + " -" + strconv.Itoa(removed)
 }
 
-// Lines of what changed in a file, its diff in color with where each part starts said in words. The names of the two copies, before the
-// first part, dim
+// diffLines returns what changed in a file: its diff in color and tabs expanded, each part headed by the line it starts at, and the names
+// of the two copies dim before the first part. The detail pane wraps them to its width.
 func diffLines(change *curatorv1.FileChange, t theme.Theme) []string {
 	said := []string{render.Heading(change.GetPath(), t)}
 	text := strings.TrimRight(change.GetDiff(), "\n")
@@ -400,6 +389,7 @@ func diffLines(change *curatorv1.FileChange, t theme.Theme) []string {
 	}
 	parts := false
 	for line := range strings.SplitSeq(text, "\n") {
+		line = render.Untab(line)
 		switch {
 		case text == "":
 		case strings.HasPrefix(line, "@@"):
@@ -415,11 +405,7 @@ func diffLines(change *curatorv1.FileChange, t theme.Theme) []string {
 			said = append(said, line)
 		}
 	}
-	var lines []string
-	for _, line := range said {
-		lines = append(lines, strings.Split(render.Wrap(line, diffWidth), "\n")...)
-	}
-	return lines
+	return said
 }
 
 // Where a part of a unified diff starts in the newer copy, in words, from its @@ line. The line itself when it can't be read

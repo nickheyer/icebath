@@ -14,7 +14,7 @@ import (
 )
 
 // Words for languages icebath speaks, of a folder the extension keeps: a folder of YAML catalogs for each language, or one YAML file named
-// for the language, laid out as a profile's own catalogs and as the locales folder of a manifest, which needs no code at all. Each catalog
+// for the language, laid out like a profile's own catalogs and a manifest's locales folder, which does not need any code. Each catalog
 // gives the words of a text by its English, and the forms of a plural by name under its one and its other form apart by " ⟨plural⟩ ":
 //
 //	"Saved %d notes.": "%d notes gespeichert."

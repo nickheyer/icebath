@@ -117,8 +117,9 @@ func (d *Desktop) inform(ctx context.Context, cfg *config.Config) {
 	}
 }
 
-// Writes what the launcher's idle check reads into the screen's folder in the sandbox while its launcher lives, whether it does. For a
-// screen that is gone, the epoch of a user's hold its launcher recorded as abandoned as it stopped the screen, the record then gone
+// sandboxInform writes what the launcher's idle check reads into the screen's folder in the sandbox while its launcher runs, and reports
+// whether it runs. For a stopped screen, it returns the user hold's epoch that its launcher recorded as abandoned when it stopped the
+// screen, and removes that record.
 func (d *Desktop) sandboxInform(env terminal.Environment, dir, rule string) (bool, string, error) {
 	script := "cd " + strs.Quote(dir) + " 2>/dev/null || exit 3\n" +
 		"if kill -0 $(cat launcher.pid 2>/dev/null) 2>/dev/null && test -S rfb.sock; then\n" +
@@ -137,7 +138,7 @@ func (d *Desktop) sandboxInform(env terminal.Environment, dir, rule string) (boo
 		return false, text(out.Stdout), nil
 	}
 	return true, "", errors.New("The agent desktop launcher in the sandbox did not get the idle stop rule: " +
-		tail(out.Stderr, 500))
+		strings.TrimSpace(text(out.Stderr)))
 }
 
 // Lets go of what this machine keeps of the screen in the sandbox found stopped outside this process, all of it older than the asking that

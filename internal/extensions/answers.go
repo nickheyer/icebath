@@ -309,8 +309,8 @@ func (r *requests) begin(key paceKey, answer Answer, title string) (func(), erro
 			"moment.", title, what, strs.Count(len(p.starts), "time"))
 	}
 	if answer.Together > 0 && p.held >= answer.Together {
-		return nil, wire.Limited("%s waits on %s of %s already, the most at once, so this one was refused. Ask again once one ended.", title,
-			strs.Number(float64(p.held)), what)
+		return nil, wire.Limited("%s already has %s %s waiting, which is the limit, so this request was refused. Ask again when an earlier "+
+			"request finishes.", title, strs.Number(float64(p.held)), what)
 	}
 	p.starts = append(p.starts, now)
 	p.held++

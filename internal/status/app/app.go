@@ -17,7 +17,6 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/clip"
 	"github.com/nickheyer/icebath/v2/pkg/ui/keys"
 	"github.com/nickheyer/icebath/v2/pkg/ui/render"
-	"github.com/nickheyer/icebath/v2/pkg/ui/space"
 	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
@@ -117,7 +116,7 @@ func (p *page) open(words string) tea.Cmd {
 		Context: cards.HubContext,
 		Shared:  []string{systemContext},
 		Primary: "system.all",
-		Columns: []render.Column{{}, {Max: 30}, {Flex: 1}},
+		Columns: []render.Column{{}, {Rank: render.Stays}, {Flex: 1}},
 		Rows:    p.cells,
 		Group: func(i int) string {
 			if i < 0 || i >= len(p.rows) || p.request.GetDepth() == statusv1.Depth_DEPTH_UNSPECIFIED {
@@ -138,24 +137,21 @@ func (p *page) open(words string) tea.Cmd {
 			}
 			return p.detail(p.rows[i])
 		},
+		Facts: func(i int) []render.Fact {
+			if i < 0 || i >= len(p.rows) {
+				return nil
+			}
+			r := p.rows[i]
+			return []render.Fact{{Label: r.row.GetLabel(), Value: r.row.GetValue()}, {Label: "Section", Value: r.section.GetTitle()}}
+		},
 		Intro:  p.intro,
 		Status: p.status,
-		Banner: func() string {
-			if p.err != nil {
-				return render.Bad(tui.Reason(p.err), p.kit.Env.Theme)
-			}
-			return ""
-		},
 		Empty: func() string {
-			switch {
-			case p.reading:
+			if p.reading {
+				// The busy note in the foot spins while the report is read
 				return ""
-			case p.err != nil:
-				return tui.Reason(p.err)
-			case p.request.GetSection() != "":
-				return "No part of icebath says anything under " + p.request.GetSection() + "."
 			}
-			return "No part of icebath said anything."
+			return tui.Waiting(true, p.err, "No status lines yet.")
 		},
 		Free: map[string]bool{"hub.refresh": true, "system.all": true, "system.deep": true, "system.copy": true, "system.summary": true,
 			"system.debug": true},
@@ -339,39 +335,29 @@ func (p *page) cells() [][]string {
 		if r.row.GetMark() == statusv1.Mark_MARK_OFF {
 			value = render.Dim(value, t)
 		}
-		cells[i] = []string{mark(r.row.GetMark(), t), strings.Repeat(" ", space.Lead*r.depth) + r.row.GetLabel(), value}
+		cells[i] = []string{mark(r.row.GetMark(), t), render.Nested(r.depth, r.row.GetLabel()), value}
 	}
 	p.table = table{gen: p.gen, ok: true, rows: cells}
 	return cells
 }
 
-// Lines under the rows about the row in hand: what it says whole and the sentences under it
+// detail returns the lines under the rows about the selected row: its notes. Its facts give its label, value and section.
 func (p *page) detail(r row) []string {
-	t := p.kit.Env.Theme
-	lines := []string{render.Dim(r.section.GetTitle(), t), r.row.GetLabel() + ": " + r.row.GetValue()}
-	lines = append(lines, r.row.GetNotes()...)
-	if len(r.row.GetRows()) > 0 {
-		lines = append(lines, render.Dim("The rows under it say more.", t))
-	}
-	return lines
+	return r.row.GetNotes()
 }
 
-// Lines above the rows: what the page is and how deep the report goes
+// intro returns the line above the rows: how deep the report goes.
 func (p *page) intro() []string {
-	bound := p.kit.Env.Keys
-	var said string
+	if section := p.request.GetSection(); section != "" {
+		return []string{"Only the " + section + " section."}
+	}
 	switch p.request.GetDepth() {
 	case statusv1.Depth_DEPTH_FULL:
-		said = "Every section, read from this computer. " + bound.Display("system.deep") + " asks services how they answer too."
+		return []string{"Every section, read from this computer."}
 	case statusv1.Depth_DEPTH_DEEP:
-		said = "Every section, and services asked how they answer."
-	default:
-		said = "A line or two of each part. " + bound.Display("system.all") + " shows every section."
+		return []string{"Every section, with services asked how they answer."}
 	}
-	if section := p.request.GetSection(); section != "" {
-		said = "The section " + section + " alone."
-	}
-	return []string{"This icebath install's status. " + said}
+	return []string{"A line or two from each part."}
 }
 
 // Trailer of the frame: when the report was read
@@ -386,17 +372,17 @@ func (p *page) status() string {
 var signs = map[statusv1.Mark]string{statusv1.Mark_MARK_GOOD: "✓", statusv1.Mark_MARK_OFF: "○", statusv1.Mark_MARK_WARN: "⚠",
 	statusv1.Mark_MARK_BAD: "✗"}
 
-// Sign of a row's mark in its color, empty for a plain fact
+// mark returns a row's mark in its color from the theme's glyphs, and empty text for a plain fact.
 func mark(m statusv1.Mark, t theme.Theme) string {
 	switch m {
 	case statusv1.Mark_MARK_GOOD:
-		return render.Good(signs[m], t)
+		return render.Good(t.Glyphs.Success, t)
 	case statusv1.Mark_MARK_OFF:
-		return render.Dim(signs[m], t)
+		return render.Dim(t.Glyphs.Hollow, t)
 	case statusv1.Mark_MARK_WARN:
-		return render.Warm(signs[m], t)
+		return render.Warm(t.Glyphs.Warn, t)
 	case statusv1.Mark_MARK_BAD:
-		return render.Bad(signs[m], t)
+		return render.Bad(t.Glyphs.Fail, t)
 	}
 	return ""
 }

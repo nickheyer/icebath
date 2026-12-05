@@ -44,8 +44,8 @@ const (
 	quietly   = 2 * time.Second
 )
 
-// Sends the run's text into its session, one made for it with the run's settings when it names none, and follows the reply to its end:
-// the last text the agent wrote, why it failed, whether it was stopped or left waiting on an answer nobody gives
+// Drive sends the run's text into its session, a new session with the run's settings when the run has no session, and follows the reply
+// to its end: the last text the agent wrote, why it failed, and whether it was stopped or left waiting on an answer nobody gives.
 func (d Driver) Drive(ctx context.Context, job *runs.Run) (runs.Reply, error) {
 	a := d.Agent
 	id := job.Session
@@ -106,7 +106,7 @@ func (d Driver) Drive(ctx context.Context, job *runs.Run) (runs.Reply, error) {
 	}
 	events := make(chan *agentv1.WatchResponse, 1024)
 	r.mu.Lock()
-	r.watchers[events] = struct{}{}
+	r.watchers[events] = nil
 	busy := r.busy
 	r.mu.Unlock()
 	defer func() {
@@ -178,7 +178,7 @@ func (d Driver) wants(ctx context.Context, r *run, job *runs.Run) (*wants, error
 	if prefill := strings.TrimSpace(job.Prefill); prefill != "" {
 		values[agentconfig.PrefillMessagesFile] = prefill
 	}
-	// A run held to its model walks no fallback chain when that model fails
+	// A run pinned to its model does not fall back to other models when that model fails
 	if job.Pinned {
 		values[agentconfig.Fallbacks] = []string{}
 	}
@@ -272,10 +272,9 @@ func (a *Agent) unwant(r *run) {
 	a.changed(r)
 }
 
-// Makes the session of a run: in its folder, otherwise the folder of the session it starts from, otherwise the folder sessions of its
-// profile start in when nothing names one, such as the main folder of the project the profile works in, under a title not yet taken, hidden
-// from the lists from the moment it is made when the run asks it, with the run's settings, its most model calls and its skills kept and the
-// messages of the session it starts from carried over
+// made creates a run's session in the run's folder, otherwise the source session's folder, otherwise the profile's default session folder
+// (such as the profile's main project folder). The session gets an unused title, is hidden from the lists from creation when the run asks,
+// saves the run's settings, model call limit and skills, and copies over the source session's messages.
 func (d Driver) made(ctx context.Context, job *runs.Run) (string, error) {
 	a := d.Agent
 	store, err := a.store()
@@ -332,7 +331,7 @@ func (d Driver) made(ctx context.Context, job *runs.Run) (string, error) {
 	if prefill := strings.TrimSpace(job.Prefill); prefill != "" {
 		values[agentconfig.PrefillMessagesFile] = prefill
 	}
-	// A run held to its model walks no fallback chain when that model fails
+	// A run pinned to its model does not fall back to other models when that model fails
 	if job.Pinned {
 		values[agentconfig.Fallbacks] = []string{}
 	}
@@ -518,10 +517,16 @@ func (t *ticket) began(stop context.CancelFunc) {
 	}
 }
 
-// Puts the mark among what the session publishes to the run's events, after everything published before it; r.mu held. A run this far
-// behind is told nothing more, as a window that far behind is not
+// mark puts the sign among what the session publishes to the watcher, after everything published before it, with r.mu held. A watcher
+// with a backlog, such as an editor's window, gets it in the backlog. Any other watcher that is too far behind is dropped and gets nothing
+// more.
 func mark(r *run, events chan *agentv1.WatchResponse, sign *agentv1.WatchResponse) {
-	if _, watching := r.watchers[events]; !watching {
+	behind, watching := r.watchers[events]
+	switch {
+	case !watching:
+		return
+	case behind != nil:
+		behind.add(sign)
 		return
 	}
 	select {

@@ -187,7 +187,7 @@ func TestStop(t *testing.T) {
 		}
 		halted, resumed := ours.recorded()
 		if !slices.Equal(halted, step.halted) || !slices.Equal(resumed, step.resumed) {
-			t.Errorf("%s: here the work of %v was stopped and of %v taken up, want %v and %v", step.what, halted, resumed, step.halted,
+			t.Errorf("%s: here work stopped for %v and resumed for %v, want %v and %v", step.what, halted, resumed, step.halted,
 				step.resumed)
 		}
 		if step.says != "" && !strings.Contains(here.Held("alpha"), step.says) {
@@ -209,7 +209,7 @@ func TestStop(t *testing.T) {
 		there.settle(ctx)
 		halted, resumed = theirs.recorded()
 		if !slices.Equal(halted, step.halted) || !slices.Equal(resumed, step.resumed) {
-			t.Errorf("%s: there the work of %v was stopped and of %v taken up, want %v and %v", step.what, halted, resumed, step.halted,
+			t.Errorf("%s: there work stopped for %v and resumed for %v, want %v and %v", step.what, halted, resumed, step.halted,
 				step.resumed)
 		}
 	}

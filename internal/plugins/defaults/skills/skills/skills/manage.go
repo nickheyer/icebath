@@ -102,7 +102,7 @@ func (h *Hub) Inspect(ctx context.Context, scope *skills.Scope, identifier strin
 	return meta, preview(bundle), nil
 }
 
-// The first lines of the body of a bundle's SKILL.md, under its front matter, with a count of the rest. Empty when it has none
+// preview gives the full body of a bundle's SKILL.md, under its front matter. It is empty when the bundle has no SKILL.md.
 func preview(b *Bundle) string {
 	if b == nil {
 		return ""
@@ -113,17 +113,8 @@ func preview(b *Bundle) string {
 	}
 	// The front matter is what the page of the skill says already as its name, description and tags
 	_, body := skills.Parse(strings.ToValidUTF8(string(data), "\uFFFD"))
-	lines := strings.Split(strings.Trim(body, "\n"), "\n")
-	more := ""
-	if len(lines) > previewLines {
-		more = "\n\nAnd " + strs.Count(len(lines)-previewLines, "more line") + "."
-		lines = lines[:previewLines]
-	}
-	return strings.Join(lines, "\n") + more
+	return strings.Trim(body, "\n")
 }
-
-// Lines of a SKILL.md a preview shows
-const previewLines = 50
 
 // How an installed hub skill stands against its source
 type Check struct {
@@ -294,7 +285,7 @@ func (h *Hub) Audit(ctx context.Context, scope *skills.Scope, name string, deep 
 		return false, err
 	}
 	if len(lock.Installed) == 0 {
-		r.line(Dim, "You have no skills from the hub to scan. Find one to install in /skills.")
+		r.line(Dim, "You have no hub skills to scan.")
 		return true, nil
 	}
 	targets := slices.DeleteFunc(names(lock), func(n string) bool { return name != "" && n != name || lock.Installed[n] == nil })
@@ -312,7 +303,7 @@ func (h *Hub) Audit(ctx context.Context, scope *skills.Scope, name string, deep 
 			continue
 		}
 		if !fsx.Exists(dir) {
-			r.line(Warn, "The folder of %s is missing: %s", n, entry.InstallPath)
+			r.line(Warn, "The folder for %s is missing: %s", n, entry.InstallPath)
 			continue
 		}
 		result, _, err := r.scan(ctx, dir, cmp.Or(entry.Identifier, entry.Source), "", "")
@@ -357,7 +348,7 @@ func (h *Hub) Uninstall(ctx context.Context, scope *skills.Scope, name string) (
 	r.audit("UNINSTALL", name, entry.Source, entry.Trust, "n/a", "user_request")
 	h.registry.Forget()
 	if invalid != nil {
-		return true, fmt.Sprintf("Removed the record of %s and left its files as they are. %s", name, strs.Full(invalid.Error())), nil
+		return true, fmt.Sprintf("Removed the record for %s and left its files unchanged. %s", name, strs.Full(invalid.Error())), nil
 	}
 	return true, fmt.Sprintf("Uninstalled %s from %s.", name, entry.InstallPath), nil
 }
@@ -378,8 +369,8 @@ func (h *Hub) Taps(scope *skills.Scope) ([]Tap, error) {
 	return out, err
 }
 
-// Adds a repository to the taps with the folder of its skills, skills/ when none is given, gives one there already the folder given, or
-// removes it. false when that changed nothing
+// Tap adds a repository to the taps with its skills folder (default skills/), sets the given folder on a repository already in the taps,
+// or removes the repository. It returns false when nothing changed
 func (h *Hub) Tap(ctx context.Context, scope *skills.Scope, repo, path string, remove bool) (bool, error) {
 	r := h.run(scope, nil)
 	if err := r.ensure(); err != nil {
@@ -419,7 +410,7 @@ func (h *Hub) Trust(scope *skills.Scope, path string, trust bool, say Say) (skil
 		r.line(Plain, "You trust %s already.", result.Root)
 	}
 	if result.Skills > 0 {
-		r.line(Plain, "%s of the project load in sessions started inside it, before skills of the profile with the same name.", strs.Count(result.Skills, "skill"))
+		r.line(Plain, "The project's %s load in sessions started inside it, before the profile's skills with the same name.", strs.Count(result.Skills, "skill"))
 	} else {
 		r.line(Plain, "The project has no skills yet. Add them under %s.", strings.Join(skills.ProjectSkillDirs(), " or "))
 	}

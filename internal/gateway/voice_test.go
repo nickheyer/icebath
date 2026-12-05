@@ -36,7 +36,7 @@ type voices struct {
 
 func (v *voices) Platforms(*config.Config) []Platform { return nil }
 
-// What a recording of the tests begins with, after which it names itself: bytes no text holds, as a recording has
+// recorded starts each test recording, followed by the recording's name. Its bytes never appear in text, like real audio.
 const recorded = "\x01\x02recording "
 
 func (v *voices) Transcribe(_ context.Context, _ *config.Config, path string, _ bool) (string, error) {
@@ -287,7 +287,7 @@ func TestRepliesAreReadAloud(t *testing.T) {
 	link.Platform.Soundless = true
 	answer(wrote(other, "u2", "typed again"))
 	talk(t, g, link, wrote(other, "u2", "/voice on"))
-	if len(speech.spoke) != 4 || !strings.Contains(conn.last(), "plays no recordings") {
+	if len(speech.spoke) != 4 || !strings.Contains(conn.last(), "can't play recordings") {
 		t.Fatalf("read %q on an app that plays nothing, and said %q", speech.spoke, conn.last())
 	}
 	link.Platform.Soundless = false

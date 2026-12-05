@@ -41,7 +41,7 @@ const prompt = "I'm moving to another assistant and need a complete, machine-rea
 	"         \"instruction\": \"the COMPLETE instruction the routine runs, verbatim\",\n" +
 	"         \"trigger\": \"schedule | slack | github | linear | sentry | pagerduty | email | webhook | other\",\n" +
 	"         \"schedule_cron\": \"5-field cron expression in the routine's time zone, e.g. 0 8 * * 1-5 (empty when not on a schedule)\",\n" +
-	"         \"schedule_text\": \"When to run, in words, as the app shows it\",\n" +
+	"         \"schedule_text\": \"When to run, in words, in the app's wording\",\n" +
 	"         \"timezone\": \"IANA time zone, e.g. America/New_York\",\n" +
 	"         \"paused\": false,\n" +
 	"         \"skills\": [\"names of skills this routine uses\"],\n" +
@@ -51,8 +51,8 @@ const prompt = "I'm moving to another assistant and need a complete, machine-rea
 	"    }\n" +
 	"  ]\n" +
 	"}\n\n" +
-	"Rules: include EVERY routine you own (paused ones too) and EVERY skill enabled for you, with full text, not summaries. If you cannot " +
-	"read something (a routine's schedule, a skill's text), leave it out and tell me in your reply what you left out; never guess or fill " +
+	"Rules: include EVERY routine you own (paused routines too) and EVERY skill enabled for you, with full text, not summaries. If you cannot " +
+	"read something (a routine's schedule, a skill's text), leave it out and tell me in your reply what you left out. Never guess or fill " +
 	"it in from memory. Never include passwords, API keys, tokens, webhook keys, cookies or card numbers: leave those out entirely. Output " +
 	"valid JSON only (no comments).\n" +
 	"If it is too long for one message or file, split it: send several documents, each complete and valid in this same shape with the same " +
@@ -101,10 +101,10 @@ func parse(text string) ([]migrate.Bot, error) {
 	}
 	if len(documents) == 0 {
 		if strings.Count(text, "{") > strings.Count(text, "}") {
-			return nil, errors.New("the export looks cut off, with more { than }; ask the bot to send the rest as another document of the " +
-				"same shape, or one bot a message")
+			return nil, errors.New("the export looks cut off, with more { than }. Ask the bot to send the rest as another document with the " +
+				"same shape, or one bot per message")
 		}
-		return nil, fmt.Errorf("no export of Grok Bot is in it, which is a JSON document with \"format\": %q and a list of \"bots\"", format)
+		return nil, fmt.Errorf("it does not contain a Grok Bot export, which is a JSON document with \"format\": %q and a list of \"bots\"", format)
 	}
 	var bots []migrate.Bot
 	for _, document := range documents {
@@ -218,12 +218,12 @@ func validated(document map[string]any) ([]migrate.Bot, error) {
 		}
 	}
 	if secrets := secretFields(document, ""); len(secrets) > 0 {
-		return nil, fmt.Errorf("it carries fields named as keys or passwords, so it was not read: %s. Ask the bot to export again without "+
-			"them", strings.Join(secrets[:min(5, len(secrets))], ", "))
+		return nil, fmt.Errorf("it has fields that look like keys or passwords, so it was not read: %s. Ask the bot to export again without "+
+			"them", strings.Join(secrets, ", "))
 	}
 	list, _ := document["bots"].([]any)
 	if len(list) == 0 {
-		return nil, errors.New("it holds no bots")
+		return nil, errors.New("it has no bots")
 	}
 	var bots []migrate.Bot
 	for i, raw := range list {

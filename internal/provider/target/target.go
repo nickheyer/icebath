@@ -114,7 +114,7 @@ func (r Resolver) Expand(cfg *config.Config, t Target) Target {
 // Instance and route of the target as it names them, its model taken as a model of the provider even where it is a shortcut's name
 func (r Resolver) At(cfg *config.Config, t Target, read Read) (provider.Instance, provider.Route, error) {
 	if strings.TrimSpace(t.Provider) == "" {
-		return provider.Instance{}, provider.Route{}, errors.New("No provider is set. Pick one with /model.")
+		return provider.Instance{}, provider.Route{}, errors.New("No provider is set. Pick a model with /model.")
 	}
 	instance, ok := r.Providers.Instance(cfg, t.Provider)
 	if !ok {

@@ -440,10 +440,11 @@ func (s *service) Remove(ctx context.Context, request *providerv1.RemoveRequest)
 	return &providerv1.RemoveResponse{Cleared: removed.Variables, Named: removed.Named, Said: said("Removed "+instance.Label()+".", removed)}, nil
 }
 
-// What a removal did in a sentence or two: the act, then what it cleared from the keys file and what named the thing removed
+// said returns what a removal did in a sentence or two: the action, then every variable it cleared from the keys file and what referred to
+// the removed item.
 func said(done string, removed provider.Removed) string {
 	if len(removed.Variables) > 0 {
-		done = strings.TrimSuffix(done, ".") + " and cleared " + strs.AndMore(removed.Variables, 4) + " from your keys file."
+		done = strings.TrimSuffix(done, ".") + " and cleared " + strs.And(removed.Variables) + " from your keys file."
 	}
 	if cleared := provider.Cleared(removed.Named); cleared != "" {
 		done += " " + cleared
@@ -638,7 +639,7 @@ func (s *service) SetOffered(ctx context.Context, request *providerv1.SetOffered
 		return nil, connect.NewError(connect.CodeFailedPrecondition, err.Error())
 	}
 	if request.GetOn() {
-		return &providerv1.SetOfferedResponse{Said: "The model list offers the models of " + instance.Label() + "."}, nil
+		return &providerv1.SetOfferedResponse{Said: instance.Label() + " is listed in the model list."}, nil
 	}
-	return &providerv1.SetOfferedResponse{Said: "The model list no longer offers the models of " + instance.Label() + "."}, nil
+	return &providerv1.SetOfferedResponse{Said: instance.Label() + " is no longer listed in the model list."}, nil
 }

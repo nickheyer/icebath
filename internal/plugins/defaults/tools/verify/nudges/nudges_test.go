@@ -43,7 +43,7 @@ func TestWhichChangedFilesAskForACheck(t *testing.T) {
 	}
 	// A turn that changed only prose asks for no check while prose is not among the kinds
 	if got := Due([]string{"CHANGELOG", "notes.txt"}, []string{Code, Config}); len(got) != 0 {
-		t.Fatalf("prose alone asked for a check of %v", got)
+		t.Fatalf("a prose-only change asked for checks %v", got)
 	}
 }
 

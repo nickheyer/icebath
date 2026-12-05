@@ -16,7 +16,7 @@ func (specs) Specs() []provider.Spec {
 	return []provider.Spec{{
 		Name:               huggingfaceconfig.Name,
 		DisplayName:        huggingfaceconfig.Title,
-		Description:        "Open models through Hugging Face, with a Hugging Face token",
+		Description:        "Open models, with a Hugging Face token",
 		SignupURL:          "https://huggingface.co/settings/tokens",
 		BaseURL:            base,
 		BaseURLEnv:         huggingfaceconfig.BaseURLEnv,

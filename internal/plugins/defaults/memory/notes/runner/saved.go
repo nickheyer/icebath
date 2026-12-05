@@ -88,11 +88,11 @@ func savedLines(made call, data map[string]any, verbose bool) []string {
 		old, _ := op["old_text"].(string)
 		switch action {
 		case memory.OpAdd:
-			lines = append(lines, fmt.Sprintf("%s: added “%s”", label, strs.Clip(strs.Line(content), 120)))
+			lines = append(lines, fmt.Sprintf("%s: added “%s”", label, strs.Line(content)))
 		case memory.OpPatch:
-			lines = append(lines, fmt.Sprintf("%s: “%s” is now “%s”", label, strs.Clip(strs.Line(old), 60), strs.Clip(strs.Line(content), 120)))
+			lines = append(lines, fmt.Sprintf("%s: “%s” is now “%s”", label, strs.Line(old), strs.Line(content)))
 		case memory.OpRemove:
-			lines = append(lines, fmt.Sprintf("%s: removed “%s”", label, strs.Clip(strs.Line(old), 60)))
+			lines = append(lines, fmt.Sprintf("%s: removed “%s”", label, strs.Line(old)))
 		}
 	}
 	if len(lines) == 0 {
@@ -126,7 +126,7 @@ func skillLines(args, data map[string]any, verbose bool) []string {
 		action := cmp.Or(field(result, "action"), field(op, "action"))
 		path := cmp.Or(field(result, "file_path"), field(op, "file_path"))
 		if old, now := field(op, "old_string"), field(op, "new_string"); verbose && action == "patch" && (old != "" || now != "") {
-			lines = append(lines, fmt.Sprintf("skill %s: “%s” is now “%s”", name, strs.Clip(strs.Line(old), 80), strs.Clip(strs.Line(now), 80)))
+			lines = append(lines, fmt.Sprintf("skill %s: “%s” is now “%s”", name, strs.Line(old), strs.Line(now)))
 			continue
 		}
 		if line := skillLine(name, action, path); line != "" {

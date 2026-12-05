@@ -64,7 +64,7 @@ func (v *Verbs) boardsList(c *call) (string, error) {
 		return jsonText(out)
 	}
 	if len(boards) == 0 {
-		return "(no boards, create one with `/kanban boards create <slug>`)", nil
+		return "(no boards yet)", nil
 	}
 	lines := []string{fmt.Sprintf("%-2s  %-24s  %-28s  COUNTS", "", "SLUG", "NAME")}
 	for _, found := range boards {

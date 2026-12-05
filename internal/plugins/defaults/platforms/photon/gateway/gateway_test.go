@@ -101,7 +101,7 @@ func (f *fake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// Has the fake stand in for the program whenever icebath starts one, and gives what icebath was started for
+// standIn replaces the program with the fake at every launch, and returns the fake and a channel with each launch's project and secret
 func standIn(t *testing.T) (*fake, chan [2]string) {
 	t.Helper()
 	program := &fake{lines: make(chan string, 16), refuse: map[string]string{}, token: "TOKEN"}

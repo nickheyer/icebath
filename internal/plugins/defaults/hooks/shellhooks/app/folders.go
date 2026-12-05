@@ -54,7 +54,7 @@ func fromWords(f *hooksv1.Folder) string {
 	if f.GetFrom() == "shared" {
 		return "From the hooks folder every profile shares"
 	}
-	return "From the hooks folder of this profile"
+	return "From this profile's hooks folder"
 }
 
 // The last run of a hook and its last failure, in lines. None while it never ran
@@ -71,7 +71,7 @@ func (p *page) lastLines(last *hooksv1.LastRun) []string {
 	case "failed":
 		line = render.Bad(strs.Line("It last ran "+render.On(last.GetAt().AsTime()))+" and failed.", t)
 	default:
-		line = strs.Line("It last ran "+render.On(last.GetAt().AsTime())) + " and ended well after " + took + "."
+		line = strs.Line("It last ran "+render.On(last.GetAt().AsTime())) + " and finished successfully after " + took + "."
 	}
 	lines := []string{line}
 	if last.GetFailedAt() != nil && last.GetFailure() != "" {
@@ -80,7 +80,8 @@ func (p *page) lastLines(last *hooksv1.LastRun) []string {
 	return lines
 }
 
-// What the list says of a hook folder under the rows: what it does, where it comes from, its last run, and why it does not run
+// folderFacts returns the lines under the list about a hook folder: what it does, its last run, and why it does not run. Its command,
+// events and source follow as facts.
 func (p *page) folderFacts(f *hooksv1.Folder) []string {
 	t := p.kit.Env.Theme
 	var lines []string
@@ -90,7 +91,6 @@ func (p *page) folderFacts(f *hooksv1.Folder) []string {
 	if f.GetDescription() != "" {
 		lines = append(lines, strs.Full(f.GetDescription()))
 	}
-	lines = append(lines, "Runs "+f.GetCommand()+" on "+strs.And(f.GetEvents())+". "+fromWords(f)+".")
 	switch {
 	case f.GetOff():
 		lines = append(lines, "It is turned off, so it doesn't run.")
@@ -158,11 +158,11 @@ func (p *page) testFolder(f *hooksv1.Folder) tea.Cmd {
 			return p.service.TestFolder(p.kit.Env.Ctx, &hooksv1.TestFolderRequest{Profile: p.profile, Name: f.GetName(), Event: event})
 		}, func(response *hooksv1.TestResponse) tea.Cmd {
 			p.hub.Quiet()
-			lines := []string{render.Dim("Ran on a sample of "+event+".", p.kit.Env.Theme), ""}
+			blocks := [][]string{{render.Dim("Ran on a sample "+event+" event.", p.kit.Env.Theme)}}
 			for _, tested := range response.GetRuns() {
-				lines = append(lines, p.runLines(tested.GetRun())...)
+				blocks = append(blocks, p.runLines(tested.GetRun()))
 			}
-			return p.showPage("Test", Screen+":test-folder", lines)
+			return p.showPage("Test", Screen+":test-folder", render.Blocks(blocks...))
 		})
 	}
 	events := f.GetEvents()
@@ -173,7 +173,7 @@ func (p *page) testFolder(f *hooksv1.Folder) tea.Cmd {
 	for i, event := range events {
 		choices[i] = tui.Choice{ID: event, Title: event}
 	}
-	return p.kit.PickFrom(p.hub, "Test", []string{"The event the sample is of."}, "test", choices, events[0], func(choice tui.Choice) tea.Cmd {
+	return p.kit.PickFrom(p.hub, "Test", []string{"Pick an event for the sample."}, "test", choices, events[0], func(choice tui.Choice) tea.Cmd {
 		return run(choice.ID)
 	})
 }
@@ -190,8 +190,8 @@ type fact struct {
 	about        string
 }
 
-// The page of a hook folder: how it stands, then allowing it or not, turning it on or off and a test, then where it is, its events, its
-// command, the time it may take and its last run
+// folderView returns a hook folder's page: allowing it or not, with its state in the row and its full state in the row's detail pane,
+// turning it on or off and a test, then where it is, its events, its command, the time it may take and its last run.
 func (p *page) folderView(name string) *cards.List {
 	t := p.kit.Env.Theme
 	var facts []fact
@@ -201,12 +201,6 @@ func (p *page) folderView(name string) *cards.List {
 		Key:     Screen + ":folder:" + name,
 		Context: cards.HubContext,
 		Primary: "hub.use",
-		Intro: func() []string {
-			if f := p.folder(name); f != nil {
-				return p.folderFacts(f)
-			}
-			return nil
-		},
 		Columns: configapp.Columns,
 		Rows: func() [][]string {
 			facts = p.folderLines(name)
@@ -214,9 +208,9 @@ func (p *page) folderView(name string) *cards.List {
 			for i, each := range facts {
 				switch {
 				case each.act != nil && each.act.opens:
-					cells[i] = []string{each.act.title, render.Dim(t.Glyphs.Forward, t), ""}
+					cells[i] = []string{each.act.title, render.Dim(t.Glyphs.Forward, t), each.act.state}
 				case each.act != nil:
-					cells[i] = []string{each.act.title, "", ""}
+					cells[i] = []string{each.act.title, "", each.act.state}
 				default:
 					cells[i] = []string{each.title, "", each.value}
 				}
@@ -227,8 +221,8 @@ func (p *page) folderView(name string) *cards.List {
 			if i < 0 || i >= len(facts) {
 				return nil
 			}
-			if facts[i].act != nil {
-				return []string{facts[i].act.about}
+			if a := facts[i].act; a != nil {
+				return append(append([]string(nil), a.lines...), a.about)
 			}
 			return []string{facts[i].about}
 		},
@@ -268,6 +262,7 @@ func (p *page) folderLines(name string) []fact {
 			allow = &act{title: "Revoke", about: "It stays where it is and no longer runs.", verb: "revoke",
 				run: func(l *cards.List) tea.Cmd { return p.toggleFolder(l, p.folder(name)) }}
 		}
+		allow.state, allow.lines = folderState(f, p.kit.Env.Theme), p.folderFacts(f)
 		turn := &act{title: "Disable", about: "Keeps it where it is, allowed or not, and keeps it from running.", verb: "disable",
 			run: func(*cards.List) tea.Cmd { return p.switchFolder(p.folder(name)) }}
 		if f.GetOff() {
@@ -283,8 +278,8 @@ func (p *page) folderLines(name string) []fact {
 		return append(out, fact{title: "Problem", value: strs.Line(f.GetProblem()), about: strs.Full(f.GetProblem())})
 	}
 	out = append(out, fact{title: "Events", value: strings.Join(f.GetEvents(), ", "),
-		about: "The events its command runs on, as its HOOK.yaml names them."},
-		fact{title: "Command", value: f.GetCommand(), about: "What runs, in its folder, reading the event as JSON on its input."},
+		about: "The events its command runs on, as listed in its HOOK.yaml."},
+		fact{title: "Command", value: f.GetCommand(), about: "Runs in the hook's folder, reading the event as JSON on standard input."},
 		fact{title: "Timeout", value: strs.Span(time.Duration(f.GetTimeout()) * time.Second), about: "How long its command may run."})
 	if last := f.GetLast(); last != nil {
 		out = append(out, fact{title: "Last run", value: render.When(last.GetAt().AsTime()), about: strings.Join(p.lastLines(last), " ")})

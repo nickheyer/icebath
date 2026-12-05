@@ -39,7 +39,7 @@ func (c checks) Components(_ context.Context, cfg *config.Config) ([]security.Co
 		component.Repair = func(ctx context.Context) (string, error) {
 			if ok, err := c.packages.Update(ctx, cfg, names, nil); err != nil || !ok {
 				if err == nil {
-					err = fmt.Errorf("The update of %s did not finish. Its steps are in the history of /programs.", what)
+					err = fmt.Errorf("Updating %s did not finish. Its steps are in the /programs history.", what)
 				}
 				return "", err
 			}

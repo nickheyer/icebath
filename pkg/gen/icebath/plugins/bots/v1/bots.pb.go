@@ -31,7 +31,7 @@ type Bot struct {
 	Profile string `protobuf:"bytes,2,opt,name=profile,proto3" json:"profile,omitempty"`
 	// Peer of the profile it lives on, empty for a bot of this icebath
 	Peer string `protobuf:"bytes,3,opt,name=peer,proto3" json:"peer,omitempty"`
-	// What a person reads for it: its title, else the display name of its profile, else its handle
+	// What a user reads for it: its title, otherwise the display name of its profile, otherwise its handle
 	Name  string `protobuf:"bytes,4,opt,name=name,proto3" json:"name,omitempty"`
 	Title string `protobuf:"bytes,5,opt,name=title,proto3" json:"title,omitempty"`
 	// One line of what it is, as its teammates read it
@@ -47,7 +47,7 @@ type Bot struct {
 	Standing *Standing `protobuf:"bytes,11,opt,name=standing,proto3" json:"standing,omitempty"`
 	// The bot of the profile the request names
 	Self bool `protobuf:"varint,12,opt,name=self,proto3" json:"self,omitempty"`
-	// The newest session of its profile a person picks from, its Bot Session aside, unset for none and for a bot of a peer
+	// The newest session of its profile a user picks from, its Bot Session aside, unset for none and for a bot of a peer
 	Newest        *Chat `protobuf:"bytes,13,opt,name=newest,proto3" json:"newest,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -180,11 +180,11 @@ type Chat struct {
 	Session string                 `protobuf:"bytes,1,opt,name=session,proto3" json:"session,omitempty"`
 	// Last activity
 	Active *timestamppb.Timestamp `protobuf:"bytes,2,opt,name=active,proto3" json:"active,omitempty"`
-	// Messages a person sees of it
+	// Messages a user sees of it
 	Messages int64 `protobuf:"varint,3,opt,name=messages,proto3" json:"messages,omitempty"`
 	// A reply runs in it, or a message waits for one
 	Busy bool `protobuf:"varint,4,opt,name=busy,proto3" json:"busy,omitempty"`
-	// Newest message of it on one line, filled by Bot alone for a Bot Session; the start of its first message for the newest session
+	// Newest message of it on one line, filled by Bot alone for a Bot Session. The start of its first message for the newest session
 	Preview string `protobuf:"bytes,5,opt,name=preview,proto3" json:"preview,omitempty"`
 	// Title of the session
 	Title         string `protobuf:"bytes,6,opt,name=title,proto3" json:"title,omitempty"`
@@ -363,7 +363,7 @@ type Message struct {
 	Status string `protobuf:"bytes,7,opt,name=status,proto3" json:"status,omitempty"`
 	// Word of why it was refused, failed, was stopped or is not known
 	Reason string `protobuf:"bytes,8,opt,name=reason,proto3" json:"reason,omitempty"`
-	// What went wrong, a sentence a person reads
+	// What went wrong, a sentence a user reads
 	Error string `protobuf:"bytes,9,opt,name=error,proto3" json:"error,omitempty"`
 	// What the bot answered, and whether it stayed silent
 	Reply  string `protobuf:"bytes,10,opt,name=reply,proto3" json:"reply,omitempty"`

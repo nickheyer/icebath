@@ -6,7 +6,6 @@ import (
 	"time"
 
 	"github.com/nickheyer/icebath/v2/pkg/sqlitex"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // A room this installation hosts shared with a peer of one of its profiles, which keeps a copy of it its people read and act on
@@ -134,7 +133,7 @@ func (s *Store) SharesWith(ctx context.Context, profile, peer string) ([]Share, 
 func (s *Store) Synced(ctx context.Context, room, profile, peer string, stored int64, why string) error {
 	return s.write(ctx, func(t *tx) error {
 		_, err := t.ExecContext(ctx, `UPDATE shares SET pushed_seq = MAX(0, ?), error = ?, synced_at = ? WHERE room_id = ? AND profile = ? `+
-			`AND peer = ?`, stored, strs.Clip(why, 1000), t.stamp(), room, profile, peer)
+			`AND peer = ?`, stored, why, t.stamp(), room, profile, peer)
 		return err
 	})
 }
@@ -142,7 +141,7 @@ func (s *Store) Synced(ctx context.Context, room, profile, peer string, stored i
 // Notes that a sync with the peer of the profile failed as a whole, on every share with it
 func (s *Store) Unsynced(ctx context.Context, profile, peer, why string) error {
 	return s.write(ctx, func(t *tx) error {
-		_, err := t.ExecContext(ctx, `UPDATE shares SET error = ? WHERE profile = ? AND peer = ?`, strs.Clip(why, 1000), profile, peer)
+		_, err := t.ExecContext(ctx, `UPDATE shares SET error = ? WHERE profile = ? AND peer = ?`, why, profile, peer)
 		return err
 	})
 }

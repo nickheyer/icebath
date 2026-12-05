@@ -1,6 +1,7 @@
 package app
 
 import (
+	"cmp"
 	"encoding/json"
 	"maps"
 	"slices"
@@ -30,6 +31,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1/sessionsv1connect"
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/slash/v1/slashv1connect"
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/tools/v1/toolsv1connect"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 	"github.com/nickheyer/icebath/v2/pkg/tui"
 	"github.com/nickheyer/icebath/v2/pkg/ui/keys"
 	"github.com/nickheyer/icebath/v2/pkg/ui/toggle"
@@ -76,14 +78,19 @@ type desk struct {
 	// Values of the settings the tool views read, by key, and a count that moves as one of them changes, which draws the transcripts again
 	shown     map[string]string
 	shownRead int
-	// Windows of sessions, each added once a window holds it, the count that numbers the windows of new sessions, and a count that moves as
-	// windows open and close
-	chats   []*chat
-	opened  int
-	windows int
-	// The sessions the server runs, and those of this terminal whose reply finished while no window in front showed them, by id
+	// chats has the session windows, each added when a window opens its session. opened counts the windows created and the plain names
+	// given to sessions not shown in any window (numbers, by id), so each plain name "Session N" is used once. windows changes as windows
+	// open and close, and restated changes each time the bar is asked to restate its contents.
+	chats    []*chat
+	opened   int
+	numbers  map[string]int
+	windows  int
+	restated uint64
+	// The sessions the server runs, and those of this terminal whose reply finished while no window in front showed them, by id. owned has
+	// the id of each session that ever belonged to this terminal (ours)
 	registry *registry
 	fresh    map[string]bool
+	owned    map[string]bool
 	// The first window was opened, or the windows of the last run came back, and whether the first window shows the newest session of the
 	// profile (resume.go)
 	booted, resumeLast bool
@@ -132,7 +139,7 @@ func (d *desk) Screens(conn *connect.Client) []tui.Screen {
 	d.liners = d.views.Lines(conn)
 	d.around = toolsapp.NewSurround(d.views.Ambients(conn))
 	d.shown = map[string]string{}
-	d.registry, d.fresh = newRegistry(d), map[string]bool{}
+	d.registry, d.fresh, d.numbers, d.owned = newRegistry(d), map[string]bool{}, map[string]int{}, map[string]bool{}
 	d.host = hostName()
 	d.stashes = stashFolder()
 	d.voice = d.voicing(conn, d.speech)
@@ -179,7 +186,7 @@ func (d *desk) Screens(conn *connect.Client) []tui.Screen {
 			Start: func(kit *tui.Kit) tea.Cmd {
 				d.at(kit)
 				kit.SetSessionDesk(deskSessions{d})
-				return tea.Batch(d.registry.follow(), d.hear())
+				return tea.Batch(d.registry.follow(), d.hear(), d.watchWakes())
 			},
 			Open: func(kit *tui.Kit, argument string) tea.Cmd {
 				d.at(kit)
@@ -302,17 +309,25 @@ func (d *desk) at(kit *tui.Kit) *desk {
 	return d
 }
 
-// Has the bar ask what this plugin shows on it again
+// restatus makes the bar ask this plugin for its status again, and moves the count that keys the cached rows for this terminal's
+// sessions.
 func (d *desk) restatus() {
+	d.restated++
 	if d.kit != nil {
 		d.kit.Restatus()
 	}
 }
 
-// Makes a window of the session, or of a new session on the profile. The desk knows it once a window holds it
+// start makes a window for the session, or for a new session on the profile. The desk knows the window once a window holds it. The
+// window's number gives its plain name "Session N" until its session has a title or a first message. A session that had a number on the
+// bar keeps that number in its window.
 func (d *desk) start(session *sessionsv1.Session, named string) *chat {
 	d.opened++
 	c := newChat(d, "new:"+strconv.Itoa(d.opened), session, named)
+	c.number = d.opened
+	if n, ok := d.numbers[session.GetId()]; ok {
+		c.number = n
+	}
 	d.adopt(c)
 	return c
 }
@@ -450,7 +465,25 @@ func (s deskSessions) HeldElsewhere(id string) bool {
 }
 
 func (s deskSessions) Watch(tell func() tea.Cmd) func() { return s.d.registry.watch(tell) }
-func (s deskSessions) Version() uint64                  { return s.d.registry.version + uint64(s.d.windows) }
+func (s deskSessions) Version() uint64                  { return s.d.sessionsVersion() }
+
+func (s deskSessions) Name(id, title, first string) string { return s.d.nameFor(id, title, first) }
+
+// nameFor returns the name for a session that a screen read: the name of the window that shows it, otherwise the one name (sessionTitle)
+// from the title given or the server's title, from the first message given or the first message read for the bar, or the session's plain
+// name.
+func (d *desk) nameFor(id, title, first string) string {
+	if c := d.showing(id); c != nil {
+		return c.nameWith(title)
+	}
+	if live := d.registry.of(id); live != nil {
+		title = cmp.Or(title, live.GetTitle())
+		if live.GetRelation() == relationSubagent {
+			first = cmp.Or(first, strs.Line(live.GetGoal()))
+		}
+	}
+	return sessionTitle(title, cmp.Or(first, d.registry.previews[id]), d.numberOf(id))
+}
 
 // The owner a screen read, as the session store names it. nil for none
 func stored(owner *tui.Owner) *sessionsv1.Owner {

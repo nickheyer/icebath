@@ -22,8 +22,9 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Most a topic's name holds, how long a user is not shown the picture of BotFather's settings again, and how long a direct chat kept
-// for commands is not reminded of that again
+// topicName is Telegram's documented 128 character limit for a forum topic name. A name can't be split, so a longer one is cut at the
+// limit with "...". setupWait is how long before a user is shown the BotFather settings picture again, and remindEvery is how long before
+// a direct chat kept for commands is reminded of that again.
 const (
 	topicName   = 128
 	setupWait   = 5 * time.Minute
@@ -50,17 +51,17 @@ const restorableMost = 10
 // What a direct chat kept for commands says
 const (
 	lobbyReminder = "This chat is kept for commands. To start a talk, write in All Messages at the top of the chat, and Telegram makes " +
-		"a topic for it: each topic talks to a session of its own. /topic off has this chat answered again."
+		"a topic for it: each topic talks to its own session. /topic off makes the bot answer in this chat again."
 	lobbyNew = "To start another talk, write in All Messages at the top of the chat, and Telegram makes a topic for it. /new inside a " +
 		"topic starts that topic's session over."
-	topicNew = "To work on something else beside this, write in All Messages at the top of the chat, and Telegram makes a topic of its " +
-		"own for it: /new here starts the session of this topic over."
-	topicElsewhere = "/topic keeps your own chat with the bot for commands, each talk going on in a topic of its own, so it works there " +
-		"alone."
-	systemIntro = "This topic is for the commands of icebath and what it tells of itself."
-	topicHelp   = "/topic keeps this chat for commands, each talk going on in a topic of its own:\n\n" +
-		"/topic turns that on, or says how it stands: in this chat, which earlier sessions of yours a topic can take up, and inside a " +
-		"topic, which session it talks to.\n/topic off has this chat answered again.\n" +
+	topicNew = "To work on something else beside this, write in All Messages at the top of the chat, and Telegram makes a new topic " +
+		"for it: /new here starts this topic's session over."
+	topicElsewhere = "/topic keeps your own chat with the bot for commands, and each talk runs in its own topic, so it works only " +
+		"there."
+	systemIntro = "This topic is for icebath's commands and its messages about itself."
+	topicHelp   = "/topic keeps this chat for commands, and each talk runs in its own topic:\n\n" +
+		"/topic turns that on, or shows the status: in this chat, your earlier sessions that a topic can resume, and inside a " +
+		"topic, the session it talks to.\n/topic off makes the bot answer in this chat again.\n" +
 		"/topic and the id or title of an earlier session, sent inside a topic, takes that session up there.\n/topic help shows this."
 )
 
@@ -280,10 +281,10 @@ func (b *bot) adopted(chat string, person, sent int64, threaded bool) int64 {
 	return made.thread
 }
 
-// Whether a message of a direct chat goes on to the host. Where the chat is kept for commands, one outside any topic that is no command,
-// from someone the profile lets in, goes on in the topic its writer opened last, or else they are reminded where to write and it goes no
-// further. A word that starts a chat over says how to start another talk. A profile that has such messages answered in a new topic has
-// the host make one
+// lobbied reports whether a direct chat message continues to the host. When the chat is kept for commands, a non-command message outside
+// any topic from an allowed user continues in the user's last opened topic. Otherwise, the user is reminded where to write, and the message
+// stops there. A reset word explains how to start another conversation. When the profile answers such messages in a new topic, the host
+// creates that topic
 func (b *bot) lobbied(out *gateway.Message) bool {
 	if out.Chat.Thread != "" || !b.topics.lobby(out.Chat.ID) || strings.HasPrefix(strings.TrimSpace(out.Text), "/") ||
 		b.ThreadsDirect(out.Chat) {
@@ -378,9 +379,14 @@ func topicFailure(err error) error {
 	return settled(err)
 }
 
+// topicNamed is the name on one line, cut at Telegram's topic name limit.
+func topicNamed(name string) string {
+	return strs.Fit(strs.Line(name), topicName, "...")
+}
+
 // Makes a topic in the chat and gives back its number
 func (b *bot) make(ctx context.Context, chat, name string, color int, icon string) (int64, error) {
-	params := map[string]any{"chat_id": b.target(chat), "name": strs.Clip(strs.Line(name), topicName)}
+	params := map[string]any{"chat_id": b.target(chat), "name": topicNamed(name)}
 	if color != 0 {
 		params["icon_color"] = color
 	}
@@ -405,7 +411,7 @@ func (b *bot) Thread(ctx context.Context, place gateway.Chat, _, name string) (g
 	if err != nil {
 		return gateway.Chat{}, err
 	}
-	place.Thread, place.Topic = strconv.FormatInt(thread, 10), strs.Clip(strs.Line(name), topicName)
+	place.Thread, place.Topic = strconv.FormatInt(thread, 10), topicNamed(name)
 	return place, nil
 }
 
@@ -424,7 +430,7 @@ func (b *bot) Rename(ctx context.Context, place gateway.Chat, _, to string) erro
 	if err != nil || thread <= 1 || !b.link.Config.GetBool(telegramconfig.RenameTopics) {
 		return nil
 	}
-	to = strs.Clip(strs.Line(to), topicName)
+	to = topicNamed(to)
 	if known, named := b.topics.of(place.ID, place.Thread); named || known == to || to == "" {
 		return nil
 	}
@@ -527,7 +533,7 @@ func (b *bot) keepTopics(ctx context.Context) {
 		}
 		thread, err := b.make(ctx, kept.chat, kept.name, kept.color, kept.icon)
 		if err != nil {
-			b.link.Log().Warn().Str("chat", kept.chat).Str("topic", kept.name).Err(err).Msg("A topic the settings keep could not be made")
+			b.link.Log().Warn().Str("chat", kept.chat).Str("topic", kept.name).Err(err).Msg("A topic from the settings could not be created")
 			continue
 		}
 		b.topics.mu.Lock()
@@ -561,9 +567,9 @@ func (b *bot) Command(ctx context.Context, message gateway.Message) (string, boo
 	return "", false
 }
 
-// What /topic does with the words after it: with none it keeps the chat for commands, each talk going on in a topic of its own, after
-// saying what to turn on in BotFather where the bot has no topics, with a picture of where that is, and says how it stands. Off has the
-// chat answered again, and help says all this
+// topic runs /topic with its arguments. Without arguments it keeps the chat for commands, with each talk in its own topic, after
+// saying what to turn on in BotFather when the bot has no topics, with a picture of the setting, and it shows the status. Off makes the
+// bot answer in the chat again, and help explains all this.
 func (b *bot) topic(ctx context.Context, message gateway.Message, rest string) string {
 	place := message.Chat
 	switch strings.ToLower(rest) {
@@ -580,11 +586,11 @@ func (b *bot) topic(ctx context.Context, message gateway.Message, rest string) s
 		delete(b.topics.shown, place.ID)
 		b.topics.mu.Unlock()
 		return "This chat is no longer kept for commands, and a message written outside any topic is answered there again. The topics " +
-			"stay, each talking to a session of its own. Send /topic to keep this chat for commands again."
+			"stay, each talking to its own session. Send /topic to keep this chat for commands again."
 	case "":
 	default:
 		// Inside a topic the words name a session to take up there, which reach the agent as /resume does
-		return "Open the topic to take a session up in, or write in All Messages to have Telegram make one, then send /topic and the " +
+		return "To resume a session in a topic, open the topic or write in All Messages to create a new topic, then send /topic and the " +
 			"session inside it."
 	}
 	var me struct {
@@ -616,38 +622,39 @@ func (b *bot) topic(ctx context.Context, message gateway.Message, rest string) s
 		return bound(listed)
 	}
 	b.system(ctx, place)
-	said := "Topics are on. Each topic of this chat talks to a session of its own, so several talks go on side by side: write in All " +
-		"Messages to start one, and /new inside a topic starts that topic over."
+	said := "Topics are on. Each topic in this chat has its own session, so several conversations can run side by side. Write in All " +
+		"Messages to start a topic, and send /new inside a topic to restart it."
 	if b.link.Config.GetBool(telegramconfig.AutoTopic) {
 		said += " A message you write outside any topic is answered in a new topic."
 	} else {
-		said += " This chat itself is kept for commands: a message you write outside any topic goes on in the topic you opened last. To " +
-			"have it answered in a new topic instead, turn on New topics in /settings telegram. /topic off has this chat answered again."
+		said += " This chat itself is kept for commands: a message you write outside any topic continues in the topic you opened last. To " +
+			"have it answered in a new topic instead, turn on New topics in /settings telegram. /topic off makes the bot answer in this " +
+			"chat again."
 	}
 	if b.link.Config.GetBool(telegramconfig.RenameTopics) {
-		said += " A topic takes the title of its session, unless you name it yourself."
+		said += " A topic takes its session's title, unless you give it a name yourself."
 	}
 	return said + "\n\n" + restorable(listed)
 }
 
-// What /topic says inside a topic: the session the topic talks to, by its title and id, or that it talks to one of its own once the
-// person writes there, and how to start it over, start another talk beside it, or take an earlier session up there
+// bound gives what /topic says inside a topic: the topic's session by its title and id, or that the topic gets its own session once the
+// user writes there, and how to start it over, start another talk beside it, or resume an earlier session there.
 func bound(listed []gateway.Resumable) string {
 	for _, each := range listed {
 		if each.Current {
 			return "Topics are on. This topic talks to " + each.Title + ", `" + each.ID + "`. /new here starts it over, and a message " +
-				"written in All Messages starts another talk in a topic of its own. /topic and the id or title of an earlier session takes " +
-				"that session up here, and /resume lists those this topic can take up."
+				"written in All Messages starts another talk in a new topic. /topic and an earlier session's id or title resumes " +
+				"that session here, and /resume lists the sessions this topic can resume."
 		}
 	}
-	return "Topics are on. This topic talks to a session of its own once you write in it. /new here starts that session over, and a " +
-		"message written in All Messages starts another talk in a topic of its own. /topic and the id or title of an earlier session " +
-		"takes that session up here, and /resume lists those this topic can take up."
+	return "Topics are on. This topic talks to its own session once you write in it. /new here starts that session over, and a " +
+		"message written in All Messages starts another talk in a new topic. /topic and an earlier session's id or title " +
+		"resumes that session here, and /resume lists the sessions this topic can resume."
 }
 
-// What /topic says in the main chat of the user's earlier sessions a topic can take up, the one last written in first: up to ten, each
-// with its title, its id and the start of the last thing said there, none another chat talks to or the main chat holds, and how to take
-// one up
+// restorable returns what /topic says in the main chat about the user's earlier sessions that a topic can resume, most recent first: up to
+// ten, each with its title and id, excluding those another chat or the main chat talks to, and how to resume one. Resuming a session
+// shows its last reply in full.
 func restorable(listed []gateway.Resumable) string {
 	var lines []string
 	first := ""
@@ -656,20 +663,16 @@ func restorable(listed []gateway.Resumable) string {
 			continue
 		}
 		line := "- " + each.Title + " — `" + each.ID + "`"
-		if each.Last != "" {
-			line += " — " + each.Last
-		}
 		first = strs.Filled(first, each.ID)
 		if lines = append(lines, line); len(lines) == restorableMost {
 			break
 		}
 	}
 	if len(lines) == 0 {
-		return "No earlier session of yours waits to be taken up in a topic. To take one up later, open a topic, or write in All " +
-			"Messages to have Telegram make one, then send /topic and the id or title of the session inside it."
+		return "You have no earlier sessions to resume in a topic."
 	}
-	return "Earlier sessions of yours a topic can take up:\n\n" + strings.Join(lines, "\n") + "\n\nTo take one up, open a topic, or " +
-		"write in All Messages to have Telegram make one, then send /topic and its id inside it, such as /topic " + first + "."
+	return "Your earlier sessions that a topic can resume:\n\n" + strings.Join(lines, "\n") + "\n\nTo resume a session, open a topic or " +
+		"write in All Messages to create a new topic, then send /topic and the session id inside it, such as /topic " + first + "."
 }
 
 // Makes the System topic of a direct chat kept for commands the first time the chat is kept so, with a first message that says what it is
@@ -683,7 +686,7 @@ func (b *bot) system(ctx context.Context, place gateway.Chat) {
 	}
 	thread, err := b.make(ctx, place.ID, systemTopic, 0, "")
 	if err != nil {
-		b.link.Log().Warn().Str("chat", place.ID).Err(err).Msg("The System topic of a direct chat could not be made")
+		b.link.Log().Warn().Str("chat", place.ID).Err(err).Msg("A direct chat's System topic could not be created")
 		return
 	}
 	b.topics.mu.Lock()
@@ -693,7 +696,7 @@ func (b *bot) system(ctx context.Context, place gateway.Chat) {
 	place.Thread, place.Topic = strconv.FormatInt(thread, 10), systemTopic
 	sent, err := b.Send(ctx, place, gateway.Outgoing{Text: html.EscapeString(systemIntro), Silent: true})
 	if err != nil {
-		b.link.Log().Debug().Str("chat", place.ID).Err(err).Msg("The first message of the System topic could not be posted")
+		b.link.Log().Debug().Str("chat", place.ID).Err(err).Msg("The System topic's first message could not be posted")
 		return
 	}
 	number, err := strconv.ParseInt(sent.ID(), 10, 64)
@@ -702,7 +705,7 @@ func (b *bot) system(ctx context.Context, place gateway.Chat) {
 	}
 	params := map[string]any{"chat_id": b.target(place.ID), "message_id": number, "disable_notification": true}
 	if err := b.call(ctx, "pinChatMessage", params, nil); err != nil {
-		b.link.Log().Debug().Str("chat", place.ID).Err(err).Msg("The first message of the System topic could not be pinned")
+		b.link.Log().Debug().Str("chat", place.ID).Err(err).Msg("The System topic's first message could not be pinned")
 	}
 }
 

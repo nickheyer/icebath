@@ -3,13 +3,13 @@ package config
 import (
 	"fmt"
 	"maps"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
 
 	"github.com/rs/zerolog/log"
 
-	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
@@ -75,7 +75,7 @@ type Unresolved struct {
 type Supply struct {
 	// Whether the name has a value there for the profile of the settings
 	Has func(values *Config, name string) bool
-	// Where a user gives one, as a sentence names it after "in", such as the Values of MCP servers
+	// Where is the screen or file for setting these values, phrased to follow "in" in a sentence, such as "Values in /mcp"
 	Where string
 }
 
@@ -133,8 +133,8 @@ func (c *Config) Unset(setting Setting, value any) string {
 	return c.Note(setting, c.Unresolved(setting, value))
 }
 
-// What a user reads of the references of a value of the setting that Unresolved found to stand for nothing, as Unset says it: for whoever
-// found them already
+// Note returns what the user reads about a setting value's references that Unresolved found unset, in the words Unset uses, for a caller
+// that already found them.
 func (c *Config) Note(setting Setting, unresolved []Unresolved) string {
 	var names, stores []string
 	for _, missing := range unresolved {
@@ -150,7 +150,7 @@ func (c *Config) Note(setting Setting, unresolved []Unresolved) string {
 		if len(names) > 1 {
 			verb = "are"
 		}
-		where := []string{fsx.Tilde(c.EnvPath()), "the environment icebath started in"}
+		where := []string{filepath.Clean(c.EnvPath()), "the environment icebath started in"}
 		// Where the profile's secret stores fill in variables, a variable is looked for in them too
 		if c.layer() != nil {
 			where = append(where, "the secret stores the profile reads in /secrets")

@@ -214,7 +214,7 @@ func (e *EndpointError) Error() string {
 			"dual-stack hosts on as well%s.", s.Title, e.Region, spaced(askedBy(asked, asked.Variant)), e.ways())
 	}
 	if asked.FIPS && asked.DualStack && s.Publishes(e.Region, Variant{FIPS: true}) {
-		return fmt.Sprintf("AWS publishes no FIPS host of %s in %s that is also dual-stack. %sTurn dual-stack hosts off so icebath uses "+
+		return fmt.Sprintf("AWS does not publish a dual-stack FIPS host for %s in %s. %sTurn dual-stack hosts off so icebath uses "+
 			"the FIPS host %s%s.", s.Title, e.Region, spaced(askedBy(asked, Variant{DualStack: true})), s.host(e.Region, Variant{FIPS: true}),
 			e.ways())
 	}
@@ -223,7 +223,7 @@ func (e *EndpointError) Error() string {
 	if v.FIPS && !s.Publishes(e.Region, Variant{FIPS: true}) {
 		v.DualStack = false
 	}
-	text := fmt.Sprintf("AWS publishes no %s of %s in %s, so icebath sends it nothing rather than another host.", v, s.Title, e.Region)
+	text := fmt.Sprintf("AWS does not publish any %s for %s in %s, and icebath does not fall back to another host.", v, s.Title, e.Region)
 	ways := []string{"turn " + words(v) + " off"}
 	if regions := s.publishing(v); len(regions) > 0 {
 		text += " The regions with one are " + strings.Join(regions, ", ") + "."
@@ -309,7 +309,7 @@ func words(v Variant) string {
 	return "dual-stack hosts"
 }
 
-// A region as AWS writes one: lower case letters, digits and hyphens, a letter or digit at each end
+// regionName matches an AWS region name: lower case letters, digits and hyphens, with a letter or digit at each end.
 var regionName = regexp.MustCompile(`^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$`)
 
 // Address of the service in the region: the configured address when one is given, since AWS's configured endpoints win over FIPS and
@@ -325,7 +325,7 @@ func Resolve(service Service, region string, asked Choice, configured, from stri
 		return Endpoint{Service: service, Region: region, URL: configured, Configured: from}, nil
 	}
 	if region == "" {
-		return Endpoint{}, errors.New("No AWS region is set for " + service.Title + ". Pick one in the provider's settings, or set AWS_REGION.")
+		return Endpoint{}, errors.New("No AWS region is set for " + service.Title + ". Pick a region in the provider's settings, or set AWS_REGION.")
 	}
 	if !regionName.MatchString(region) {
 		return Endpoint{}, fmt.Errorf("%q is not an AWS region such as us-east-1. Correct the region in the provider's settings or in "+

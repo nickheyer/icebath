@@ -13,7 +13,6 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/hooks"
 	kanbanconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/kanban/config"
 	"github.com/nickheyer/icebath/v2/pkg/sqlitex"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // What an attempt came to, as the dispatcher settles a run nothing else closed
@@ -43,14 +42,11 @@ type Settled struct {
 // Outcomes that never count toward the limit: icebath stopped, a user stopped it, it made no progress, or the provider limited requests
 var uncounted = []string{OutcomeInterrupted, OutcomeReclaimed, OutcomeStale, OutcomeRateLimited}
 
-// Most characters of an ending's words kept
-const failureWords = 500
-
 // Settles the task's open run, which no outcome closed yet, as the breaker counts failures: back to the column it was claimed from, to
 // todo while a parent is open, or blocked for a person once its failures in a row reach its limit or the ending trips, a trip for good
 // until a user unblocks it. An ending with no words keeps the last failure the task had
 func (s *Store) Settle(ctx context.Context, id string, ending Ending) (Settled, error) {
-	failure := strs.Head(strings.TrimSpace(ending.Error), failureWords)
+	failure := strings.TrimSpace(ending.Error)
 	var settled Settled
 	err := s.write(ctx, func(t *tx) error {
 		settled = Settled{}

@@ -184,8 +184,7 @@ func (p *page) toggle(id string, on *cards.List) tea.Cmd {
 		case reopen:
 			return p.moving(task, move, saying("Reopened "+task.GetTitle()+"."), on)
 		}
-		return p.hub.Fail(task.GetTitle() + " can't be marked done from " + p.label(task.GetStatus()) + ". " +
-			p.kit.Env.Keys.Display("kanban.move") + " shows where it can go.")
+		return p.hub.Fail(task.GetTitle() + " can't be marked done from " + p.label(task.GetStatus()) + ". Move shows where it can go.")
 	})
 }
 
@@ -277,11 +276,11 @@ func (p *page) choose(f *cards.Form, field cards.Field) tea.Cmd {
 	})
 }
 
-// What is wrong with a priority as typed, empty for a whole number or none
+// whole returns a priority field's problem when its text is neither empty nor a whole number.
 func whole(value string) string {
 	if text := strings.TrimSpace(value); text != "" {
 		if _, err := strconv.Atoi(text); err != nil {
-			return "a whole number"
+			return "not a whole number"
 		}
 	}
 	return ""
@@ -471,7 +470,7 @@ func worked(read *kanbanv1.TaskResponse) *kanbanv1.Run {
 func (p *page) worker(read *kanbanv1.TaskResponse) tea.Cmd {
 	run := worked(read)
 	if run == nil {
-		return p.hub.Fail("No worker of " + read.GetTask().GetTitle() + " has a session yet.")
+		return p.hub.Fail("No worker for " + read.GetTask().GetTitle() + " has a session yet.")
 	}
 	return tea.Batch(p.hub.Leave(), p.kit.OpenSession(run.GetProfile(), run.GetSession()))
 }
@@ -529,8 +528,7 @@ func (p *page) boards() tea.Cmd {
 		Context: cards.HubContext,
 		Shared:  []string{boardContext},
 		Primary: "hub.use",
-		Columns: []render.Column{{}, {Flex: 1}, {Max: 24}, {Right: true}},
-		Yield:   []int{2},
+		Columns: []render.Column{{}, {Flex: 1, Rank: render.Stays}, {Rank: -1}, {Right: true}},
 		// The rows are made again only once the boards listed, the board shown or the look changed
 		Rows: func() [][]string {
 			if s.marked != p.board {
@@ -555,8 +553,8 @@ func (p *page) boards() tea.Cmd {
 			return "Boards"
 		},
 		Detail: func(i int) []string { return s.detail(i) },
+		Facts:  func(i int) []render.Fact { return s.facts(i) },
 		Status: s.status,
-		Banner: s.banner,
 		Free:   map[string]bool{"hub.add": true, "hub.refresh": true, "kanban.archived": true},
 		Hints:  func(_ *cards.List, i int) []wm.Hint { return s.hints(i) },
 		Actions: map[string]func(*cards.List, int) tea.Cmd{
@@ -644,8 +642,8 @@ func (s *shelf) find(slug string) *kanbanv1.Board {
 	return nil
 }
 
-// Reads every board again, archived ones too, so a short name an archived board holds is known as one. The cursor kept on the board it
-// was on, and on the board shown at the first read
+// load reads every board again, archived boards too, so an archived board's short name is known as taken. The cursor stays on its
+// board, and starts on the shown board at the first read. A failed read raises its reason once as a toast.
 func (s *shelf) load() tea.Cmd {
 	p := s.p
 	s.asked++
@@ -682,6 +680,9 @@ func (s *shelf) load() tea.Cmd {
 				s.sift()
 			}
 			s.refresh(held)
+			if err != nil {
+				return p.hub.Fail(tui.Reason(err))
+			}
 			return nil
 		}
 	})
@@ -704,8 +705,8 @@ func (s *shelf) cells(board *kanbanv1.Board) []string {
 	return []string{p.kit.Mark(true, board.GetSlug() == p.board), name, render.Dim(slug, t), render.Dim(tasks, t)}
 }
 
-// Lines under the list about the board of row i: its name and slug, what it is for, whether it is archived or the one in use, the
-// repository of its worktree tasks, the project its new tasks are linked to, its color and how many tasks each column holds
+// detail returns the lines under the list about the board of row i: its name and slug, what it is for, and whether it is archived or the
+// one in use. Its facts follow.
 func (s *shelf) detail(i int) []string {
 	p := s.p
 	t := p.kit.Env.Theme
@@ -716,31 +717,33 @@ func (s *shelf) detail(i int) []string {
 		}
 		return nil
 	}
-	field := func(label, value string) string { return render.Dim(label+": ", t) + value }
 	name := strings.TrimSpace(board.GetIcon() + " " + cmp.Or(board.GetName(), board.GetSlug()))
-	lines := []string{render.Heading(name, t) + "  " + render.Dim(board.GetSlug(), t)}
+	lines := []string{render.Heading(name, t) + render.Dim(" · "+board.GetSlug(), t)}
 	if description := strings.TrimSpace(board.GetDescription()); description != "" {
 		lines = append(lines, description)
 	}
 	switch {
 	case board.GetArchived():
-		lines = append(lines, render.Warm("Archived: "+p.kit.Env.Keys.Display("hub.use")+" brings it back with its tasks.", t))
+		lines = append(lines, render.Warm("Archived. Restoring it brings back its tasks too.", t))
 	case board.GetCurrent():
 		lines = append(lines, render.Dim("The board in use where none is named.", t))
 	}
-	if board.GetWorkdir() != "" {
-		lines = append(lines, field("Repository", board.GetWorkdir()))
-	}
-	if board.GetProject() != "" {
-		lines = append(lines, field("Project", cmp.Or(board.GetProjectTitle(), board.GetProject())))
-	}
-	if board.GetColor() != "" {
-		lines = append(lines, field("Color", board.GetColor()))
-	}
-	if tally := p.tally(board.GetCounts()); tally != "" {
-		lines = append(lines, field("Tasks", tally))
-	}
 	return lines
+}
+
+// facts returns row i's board as labeled values: the repository its worktree tasks use, the project it links new tasks to, its color and
+// the task count in each column.
+func (s *shelf) facts(i int) []render.Fact {
+	board := s.board(i)
+	if board == nil {
+		return nil
+	}
+	project := ""
+	if board.GetProject() != "" {
+		project = cmp.Or(board.GetProjectTitle(), board.GetProject())
+	}
+	return []render.Fact{{Label: "Repository", Value: board.GetWorkdir()}, {Label: "Project", Value: project},
+		{Label: "Color", Value: board.GetColor()}, {Label: "Tasks", Value: s.p.tally(board.GetCounts())}}
 }
 
 // Trailer of the boards: how many are listed, and whether archived ones are among them
@@ -753,14 +756,6 @@ func (s *shelf) status() string {
 		text += " · archived shown"
 	}
 	return text
-}
-
-// Line above the rows while the boards could not be read
-func (s *shelf) banner() string {
-	if s.err == nil {
-		return ""
-	}
-	return render.Warm("The boards could not be read. "+strs.Full(tui.Reason(s.err)), s.p.kit.Env.Theme)
 }
 
 // Buttons for the row in hand, then those of the page

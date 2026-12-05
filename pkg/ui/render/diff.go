@@ -1,9 +1,9 @@
 package render
 
-// Lines beyond which a diff is summarized instead of computed
+// MaxDiffLines is the line count above which a diff is summarized instead of computed.
 const MaxDiffLines = 6000
 
-// Kind of one diff line
+// Op is a diff line's kind.
 type Op int
 
 const (
@@ -12,7 +12,7 @@ const (
 	Removed
 )
 
-// One line of a diff with the line numbers it held before and after
+// Line is one diff line with its line numbers before and after the change.
 type Line struct {
 	Op   Op
 	Text string

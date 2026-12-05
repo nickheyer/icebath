@@ -686,7 +686,7 @@ func (m *Manager) customs(entries []serverEntry) []*server {
 		}
 		about := "A language server you added"
 		if len(extensions) == 0 {
-			about = "A language server you added, which checks no file until it has file types"
+			about = "A language server you added. It does not check any files until it has file types"
 		}
 		if text, ok := e.written[lspconfig.Description].(string); ok && strings.TrimSpace(text) != "" {
 			about = strings.TrimSpace(text)

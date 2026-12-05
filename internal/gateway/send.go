@@ -398,9 +398,9 @@ func (g *Gateway) postSealed(ctx context.Context, link *Link, chat Chat, text st
 // Opening of a fenced block of code at the start of a line, with what follows the fence
 var fence = regexp.MustCompile("(?m)^(```+|~~~+)([^\\n`]*)$")
 
-// The Markdown in the parts one message of the app holds for the profile, each of several ending with its place among them, such as
-// (2/3), so a user who reads one knows more go with it. Room for that is made before the text is cut again, and a part that ends a
-// block of code has it on a line of its own, where it can't spoil the fence
+// split returns the Markdown in parts that each fit one of the app's messages for the profile. When there are several, each part ends with
+// its position, such as (2/3), so a reader knows more parts belong to it. Room for that is made before the text is split again, and a
+// part that ends a block of code has the position on its own line, where it can't break the fence.
 func (l *Link) split(markdown string) []string {
 	limit, render, measure := l.Platform.limit(l.Config), l.Platform.render, l.Platform.measure
 	parts := Split(markdown, limit, render, measure)
@@ -422,10 +422,20 @@ func (l *Link) split(markdown string) []string {
 	return parts
 }
 
-// Cuts Markdown into parts that each fit the limit once rendered the way the app shows them, as measure counts them: at a blank line where
-// one is near, otherwise at the end of a line, otherwise at a space. A block of code cut in two is closed in the part it starts in and
-// opened again in the next. No limit, or text within it, gives the text rendered whole. Empty text gives nothing
+// Split cuts Markdown into parts that each fit the limit once rendered the way the app shows them, measured by measure, and returns them
+// rendered. No character is lost: each cut falls at a blank line where one is near, otherwise at the end of a line, otherwise at a space,
+// and a block of code cut in two is closed in the part it starts in and opened again in the next. No limit, or text within it, gives the
+// text rendered whole. Empty text gives nothing.
 func Split(markdown string, limit int, render func(string) string, measure func(string) int) []string {
+	parts := pieces(markdown, limit, render, measure)
+	for i, part := range parts {
+		parts[i] = render(part)
+	}
+	return parts
+}
+
+// pieces cuts Markdown the way Split does and returns the parts as Markdown, before they are rendered.
+func pieces(markdown string, limit int, render func(string) string, measure func(string) int) []string {
 	markdown = strings.TrimSpace(markdown)
 	if markdown == "" {
 		return nil
@@ -436,7 +446,7 @@ func Split(markdown string, limit int, render func(string) string, measure func(
 	for rest := []rune(markdown); len(rest) > 0; {
 		whole := carry + string(rest)
 		if fits(whole) {
-			out = append(out, render(whole))
+			out = append(out, whole)
 			break
 		}
 		// The longest start of what is left that fits, found by halving, with the fence that closes a block of code it ends inside
@@ -456,7 +466,7 @@ func Split(markdown string, limit int, render func(string) string, measure func(
 		if open := opened(part); open != "" {
 			carry = open + "\n"
 		}
-		out = append(out, render(closing(part)))
+		out = append(out, closing(part))
 	}
 	return out
 }
@@ -517,7 +527,7 @@ func (g *Gateway) Targets(cfg *config.Config) []runner.Target {
 		out = append(out, runner.Target{
 			Kind:  platform.Name,
 			Title: platform.Title,
-			About: "Posts it in a chat of " + platform.Title + ", the home chat when none is named",
+			About: "A message in a " + platform.Title + " chat, or in the home chat when no chat is given",
 			Deliver: func(ctx context.Context, cfg *config.Config, rest string, delivery runner.Delivery) error {
 				return g.Deliver(ctx, cfg, platform.Name, rest, delivery)
 			},

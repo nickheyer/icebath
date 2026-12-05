@@ -211,7 +211,7 @@ func (c *channel) bridge(ctx context.Context, found, endpoint string) {
 			early = 0
 		}
 		early++
-		why := strs.Clip(strs.Line(last), 300)
+		why := strs.Line(last)
 		if why == "" && err != nil {
 			why = err.Error()
 		}

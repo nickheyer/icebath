@@ -50,11 +50,10 @@ func removeTree(dir string) error {
 	return os.RemoveAll(dir)
 }
 
-// Deletes a profile: every process stops what it runs for it, every feature removes what it keeps of it, then its folder goes. The profile
-// a terminal started on becomes the default one, and so does the profile a new terminal opens with when it was this one, even when the
-// folder would not go. While other terminals are on it nothing changes unless the one asking says to go ahead, and then they move to the
-// default profile. A profile with something under way in any process, or one a feature counts on, such as a member of a room, is not
-// deleted
+// Delete deletes a profile: every process stops its work for it, every feature removes its data, then its folder is deleted. A terminal
+// that started on it switches to the default profile, and so does the profile new terminals open with when it was this one, even when the
+// folder can't be deleted. While other terminals use it, nothing changes unless the caller says to continue, and then they move to the
+// default profile. A profile with work running in any process, or one a feature depends on, such as a room member, is not deleted.
 func (p *Profiles) Delete(name string, by Asking) (Done, error) {
 	canon, err := Normalize(name)
 	if err != nil {
@@ -98,7 +97,7 @@ func (p *Profiles) Delete(name string, by Asking) (Done, error) {
 		}
 		p.config.Forget(canon)
 		if removeErr := removeTree(dir); removeErr == nil {
-			done.Done = append(done.Done, "Removed the folder "+fsx.Tilde(dir)+".")
+			done.Done = append(done.Done, "Removed the folder "+filepath.Clean(dir)+".")
 		} else {
 			done.Failure = fmt.Sprintf("The folder %s could not be removed: %s.", dir, failure(removeErr))
 		}

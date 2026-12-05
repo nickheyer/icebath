@@ -163,7 +163,7 @@ func (c *commandSet) status(cmd *cobra.Command, _ []string) error {
 		if p.GetName() != listed.GetActive() {
 			continue
 		}
-		shown := [][2]string{{"Profile in use", profile.Label(p.GetName(), p.GetDisplayName())}, {"Folder", fsx.Tilde(p.GetPath())}}
+		shown := [][2]string{{"Profile in use", profile.Label(p.GetName(), p.GetDisplayName())}, {"Folder", filepath.Clean(p.GetPath())}}
 		if m := model(p); m != "" {
 			shown = append(shown, [2]string{"Model", m})
 		}
@@ -190,7 +190,7 @@ func (c *commandSet) list(cmd *cobra.Command, _ []string) error {
 	}
 	out := cmd.OutOrStdout()
 	if len(listed.GetProfiles()) == 0 {
-		say(out, "There are no profiles yet. Create one with icebath profile create <profile_name>.")
+		say(out, "No profiles yet.")
 		return nil
 	}
 	aliases, _ := profile.Aliases()
@@ -223,7 +223,7 @@ func (c *commandSet) use(cmd *cobra.Command, args []string) error {
 		return fail(cmd.OutOrStdout(), err)
 	}
 	if used.GetProfile().GetDefault() {
-		say(cmd.OutOrStdout(), "✓ New terminals now open with the default profile, in %s.", fsx.Tilde(used.GetProfile().GetPath()))
+		say(cmd.OutOrStdout(), "✓ New terminals now open with the default profile, in %s.", filepath.Clean(used.GetProfile().GetPath()))
 	} else {
 		say(cmd.OutOrStdout(), "✓ New terminals now open with %s.", used.GetProfile().GetName())
 	}
@@ -260,9 +260,9 @@ func (c *commandSet) create() *cobra.Command {
 			say(out, "\n✓ Created the profile %s in %s.", made.GetProfile().GetName(), made.GetPath())
 			if cloned {
 				if all {
-					say(out, "Copied every file of %s except its sessions, scheduled jobs, webhooks, backups and checkpoints.", made.GetSource())
+					say(out, "Copied every file from %s except its sessions, scheduled jobs, webhooks, backups and checkpoints.", made.GetSource())
 				} else {
-					say(out, "Copied the settings file, keys file, SOUL.md and skills of %s.", made.GetSource())
+					say(out, "Copied the settings file, keys file, SOUL.md and skills from %s.", made.GetSource())
 					if extensions := clonedExtensions(made.GetPath()); len(extensions) > 0 {
 						say(out, "Copied its extensions too: %s.", strings.Join(extensions, ", "))
 					}
@@ -281,7 +281,7 @@ func (c *commandSet) create() *cobra.Command {
 			canon := made.GetProfile().GetName()
 			aliased := !noAlias && aliasCreated(out, canon)
 			if made.GetKeys() {
-				say(out, "Copied the API keys of %s.", made.GetLaunch())
+				say(out, "Copied the API keys from %s.", made.GetLaunch())
 			}
 			for _, note := range made.GetNotes() {
 				say(out, "%s", note)
@@ -289,7 +289,7 @@ func (c *commandSet) create() *cobra.Command {
 			for _, warning := range made.GetWarnings() {
 				say(out, "⚠ %s", strs.Sentence(warning))
 			}
-			display := fsx.Tilde(made.GetPath())
+			display := filepath.Clean(made.GetPath())
 			// The alias opens the profile when there is one, otherwise the flag does
 			command := "icebath -p " + canon
 			if aliased {
@@ -318,11 +318,11 @@ func (c *commandSet) create() *cobra.Command {
 	f.StringVar(&from, "clone-from", "", "Profile to copy from, instead of the one in use")
 	f.BoolVar(&channels, "clone-channels", false, "Also copy the source profile's chat app channels")
 	f.BoolVar(&syncImports, "sync-imports", false, "Also copy the source profile's record of agent imports")
-	f.BoolVar(&noAlias, "no-alias", false, "Make no alias command for the profile")
+	f.BoolVar(&noAlias, "no-alias", false, "Do not create an alias command for the profile")
 	f.BoolVar(&isolated, "isolated-auth", false, "Copy the current profile's sign-ins once (create always does this)")
 	f.BoolVar(&noCredentials, "no-credentials", false, "Do not copy API keys, sign-ins or the model from the current or source profile")
-	f.BoolVar(&noSkills, "no-skills", false, "Copy no built-in skills into the profile")
-	f.StringVar(&description, "description", "", "What the profile is for")
+	f.BoolVar(&noSkills, "no-skills", false, "Do not copy built-in skills into the profile")
+	f.StringVar(&description, "description", "", "Profile description")
 	return cmd
 }
 
@@ -507,7 +507,7 @@ func (c *commandSet) describe() *cobra.Command {
 				return nil
 			case text == "" && !auto:
 				if described.GetDescription() == "" {
-					say(out, "%s has no description yet. Set one with icebath profile describe %s --text TEXT, or have one written with --auto.", name, name)
+					say(out, "%s has no description yet.", name)
 				} else {
 					say(out, "%s", described.GetDescription())
 					if described.GetDescriptionAuto() {

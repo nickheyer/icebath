@@ -7,7 +7,6 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
-	"github.com/nickheyer/icebath/v2/internal/browser"
 	browserconfig "github.com/nickheyer/icebath/v2/internal/browser/config"
 	configapp "github.com/nickheyer/icebath/v2/internal/config/app"
 	"github.com/nickheyer/icebath/v2/internal/profile"
@@ -40,6 +39,10 @@ func (p *page) placePage(name string) tea.Cmd {
 		return nil
 	}
 	t := p.kit.Env.Theme
+	var cost []string
+	if said := place.GetCost(); said != "" {
+		cost = []string{said}
+	}
 	var shown []placeRow
 	var view *cards.List
 	// A view opened over the page, whose change the service is read again for once it closes
@@ -59,7 +62,10 @@ func (p *page) placePage(name string) tea.Cmd {
 		Key:     Screen + ":" + name,
 		Context: cards.HubContext,
 		Primary: "hub.use",
-		Intro:   func() []string { return p.placeState(name) },
+		// The intro is the service's cost, which never changes while the page is open. The service's state and live view show on the frame,
+		// so a change to them does not move any row.
+		Intro:   func() []string { return cost },
+		Status:  func() string { return p.placeStatus(name) },
 		Columns: configapp.Columns,
 		Rows: func() [][]string {
 			var advanced []string
@@ -81,12 +87,13 @@ func (p *page) placePage(name string) tea.Cmd {
 			case r.use:
 				return []string{"Open the agent's web pages in " + place.GetTitle() + " from now on."}
 			case r.setting != nil:
-				return p.options.Detail(r.setting, view.Cut(i, 2))
+				return p.options.Detail(r.setting)
 			case r.key != nil:
 				return []string{r.key.GetDescription(), render.Dim("The same key serves other features too, so it is kept with them.", t)}
 			}
 			return []string{"Advanced " + place.GetTitle() + " settings."}
 		},
+		Facts: func(i int) []render.Fact { return p.options.Facts(shown[i].setting) },
 		Empty: func() string { return tui.Waiting(p.loaded, p.err, place.GetTitle()+" is no longer there.") },
 		Hints: func(_ *cards.List, i int) []wm.Hint {
 			if i < 0 || i >= len(shown) {
@@ -131,34 +138,25 @@ func (p *page) placePage(name string) tea.Cmd {
 	return p.hub.Push(view)
 }
 
-// First line of the page of a service: how it stands as a sentence
-func (p *page) placeState(name string) []string {
+// placeStatus returns a service page's trailer: whether the agent's web pages open in the service, or the service's state, then its live
+// view address when the service shows a live view.
+func (p *page) placeStatus(name string) string {
 	place := p.place(name)
 	if place == nil {
-		return nil
+		return ""
 	}
-	t := p.kit.Env.Theme
-	var lines []string
+	status := place.GetState()
 	switch {
 	// In use under Automatic: the key held decides it, which choosing a place changes
 	case place.GetChosen() && p.places.GetChosen() == "":
-		lines = []string{render.Good("In use under Automatic. The agent's web pages open in "+place.GetTitle()+".", t)}
+		status = "In use under Automatic"
 	case place.GetChosen():
-		lines = []string{render.Good("In use. The agent's web pages open in "+place.GetTitle()+".", t)}
-	case place.GetReady():
-		lines = []string{"Ready."}
-	case place.GetState() == browser.Silent:
-		lines = []string{render.Warm(place.GetTitle()+" is not answering. Start it, or check its address below.", t)}
-	default:
-		lines = []string{render.Warm(place.GetState()+". Set it up below, then choose Use.", t)}
+		status = "In use"
 	}
 	if watch := place.GetWatch(); watch != "" {
-		lines = append(lines, "Watch its browser at "+watch+".")
+		status += " · live view at " + watch
 	}
-	if cost := place.GetCost(); cost != "" {
-		lines = append(lines, cost)
-	}
-	return lines
+	return status
 }
 
 // Rows of the page of a service, and the cells of the row of its advanced options when there is one

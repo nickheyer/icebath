@@ -174,8 +174,8 @@ func (t *turn) setup(request *egressv1.TurnRequest) bool {
 	existing := t.egress.Mappings(cfg)
 	minted := ironterminal.Merge(existing, ironterminal.Discover(cfg, names), request.GetRotate())
 	if len(minted) == 0 {
-		t.done(false, "No API key of a provider the proxy knows is set, such as "+strings.Join(ironterminal.BearerNames()[:min(3, len(ironterminal.BearerNames()))], ", ")+
-			". Set one, then turn this on again.")
+		t.done(false, "No API key is set for a provider the proxy knows. Set one of "+strs.Or(ironterminal.BearerNames())+
+			", then turn this on again.")
 		return false
 	}
 	if request.GetRotate() && len(existing) > 0 {
@@ -258,7 +258,7 @@ func (t *turn) write(request *egressv1.TurnRequest, minted []ironterminal.Mappin
 		t.say("Audit log: "+audit+". iron-proxy 0.39 does not write it yet, and each request is recorded in iron-proxy.log.", egressv1.Tone_TONE_DIM)
 	}
 	if _, err := t.egress.Management(cfg, false); err != nil {
-		t.done(false, "The key of the proxy's management could not be made. "+strs.Full(err.Error()))
+		t.done(false, "The proxy's management key could not be created. "+strs.Full(err.Error()))
 		return false
 	}
 	existing := cfg.GetString(ironconfig.Source)
@@ -272,14 +272,14 @@ func (t *turn) write(request *egressv1.TurnRequest, minted []ironterminal.Mappin
 		}
 	case existing == ironconfig.FromBitwarden:
 		source = existing
-		t.say("Source stays Bitwarden, as it was.", egressv1.Tone_TONE_WARN)
+		t.say("Source stays Bitwarden.", egressv1.Tone_TONE_WARN)
 	}
 	for key, value := range map[string]any{ironconfig.TunnelPort: port, ironconfig.Enabled: true, ironconfig.Source: source} {
 		if kept(cfg, key, value) {
 			continue
 		}
 		if err := cfg.Set(key, value); err != nil {
-			t.done(false, "The settings of the key proxy were not saved. "+strs.Full(err.Error()))
+			t.done(false, "The key proxy's settings were not saved. "+strs.Full(err.Error()))
 			return false
 		}
 	}
@@ -313,7 +313,7 @@ func (t *turn) bitwardenNames() ([]string, []string) {
 			"Fix Bitwarden in /secrets and try again, or set the proxy up without Bitwarden."}
 	}
 	if len(result.Secrets) == 0 {
-		return nil, []string{"Bitwarden listed no secrets.", "Check the project of Bitwarden in /secrets, and that the access token may read that " +
+		return nil, []string{"Bitwarden did not list any secrets.", "Check the Bitwarden project in /secrets, and that the access token can read that " +
 			"project."}
 	}
 	names := make([]string, 0, len(result.Secrets))

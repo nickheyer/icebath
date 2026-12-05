@@ -17,14 +17,15 @@ func Register(registry *uninstall.Registry, b *tools.Browser) {
 	registry.Register(left{browser: b})
 }
 
-// The launcher state of the shared browser profiles, which every icebath of the computer shares under the user's state folder: the Chromium
-// of owners that are gone, every other icebath having ended by then, is stopped first, then the folder goes with the program
+// Leftovers returns the shared browser profiles, with the launcher state every icebath on the computer keeps in the user's state folder.
+// Their Chromium processes with exited owners are stopped with the other running items, after every other icebath has exited, and the
+// folder is removed with the program.
 func (l left) Leftovers(context.Context, *config.Config) []uninstall.Leftover {
 	dir := tools.SharedState()
 	if !fsx.Lexists(dir) {
 		return nil
 	}
-	return []uninstall.Leftover{{Title: "Launcher state of shared browser profiles", Where: dir, Part: uninstall.Program, Paths: []string{dir},
+	return []uninstall.Leftover{{Title: "Shared browser profiles", Where: dir, Part: uninstall.Program, Runs: true, Paths: []string{dir},
 		Remove: func(context.Context) error {
 			l.browser.Reap()
 			return nil

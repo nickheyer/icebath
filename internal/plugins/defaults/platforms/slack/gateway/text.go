@@ -15,13 +15,11 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Most characters of what the blocks and the previews of links of a message say that the agent is shown beside its text, shared among
-// them, and most of one table, of the text of one preview, and of the marks people set listed with a message of history
+// besideBudget is the model's context budget, in characters, for the blocks and link previews shown beside a message's text, shared by all
+// of them. tableLimit is the budget for one table block. Text past either budget is cut with a marker that says how much was left out.
 const (
 	besideBudget = 6000
 	tableLimit   = 20000
-	previewLimit = 500
-	marksListed  = 8
 )
 
 // The value as a JSON object, nil for anything else
@@ -143,8 +141,8 @@ func fileMark(f attached) string {
 // What in the name of a mark people set would break the line it is listed in
 var markNameBreaks = regexp.MustCompile(`[^\w+'\-:]+`)
 
-// The marks people set on a message as a line the agent reads after its text, each by its name with how many set it where more did, the
-// first few of them and how many more. Empty for none
+// marksOf lists a message's reactions as a line the agent reads after its text: every reaction by name, with its count when more than one
+// user set it. It is empty when the message has no reactions.
 func marksOf(m posted) string {
 	var marks []string
 	for _, mark := range m.Reactions {
@@ -160,9 +158,6 @@ func marksOf(m posted) string {
 	}
 	if len(marks) == 0 {
 		return ""
-	}
-	if more := len(marks) - marksListed; more > 0 {
-		marks = append(marks[:marksListed], "+"+strconv.Itoa(more)+" more")
 	}
 	return "[reactions: " + strings.Join(marks, " ") + "]"
 }
@@ -315,7 +310,8 @@ func inline(element map[string]any) string {
 	return label
 }
 
-// What a table block holds, as rows of cells with bars between them, a long table cut with a line that says so
+// tableText gives a table block's rows as cells with bars between them. A table over the limit, the model's context budget for one table,
+// is cut and ends with the "[table truncated]" marker.
 func tableText(block map[string]any, limit int) string {
 	var lines []string
 	for _, raw := range array(block["rows"]) {
@@ -397,9 +393,9 @@ func attachmentText(attachments []any) string {
 	return strings.TrimSpace(strings.Join(lines, "\n"))
 }
 
-// The text with the previews of the links of its message after it, and the messages it forwards: each with its title and address, what it
-// says within a few hundred characters, the words of its blocks within what is left of the budget the previews share, and its footer. A
-// preview of a message of Slack itself, and one the text holds already, is left out
+// previewed appends the message's link previews and forwarded messages to its text, each with its title, address, text, block text and
+// footer. The previews share besideBudget, the model's context budget for them: text past it is cut with a marker that says how many
+// characters were left out. Previews of Slack messages, and previews the text already contains, are left out.
 func previewed(text string, attachments []any) string {
 	budget := besideBudget
 	var sections []string
@@ -416,9 +412,8 @@ func previewed(text string, attachments []any) string {
 		if body == "" {
 			body = str(attachment["fallback"])
 		}
-		if body = strings.TrimSpace(body); utf8.RuneCountInString(body) > previewLimit {
-			body = strs.Head(body, previewLimit-3) + "..."
-		}
+		body = elided(strings.TrimSpace(body), max(budget, 0))
+		budget -= utf8.RuneCountInString(body)
 		header := ""
 		switch {
 		case title != "" && address != "":
@@ -463,13 +458,13 @@ func previewed(text string, attachments []any) string {
 	return strings.TrimSpace(strings.TrimSpace(text) + "\n\n" + strings.Join(sections, "\n\n"))
 }
 
-// The line that says how many characters of a text were left out
+// leftOut is the marker that tells the model how many characters of a text were left out.
 func leftOut(characters int) string {
 	return fmt.Sprintf(" [...%d more characters]", characters)
 }
 
-// The text within so many characters, a longer one cut with a line that says how many characters were left out, or that line alone where
-// no more fits
+// elided fits the text in the limit, the model's context budget for it: a longer text is cut and ends with the leftOut marker, and only the
+// marker is left when nothing else fits.
 func elided(text string, limit int) string {
 	total := utf8.RuneCountInString(text)
 	if total <= limit {

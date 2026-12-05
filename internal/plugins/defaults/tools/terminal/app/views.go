@@ -13,6 +13,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 	"github.com/nickheyer/icebath/v2/pkg/ui/render"
+	"github.com/nickheyer/icebath/v2/pkg/ui/space"
 	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
 )
 
@@ -56,9 +57,9 @@ func commandLine(call toolsapp.Call) string {
 	if !call.Args(&args) {
 		return ""
 	}
-	line, _, more := strings.Cut(strings.TrimSpace(args.Command), "\n")
+	line, rest, more := strings.Cut(strings.TrimSpace(args.Command), "\n")
 	if more {
-		line += " ..."
+		line += " · " + strs.Count(strings.Count(rest, "\n")+1, "more line")
 	}
 	if args.Workdir != "" {
 		line += " · in " + fsx.Tilde(args.Workdir)
@@ -115,16 +116,25 @@ func commandResult(call toolsapp.Call, width int, look theme.Theme) *toolsapp.Sh
 	if r.Cwd != "" {
 		parts = append(parts, render.Dim("now in "+fsx.Tilde(r.Cwd), look))
 	}
+	if r.FullOutput != "" {
+		// The model got the start and end of a long output, and the file keeps all of it, which the window shows once the fold opens. The
+		// head counts all of it
+		chars := render.Dim(strs.Count(r.TotalChars, "character"), look)
+		if code == 0 {
+			parts[0] = chars
+		} else {
+			parts = append(parts, chars)
+		}
+	}
 	shown := output(strings.Join(parts, render.Dim(" · ", look)), rows, look)
 	var notes []string
-	if r.FullOutput != "" {
-		notes = append(notes, fmt.Sprintf("Only the start and end are kept here. All %s characters are in %s", strs.Thousands(r.TotalChars),
-			r.FullOutput))
-	}
 	if r.Recreated != "" {
 		notes = append(notes, "The sandbox was made again while it ran, so files and processes from before may be gone")
 	}
 	shown.Rows = append(toolsapp.Notes(look, notes...), shown.Rows...)
+	if r.FullOutput != "" {
+		shown.Kept, shown.Open = []toolsapp.KeptText{{Path: r.FullOutput, From: len(shown.Rows) - len(rows), To: len(shown.Rows)}}, false
+	}
 	return shown
 }
 
@@ -245,23 +255,25 @@ func exit(code *int, look theme.Theme) string {
 	return render.Bad(fmt.Sprintf("Ended with exit code %d", *code), look)
 }
 
-// The session's processes, one row each: how it stands and its command
+// roll returns the session's processes, one row each: its status glyph and its command.
 func roll(reports []terminal.Report, look theme.Theme) *toolsapp.Shown {
 	if len(reports) == 0 {
 		return &toolsapp.Shown{Head: render.Dim("No background processes", look)}
 	}
 	running := 0
+	// Each row's command starts space.Lead past its glyph's column, as text does past a mark
+	gap := strings.Repeat(" ", space.Lead-space.Mark)
 	rows := make([]string, len(reports))
 	for i, report := range reports {
 		command := cmp.Or(strs.Line(report.Command), "Background process")
 		switch {
 		case report.Status == "running":
 			running++
-			rows[i] = render.Cool(look.Glyphs.Bullet, look) + " " + command + render.Dim(" · running", look)
+			rows[i] = render.Cool(look.Glyphs.Bullet, look) + gap + command + render.Dim(" · running", look)
 		case report.ExitCode != nil && *report.ExitCode != 0:
-			rows[i] = render.Bad(look.Glyphs.Fail, look) + " " + command + render.Dim(fmt.Sprintf(" · exit code %d", *report.ExitCode), look)
+			rows[i] = render.Bad(look.Glyphs.Fail, look) + gap + command + render.Dim(fmt.Sprintf(" · exit code %d", *report.ExitCode), look)
 		default:
-			rows[i] = render.Good(look.Glyphs.Check, look) + " " + command + render.Dim(" · ended", look)
+			rows[i] = render.Good(look.Glyphs.Check, look) + gap + command + render.Dim(" · ended", look)
 		}
 	}
 	head := strs.Count(len(reports), "process")

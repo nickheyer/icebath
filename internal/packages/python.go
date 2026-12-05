@@ -42,7 +42,7 @@ const pythonEnvironment = "Python environment"
 
 // Remedies the uv failures name
 const (
-	retryDownloadRemedy = "Check that this computer reaches the address in the error, through its proxy when it uses one, then try again."
+	retryDownloadRemedy = "Check that this computer can reach the address in the error, including through any proxy it uses, then try again."
 	timeoutHint         = "If your network needs a package mirror, set index-url in pip.conf. On a slow connection, raise UV_HTTP_TIMEOUT."
 	undatedHint         = "The package index did not say when packages were uploaded, and icebath needs that to skip releases younger than 3 days. " +
 		"Use https://pypi.org/simple, or a mirror that says when packages were uploaded, in pip.conf index-url or UV_INDEX_URL, then try again."
@@ -362,6 +362,8 @@ func (e *pyenv) run(ctx context.Context, args []string, dir string, timeout time
 		}
 		return uvResult{}, err
 	}
+	// The result keeps the last 20000 characters only for classify's marker matching. They are not shown, and the log keeps the full
+	// output.
 	result := uvResult{code: r.code, output: strs.Tail(output, 20000)}
 	if r.code != 0 {
 		result.log = keepLog(e.logs, "uv-"+args[0], output)
@@ -590,7 +592,7 @@ func (e *pyenv) purge(ctx context.Context, names []string) error {
 		return err
 	}
 	if r.code != 0 {
-		return &InstallError{Package: pythonEnvironment, Cause: fmt.Sprintf("The damaged downloads of %s could not be deleted.", strs.And(names)),
+		return &InstallError{Package: pythonEnvironment, Cause: fmt.Sprintf("The damaged downloads for %s could not be deleted.", strs.And(names)),
 			Remedy: usualRemedy, Log: r.log}
 	}
 	return removeCorrupt(e.cache, names)

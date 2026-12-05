@@ -28,11 +28,7 @@ func (s *screen) trusted() tea.Cmd {
 		Context: cards.HubContext,
 		Primary: "hub.use",
 		Intro: func() []string {
-			lines := []string{"Project folders whose own skills load for sessions working in them."}
-			if len(folders()) == 0 {
-				lines = append(lines, "No trusted projects yet.")
-			}
-			return lines
+			return []string{"Project folders with skills that load for sessions working in them."}
 		},
 		Columns: configapp.Columns,
 		Rows: func() [][]string {
@@ -51,7 +47,7 @@ func (s *screen) trusted() tea.Cmd {
 			case i < n:
 				return []string{"Its skills load from its " + strs.And(skills.ProjectSkillDirs()) + " folders."}
 			case i == n:
-				return []string{"A project folder of yours, such as ~/code/project."}
+				return []string{"One of your project folders, such as ~/code/project."}
 			}
 			if a := s.trustThis(); a != nil {
 				return []string{a.about}
@@ -103,7 +99,7 @@ func (s *screen) addFolder(list *cards.List) tea.Cmd {
 	field := cards.Field{Label: "Folder", Path: cards.PathFolder, Check: func(typed string) string {
 		// A folder named through a variable, such as ${PROJECTS}/web, is kept as written and found by the server
 		if strings.TrimSpace(typed) != "" && !config.Referencing(typed) && !absolute(typed) {
-			return "Write the whole path of the folder, starting with / or ~, such as ~/code/project."
+			return "Enter the folder's full path, starting with / or ~, such as ~/code/project."
 		}
 		return ""
 	}}

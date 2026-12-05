@@ -18,6 +18,7 @@ import (
 const (
 	heldClosed  = "the session was closed"
 	heldStopped = "icebath stopped"
+	heldLate    = "a background result was not sent automatically"
 )
 
 // What a message waiting its turn shows as, the text the user typed
@@ -34,23 +35,23 @@ func (q queued) mine() bool {
 	return !q.notice && !q.hidden && q.compact == nil && !q.auto
 }
 
+// listed reports whether the queue lists the message for the user: a message they sent, or a late background result that waits for them.
+func (q queued) listed() bool {
+	return q.mine() || q.late
+}
+
 // Tells the windows the messages that wait their turn, r.mu held
 func (r *run) publishQueue() {
 	r.publish(queueEvent(r))
 }
 
 func queueEvent(r *run) *agentv1.WatchResponse {
-	return &agentv1.WatchResponse{Event: &agentv1.WatchResponse_Queue{Queue: &agentv1.Queue{Messages: r.waitingMessages(), Held: r.held}}}
+	return &agentv1.WatchResponse{Event: &agentv1.WatchResponse_Queue{Queue: &agentv1.Queue{Messages: r.waitingMessages(), Held: r.heldWhy()}}}
 }
 
-// A message that waits as one line of a note
-func queueLine(text string) string {
-	return strs.Head(strs.Line(text), 80)
-}
-
-// Puts a message on the session's queue, shown as its display when the model is sent text other than what the user typed and sent
-// through its mixture when it names one, and starts the turn when none runs: the note now when it starts at once, the note later when a
-// reply runs and it waits for it
+// enqueue puts a message on the session's queue, showing its display text when the model gets text other than the user's typed text, and
+// sending it through its mixture when a mixture is set. It starts the turn when no turn is running. It returns the now note when the turn
+// starts immediately, or the later note when a reply is running and the message waits for that reply.
 func (a *Agent) enqueue(ctx context.Context, id string, message queued, now, later string) (string, error) {
 	r, err := a.run(id)
 	if err != nil {
@@ -81,7 +82,7 @@ func (a *Agent) QueueMessage(ctx context.Context, id, text string) (string, erro
 	if text = strings.TrimSpace(text); text == "" {
 		return "", errors.New("Type the message to queue after /queue.")
 	}
-	return a.enqueue(ctx, id, queued{text: text}, "", "Queued for when the current reply finishes: “"+steerPreview(text)+"”.")
+	return a.enqueue(ctx, id, queued{text: text}, "", "Queued for when the current reply finishes: “"+strs.Line(text)+"”.")
 }
 
 // A message that waits, named by its id or by its place among those the queue lists, from 1
@@ -111,9 +112,9 @@ func (p pick) of(listed []*agentv1.Pending) (*agentv1.Pending, int, error) {
 	return nil, 0, p.missing(listed)
 }
 
-// Place in the queue of the message of the id, -1 for none, r.mu held
+// queuedAt returns the queue index of the listed message with the id, with r.mu held. It returns -1 when the queue does not list one.
 func (r *run) queuedAt(id string) int {
-	return slices.IndexFunc(r.queue, func(q queued) bool { return q.mine() && pendingID(q.seq) == id })
+	return slices.IndexFunc(r.queue, func(q queued) bool { return q.listed() && pendingID(q.seq) == id })
 }
 
 // The user's steer of the id at the session's own agent, nil for none, r.mu held
@@ -157,7 +158,7 @@ func (a *Agent) Queued(id string) ([]*agentv1.Pending, string, error) {
 func (r *run) waitingNow() ([]*agentv1.Pending, string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return r.waitingMessages(), r.held
+	return r.waitingMessages(), r.heldWhy()
 }
 
 // Where a waiting message is, as a note of the session says it
@@ -193,11 +194,11 @@ func (a *Agent) QueueList(id string) (string, error) {
 			return "No messages are waiting. Use /queue followed by a message to send it after the current reply.", nil
 		}
 		lines := []string{"Waiting for the agent:"}
-		if r.held != "" {
-			lines[0] = "Waiting for the agent, held because " + r.held + ". /queue send sends them now:"
+		if why := r.heldWhy(); why != "" {
+			lines[0] = "Waiting for the agent, held because " + why + ". /queue send sends them now:"
 		}
 		for i, p := range listed {
-			lines = append(lines, fmt.Sprintf("%d. %s · %s", i+1, queueLine(p.GetText()), pendingWords(p)))
+			lines = append(lines, fmt.Sprintf("%d. %s · %s", i+1, strs.Line(p.GetText()), pendingWords(p)))
 		}
 		return strings.Join(lines, "\n"), nil
 	})
@@ -223,12 +224,15 @@ func (a *Agent) editQueued(id string, p pick, text string) (string, []*agentv1.P
 			s.text, s.display, s.admission = text, "", a.admit(r, text)
 		} else {
 			item := &r.queue[r.queuedAt(pending.GetId())]
+			if item.late {
+				return "", fmt.Errorf("Waiting message %d was not changed because it is a background result. Send it or remove it.", n)
+			}
 			a.settleAdmission(r, item.admission)
 			item.text, item.display = text, ""
 			item.admission = a.admit(r, text)
 		}
 		r.publishQueue()
-		return fmt.Sprintf("Waiting message %d is now “%s”.", n, queueLine(text)), nil
+		return fmt.Sprintf("Waiting message %d is now “%s”.", n, strs.Line(text)), nil
 	})
 }
 
@@ -242,12 +246,13 @@ func (a *Agent) removeQueued(id string, p pick) (string, []*agentv1.Pending, err
 		a.dropPending(r, pending.GetId())
 		r.unhold()
 		r.publishQueue()
-		return fmt.Sprintf("Took out waiting message %d: “%s”.", n, queueLine(pending.GetText())), nil
+		return fmt.Sprintf("Took out waiting message %d: “%s”.", n, strs.Line(pending.GetText())), nil
 	})
 }
 
-// Takes the user's message of the id out of the queue or the steering of the reply, its record in the store settled and what waited for
-// its turn told it was stopped, r.mu held
+// dropPending removes the listed message with the id from the queue or from the running reply's steering, with r.mu held. The message's
+// record in the store is settled, and a caller that waited for its turn is notified that the turn was stopped. A late background result
+// that the user removes is recorded as received, so it is not offered again.
 func (a *Agent) dropPending(r *run, id string) {
 	if s := r.steerOf(id); s != nil {
 		s.dropped = true
@@ -258,6 +263,9 @@ func (a *Agent) dropPending(r *run, id string) {
 	if at := r.queuedAt(id); at >= 0 {
 		a.settleAdmission(r, r.queue[at].admission)
 		r.queue[at].ticket.end(turnEnd{stopped: true})
+		if owed := r.queue[at].owed; owed != "" && !a.aside(func() { a.async.told(owed) }) {
+			a.async.told(owed)
+		}
 		r.queue = slices.Delete(r.queue, at, at+1)
 	}
 }
@@ -272,7 +280,7 @@ func (a *Agent) moveQueued(id string, p pick, to int, listed bool) (string, []*a
 		}
 		var places []int
 		for i, q := range r.queue {
-			if q.mine() {
+			if q.listed() {
 				places = append(places, i)
 			}
 		}
@@ -321,6 +329,9 @@ func (a *Agent) steerQueued(ctx context.Context, id string, p pick) (string, []*
 		switch {
 		case at < 0:
 			return "", errors.New("That message steers the reply running already.")
+		case r.queue[at].late:
+			return "", fmt.Errorf("Waiting message %d was not added to the running reply because it is a background result. /queue send "+
+				"sends it in its own reply.", n)
 		case !r.busy || r.child != nil:
 			return "", errors.New("No reply is running, so the message goes as the next one.")
 		case r.queue[at].mixture != "":
@@ -354,10 +365,11 @@ func (a *Agent) steerQueued(ctx context.Context, id string, p pick) (string, []*
 // Sends the held messages now, in their order
 func (a *Agent) releaseQueue(id string) (string, []*agentv1.Pending, error) {
 	return a.onQueue(id, func(r *run, _ []*agentv1.Pending) (string, error) {
-		if r.held == "" {
+		if r.heldWhy() == "" {
 			return "Nothing is held, so the waiting messages go in their turn.", nil
 		}
-		count := len(slices.DeleteFunc(slices.Clone(r.queue), func(q queued) bool { return !q.mine() }))
+		held := r.held != ""
+		count := len(slices.DeleteFunc(slices.Clone(r.queue), func(q queued) bool { return !q.late && !(held && q.mine()) }))
 		r.release()
 		if err := a.kick(r); err != nil {
 			return "", err

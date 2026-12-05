@@ -45,7 +45,7 @@ func (commands) Commands(conn *connect.Client) []*cobra.Command {
 		Use:     "microphones",
 		Aliases: []string{"mics"},
 		Short:   "List server microphones",
-		Long:    "Lists microphones on the icebath server and marks the wake-word input. Select one with: icebath config set " + speechconfig.WakeInput + " <name>.",
+		Long:    "Lists microphones on the icebath server and marks the wake-word input. Select a microphone with: icebath config set " + speechconfig.WakeInput + " <name>.",
 		Args:    cobra.NoArgs,
 		RunE:    func(cmd *cobra.Command, _ []string) error { return microphones(cmd, service, settings, profile) },
 	})

@@ -31,7 +31,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Most a message holds
+// messageLimit is the most characters icebath puts in one WeChat message. The host splits a longer reply into several messages.
 const messageLimit = 2000
 
 // What the iLink service knows this program as
@@ -287,7 +287,7 @@ func (a *account) code(ctx context.Context) (string, string, error) {
 		return "", "", fmt.Errorf("WeChat could not be asked for a code to link the account with: %w", err)
 	}
 	if asked.Code == "" {
-		return "", "", errors.New("WeChat gave no code to link the account with.")
+		return "", "", errors.New("WeChat did not return a code for linking the account.")
 	}
 	return asked.Code, strs.Filled(asked.Address, asked.Code), nil
 }
@@ -423,7 +423,7 @@ func (a *account) poll(ctx context.Context) {
 		}
 		if err == nil && got.over() {
 			a.link.Log().Warn().Str("pause", strs.Span(sessionPause)).
-				Msg("The session of the WeChat account ran out, so the account is left alone for a while")
+				Msg("A WeChat account's session expired, so the account is paused for a while")
 			if !wire.Sleep(ctx, sessionPause) {
 				return
 			}
@@ -628,7 +628,7 @@ func read(one item, quoted bool) (string, []gateway.File) {
 func fileKey(encoded string) ([]byte, error) {
 	raw, err := base64.StdEncoding.DecodeString(encoded)
 	if err != nil {
-		return nil, errors.New("The key of the file can't be read.")
+		return nil, errors.New("The file key can't be read.")
 	}
 	if len(raw) == aes.BlockSize {
 		return raw, nil
@@ -636,7 +636,7 @@ func fileKey(encoded string) ([]byte, error) {
 	if key, err := hex.DecodeString(string(raw)); err == nil && len(key) == aes.BlockSize {
 		return key, nil
 	}
-	return nil, errors.New("The key of the file is of no kind WeChat uses.")
+	return nil, errors.New("The file key is not in a format WeChat uses.")
 }
 
 // Encrypts or decrypts whole blocks one by one, which is how the service keeps files
@@ -674,7 +674,7 @@ func (a *account) Fetch(ctx context.Context, file gateway.File) (io.ReadCloser, 
 		address = a.cdn + "/download?encrypted_query_param=" + url.QueryEscape(parts[0])
 	} else if parsed, err := url.Parse(address); err != nil || parsed.Scheme != "https" && parsed.Scheme != "http" ||
 		!fileHosts[strings.ToLower(parsed.Hostname())] {
-		return nil, errors.New("The file is kept somewhere that is not WeChat's.")
+		return nil, errors.New("The file is stored on a host that does not belong to WeChat.")
 	}
 	body, _, err := a.link.Open(ctx, gateway.File{URL: address})
 	if err != nil || parts[1] == "" {

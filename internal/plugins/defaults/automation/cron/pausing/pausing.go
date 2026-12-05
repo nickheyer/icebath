@@ -55,7 +55,7 @@ func Pin(pinned, named bool, provider, model, mainProvider, mainModel string) (s
 	case Pinned(provider, model):
 		return provider, model, nil
 	case strings.TrimSpace(mainModel) == "":
-		return "", "", errors.New("There is no main model to pin the job to. Pick one with /model, or set the job's model.")
+		return "", "", errors.New("The job can't be pinned because there is no main model. Pick a main model with /model, or set the job's model.")
 	}
 	return strings.ToLower(strings.TrimSpace(mainProvider)), strings.TrimSpace(mainModel), nil
 }

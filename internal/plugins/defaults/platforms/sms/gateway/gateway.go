@@ -26,7 +26,8 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Most one text message holds as Twilio takes it, which the phone networks carry in parts
+// messageLimit is Twilio's documented 1,600 character limit for one message, which the phone networks deliver in segments. The host
+// splits a longer reply into several messages.
 const messageLimit = 1600
 
 // Longest a call of Twilio's API may take
@@ -35,12 +36,12 @@ const callLimit = 30 * time.Second
 // Largest post of Twilio's that is read
 const maxPost = 1 << 20
 
-// Codes of Twilio's refusals no later try mends: a number that is no phone, one that took itself off the list, a place the account may
-// not send to
+// final has the Twilio refusal codes that retrying cannot fix: an invalid phone number, a recipient who opted out, and a region closed to
+// the account.
 var final = map[int]bool{21211: true, 21610: true, 21614: true, 21408: true, 21612: true, 21606: true}
 
 const hint = "You are answering by SMS, in plain text: no Markdown, because its markup would show literally. Keep replies short, a few " +
-	"sentences at most, since long ones are carried in several parts. Files of this computer can't be sent by SMS, so name what you " +
+	"sentences at most, since long ones are carried in several parts. Local files can't be sent by SMS, so describe what you " +
 	"found in words, and share a public link when there is one."
 
 func Register(registry *gateway.Registry) {
@@ -292,7 +293,7 @@ func (n *number) Send(ctx context.Context, place gateway.Chat, out gateway.Outgo
 	}
 	for _, file := range out.Files {
 		if file.URL == "" {
-			return gateway.Sent{}, gateway.Refuse(fmt.Errorf("A text message carries only files with a public address, so %s was not sent.",
+			return gateway.Sent{}, gateway.Refuse(fmt.Errorf("A text message can only include files with a public address, so %s was not sent.",
 				strs.Filled(file.Name, "the file")))
 		}
 		form.Add("MediaUrl", file.URL)

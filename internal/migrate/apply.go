@@ -95,7 +95,7 @@ func (m *Migrate) Apply(ctx context.Context, cfg *config.Config, ask Ask, digest
 		return Result{}, err
 	}
 	if digest != "" && digest != plan.Digest {
-		return Result{}, errors.New("What the plan would bring in changed since you saw it, so nothing was imported. Look at the plan again.")
+		return Result{}, errors.New("Nothing was imported because the plan changed since you saw it. Look at the plan again.")
 	}
 	if len(plan.Running) > 0 && !ask.Anyway {
 		return Result{}, &Busy{Said: fmt.Sprintf("%s is running (%s), so nothing was imported. Stop it first, or import anyway.",
@@ -158,7 +158,7 @@ func (m *Migrate) Apply(ctx context.Context, cfg *config.Config, ask Ask, digest
 	}
 	result.Folder = Folder(into, imp.ID)
 	ctx = context.WithValue(ctx, folderKey{}, result.Folder)
-	say(fmt.Sprintf("Bringing in %s of %s...", strs.Count(len(taken), "thing"), plan.Source.Title), nil)
+	say(fmt.Sprintf("Bringing in %s from %s...", strs.Count(len(taken), "thing"), plan.Source.Title), nil)
 	for turn, item := range taken {
 		outcome := m.land(ctx, into, item)
 		held := imp.Things[item.Thing.Key]
@@ -264,21 +264,21 @@ func (m *Migrate) report(cfg *config.Config, plan Plan, result Result) error {
 			left = append(left, item.Thing.Title+": a key, left because keys were not brought")
 		}
 	}
-	section("What came in", came)
-	section("What failed", failed)
-	section("What was left", left)
+	section("Brought in", came)
+	section("Failed", failed)
+	section("Left out", left)
 	section("To know", plan.Notes)
-	section("What has no place in icebath", plan.Left)
+	section("No place in icebath", plan.Left)
 	return fsx.Write(filepath.Join(result.Folder, reportName), []byte(b.String()), 0o600)
 }
 
 // Name of the account of an import in its folder
 const reportName = "report.md"
 
-// Says where a setup is read from, as a user reads it
+// Where returns a setup's source location, in words.
 func Where(p Place) string {
 	if p.Path == "" {
 		return p.Label
 	}
-	return fsx.Tilde(p.Path)
+	return filepath.Clean(p.Path)
 }

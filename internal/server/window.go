@@ -110,11 +110,16 @@ func Remote(ctx context.Context) bool {
 	return !Own(ctx)
 }
 
-// How long a window of another process stays live after its last stream closed
-const windowGrace = 20 * time.Second
+// AttendPauseMost is the pause limit for a window that opens its attending stream again after the stream broke, such as while its server
+// restarts or its network drops for a moment.
+const AttendPauseMost = 30 * time.Second
 
-// Windows connected to this server. A window is live while a stream of it is open. Another process's window stays live for twenty seconds
-// after that, and this process's own window stays live while the process runs
+// windowGrace is how long another process's window stays live after its last stream closed. It is twice the pause limit a window keeps to
+// before it attends again (AttendPauseMost), so a terminal that is still connected and opens its stream again is never taken for gone.
+const windowGrace = 2 * AttendPauseMost
+
+// Windows are the windows connected to this server. A window is live while one of its streams is open. Another process's window stays
+// live for windowGrace after that, and this process's own window stays live while the process runs.
 type Windows struct {
 	mu sync.Mutex
 	// Open streams per window id

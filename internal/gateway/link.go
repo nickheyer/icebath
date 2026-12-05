@@ -423,7 +423,7 @@ func (l *Link) Serve(address, written string, handler http.Handler) (string, err
 	}
 	listener, err := net.Listen("tcp", address)
 	if err != nil {
-		return "", fmt.Errorf("%s can't listen at %s. Stop the program that uses the address, or change the address in the settings of %s. "+
+		return "", fmt.Errorf("%s can't listen at %s. Stop the program that uses the address, or change the address in the %s settings. "+
 			"The error was: %w", l.Platform.Title, strings.TrimSpace(written), l.Platform.Title, httpx.Unaddressed(err))
 	}
 	server := &http.Server{Handler: handler, ReadHeaderTimeout: 10 * time.Second, BaseContext: func(net.Listener) context.Context { return l.ctx }}
@@ -556,15 +556,15 @@ func (g *Gateway) counted(key linkKey, connected bool) {
 	g.tallies[key] = t
 }
 
-// What the connection is made of: every setting of the app's section as the profile has it, so a change of one makes the connection again.
-// The home chat is no part of it, as it says only where deliveries go and a connection may name it itself, nor are what the host reads
-// itself as each reply runs: how the chats show the work on a reply, the cards of tasks and who sees the notices, which /verbose and
-// /footer in a chat may change. The words an app shows while the agent thinks are part of it, as the connection reads them
+// fingerprint returns a digest of every setting in the app's section, so changing one rebuilds the connection. The home chat is left out
+// because it only sets the delivery destination and a connection may set it itself. So are the settings the host reads on each reply:
+// how chats show the work on a reply, task cards and notice delivery, which /verbose and /footer in a chat can change. The words an app
+// shows while the agent thinks count, because the connection reads them.
 func fingerprint(cfg *config.Config, platform Platform) string {
 	name := platform.Name
 	hosted := []string{gatewayconfig.Home(name), gatewayconfig.TaskCards(name), gatewayconfig.NoticeDelivery(name)}
 	for _, leaf := range []string{gatewayconfig.LeafProgress, gatewayconfig.LeafGrouping, gatewayconfig.LeafCleanup,
-		gatewayconfig.LeafPreview, gatewayconfig.LeafStreaming, gatewayconfig.LeafInterim, gatewayconfig.LeafLongRunning,
+		gatewayconfig.LeafStreaming, gatewayconfig.LeafInterim, gatewayconfig.LeafLongRunning,
 		gatewayconfig.LeafBusyDetail, gatewayconfig.LeafSteerAck, gatewayconfig.LeafReasoning, gatewayconfig.LeafReasoningStyle,
 		gatewayconfig.LeafThinking, gatewayconfig.LeafFriendly, gatewayconfig.LeafLiveStatus, gatewayconfig.LeafQuietWarnings,
 		gatewayconfig.LeafFooter, gatewayconfig.LeafFooterFields, gatewayconfig.LeafSummary, gatewayconfig.LeafTyping, gatewayconfig.LeafStill} {

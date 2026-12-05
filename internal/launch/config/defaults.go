@@ -10,7 +10,7 @@ func Register(cfg *config.Config) {
 	cfg.Register(config.Sections{{
 		Key:   Key,
 		Title: "Startup and exit",
-		About: "Startup behavior and shutdown timeouts",
+		About: "Safe mode and shutdown timeouts",
 		Group: config.GroupApp,
 		Order: 60,
 		Settings: []config.Setting{

@@ -91,7 +91,28 @@ type manageOutcome struct {
 	} `json:"targets"`
 }
 
-func manageResult(call toolsapp.Call, _ int, look theme.Theme) *toolsapp.Shown {
+// targetLine returns a connection target's mark and line, colored by state. The line holds its name, its state in words, its tool count
+// for a connected target, and its detail. The tool result and the connection card both use it, so targets look the same in both.
+func targetLine(name, state, detail string, tools int, look theme.Theme) (string, string) {
+	line, mark := name+" · "+cmp.Or(targetWords[state], state), look.Glyphs.Bullet
+	if state == "connected" && tools > 0 {
+		line += " · " + strs.Count(tools, "tool")
+	}
+	if detail = strings.TrimSpace(detail); detail != "" {
+		line += " · " + detail
+	}
+	switch state {
+	case "connected":
+		return render.Good(look.Glyphs.Check, look), render.Good(line, look)
+	case "failed":
+		return render.Warm(look.Glyphs.Fail, look), render.Warm(line, look)
+	case "skipped", "not_connected":
+		return render.Dim(look.Glyphs.Skip, look), render.Dim(line, look)
+	}
+	return mark, line
+}
+
+func manageResult(call toolsapp.Call, width int, look theme.Theme) *toolsapp.Shown {
 	var outcome manageOutcome
 	if !call.Decode(&outcome) {
 		return toolsapp.Failure(call, look)
@@ -102,32 +123,19 @@ func manageResult(call toolsapp.Call, _ int, look theme.Theme) *toolsapp.Shown {
 	connected := 0
 	shown := &toolsapp.Shown{Open: true}
 	for _, target := range outcome.Targets {
-		row := target.Name + " · " + cmp.Or(targetWords[target.State], target.State)
-		switch target.State {
-		case "connected":
+		if target.State == "connected" {
 			connected++
-			row = look.Glyphs.Check + " " + row
-			if len(target.Tools) > 0 {
-				row += " · " + strs.Count(len(target.Tools), "tool")
-			}
-			row = render.Good(row, look)
-		case "failed":
-			row = render.Warm(look.Glyphs.Fail+" "+row, look)
-		case "skipped", "not_connected":
-			row = render.Dim(look.Glyphs.Skip+" "+row, look)
-		default:
-			row = look.Glyphs.Bullet + " " + row
 		}
-		if detail := strings.TrimSpace(target.Detail); detail != "" {
-			row += render.Dim(" · "+detail, look)
-		}
-		shown.Rows = append(shown.Rows, row)
+		mark, row := targetLine(target.Name, target.State, target.Detail, len(target.Tools), look)
+		lines := []string{row}
 		if target.ConnectURL != "" {
-			shown.Rows = append(shown.Rows, "  "+render.Warm(target.ConnectURL, look))
+			lines = append(lines, render.Warm(target.ConnectURL, look))
 		}
 		if target.DiscoveryError != "" {
-			shown.Rows = append(shown.Rows, "  "+render.Dim(target.DiscoveryError, look))
+			lines = append(lines, render.Dim(target.DiscoveryError, look))
 		}
+		// The address to sign in at and the discovery error hang under the server's name, past its mark
+		shown.Rows = append(shown.Rows, render.Item(mark, lines, width)...)
 	}
 	shown.Head = fmt.Sprintf("%d of %d connected", connected, len(outcome.Targets))
 	if word := settledWords[outcome.Settled]; word != "" {

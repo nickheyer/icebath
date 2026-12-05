@@ -122,7 +122,7 @@ func (s *Store) RequestReview(ctx context.Context, id string, request ReviewRequ
 				}
 			}
 		}
-		payload := map[string]any{"summary": strs.Nullable(headline(summary, 400)), "implementer": strs.Nullable(implementer),
+		payload := map[string]any{"summary": strs.Nullable(strings.TrimSpace(summary)), "implementer": strs.Nullable(implementer),
 			"reviewer": strs.Nullable(to), "actor": request.Actor}
 		if paths, ok := metadata["artifacts"].([]string); ok && len(paths) > 0 {
 			payload["artifacts"] = paths

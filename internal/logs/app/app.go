@@ -96,11 +96,7 @@ func (c *catalog) open(words string) tea.Cmd {
 		Key:     Screen,
 		Context: cards.HubContext,
 		Primary: "hub.use",
-		Columns: []render.Column{{Max: 32}, {Flex: 1}, {Right: true}, {Right: true}},
-		Yield:   []int{1},
-		Intro: func() []string {
-			return []string{"Logs from icebath and the programs it runs on this computer."}
-		},
+		Columns: []render.Column{{}, {Flex: 1, Rank: -1}, {Right: true}, {Right: true}},
 		Rows: func() [][]string {
 			out := make([][]string, len(c.listed))
 			for i, file := range c.listed {
@@ -121,17 +117,24 @@ func (c *catalog) open(words string) tea.Cmd {
 			if i < 0 || i >= len(c.listed) {
 				return nil
 			}
-			file := c.listed[i]
-			lines := []string{file.GetTitle()}
-			for _, path := range file.GetPaths() {
-				lines = append(lines, render.Dim(path, t))
-			}
-			if older := file.GetOlder(); older > 0 {
-				lines = append(lines, strs.Count(int(older), "older file")+" kept beside it.")
-			}
-			return lines
+			return []string{c.listed[i].GetTitle()}
 		},
-		Empty: func() string { return tui.Waiting(c.loaded, c.err, "No log is written yet.") },
+		Facts: func(i int) []render.Fact {
+			if i < 0 || i >= len(c.listed) {
+				return nil
+			}
+			file := c.listed[i]
+			older := ""
+			if n := file.GetOlder(); n > 0 {
+				older = strs.Number(float64(n))
+			}
+			label := "Path"
+			if len(file.GetPaths()) > 1 {
+				label = "Paths"
+			}
+			return []render.Fact{{Label: label, Value: strings.Join(file.GetPaths(), "\n")}, {Label: "Older files", Value: older}}
+		},
+		Empty: func() string { return tui.Waiting(c.loaded, c.err, "No logs yet.") },
 		Free:  map[string]bool{"hub.refresh": true},
 		Hints: func(*cards.List, int) []wm.Hint {
 			return []wm.Hint{{Action: "hub.use", Label: "read"}, {Action: "hub.refresh", Label: "again"}}

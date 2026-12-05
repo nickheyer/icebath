@@ -4,25 +4,40 @@ import (
 	"bytes"
 	"cmp"
 	"compress/zlib"
+	"encoding/binary"
+	"hash/fnv"
+	"image"
 	"slices"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"github.com/charmbracelet/x/ansi"
 	"github.com/charmbracelet/x/ansi/kitty"
+
+	"github.com/nickheyer/icebath/v2/pkg/ui/tty"
 )
 
 // Alpha under which a pixel of a sprite is left unpainted by sixel, which draws a pixel or does not
 const sixelOpaque = 128
 
-// Still frames of straight alpha pixels shown in turn over a box of cells, each handed to the terminal once, such as the animation of a
-// sprite: kitty cells show a frame by the color of the cells over it and send nothing for it, kitty placed moves one placement from frame
-// to frame, sixel and iTerm2 write the frame's bytes, encoded once, at its cell
+// sixelBand is the number of pixel rows a sixel band draws: a terminal draws a sixel image in whole bands.
+const sixelBand = 6
+
+// reels counts the reels made, each taking the count as its serial.
+var reels atomic.Uint64
+
+// Reel is still frames of straight alpha pixels shown in turn over a box of cells, each sent to the terminal once, such as a sprite's
+// animation. Kitty cells show a frame by their own color and send nothing for it, kitty placed moves its placements from frame to frame,
+// and sixel and iTerm2 write the frame's bytes, encoded once, at its cell.
 type Reel struct {
 	t          *Terminal
 	proto      Protocol
 	cols, rows int
+	// w and h are each frame's pixels. serial tells the reel apart from every other reel in the process.
+	w, h   int
+	serial uint64
 	// Kitty: the image id of each frame, what hands each frame over, and the text of the cells over each frame once asked for
 	ids   []uint32
 	sends []string
@@ -33,16 +48,17 @@ type Reel struct {
 	blank []string
 
 	mu sync.Mutex
-	// Kitty: the frames were handed over, and the frame placed by position, -1 for none
-	sent   bool
-	placed int
-	// Box the last frame placed by position was drawn over
-	at box
+	// sent tells that kitty has the frames. gen counts the times kitty lost them, so a picture drawn after a loss gets another ID and is
+	// drawn again. gone tells that the reel was released and draws nothing more.
+	sent bool
+	gen  uint64
+	gone bool
 }
 
-// Reel of frames of four bytes a pixel, each w by h, shown over cols by rows cells through the protocol, which must be one the terminal
-// draws or may. nil without a protocol, frames or whole pixels. Its kitty frames are handed over under the image ids given where they are
-// as many as the frames, otherwise under new ones. Encodes every frame, so it is made off the UI loop. The picture element makes every reel
+// reel makes a reel from frames of four bytes a pixel, each w by h, shown over cols by rows cells through the protocol, which must be one
+// the terminal draws or may draw. It returns nil without a protocol, frames or whole pixels. Its kitty frames are sent under the given
+// image ids when they match the frames in number, otherwise under new ones. It encodes every frame, so it runs off the UI loop. The
+// picture element makes every reel.
 func (t *Terminal) reel(p Protocol, frames [][]byte, w, h, cols, rows int, ids []uint32) *Reel {
 	if p == None || len(frames) == 0 || w <= 0 || h <= 0 || cols <= 0 || rows <= 0 {
 		return nil
@@ -56,7 +72,7 @@ func (t *Terminal) reel(p Protocol, frames [][]byte, w, h, cols, rows int, ids [
 		rows = min(rows, diacritics)
 		cols = min(cols, diacritics)
 	}
-	r := &Reel{t: t, proto: p, cols: cols, rows: rows, placed: -1}
+	r := &Reel{t: t, proto: p, cols: cols, rows: rows, w: w, h: h, serial: reels.Add(1)}
 	r.blank = slices.Repeat([]string{strings.Repeat(" ", cols)}, rows)
 	switch p {
 	case KittyCells, KittyPlaced:
@@ -94,8 +110,8 @@ func (t *Terminal) reel(p Protocol, frames [][]byte, w, h, cols, rows int, ids [
 	return r
 }
 
-// What hands one frame to kitty: the image of the id, and for cells a placement of it the cells over it name. Errors answered, so a
-// refusal marks the protocol broken, and nothing answered for what goes well
+// transmit returns the bytes that send one frame to kitty: the image for the id, and for cells a placement that the cells over it
+// identify. Errors are answered, so a refusal marks the protocol broken, and nothing is answered for a success.
 func (r *Reel) transmit(id uint32, z []byte, w, h int) string {
 	keys := make([]byte, 0, 96)
 	keys = append(keys, "a=t,i="...)
@@ -135,8 +151,8 @@ func (r *Reel) Frames() int {
 // Cells across and down the box it draws over
 func (r *Reel) Size() (cols, rows int) { return r.cols, r.rows }
 
-// Text of the cells of the box while the frame shows: for kitty cells the placeholders that name the frame's image, in its color, for
-// every other way blank cells the image is drawn over
+// Rows returns the text for the box's cells while the frame shows: for kitty cells the placeholders that identify the frame's image by
+// its color, for every other way the blank cells the image is drawn over.
 func (r *Reel) Rows(frame int) []string {
 	if r.proto != KittyCells {
 		return r.blank
@@ -150,8 +166,9 @@ func (r *Reel) Rows(frame int) []string {
 	return r.grids[frame]
 }
 
-// Rows of kitty placeholder cells naming the image of the id: its low three bytes as the color of the cells, its high byte as the third
-// mark of each cell
+// placeholders returns rows of kitty placeholder cells that identify an image id: its low three bytes as the cells' color, its high byte
+// as each cell's third mark. Every cell identifies its row and its column, so a run cut at either end still shows the right part of the
+// image.
 func placeholders(id uint32, cols, rows int) []string {
 	out := make([]string, rows)
 	color := "\x1b[38;2;" + strconv.Itoa(int(id>>16&0xff)) + ";" + strconv.Itoa(int(id>>8&0xff)) + ";" + strconv.Itoa(int(id&0xff)) + "m"
@@ -173,95 +190,154 @@ func placeholders(id uint32, cols, rows int) []string {
 	return out
 }
 
-// Escape text that shows the frame with the top left cell of the box at screen cell x, y. Kitty cells hand every frame over the first
-// time and draw nothing more, their cells showing the frame. Kitty placed moves the placement onto the frame. Sixel and iTerm2 write the
-// frame at its cell, again each time, so a frame drawn over since shows again
-func (r *Reel) Show(frame, x, y int) string {
-	frame = mod(frame, r.Frames())
+// send returns the bytes that send every frame to kitty, empty once kitty has them or the reel was released.
+func (r *Reel) send() string {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	var b strings.Builder
-	if (r.proto == KittyCells || r.proto == KittyPlaced) && !r.sent {
+	if r.sent || r.gone || r.ids == nil {
+		return ""
+	}
+	r.sent = true
+	return strings.Join(r.sends, "")
+}
+
+// pictures appends the pictures the renderer draws for a reel spot at the frame. Kitty placed takes one placement for each visible part
+// of the box, cropped to that part and numbered among the reel's placements for the frame. Sixel and iTerm2 take the box only when the
+// whole box shows.
+func (r *Reel) pictures(out []tty.Picture, s Spot, frame int, placements map[*Reel]int) []tty.Picture {
+	r.mu.Lock()
+	gen := r.gen
+	r.mu.Unlock()
+	switch r.proto {
+	case KittyPlaced:
+		parts := s.parts
+		if parts == nil {
+			parts = []image.Rectangle{image.Rect(0, 0, s.Cols, s.Rows)}
+		}
+		for _, part := range parts {
+			placements[r]++
+			placement := placements[r]
+			at := part.Add(image.Pt(s.X, s.Y))
+			out = append(out, tty.Picture{X: at.Min.X, Y: at.Min.Y, W: at.Dx(), H: at.Dy(), Cheap: true,
+				ID:    pictureID(r.serial, gen, frame, placement, at, part),
+				Draw:  func(b []byte) []byte { return r.place(b, frame, placement, part) },
+				Erase: func(b []byte) []byte { return r.unplace(b, frame, placement) }})
+		}
+	case Sixel, ITerm:
+		if s.parts != nil {
+			return out
+		}
+		at := image.Rect(s.X, s.Y, s.X+s.Cols, s.Y+s.Rows)
+		out = append(out, tty.Picture{X: s.X, Y: s.Y, W: s.Cols, H: s.Rows, Feeds: true,
+			ID:   pictureID(r.serial, gen, frame, 0, at, image.Rectangle{}),
+			Draw: func(b []byte) []byte { return r.draw(b, frame, s.X, s.Y) }})
+	}
+	return out
+}
+
+// pictureID mixes into one number what makes a picture the same pixels at the same cells: the reel, the times kitty lost its frames, the
+// frame, the placement, the cells and the part of the box.
+func pictureID(serial, gen uint64, frame, placement int, at, part image.Rectangle) uint64 {
+	h := fnv.New64a()
+	var b [8]byte
+	for _, v := range []uint64{serial, gen, uint64(frame), uint64(placement), uint64(at.Min.X), uint64(at.Min.Y), uint64(at.Max.X),
+		uint64(at.Max.Y), uint64(part.Min.X), uint64(part.Min.Y), uint64(part.Max.X), uint64(part.Max.Y)} {
+		binary.LittleEndian.PutUint64(b[:], v)
+		h.Write(b[:])
+	}
+	return h.Sum64()
+}
+
+// place appends the bytes that place the frame's image over a part of the box with the cursor at the part's top left cell, the way kitty
+// placed draws: the frames are sent first when kitty does not have them, then the part's pixels are placed, scaled to its cells. Kitty
+// answers a placement it refuses, so placing a lost image makes the reel send the frames again.
+func (r *Reel) place(b []byte, frame, placement int, part image.Rectangle) []byte {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.gone {
+		return b
+	}
+	if !r.sent {
 		for _, send := range r.sends {
-			b.WriteString(send)
+			b = append(b, send...)
 		}
 		r.sent = true
 	}
-	switch r.proto {
-	case KittyPlaced:
-		if r.placed >= 0 {
-			b.WriteString(r.t.Wrap(deletePlacement(r.ids[r.placed])))
+	keys := make([]byte, 0, 96)
+	keys = append(keys, "\x1b_Ga=p,i="...)
+	keys = strconv.AppendUint(keys, uint64(r.ids[frame]), 10)
+	keys = append(keys, ",p="...)
+	keys = strconv.AppendInt(keys, int64(placement), 10)
+	if part != image.Rect(0, 0, r.cols, r.rows) {
+		x0, x1 := part.Min.X*r.w/r.cols, part.Max.X*r.w/r.cols
+		y0, y1 := part.Min.Y*r.h/r.rows, part.Max.Y*r.h/r.rows
+		for _, kv := range []struct {
+			key byte
+			v   int
+		}{{'x', x0}, {'y', y0}, {'w', max(x1-x0, 1)}, {'h', max(y1-y0, 1)}} {
+			keys = append(keys, ',', kv.key, '=')
+			keys = strconv.AppendInt(keys, int64(kv.v), 10)
 		}
-		b.WriteString("\x1b7")
-		b.WriteString(ansi.CursorPosition(x+1, y+1))
-		b.WriteString(r.t.Wrap("\x1b_Ga=p,i=" + strconv.FormatUint(uint64(r.ids[frame]), 10) + ",p=1,c=" + strconv.Itoa(r.cols) + ",r=" +
-			strconv.Itoa(r.rows) + ",C=1,z=1,q=1\x1b\\"))
-		b.WriteString("\x1b8")
-		r.placed, r.at = frame, box{x: x, y: y, cols: r.cols, rows: r.rows, set: true}
-	case Sixel, ITerm:
-		b.WriteString("\x1b7")
-		if r.proto == Sixel {
-			b.WriteString("\x1b[?8452h")
-		}
-		for _, tl := range r.tiles[frame] {
-			b.WriteString(ansi.CursorPosition(x+tl.col+1, y+tl.row+1))
-			b.Write(tl.data)
-		}
-		if r.proto == Sixel {
-			b.WriteString("\x1b[?8452l")
-		}
-		b.WriteString("\x1b8")
-		r.at = box{x: x, y: y, cols: r.cols, rows: r.rows, set: true}
 	}
-	return b.String()
+	keys = append(keys, ",c="...)
+	keys = strconv.AppendInt(keys, int64(part.Dx()), 10)
+	keys = append(keys, ",r="...)
+	keys = strconv.AppendInt(keys, int64(part.Dy()), 10)
+	keys = append(keys, ",C=1,z=1,q=1\x1b\\"...)
+	return append(b, r.t.Wrap(string(keys))...)
 }
 
-// Whether a frame was drawn by position since the reel was last taken down, and where
-func (r *Reel) Placed() (x, y int, ok bool) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	return r.at.x, r.at.y, r.at.set
+// unplace appends the bytes that delete one placement for the frame's image. The image stays.
+func (r *Reel) unplace(b []byte, frame, placement int) []byte {
+	return append(b, r.t.Wrap(deletePlacement(r.ids[frame], placement))...)
 }
 
-// Escape text that takes the frame drawn by position off the screen, the frames kept to show again: the placement for kitty placed, the
-// cells of the box written blank for sixel and iTerm2; empty when none is drawn or the frames are shown by cells
-func (r *Reel) TakeDown() string {
+// draw appends the bytes that draw the frame with the box's top left cell at the screen cell x, y, the way sixel and iTerm2 draw: each
+// tile at its cell, and sixel keeping the cursor beside the image so no line feed follows it.
+func (r *Reel) draw(b []byte, frame, x, y int) []byte {
+	r.mu.Lock()
+	gone := r.gone
+	r.mu.Unlock()
+	if gone {
+		return b
+	}
+	if r.proto == Sixel {
+		b = append(b, "\x1b[?8452h"...)
+	}
+	for _, tl := range r.tiles[frame] {
+		b = append(b, ansi.CursorPosition(x+tl.col+1, y+tl.row+1)...)
+		b = append(b, tl.data...)
+	}
+	if r.proto == Sixel {
+		b = append(b, "\x1b[?8452l"...)
+	}
+	return b
+}
+
+// forget appends the bytes that delete every frame kitty has for the reel, and makes the reel send them again when it is next drawn.
+func (r *Reel) forget(b []byte) []byte {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if !r.at.set {
+	if !r.sent {
+		return b
+	}
+	r.sent = false
+	r.gen++
+	for _, id := range r.ids {
+		b = append(b, r.t.Wrap(deleteImage(id))...)
+	}
+	return b
+}
+
+// Release returns the bytes that delete every image for the reel from the terminal. The reel draws nothing more after it, so the next frame
+// takes any picture of the reel off the screen.
+func (r *Reel) Release() string {
+	r.mu.Lock()
+	r.gone = true
+	r.mu.Unlock()
+	if r.ids == nil {
 		return ""
 	}
-	at := r.at
-	r.at = box{}
-	if r.proto == KittyPlaced {
-		if r.placed < 0 {
-			return ""
-		}
-		id := r.ids[r.placed]
-		r.placed = -1
-		return r.t.Wrap(deletePlacement(id))
-	}
-	var b strings.Builder
-	b.WriteString("\x1b7\x1b[0m")
-	for row := range at.rows {
-		b.WriteString(ansi.CursorPosition(at.x+1, at.y+row+1))
-		b.WriteString(strings.Repeat(" ", at.cols))
-	}
-	b.WriteString("\x1b8")
-	return b.String()
-}
-
-// Escape text that removes every image of the reel from the terminal and the frame drawn by position from the screen. The reel shows
-// nothing more after it
-func (r *Reel) Release() string {
-	down := r.TakeDown()
-	if r.ids == nil {
-		return down
-	}
-	r.mu.Lock()
-	sent := r.sent
-	r.sent = false
-	r.mu.Unlock()
 	r.t.mu.Lock()
 	for _, id := range r.ids {
 		if r.t.reels[id] == r {
@@ -269,20 +345,12 @@ func (r *Reel) Release() string {
 		}
 	}
 	r.t.mu.Unlock()
-	if !sent {
-		return down
-	}
-	var b strings.Builder
-	b.WriteString(down)
-	for _, id := range r.ids {
-		b.WriteString(r.t.Wrap(deleteImage(id)))
-	}
-	return b.String()
+	return string(r.forget(nil))
 }
 
-// Kitty command deleting the placement a reel moves of an image, the image kept, answered by nothing
-func deletePlacement(id uint32) string {
-	return "\x1b_Ga=d,d=i,i=" + strconv.FormatUint(uint64(id), 10) + ",p=1,q=2\x1b\\"
+// deletePlacement returns the kitty command that deletes one placement for an image and keeps the image. Kitty does not answer it.
+func deletePlacement(id uint32, placement int) string {
+	return "\x1b_Ga=d,d=i,i=" + strconv.FormatUint(uint64(id), 10) + ",p=" + strconv.Itoa(placement) + ",q=2\x1b\\"
 }
 
 // Remainder of i by a positive n, never negative
@@ -300,8 +368,16 @@ func (t *Terminal) allocN(n int) []uint32 {
 	return t.idsLocked(n)
 }
 
-// Image ids for n images, with the lock held
+// idsLocked returns image ids for n images, with the lock held. The ids share their high byte where n allows: kitty cells identify the
+// high byte by a separate mark and the low three bytes by their color, and the renderer moves a picture in kitty cells from frame to
+// frame only by changing their color.
 func (t *Terminal) idsLocked(n int) []uint32 {
+	if n <= 1<<24 && int(t.nextID&0xffffff)+n > 1<<24 {
+		t.nextID = (t.nextID | 0xffffff) + 1
+		if t.nextID < firstID {
+			t.nextID = firstID
+		}
+	}
 	ids := make([]uint32, n)
 	for i := range ids {
 		ids[i] = t.nextID
@@ -313,6 +389,18 @@ func (t *Terminal) idsLocked(n int) []uint32 {
 	return ids
 }
 
+// lost takes a reel when kitty answered that the image is missing, such as after kitty's storage released it: the reel sends its frames
+// again when it is next drawn, and its pictures are drawn again with the next frame.
+func (t *Terminal) lost(r *Reel) {
+	r.mu.Lock()
+	r.sent = false
+	r.gen++
+	r.mu.Unlock()
+	t.mu.Lock()
+	t.gallery.rev++
+	t.mu.Unlock()
+}
+
 // Marks the protocol of a reel broken once the terminal refused one of its images, reporting whether that changed what the terminal draws
 func (t *Terminal) refused(r *Reel) bool {
 	t.mu.Lock()
@@ -322,10 +410,12 @@ func (t *Terminal) refused(r *Reel) bool {
 	return t.lookLocked() != before
 }
 
-// Sixel images of pixels of four bytes, w by h, on one palette of their own colors, at most as many as the registers hold (256 when
-// unknown): every color when they are no more, otherwise the colors median cut into that many. Past the largest image the terminal takes,
-// the pixels are tiled by whole cells of cw by ch pixels, each tile placed at its cell of the box. A pixel whose alpha is under half is
-// left unpainted, the image drawn with the background kept, so the cells under it show through
+// sixelTiles returns sixel images for pixels of four bytes, w by h, on one palette made from the image colors. The palette is limited by
+// the registers (256 when unknown): it has every color when they fit, otherwise the colors median cut to fit. Past the terminal's
+// image size limit, the pixels are tiled by whole cells of cw by ch pixels, each tile placed at its cell in the box. A tile above another
+// has its last band covered by the tile under it, which is drawn after it. The last row of tiles is cut to whole bands, so no band runs
+// past the pixels. A pixel with alpha under half is left unpainted, so the image is drawn with the background kept and the cells under it
+// show through.
 func sixelTiles(rgba []byte, w, h, cw, ch, registers, most, tallest int) []tile {
 	if registers <= 0 || registers > 256 {
 		registers = 256
@@ -347,8 +437,12 @@ func sixelTiles(rgba []byte, w, h, cw, ch, registers, most, tallest int) []tile 
 	}
 	var tiles []tile
 	for y0 := 0; y0 < h; y0 += th {
+		high := min(th, h-y0)
+		if y0+high == h && y0 > 0 && high >= sixelBand {
+			high -= high % sixelBand
+		}
 		for x0 := 0; x0 < w; x0 += tw {
-			tiles = append(tiles, tile{col: x0 / cw, row: y0 / ch, data: sixelImage(rgba, w, x0, y0, min(tw, w-x0), min(th, h-y0), palette, index)})
+			tiles = append(tiles, tile{col: x0 / cw, row: y0 / ch, data: sixelImage(rgba, w, x0, y0, min(tw, w-x0), high, palette, index)})
 		}
 	}
 	return tiles

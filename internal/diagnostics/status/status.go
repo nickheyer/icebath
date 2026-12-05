@@ -2,13 +2,13 @@ package status
 
 import (
 	"context"
+	"path/filepath"
 	"strings"
 	"time"
 
 	"github.com/nickheyer/icebath/v2/internal/diagnostics"
 	diagnosticsconfig "github.com/nickheyer/icebath/v2/internal/diagnostics/config"
 	"github.com/nickheyer/icebath/v2/internal/status"
-	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
@@ -21,8 +21,8 @@ func Register(host *status.Status, di *diagnostics.Diagnostics) {
 	host.Register(report{diagnostics: di})
 }
 
-// Among the rows of this computer, in the full report: the live heap of this process against the levels of the memory watch, the memory
-// dumps in their folder and the CPU profile being written
+// Sections returns rows for this computer in the full report: this process's live heap against the memory watch levels, the memory dumps in
+// their folder, and the CPU profile in progress.
 func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 	if ask.Depth == status.Brief {
 		return nil
@@ -42,14 +42,14 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 	}
 	rows := []status.Row{memory}
 	dumps := r.diagnostics.Dumps()
-	kept := status.Row{Label: "Memory dumps", Value: "None, in " + fsx.Tilde(r.diagnostics.Folder()), Mark: status.Off}
+	kept := status.Row{Label: "Memory dumps", Value: "None, in " + filepath.Clean(r.diagnostics.Folder()), Mark: status.Off}
 	if len(dumps) > 0 {
 		var total int64
 		for _, dump := range dumps {
 			total += dump.Size
 		}
 		kept = status.Row{Label: "Memory dumps", Value: strs.Count(len(dumps), "dump") + ", " + strs.Size(float64(total)) + ", in " +
-			fsx.Tilde(r.diagnostics.Folder()), Notes: []string{"Latest: " + strs.Rounded(time.Since(dumps[0].At)) + " ago. Use /heapdump list to view all dumps."}}
+			filepath.Clean(r.diagnostics.Folder()), Notes: []string{"Latest: " + strs.Rounded(time.Since(dumps[0].At)) + " ago. Use /heapdump list to view all dumps."}}
 	}
 	rows = append(rows, kept)
 	if path := strings.TrimSpace(cfg.GetString(diagnosticsconfig.CPUProfile)); path != "" {

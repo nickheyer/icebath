@@ -180,7 +180,7 @@ func (e WakeEngine) bind() (*binding, error) {
 				frames := detector.FrameLength()
 				if frames <= 0 {
 					detector.Close()
-					return nil, fmt.Errorf("the detector of wake engine %s hears no frames", name)
+					return nil, fmt.Errorf("the detector from wake engine %s has no frame length", name)
 				}
 				if err := ctx.Err(); err != nil {
 					detector.Close()

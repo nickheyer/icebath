@@ -35,7 +35,7 @@ const (
 var groups = []*cobra.Group{
 	{ID: GroupSessions, Title: "Sessions:"},
 	{ID: GroupModels, Title: "Models:"},
-	{ID: GroupAbilities, Title: "What the agent can do:"},
+	{ID: GroupAbilities, Title: "Abilities:"},
 	{ID: GroupSafety, Title: "Safety:"},
 	{ID: GroupSecrets, Title: "Keys and passwords:"},
 	{ID: GroupApp, Title: "This app:"},

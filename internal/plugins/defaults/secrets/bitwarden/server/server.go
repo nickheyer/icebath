@@ -34,7 +34,7 @@ func (s *service) Mount(services *connect.Server) {
 }
 
 // Refusal of a request that carries no access token and finds none kept
-const needsToken = "Bitwarden needs an access token. Make one in the Bitwarden web app under Secrets Manager › Machine accounts › Access tokens."
+const needsToken = "Bitwarden needs an access token. Create a token in the Bitwarden web app under Secrets Manager › Machine accounts › Access tokens."
 
 // Refusal of a change for what was asked or what Bitwarden answered
 func refuse(text string) error {

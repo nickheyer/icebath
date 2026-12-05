@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"io"
-	"slices"
 	"strings"
 	"time"
 
@@ -116,21 +115,16 @@ func signin(kit *tui.Kit, hub *cards.Hub, service mcpv1connect.McpServiceClient,
 		Context: signinContext,
 		Lines: func(int) []string {
 			t := kit.Env.Theme
-			// The sign-in stopped as this page left the screen. Shown again, the page says so in place of waiting for good
+			// The sign-in stopped as this page left the screen, which a toast said. Shown again, the page says what to do
 			if s.halted {
-				return []string{render.Warm("Signing in to "+s.name+" stopped when this page left the screen.", t),
-					render.Dim("Go back and sign in again.", t)}
-			}
-			var out []string
-			if len(noted) > 0 {
-				out = append(slices.Clone(noted), "")
+				return []string{render.Dim("Go back and sign in again.", t)}
 			}
 			if s.link == "" {
-				return append(out, cards.Spinning("Starting the sign-in...", s.since, t))
+				return render.Blocks(noted, []string{cards.Spinning("Starting the sign-in...", s.since, t)})
 			}
-			out = append(out, "Approve icebath in your browser at this link:")
+			ask := "Approve icebath in your browser at this link:"
 			if s.code != "" {
-				out[len(out)-1] = "Open this link on any device and enter the code " + render.Good(s.code, t) + " there:"
+				ask = "Open this link on any device and enter the code " + render.Good(s.code, t) + " there:"
 			}
 			wait := "icebath waits for " + s.name + " to approve. If your browser can't reach icebath, paste the address it ended on."
 			if s.redirect != "" {
@@ -140,10 +134,11 @@ func signin(kit *tui.Kit, hub *cards.Hub, service mcpv1connect.McpServiceClient,
 			if s.code != "" {
 				wait = "icebath waits for " + s.name + " to approve."
 			}
+			waiting := cards.Spinning(wait, s.since, t)
 			if s.ended {
-				return append(out, render.Warm(s.link, t), "", render.Dim(wait, t))
+				waiting = render.Dim(wait, t)
 			}
-			return append(out, render.Warm(s.link, t), "", cards.Spinning(wait, s.since, t))
+			return render.Blocks(noted, []string{ask, render.Warm(s.link, t)}, []string{waiting})
 		},
 		// The spinner beside what the sign-in waits on turns until it ended
 		Frame: func() (int, bool) {
@@ -253,7 +248,8 @@ func (s *signing) check() tea.Cmd {
 	return s.halt()
 }
 
-// Stops the sign-in that has not ended, on the UI loop: what it began is taken back and the server is told, the note then saying so
+// halt stops the sign-in that has not ended, on the UI loop: its partial setup is undone and the server is notified, and a toast says it
+// stopped.
 func (s *signing) halt() tea.Cmd {
 	if s.ended {
 		return nil
@@ -264,14 +260,13 @@ func (s *signing) halt() tea.Cmd {
 	for _, stopped := range s.stopped {
 		after = append(after, stopped())
 	}
+	told := func() tea.Cmd { return s.hub.Done("Stopped signing in to " + s.name + ".") }
 	if s.id == "" {
-		return tea.Batch(after...)
+		return tea.Batch(append(after, told())...)
 	}
 	id := s.id
 	return tui.Async(func() func() tea.Cmd {
 		s.service.CancelLogin(context.WithoutCancel(s.kit.Env.Ctx), &mcpv1.CancelLoginRequest{Profile: s.profile, Id: id})
-		return func() tea.Cmd {
-			return tea.Batch(append(after, s.hub.Done("Stopped signing in to "+s.name+"."))...)
-		}
+		return func() tea.Cmd { return tea.Batch(append(after, told())...) }
 	})
 }

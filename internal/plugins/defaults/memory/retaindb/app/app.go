@@ -12,12 +12,8 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
 )
 
-const (
-	// Rows of a list that show without being unfolded
-	listOpen = 12
-	// Lines of a file read shown before the rest is counted
-	readRows = 60
-)
+// listOpen is the number of list rows that show without being unfolded.
+const listOpen = 12
 
 func Register(registry *toolsapp.Registry) {
 	registry.Register(views{})
@@ -106,8 +102,9 @@ func search(call toolsapp.Call, _ int, look theme.Theme) *toolsapp.Shown {
 	return memories(r.Results, "Nothing found", look)
 }
 
-// What is known of the user and the memories relevant to the task, each under its heading
-func recalled(call toolsapp.Call, _ int, look theme.Theme) *toolsapp.Shown {
+// recalled returns what is known about the user and the memories relevant to the task, each group a section of bulleted items at the
+// width.
+func recalled(call toolsapp.Call, width int, look theme.Theme) *toolsapp.Shown {
 	var r struct {
 		Profile  []string `json:"profile"`
 		Relevant []string `json:"relevant"`
@@ -119,18 +116,18 @@ func recalled(call toolsapp.Call, _ int, look theme.Theme) *toolsapp.Shown {
 		return &toolsapp.Shown{Head: render.Dim(retaindbmemory.Unrelated, look)}
 	}
 	shown := &toolsapp.Shown{Head: render.Dim(strs.Count(len(r.Profile)+len(r.Relevant), "memory"), look)}
+	var sections [][]string
 	for _, group := range []struct {
 		title string
 		items []string
-	}{{"Known of you", r.Profile}, {"Relevant", r.Relevant}} {
-		if len(group.items) == 0 {
-			continue
-		}
-		shown.Rows = append(shown.Rows, render.Heading(group.title, look))
+	}{{"Known about you", r.Profile}, {"Relevant", r.Relevant}} {
+		var items []string
 		for _, item := range group.items {
-			shown.Rows = append(shown.Rows, render.Dim(look.Glyphs.Bullet, look)+" "+strs.Line(item))
+			items = append(items, render.Item(render.Dim(look.Glyphs.Bullet, look), []string{strs.Line(item)}, width)...)
 		}
+		sections = append(sections, render.Section(group.title, items, look))
 	}
+	shown.Rows = render.Blocks(sections...)
 	shown.Open = len(shown.Rows) <= listOpen
 	return shown
 }
@@ -231,5 +228,5 @@ func read(call toolsapp.Call, _ int, look theme.Theme) *toolsapp.Shown {
 	if r.Cut {
 		head += " · cut short"
 	}
-	return &toolsapp.Shown{Head: render.Dim(head, look), Rows: toolsapp.Clip(lines, readRows, look)}
+	return &toolsapp.Shown{Head: render.Dim(head, look), Rows: lines}
 }

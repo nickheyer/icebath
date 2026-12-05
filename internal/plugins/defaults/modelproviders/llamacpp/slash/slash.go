@@ -32,7 +32,7 @@ func Register(registry *slash.Registry, e *engine.Engine) {
 }
 
 func (c commands) Commands(*config.Config) []slash.Command {
-	return []slash.Command{{Name: "local", Usage: usage, Help: "See and run the models of this computer", Run: c.local}}
+	return []slash.Command{{Name: "local", Usage: usage, Help: "See and run this computer's models", Run: c.local}}
 }
 
 // Runs the words after /local on the local models as the profile of the session: what stands and what fits are read by anyone, while a
@@ -47,7 +47,7 @@ func (c commands) local(ctx context.Context, call *slash.Call) (string, error) {
 		return guide, nil
 	}
 	if call.Commands != nil && !slices.Contains(reading, verb) {
-		return "", fmt.Errorf("Only the command admins may run /local %s here, as it uses this computer. You may run %s.", verb,
+		return "", fmt.Errorf("Only the command admins can run /local %s here, because it uses this computer. You can run %s.", verb,
 			strs.And(prefixed(reading)))
 	}
 	cfg := call.Config
@@ -64,19 +64,19 @@ func (c commands) local(ctx context.Context, call *slash.Call) (string, error) {
 		return c.jobs(), nil
 	case "use", "download", "load", "unload", "delete", "check":
 		if rest == "" {
-			return slash.Answered("", slash.Wrong("local", verb+" <model>", "Name the model after "+verb+"."))
+			return slash.Answered("", slash.Wrong("local", verb+" <model>", "Give the model after "+verb+"."))
 		}
 	case "pause":
 		if rest == "" {
-			return slash.Answered("", slash.Wrong("local", "pause <job>", "Name the job after pause, as /local jobs lists it."))
+			return slash.Answered("", slash.Wrong("local", "pause <job>", "Give the job after pause, from the /local jobs list."))
 		}
 	case "add":
 		if _, err := strconv.Atoi(rest); err != nil {
-			return slash.Answered("", slash.Wrong("local", "add <port>", "Give the port of the server after add, as /local servers lists it."))
+			return slash.Answered("", slash.Wrong("local", "add <port>", "Give the server's port after add, from the /local servers list."))
 		}
 	case "start", "stop", "install":
 	default:
-		return slash.Answered("", slash.Wrong("local", usage, fmt.Sprintf("%s is no verb of /local.", strs.Typed(verb))))
+		return slash.Answered("", slash.Wrong("local", usage, fmt.Sprintf("%s is not a /local verb.", strs.Typed(verb))))
 	}
 	return c.act(ctx, cfg, verb, rest)
 }
@@ -84,7 +84,7 @@ func (c commands) local(ctx context.Context, call *slash.Call) (string, error) {
 // Runs a verb that changes something: a job started, whose progress /local jobs tells, or an action done at once
 func (c commands) act(ctx context.Context, cfg *config.Config, verb, rest string) (string, error) {
 	started := func(j engine.Job) (string, error) {
-		return fmt.Sprintf("%s: %s. /local jobs tells how far it is.", strs.Sentence(j.Title), strs.Lower(strs.Filled(j.Phase, "started"))), nil
+		return fmt.Sprintf("%s: %s. /local jobs shows its progress.", strs.Sentence(j.Title), strs.Lower(strs.Filled(j.Phase, "started"))), nil
 	}
 	switch verb {
 	case "use":
@@ -121,7 +121,7 @@ func (c commands) act(ctx context.Context, cfg *config.Config, verb, rest string
 		if !c.engine.Stop(cfg) {
 			return "The local model server was not running.", nil
 		}
-		return "The local model server stopped, and the memory of its models is free.", nil
+		return "The local model server stopped, and its models' memory is free.", nil
 	case "pause":
 		if !c.engine.Pause(rest) {
 			return "", errors.New("That job is not running. /local jobs lists the jobs.")
@@ -134,9 +134,9 @@ func (c commands) act(ctx context.Context, cfg *config.Config, verb, rest string
 		if err != nil {
 			return "", err
 		}
-		return fmt.Sprintf("%s is a provider of the profile now, named %s. Pick its models with /model.", s.Kind, instance.ID), nil
+		return fmt.Sprintf("%s is now a provider in the profile, named %s. Pick its models with /model.", s.Kind, instance.ID), nil
 	}
-	return "", fmt.Errorf("No server of models answers on port %d of this computer or where OLLAMA_HOST says.", port)
+	return "", fmt.Errorf("No model server answers on this computer's port %d or at OLLAMA_HOST.", port)
 }
 
 // The reading verbs as a user types them
@@ -175,7 +175,7 @@ func (c commands) status(ctx context.Context, cfg *config.Config) string {
 	lines = append(lines, fmt.Sprintf("Models: %d in %s, %s, with %s free on its disk.", len(o.Models), o.Folder, engine.Size(o.FolderSize),
 		engine.Size(o.Free)))
 	if o.Primary != "" {
-		lines = append(lines, "Model of new sessions: "+o.Primary+".")
+		lines = append(lines, "New sessions' model: "+o.Primary+".")
 	}
 	for _, j := range o.Jobs {
 		if j.State == engine.Running {
@@ -242,7 +242,7 @@ func (c commands) catalog(ctx context.Context, cfg *config.Config) string {
 func (c commands) servers(ctx context.Context, cfg *config.Config) string {
 	found := c.engine.Servers(ctx, cfg)
 	if len(found) == 0 {
-		return "No other server of models answers on this computer or where OLLAMA_HOST says."
+		return "No other model server answers on this computer or at OLLAMA_HOST."
 	}
 	var lines []string
 	for _, s := range found {
@@ -251,7 +251,7 @@ func (c commands) servers(ctx context.Context, cfg *config.Config) string {
 		case s.Keyed:
 			line += ", which asks for a key"
 		case len(s.Models) > 0:
-			line += ": " + strs.AndMore(s.Models, 6)
+			line += ": " + strs.And(s.Models)
 		}
 		if s.Provider != "" {
 			line += ", the provider " + s.Provider
@@ -267,7 +267,7 @@ func (c commands) servers(ctx context.Context, cfg *config.Config) string {
 func (c commands) jobs() string {
 	all := c.engine.Jobs()
 	if len(all) == 0 {
-		return "No job of the local models ran lately."
+		return "No local model jobs ran recently."
 	}
 	var lines []string
 	for _, j := range slices.Backward(all) {

@@ -114,9 +114,9 @@ func scriptOf(command string) scriptNow {
 	return scriptNow{at: at, sum: ScriptDigest(command)}
 }
 
-// Whether the hook's script changed since it was allowed: by the digest of its bytes where the approval keeps one, as a script changed
-// within the tick of its clock it was allowed in, or put back with an older time, keeps a time that tells nothing. Otherwise by its time
-// now. 1 when it did, 0 when it did not, -1 when it is not known. With the time recorded and the time now
+// drift reports whether the hook's script changed since it was allowed. It compares digests when the approval has a digest, because a
+// script changed in its approval's clock tick, or restored with an older time, has a misleading time. Otherwise it compares the script's
+// current time. It returns 1 when the script changed, 0 when it did not and -1 when this is unknown, with the recorded and current times
 func drift(now scriptNow, entry map[string]any) (int, string, string, error) {
 	recorded := entry["script_mtime_at_approval"]
 	at := show(recorded)
@@ -132,7 +132,7 @@ func drift(now scriptNow, entry map[string]any) (int, string, string, error) {
 	return driftByTime(now.at, recorded, at)
 }
 
-// Whether the hook's script changed since it was allowed by its time alone, for an approval that keeps no digest of it
+// driftByTime reports whether the hook's script changed since it was allowed, using only its time, for an approval without a digest
 func driftByTime(now string, recorded any, at string) (int, string, string, error) {
 	if now == "" || !config.Truthy(recorded) {
 		return -1, at, now, nil

@@ -227,7 +227,7 @@ func (h *Hub) Stage(ctx context.Context, scope *skills.Scope, req Install, say S
 	}
 	r.advise(ctx, dir)
 	if lines := Details(extra); len(lines) > 0 {
-		r.line(Heading, "What its source says about it")
+		r.line(Heading, "Source details")
 		for _, line := range lines {
 			r.line(Plain, "  "+line)
 		}

@@ -89,7 +89,7 @@ type BrowserServiceClient interface {
 	// The endpoint the profile's browser tools attach to, none when they launch their own browser
 	Status(context.Context, *v1.StatusRequest) (*v1.StatusResponse, error)
 	// Reaches, finds or launches a debuggable browser at the address and attaches the profile's browser tools to it, keeping the address in
-	// its settings so every session uses it; each step told as it goes and the outcome last
+	// its settings so every session uses it. Each step told as it goes and the outcome last
 	Connect(context.Context, *v1.ConnectRequest) (BrowserServiceConnectClientStream, error)
 	// Detaches the profile's browser tools from the endpoint they were attached to and forgets its address
 	Disconnect(context.Context, *v1.DisconnectRequest) (*v1.DisconnectResponse, error)
@@ -133,7 +133,7 @@ type BrowserServiceHandler interface {
 	// The endpoint the profile's browser tools attach to, none when they launch their own browser
 	Status(context.Context, *v1.StatusRequest) (*v1.StatusResponse, error)
 	// Reaches, finds or launches a debuggable browser at the address and attaches the profile's browser tools to it, keeping the address in
-	// its settings so every session uses it; each step told as it goes and the outcome last
+	// its settings so every session uses it. Each step told as it goes and the outcome last
 	Connect(context.Context, *v1.ConnectRequest, BrowserServiceConnectServerStream) error
 	// Detaches the profile's browser tools from the endpoint they were attached to and forgets its address
 	Disconnect(context.Context, *v1.DisconnectRequest) (*v1.DisconnectResponse, error)

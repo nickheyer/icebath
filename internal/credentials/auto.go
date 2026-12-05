@@ -122,7 +122,7 @@ func (r *Registry) First(cfg *config.Config, providers *provider.Registry, wires
 			}
 		}
 	}
-	return provider.Instance{}, "", errors.New("icebath is not connected to any provider yet. Add one in /providers, such as a server on this computer.")
+	return provider.Instance{}, "", errors.New("icebath is not connected to any provider yet. Add a provider in /providers, such as a server on this computer.")
 }
 
 // Variable of the kind's keys the profile's own environment sets with a usable key, empty when it sets none

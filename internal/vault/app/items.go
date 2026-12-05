@@ -110,6 +110,9 @@ func (p *page) itemPage(listed *vaultv1.Item) tea.Cmd {
 				heard = at
 				item, err, loaded = got, failed, true
 				view.Refresh()
+				if failed != nil {
+					return p.hub.Fail(tui.Reason(failed))
+				}
 				return nil
 			}
 		})
@@ -379,7 +382,8 @@ func (p *page) fields(f *tui.Flow, identifier string, request *vaultv1.AddReques
 			return p.service.Add(p.kit.Env.Ctx, request)
 		}, func(added *vaultv1.AddResponse) tea.Cmd {
 			item := added.GetItem()
-			return tea.Batch(f.End(), p.hub.Done("Saved "+item.GetLabel()+". The agent may fill it in on "+item.GetOrigin()+"."), p.load(func() tea.Cmd {
+			done := p.hub.Done("Saved " + item.GetLabel() + ", which the agent may fill in on " + item.GetOrigin() + ".")
+			return tea.Batch(f.End(), done, p.load(func() tea.Cmd {
 				for i, r := range p.listed {
 					if r.item != nil && r.item.GetHandle() == item.GetHandle() {
 						p.root.Select(i)

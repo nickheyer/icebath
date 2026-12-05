@@ -87,9 +87,10 @@ func spaced(route provider.Route, spec provider.Spec) bool {
 	return private(host) || stock != "" && host != stock
 }
 
-// Checks the model a switch to the route names, its id never rewritten: refused when it is empty, a generation model, holds spaces no
-// vendor catalog does, or the provider's live listing lacks it. Taken with a note when only a curated list or no list could be read, or
-// the endpoint's listing may leave models out. Up to three close matches suggested for one not listed
+// Validate checks the model that a switch to the route requests, without rewriting its id. It refuses an empty id, a generation model,
+// an id with spaces, which vendor catalogs never use, or a model missing from the provider's live listing. It accepts the model with a
+// note when only a curated list was read, when no list could be read, or when the endpoint's listing can omit models. For a model that
+// is not listed, it suggests up to three close matches.
 func (m *Models) Validate(ctx context.Context, cfg *config.Config, route provider.Route) Verdict {
 	model := strings.TrimSpace(route.Model)
 	spec := m.Spec(route)

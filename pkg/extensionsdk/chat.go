@@ -67,7 +67,7 @@ const (
 	ChatProgressLog     = "log"
 )
 
-// Tiers of the defaults of how the chats of an app show the work on a reply, from the most shown to the least
+// The ChatTier constants are the default tiers for how an app's chats show work on a reply, from the most shown to the least.
 const (
 	ChatTierHigh    = "high"
 	ChatTierMedium  = "medium"
@@ -75,20 +75,18 @@ const (
 	ChatTierMinimal = "minimal"
 )
 
-// Settings of how the chats of an app show the work on a reply, by the leaf of each key, which the Display of a ChatApp gives defaults
-// of: what shows of the tools at work (one of the ChatProgress values), whether their lines build up in one message (accumulate) or go
-// apart (separate), whether they are taken away once the reply ended, the most characters of what a tool works on that show (a whole
-// number), whether replies show live, whether what the agent writes on the way to its answer shows, the notice that a long reply runs
-// (on, generic or off), what the answer to a message sent meanwhile says of the work, whether a message that steers the reply is
-// answered, whether the model's thinking shows above an answer and how (code, blockquote or subtext), whether its thinking shows among
-// the lines of the tools, whether tools are named by their titles, the line that says what the bot does (full, verb or off), whether
-// warnings stay out of the chat, the line under each answer with its fields (model, served_model, context_pct, latency and cwd),
-// whether the chat is shown the agent writes, and the words an app with Words shows while the agent thinks
+// The ChatDisplay constants are the setting leaves that control how an app's chats show work on a reply. A ChatApp's Display sets their
+// defaults: the tool progress (one of the ChatProgress values), whether its lines build up in one message (accumulate) or go in
+// separate messages (separate), whether they are deleted after the reply, whether replies stream, whether the agent's interim messages
+// show, the long reply notice (on, generic or off), the busy reply's detail, whether a steering message is acknowledged, whether the
+// model's thinking shows above an answer and how (code, blockquote or subtext), whether its thinking shows among the tool lines, whether
+// tools show by their titles, the status line (full, verb or off), whether warnings stay out of the chat, the footer under each answer
+// and its fields (model, served_model, context_pct, latency and cwd), the typing indicator, and the words an app with Words shows while
+// the agent thinks.
 const (
 	ChatDisplayProgress       = "tool_progress"
 	ChatDisplayGrouping       = "tool_progress_grouping"
 	ChatDisplayCleanup        = "cleanup_progress"
-	ChatDisplayPreview        = "tool_preview_length"
 	ChatDisplayStreaming      = "streaming"
 	ChatDisplayInterim        = "interim_assistant_messages"
 	ChatDisplayLongRunning    = "long_running_notifications"

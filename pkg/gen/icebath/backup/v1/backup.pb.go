@@ -207,7 +207,7 @@ type Snapshot struct {
 	Id    string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
 	Label string                 `protobuf:"bytes,2,opt,name=label,proto3" json:"label,omitempty"`
 	Made  *timestamppb.Timestamp `protobuf:"bytes,3,opt,name=made,proto3" json:"made,omitempty"`
-	// Why it was taken: snapshot (a person asked), schedule, update or restore
+	// Why it was taken: snapshot (a user asked), schedule, update or restore
 	Reason string `protobuf:"bytes,4,opt,name=reason,proto3" json:"reason,omitempty"`
 	Files  int32  `protobuf:"varint,5,opt,name=files,proto3" json:"files,omitempty"`
 	Bytes  int64  `protobuf:"varint,6,opt,name=bytes,proto3" json:"bytes,omitempty"`
@@ -423,7 +423,7 @@ type Damage struct {
 	Restored string `protobuf:"bytes,5,opt,name=restored,proto3" json:"restored,omitempty"`
 	// Why it could not be restored
 	Failure string `protobuf:"bytes,6,opt,name=failure,proto3" json:"failure,omitempty"`
-	// Newest snapshot holding a good copy of it, which a repair restores; empty when none does
+	// Newest snapshot holding a good copy of it, which a repair restores. Empty when none does
 	Copy          string `protobuf:"bytes,7,opt,name=copy,proto3" json:"copy,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -845,7 +845,7 @@ type ArchivesResponse struct {
 	Archives []*Archive             `protobuf:"bytes,1,rep,name=archives,proto3" json:"archives,omitempty"`
 	// Folder of archives
 	Folder string `protobuf:"bytes,2,opt,name=folder,proto3" json:"folder,omitempty"`
-	// What the schedule takes: off, snapshot or full; when next, unset while it is off; and what it took last, unset when nothing yet
+	// What the schedule takes: off, snapshot or full. When next, unset while it is off. And what it took last, unset when nothing yet
 	Schedule string                 `protobuf:"bytes,3,opt,name=schedule,proto3" json:"schedule,omitempty"`
 	Next     *timestamppb.Timestamp `protobuf:"bytes,4,opt,name=next,proto3" json:"next,omitempty"`
 	Last     *Last                  `protobuf:"bytes,5,opt,name=last,proto3" json:"last,omitempty"`
@@ -1063,7 +1063,7 @@ type RestoreRequest struct {
 	Alone bool `protobuf:"varint,4,opt,name=alone,proto3" json:"alone,omitempty"`
 	// The one profile asked for is written back under this name
 	As string `protobuf:"bytes,5,opt,name=as,proto3" json:"as,omitempty"`
-	// The person confirmed restoring a backup another installation signed, or none signed
+	// The user confirmed restoring a backup another installation signed, or none signed
 	Trust bool `protobuf:"varint,6,opt,name=trust,proto3" json:"trust,omitempty"`
 	// The terminals working on the profiles may go on while their files are written over
 	Others bool `protobuf:"varint,7,opt,name=others,proto3" json:"others,omitempty"`

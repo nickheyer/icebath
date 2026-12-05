@@ -41,10 +41,10 @@ func (c commands) Commands(*config.Config) []slash.Command {
 	return []slash.Command{{Name: "monitoring", Usage: usage, Help: "Show what icebath sends to a collector and the export status", Run: c.run}}
 }
 
-// /monitoring says how the export and the scrape stand. Measures lists the measures as they stand, those whose names hold the word given;
-// events lists the events told lately. Test sends what the export would send now. Outside the terminal app what a user named is said as the
-// id it leaves as, so a chat several people read learns no profile's name from it. A person a chat app limits to some commands may not send
-// a test, which sends data to another computer
+// run answers /monitoring. Without arguments it shows the export and scrape status. measures lists current metrics, filtered to names
+// containing the given word, and events lists recent events. test sends the current export now. Outside the terminal app, names are shown
+// as their exported ids, so a shared chat does not learn any profile names. A user limited to some commands in a chat app can't run test,
+// because it sends data to another computer
 func (c commands) run(ctx context.Context, call *slash.Call) (string, error) {
 	words, err := strs.Chat(call.Argument)
 	if err != nil {

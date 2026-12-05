@@ -41,17 +41,17 @@ func carried(t *testing.T, id string) *base.Language {
 	}
 	known, ok := base.Describe(id)
 	if !ok {
-		t.Fatalf("%s is no language icebath knows", id)
+		t.Fatalf("%s is not a known language", id)
 	}
 	var layers []base.Catalog
 	for _, domain := range []string{kitDomain, formsDomain} {
 		data, err := os.ReadFile(filepath.Join(root, carriedCatalogs, id, domain+".yaml"))
 		if err != nil {
-			t.Fatalf("the catalog %s of %s can't be read: %v", domain, id, err)
+			t.Fatalf("the %s catalog for %s can't be read: %v", domain, id, err)
 		}
 		catalog, err := base.Parse(data)
 		if err != nil {
-			t.Fatalf("the catalog %s of %s does not read: %v", domain, id, err)
+			t.Fatalf("the %s catalog for %s is invalid: %v", domain, id, err)
 		}
 		layers = append(layers, catalog)
 	}
@@ -143,7 +143,7 @@ func TestTheWindowSpeaksTheLanguageItIsGiven(t *testing.T) {
 		l := carried(t, known.ID)
 		told := speak(l)
 		if lang.Window() != l {
-			t.Fatalf("after tui.Language of %s the window speaks %s", known.ID, lang.Window().ID())
+			t.Fatalf("after tui.Language(%s), the window language is %s", known.ID, lang.Window().ID())
 		}
 		if len(told.settings) != 1 || told.settings[0].Key != LanguageSetting || told.settings[0].Value != known.ID {
 			t.Errorf("speaking %s told the cards %v, want the setting %s once with its id", known.ID, told.settings, LanguageSetting)

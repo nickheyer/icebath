@@ -120,14 +120,14 @@ func (c commands) run(ctx context.Context, call *slash.Call) (string, error) {
 	return "", fmt.Errorf("Usage: /cron %s", usage)
 }
 
-// The jobs of the profile, each with when it runs next and its open incident
+// list returns the profile's jobs, each with its next run time and its open incident
 func (c commands) list(cfg *config.Config) (string, error) {
 	jobs, err := c.scheduler.List(cfg)
 	if err != nil {
 		return "", err
 	}
 	if len(jobs) == 0 {
-		return "There are no scheduled jobs. Make one on the Jobs screen, or ask the agent to schedule one.", nil
+		return "No scheduled jobs yet.", nil
 	}
 	book := c.scheduler.Incidents(cfg)
 	lines := []string{strs.Count(len(jobs), "scheduled job") + ":", ""}
@@ -181,7 +181,7 @@ func (c commands) holds(cfg *config.Config) string {
 		line := fmt.Sprintf("%s until %s, its %s since %s", h.Provider, h.Until.Local().Format(time.DateTime),
 			strings.ReplaceAll(strs.Filled(h.Kind, "limit"), "_", " "), h.Since.Local().Format(time.DateTime))
 		if len(held) > 0 {
-			line += ": " + strs.AndMore(held, 6)
+			line += ": " + strs.And(held)
 		}
 		lines = append(lines, line+".")
 	}

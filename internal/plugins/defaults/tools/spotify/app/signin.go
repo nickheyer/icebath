@@ -82,19 +82,20 @@ func signin(kit *tui.Kit, hub *cards.Hub, service spotifyv1connect.SpotifyServic
 // What the page says: the link and what the sign-in waits for, or that it stopped
 func (s *signing) lines(int) []string {
 	t := s.kit.Env.Theme
+	// The sign-in stopped as this page left the screen, which a toast said. Shown again, the page says what to do
 	if s.halted {
-		return []string{render.Warm("The sign-in to Spotify stopped when this page left the screen.", t), render.Dim("Go back and sign in again.", t)}
+		return []string{render.Dim("Go back and sign in again.", t)}
 	}
 	if s.link == "" {
 		return []string{cards.Spinning("Starting the sign-in...", s.since, t)}
 	}
-	wait := "icebath waits for Spotify to send your browser back to " + s.redirect + ". If your browser runs on another computer than " +
-		"icebath, that page does not load: paste the address it ended on."
-	out := []string{"Open this link, sign in to Spotify and allow icebath:", render.Warm(s.link, t), ""}
+	wait := "icebath waits for Spotify to send your browser back to " + s.redirect + ". If your browser runs on a different computer, " +
+		"that page doesn't load, so paste the address it ended on."
+	waiting := cards.Spinning(wait, s.since, t)
 	if s.ended {
-		return append(out, render.Dim(wait, t))
+		waiting = render.Dim(wait, t)
 	}
-	return append(out, cards.Spinning(wait, s.since, t))
+	return render.Blocks([]string{"Open this link, sign in to Spotify and allow icebath:", render.Warm(s.link, t)}, []string{waiting})
 }
 
 // Runs what a key does while the sign-in still runs, nothing once it stopped
@@ -168,7 +169,7 @@ func (s *signing) watch(ctx context.Context) {
 	}
 }
 
-// Stops a sign-in that has not ended, on the UI loop, and tells the server
+// halt stops a sign-in that has not ended, on the UI loop, tells the server, and says in a toast that it stopped.
 func (s *signing) halt() tea.Cmd {
 	if s.ended {
 		return nil
@@ -176,7 +177,7 @@ func (s *signing) halt() tea.Cmd {
 	s.ended, s.halted = true, true
 	s.cancel()
 	if s.id == "" {
-		return nil
+		return s.hub.Done("Stopped signing in to Spotify.")
 	}
 	id := s.id
 	return tui.Async(func() func() tea.Cmd {

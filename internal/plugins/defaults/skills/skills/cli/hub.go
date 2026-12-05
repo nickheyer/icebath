@@ -123,7 +123,7 @@ func browse(service skillsv1connect.SkillsServiceClient) *cobra.Command {
 	command := &cobra.Command{
 		Use:   "browse",
 		Short: "Browse available skills",
-		Long:  "Lists the skills of every registry icebath knows, page by page. --source shows the skills of one source only.",
+		Long:  "Lists the skills in every registry icebath knows, page by page. --source shows only one source's skills.",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if err := checkSource(source); err != nil {
@@ -160,7 +160,7 @@ func browse(service skillsv1connect.SkillsServiceClient) *cobra.Command {
 				if source != "all" && !slices.Contains([]string{"official", "skills-sh", "well-known", "github", "clawhub", "lobehub", "browse-sh"}, source) {
 					say(c, skillsv1.Tone_TONE_DIM, "%s has no skills in the skills hub right now.", source)
 				} else {
-					say(c, skillsv1.Tone_TONE_DIM, "The skills hub found no skills. The registries may be out of reach, so try again later.")
+					say(c, skillsv1.Tone_TONE_DIM, "The skills hub did not find any skills. The registries may be unreachable, so try again later.")
 				}
 				return nil
 			}
@@ -180,7 +180,7 @@ func renderBrowse(c *cli.Console, page *skillsv1.BrowsePage, source string) {
 		label = source
 	}
 	fmt.Fprintln(c.Out())
-	say(c, skillsv1.Tone_TONE_HEADING, "Skills of %s, page %s of %s", label, number(page.GetPage()), number(page.GetPages()))
+	say(c, skillsv1.Tone_TONE_HEADING, "%s skills, page %s/%s", label, number(page.GetPage()), number(page.GetPages()))
 	loaded := strs.Count(int(page.GetTotal()), "skill") + " found"
 	if n := len(page.GetTimedOut()); n > 0 {
 		loaded += ", and " + strs.Count(n, "source") + " still answering"
@@ -193,7 +193,7 @@ func renderBrowse(c *cli.Console, page *skillsv1.BrowsePage, source string) {
 	table := tabwriter.NewWriter(c.Out(), 0, 0, 2, ' ', 0)
 	fmt.Fprintln(table, "Number\tName\tWhat it does\tFrom\tTrust\tIdentifier")
 	for i, skill := range page.GetSkills() {
-		fmt.Fprintf(table, "%s\t%s\t%s\t%s\t%s\t%s\n", strs.Number(float64(int(page.GetStart())+i+1)), skill.GetName(), strs.Fit(strs.Line(skill.GetDescription()), 44, "..."),
+		fmt.Fprintf(table, "%s\t%s\t%s\t%s\t%s\t%s\n", strs.Number(float64(int(page.GetStart())+i+1)), skill.GetName(), strs.Line(skill.GetDescription()),
 			skill.GetLabel(), trustCell(skill, "Official"), skill.GetIdentifier())
 	}
 	table.Flush()
@@ -267,7 +267,7 @@ func search(service skillsv1connect.SkillsServiceClient) *cobra.Command {
 			table := tabwriter.NewWriter(c.Out(), 0, 0, 2, ' ', 0)
 			fmt.Fprintln(table, "Name\tWhat it does\tFrom\tTrust\tIdentifier")
 			for _, skill := range response.GetSkills() {
-				fmt.Fprintf(table, "%s\t%s\t%s\t%s\t%s\n", skill.GetName(), strs.Fit(strs.Line(skill.GetDescription()), 60, "..."), skill.GetLabel(), trustCell(skill, "Official"),
+				fmt.Fprintf(table, "%s\t%s\t%s\t%s\t%s\n", skill.GetName(), strs.Line(skill.GetDescription()), skill.GetLabel(), trustCell(skill, "Official"),
 					skill.GetIdentifier())
 			}
 			table.Flush()
@@ -310,7 +310,7 @@ func installSkill(c *cli.Console, service skillsv1connect.SkillsServiceClient, i
 		switch final.GetOutcome() {
 		case skillsv1.Outcome_OUTCOME_NEEDS_NAME:
 			fmt.Fprintln(c.Out())
-			say(c, skillsv1.Tone_TONE_WARN, "The SKILL.md at %s names no skill, and its address gives no usable name either.", pending.GetUrl())
+			say(c, skillsv1.Tone_TONE_WARN, "The SKILL.md at %s does not give a skill name, and its address does not give a usable name either.", pending.GetUrl())
 			say(c, skillsv1.Tone_TONE_HEADING, "Give the skill a name of lower case letters, digits, dashes and underscores, starting with a letter.")
 			name, ok := c.Answer("Name: ")
 			if !ok || name == "" {
@@ -328,7 +328,7 @@ func installSkill(c *cli.Console, service skillsv1connect.SkillsServiceClient, i
 		case final.GetOutcome() == skillsv1.Outcome_OUTCOME_FAILED:
 			say(c, skillsv1.Tone_TONE_DIM, "Add --force to install it anyway.")
 		default:
-			say(c, skillsv1.Tone_TONE_DIM, "Add --reinstall to install it again with the scan still deciding, or --force to install it again whatever the scan finds.")
+			say(c, skillsv1.Tone_TONE_DIM, "Add --reinstall to install it again with the scan still deciding, or --force to install it again regardless of the scan's findings.")
 		}
 		return final.GetOutcome(), nil
 	}
@@ -410,7 +410,7 @@ func install(service skillsv1connect.SkillsServiceClient) *cobra.Command {
 	command := &cobra.Command{
 		Use:   "install <identifier>",
 		Short: "Install a skill",
-		Long: "Installs a skill by its identifier, such as openai/skills/skill-creator, by its name, or from the address of a SKILL.md file. " +
+		Long: "Installs a skill by its identifier, such as openai/skills/skill-creator, by its name, or from a SKILL.md file's address. " +
 			"icebath scans the skill for risks first and asks before it installs.",
 		Example: "  icebath skills install openai/skills/skill-creator\n" +
 			"  icebath skills install https://example.com/skills/report/SKILL.md --name report",
@@ -427,9 +427,9 @@ func install(service skillsv1connect.SkillsServiceClient) *cobra.Command {
 		},
 	}
 	command.Flags().StringVar(&o.category, "category", "", "Category folder to install the skill into")
-	command.Flags().StringVar(&o.name, "name", "", "Name to give the skill, for a SKILL.md that names none")
+	command.Flags().StringVar(&o.name, "name", "", "Name for the skill, for a SKILL.md without a name")
 	command.Flags().BoolVar(&o.force, "force", false, "Install even when the scan blocks the skill")
-	command.Flags().BoolVar(&o.reinstall, "reinstall", false, "Install over a copy installed already, the scan still deciding")
+	command.Flags().BoolVar(&o.reinstall, "reinstall", false, "Install over an installed copy, with the scan still deciding")
 	command.Flags().BoolVarP(&o.yes, "yes", "y", false, "Go ahead without asking first")
 	return command
 }
@@ -456,7 +456,7 @@ func inspect(service skillsv1connect.SkillsServiceClient) *cobra.Command {
 				return nil
 			}
 			fmt.Fprintln(c.Out())
-			info := []string{"Name: " + skill.GetName(), "What it does: " + skill.GetDescription(), "From: " + skill.GetSource(),
+			info := []string{"Name: " + skill.GetName(), "Description: " + skill.GetDescription(), "From: " + skill.GetSource(),
 				"Trust: " + trustCell(skill, "Official"), "Identifier: " + skill.GetIdentifier()}
 			if tags := skill.GetTags(); len(tags) > 0 {
 				info = append(info, "Tags: "+strings.Join(tags, ", "))
@@ -486,10 +486,10 @@ func check(service skillsv1connect.SkillsServiceClient) *cobra.Command {
 			}
 			rows := response.GetSkills()
 			if len(rows) == 0 {
-				say(c, skillsv1.Tone_TONE_DIM, "You have no skills from the hub to check. Install one with icebath skills install <identifier>.")
+				say(c, skillsv1.Tone_TONE_DIM, "You have no hub skills to check.")
 				return nil
 			}
-			say(c, skillsv1.Tone_TONE_HEADING, "Updates of your skills from the hub")
+			say(c, skillsv1.Tone_TONE_HEADING, "Hub updates for your skills")
 			table := tabwriter.NewWriter(c.Out(), 0, 0, 2, ' ', 0)
 			fmt.Fprintln(table, "Name\tFrom\tState")
 			updates := 0
@@ -506,7 +506,7 @@ func check(service skillsv1connect.SkillsServiceClient) *cobra.Command {
 			table.Flush()
 			say(c, skillsv1.Tone_TONE_DIM, "Checked %s, and %s.", strs.Count(len(rows), "skill"), waiting(updates))
 			if len(orphaned) > 0 {
-				say(c, skillsv1.Tone_TONE_WARN, "The folders of these skills are missing or are not folders: %s. When the folder is gone, remove the old "+
+				say(c, skillsv1.Tone_TONE_WARN, "These skills' folders are missing or are not folders: %s. When the folder is gone, remove the old "+
 					"record with icebath skills uninstall <name>.", strings.Join(orphaned, ", "))
 			}
 			return nil
@@ -547,7 +547,7 @@ func audit(service skillsv1connect.SkillsServiceClient) *cobra.Command {
 		Use:   "audit [name]",
 		Short: "Rescan installed hub skills for risks",
 		Long: "Runs the security scan again on the skills you installed from the hub, or on the one you name. With --deep, audit also " +
-			"analyzes the code of Python files.",
+			"analyzes Python files' code.",
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			stream, err := service.Audit(cmd.Context(), &skillsv1.AuditRequest{Scope: here(cmd.Context()), Name: strs.First(args), Deep: deep})
@@ -559,7 +559,7 @@ func audit(service skillsv1connect.SkillsServiceClient) *cobra.Command {
 			return err
 		},
 	}
-	command.Flags().BoolVar(&deep, "deep", false, "Also analyze the code of Python files in depth")
+	command.Flags().BoolVar(&deep, "deep", false, "Also analyze Python files' code in depth")
 	return command
 }
 
@@ -698,7 +698,7 @@ func importSnapshot(c *cli.Console, service skillsv1connect.SkillsServiceClient,
 		say(c, skillsv1.Tone_TONE_DIM, "Added %s.", strs.Count(len(snap.Taps), "skill source"))
 	}
 	if len(snap.Skills) == 0 {
-		say(c, skillsv1.Tone_TONE_DIM, "The snapshot lists no skills to install.")
+		say(c, skillsv1.Tone_TONE_DIM, "The snapshot does not list any skills to install.")
 		return nil
 	}
 	say(c, skillsv1.Tone_TONE_HEADING, "Installing %s from the snapshot...", strs.Count(len(snap.Skills), "skill"))
@@ -724,10 +724,10 @@ func importSnapshot(c *cli.Console, service skillsv1connect.SkillsServiceClient,
 		}
 	}
 	if len(failed) > 0 {
-		say(c, skillsv1.Tone_TONE_BAD, "Not every skill of the snapshot was installed. These were not, for the reasons above: %s.", strings.Join(failed, ", "))
+		say(c, skillsv1.Tone_TONE_BAD, "Not every skill in the snapshot was installed. These were not, for the reasons above: %s.", strings.Join(failed, ", "))
 		return cli.Exit(1)
 	}
-	say(c, skillsv1.Tone_TONE_GOOD, "Installed every skill of the snapshot.")
+	say(c, skillsv1.Tone_TONE_GOOD, "Installed every skill in the snapshot.")
 	return nil
 }
 
@@ -747,7 +747,7 @@ func taps(service skillsv1connect.SkillsServiceClient) *cobra.Command {
 				return err
 			}
 			if len(response.GetTaps()) == 0 {
-				say(c, skillsv1.Tone_TONE_DIM, "You added no skill sources, so icebath searches only the registries it knows. Add one with icebath skills tap add <repo>.")
+				say(c, skillsv1.Tone_TONE_DIM, "You have not added any skill sources, so icebath searches only its built-in registries.")
 				return nil
 			}
 			say(c, skillsv1.Tone_TONE_HEADING, "Your skill sources")
@@ -764,7 +764,7 @@ func taps(service skillsv1connect.SkillsServiceClient) *cobra.Command {
 		Use:   "add <repo>",
 		Short: "Add a GitHub repository as a skill source",
 		Long: "Adds the repository, given as owner/name, to your skill sources. Its skills are read from its skills/ folder, or the folder " +
-			"--path names. With --path, a source you added already reads its skills from that folder from now on.",
+			"given with --path. With --path, an existing source switches to reading its skills from that folder.",
 		Example: "  icebath skills tap add openai/skills\n  icebath skills tap add acme/agents --path tools/skills",
 		Args:    cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -789,7 +789,7 @@ func taps(service skillsv1connect.SkillsServiceClient) *cobra.Command {
 			return nil
 		},
 	}
-	add.Flags().StringVar(&folder, "path", "", "Folder of the repository that holds its skills, skills/ when not given")
+	add.Flags().StringVar(&folder, "path", "", "Repository folder with its skills. Default: skills/")
 	remove := &cobra.Command{
 		Use:     "remove <name>",
 		Short:   "Remove a skill source",
@@ -818,7 +818,7 @@ func trust(service skillsv1connect.SkillsServiceClient, action string) *cobra.Co
 	short := "Load the skills that a project keeps in its own folder"
 	long := "Trusts a project, so icebath loads the skills it keeps in .icebath/skills or .agents/skills."
 	if action == "untrust" {
-		short = "Stop loading the skills of a project"
+		short = "Stop loading a project's skills"
 		long = "Takes back your trust in a project, so icebath no longer loads the skills it keeps in its own folder."
 	}
 	return &cobra.Command{

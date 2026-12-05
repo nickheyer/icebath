@@ -21,8 +21,8 @@ func Register(host *status.Status, rf *references.References) {
 	host.Register(report{references: rf})
 }
 
-// Whether messages attach with @ and the prefixes they read. In the full report each prefix with what attaches it, the limits, what a path
-// outside the folder needs, whether chat apps attach, and what came of the references since icebath started
+// Sections reports whether messages attach with @ and every prefix they read. The full report adds each prefix with its source, the
+// limits, what a path outside the folder needs, whether chat apps attach, and the references' outcomes since icebath started.
 func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 	cfg := ask.Config
 	row := status.Row{Label: "References", Value: "Disabled; @references do not attach content", Mark: status.Off}
@@ -32,7 +32,7 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 		for _, prefix := range known {
 			names = append(names, "@"+prefix.Name)
 		}
-		row.Value, row.Mark = "On: "+strs.AndMore(names, 6), status.Good
+		row.Value, row.Mark = "On: "+strs.And(names), status.Good
 		if len(known) == 0 {
 			row.Value, row.Mark = "On, and no prefix is brought, so an @ attaches nothing", status.Warn
 		}

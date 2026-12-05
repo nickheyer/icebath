@@ -130,7 +130,7 @@ func (r *Reader) convert(ctx context.Context, data []byte, name string, using Us
 		return "", &Error{Message: err.Error()}
 	}
 	if strings.TrimSpace(text) == "" {
-		return "", fail("Document contains no extractable text")
+		return "", &Error{Message: noText}
 	}
 	note := ""
 	if isPDF(data) {

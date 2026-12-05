@@ -103,7 +103,6 @@ func (p *page) open(target string) tea.Cmd {
 		Key:     Screen,
 		Context: cards.HubContext,
 		Primary: "hub.use",
-		Intro:   p.intro,
 		Columns: configapp.Columns,
 		Rows: func() [][]string {
 			var advanced []string
@@ -131,7 +130,8 @@ func (p *page) open(target string) tea.Cmd {
 			}
 			return ""
 		},
-		Detail: func(i int) []string { return p.detail(shown[i], p.root.Cut(i, 2)) },
+		Detail: func(i int) []string { return p.detail(shown[i]) },
+		Facts:  func(i int) []render.Fact { return p.options.Facts(shown[i].setting) },
 		Empty:  func() string { return tui.Waiting(p.loaded, p.err, "") },
 		Free:   map[string]bool{"hub.refresh": true},
 		// Read again as a view over it closes, which may have changed how the services stand, such as Free. The options changed there are
@@ -199,15 +199,6 @@ func (p *page) open(target string) tea.Cmd {
 	p.options = configapp.NewRows(p.kit, hub, p.settings, p.profile)
 	p.watch(p.root)
 	return tea.Batch(cmd, p.load(true, func() tea.Cmd { return p.reach(target) }))
-}
-
-// What Web search is, then while no service can answer, that the agent can't search
-func (p *page) intro() []string {
-	lines := []string{"Which service searches the web and reads pages."}
-	if p.loaded && p.err == nil && !p.state.GetAvailable() {
-		lines = append(lines, render.Warm("The agent can't search the web until a service is ready. Pick one below.", p.kit.Env.Theme))
-	}
-	return lines
 }
 
 // Rows of the first view, and the cells of the row of the advanced options when there is one
@@ -321,7 +312,7 @@ func stateWords(s *webv1.Backend, t theme.Theme) string {
 }
 
 // Lines under the rows about the row in hand: what Free or Automatic does and what answers now, what a service is and what it is used for
-func (p *page) detail(r row, cut bool) []string {
+func (p *page) detail(r row) []string {
 	t := p.kit.Env.Theme
 	switch {
 	case r.main != "":
@@ -340,7 +331,7 @@ func (p *page) detail(r row, cut bool) []string {
 		}
 		return lines
 	case r.setting != nil:
-		return p.options.Detail(r.setting, cut)
+		return p.options.Detail(r.setting)
 	case r.blocked:
 		return []string{"Sites that web tools and the browser never open."}
 	}
@@ -398,15 +389,17 @@ func lastPart(key string) string {
 	return key[strings.LastIndex(key, ".")+1:]
 }
 
-// Reads the services, then the option rows when settings says something other than the options themselves may have changed them, then
-// draws every list again and runs then. A read that answers after a later one is dropped, then running with what the later one read
+// load reads the services, then the option rows when settings reports that something other than the options may have changed them, then
+// draws every list again and runs then. A read that answers after a later read is dropped, and then runs with the later read's results. A
+// failed read raises its reason once as a toast.
 func (p *page) load(settings bool, then func() tea.Cmd) tea.Cmd {
 	p.reads++
 	at, ctx, profile := p.reads, p.kit.Env.Ctx, p.profile
 	return tui.Async(func() func() tea.Cmd {
 		response, err := p.service.List(ctx, &webv1.ListRequest{Profile: profile})
 		return func() tea.Cmd {
-			if at > p.heard {
+			heard := at > p.heard
+			if heard {
 				p.heard = at
 				// What was read of the services shows whether or not the options can be read after it
 				p.loaded, p.err = true, err
@@ -419,6 +412,10 @@ func (p *page) load(settings bool, then func() tea.Cmd) tea.Cmd {
 				p.asked = 0
 				p.hub.Quiet()
 			}
+			var failed tea.Cmd
+			if heard && err != nil {
+				failed = p.hub.Fail(tui.Reason(err))
+			}
 			after := func() tea.Cmd {
 				if then == nil || p.err != nil {
 					return nil
@@ -426,12 +423,12 @@ func (p *page) load(settings bool, then func() tea.Cmd) tea.Cmd {
 				return then()
 			}
 			if !settings {
-				return after()
+				return tea.Batch(failed, after())
 			}
-			return p.options.Load(func() tea.Cmd {
+			return tea.Batch(failed, p.options.Load(func() tea.Cmd {
 				p.refresh()
 				return after()
-			})
+			}))
 		}
 	})
 }
@@ -509,8 +506,9 @@ func (p *page) optionList(title, key, about string, settings func() []*configv1.
 			}
 			return cells
 		},
-		Detail: func(i int) []string { return p.options.Detail(shown[i], list.Cut(i, 2)) },
-		Empty:  func() string { return tui.Waiting(p.loaded, p.err, "No settings to show.") },
+		Detail: func(i int) []string { return p.options.Detail(shown[i]) },
+		Facts:  func(i int) []render.Fact { return p.options.Facts(shown[i]) },
+		Empty:  func() string { return tui.Waiting(p.loaded, p.err, "No settings yet.") },
 		Hints: func(_ *cards.List, i int) []wm.Hint {
 			if i < 0 || i >= len(shown) {
 				return nil

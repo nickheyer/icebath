@@ -28,7 +28,7 @@ const hubPage = 50
 // Registries the skill hub searches, by the name the service takes, every one of them first
 var registries = []tui.Choice{
 	{ID: "all", Title: "All", Detail: "Every registry, official skills first"},
-	{ID: "official", Title: "Official", Detail: "Skills icebath makes"},
+	{ID: "official", Title: "Official", Detail: "Skills made by icebath"},
 	{ID: "skills-sh", Title: "skills.sh"}, {ID: "well-known", Title: "Well-known sites"}, {ID: "github", Title: "GitHub", Detail: "Your sources too"},
 	{ID: "clawhub", Title: "ClawHub"}, {ID: "lobehub", Title: "LobeHub"}, {ID: "browse-sh", Title: "browse.sh"}, {ID: "nvidia", Title: "NVIDIA"},
 	{ID: "openai", Title: "OpenAI"}, {ID: "anthropic", Title: "Anthropic"}, {ID: "huggingface", Title: "Hugging Face"},
@@ -61,15 +61,13 @@ type hubRow struct {
 	step  int
 }
 
-// Opens the skill hub: searching it, the registry it searches, installing a skill by name and updating your skills, then every skill the
-// registries offer a page at a time, or those a search found. Enter installs one, or reads one installed already
+// findSkills opens the skill hub: search, the registry to search, install by name and update your skills, then each registry skill a page
+// at a time, or the search results. Enter installs the selected skill, or reads it when it is already installed
 func (s *screen) findSkills() tea.Cmd {
 	var (
-		page   found
-		loaded bool
-		failed error
-		list   *cards.List
-		rows   []hubRow
+		page found
+		list *cards.List
+		rows []hubRow
 		// Readings asked for, of which only the last is shown, so a page asked for before another can't come after it, and the readings
 		// shown
 		asked, answers int
@@ -105,10 +103,21 @@ func (s *screen) findSkills() tea.Cmd {
 				if err == nil {
 					page = got
 				}
-				failed, loaded = err, true
 				answers++
 				if list != nil {
 					list.Refresh()
+				}
+				// The read's outcome is raised once as a toast: its failure, a search or a listing without any skills, or the registries
+				// that were too slow and were left out.
+				switch {
+				case err != nil:
+					return s.hub.Fail(tui.Reason(err))
+				case len(page.skills) == 0 && query != "":
+					return s.hub.Say("Nothing in the registries matches “"+query+"”.", cards.NoteInfo)
+				case len(page.skills) == 0:
+					return s.hub.Fail("The registries did not list any skills. Check your network and try again.")
+				case len(page.late) > 0:
+					return s.hub.Say("Registries left out because they were too slow: "+strings.Join(page.late, ", ")+".", cards.NoteInfo)
 				}
 				return nil
 			}
@@ -123,9 +132,9 @@ func (s *screen) findSkills() tea.Cmd {
 		return []*act{
 			{title: "Search", value: s.query, about: "Searches the registries by name, description and tags.", verb: "search", opens: true,
 				run: func(*cards.List) tea.Cmd { return s.search(reload) }},
-			{title: "Registry", value: registry(cmp.Or(s.source, "all")), about: "Which registry of the skill hub the page lists and searches.",
+			{title: "Registry", value: registry(cmp.Or(s.source, "all")), about: "The skill hub registry that the page lists and searches.",
 				verb: "change", run: func(*cards.List) tea.Cmd { return s.pickRegistry(reload) }},
-			{title: "Install by name", about: "A skill you know the name, the identifier or the address of.", verb: "install", opens: true,
+			{title: "Install by name", about: "Install a skill by its name, identifier or address.", verb: "install", opens: true,
 				run: func(*cards.List) tea.Cmd { return s.installByName(installed) }},
 			{title: "Updates", value: strs.Count(len(s.hubSkills()), "skill"), about: "Whether your skills from the hub have newer versions, and getting them.",
 				verb: "open", opens: true, run: func(*cards.List) tea.Cmd { return s.updates() }},
@@ -139,22 +148,6 @@ func (s *screen) findSkills() tea.Cmd {
 		Shared:  []string{cards.HubContext},
 		Primary: "hub.use",
 		Pick:    true,
-		Intro: func() []string {
-			lines := []string{"Skills you can install from the registries of the skill hub."}
-			again := s.kit.Env.Keys.Display("hub.refresh") + " tries again."
-			switch {
-			case !loaded:
-			case failed != nil:
-				lines = append(lines, render.Warm("The registries could not be read. "+tui.Reason(failed), t))
-			case len(page.skills) == 0 && s.query != "":
-				lines = append(lines, render.Warm("Nothing in the registries matches “"+s.query+"”.", t))
-			case len(page.skills) == 0:
-				lines = append(lines, render.Warm("The registries listed nothing. Check your network, then "+again, t))
-			case len(page.late) > 0:
-				lines = append(lines, render.Warm("These registries were too slow and were left out: "+strings.Join(page.late, ", ")+". "+again, t))
-			}
-			return lines
-		},
 		Status: func() string {
 			if s.query != "" {
 				return "Found for “" + s.query + "”"
@@ -209,6 +202,12 @@ func (s *screen) findSkills() tea.Cmd {
 				return nil
 			}
 			return s.hubDetail(rows[i])
+		},
+		Facts: func(i int) []render.Fact {
+			if i < 0 || i >= len(rows) || rows[i].skill == nil {
+				return nil
+			}
+			return hubFacts(rows[i].skill.GetIdentifier(), rows[i].skill.GetTags())
 		},
 		Free: map[string]bool{"hub.add": true, "skills.search": true, "hub.refresh": true},
 		Hints: func(_ *cards.List, i int) []wm.Hint {
@@ -281,7 +280,13 @@ func (s *screen) hubCells(r hubRow, pages int32) []string {
 	return []string{r.skill.GetName(), "", render.Dim(said, t)}
 }
 
-// Lines under the skill hub about the row in hand: what a skill does and what its registry says of it
+// hubFacts returns a hub skill's identifier and tags as labeled values, the same on the hub list and on the install job.
+func hubFacts(identifier string, tags []string) []render.Fact {
+	return []render.Fact{{Label: "Identifier", Value: identifier}, {Label: "Tags", Value: strings.Join(tags, ", ")}}
+}
+
+// hubDetail returns the lines under the skill hub about the selected row: what a skill does and what its registry says about it. Its
+// identifier and tags follow as facts.
 func (s *screen) hubDetail(r hubRow) []string {
 	t := s.kit.Env.Theme
 	switch {
@@ -291,10 +296,7 @@ func (s *screen) hubDetail(r hubRow) []string {
 		return nil
 	}
 	it := r.skill
-	lines := []string{described(it.GetDescription()), render.Dim("Identifier: "+it.GetIdentifier(), t)}
-	if tags := it.GetTags(); len(tags) > 0 {
-		lines = append(lines, render.Dim("Tags: "+strings.Join(tags, ", "), t))
-	}
+	lines := []string{described(it.GetDescription())}
 	for _, detail := range it.GetDetails() {
 		lines = append(lines, render.Dim(detail, t))
 	}
@@ -303,7 +305,7 @@ func (s *screen) hubDetail(r hubRow) []string {
 
 // Searches the registries for words typed, in the registry the page shows. Nothing typed browses every skill again
 func (s *screen) search(reload func() tea.Cmd) tea.Cmd {
-	field := cards.Field{ID: "query", Label: "Words", Value: s.query, Select: true, Help: "Words of a name, a description or a tag."}
+	field := cards.Field{ID: "query", Label: "Words", Value: s.query, Select: true, Help: "Words from a name, a description or a tag."}
 	var form *cards.Form
 	form = cards.NewForm(s.kit.Env, cards.FormSpec{Title: "Search", Fields: []cards.Field{field}, Submit: "Search",
 		Done: func(_ *cards.Form, values map[string]string) tea.Cmd {
@@ -315,7 +317,7 @@ func (s *screen) search(reload func() tea.Cmd) tea.Cmd {
 
 // Picks the registry the page lists and searches from the registries of the skill hub
 func (s *screen) pickRegistry(reload func() tea.Cmd) tea.Cmd {
-	return s.kit.PickFrom(s.hub, "Registry", []string{"Which registry of the skill hub to list and search."}, "choose", registries,
+	return s.kit.PickFrom(s.hub, "Registry", []string{"Pick the skill hub registry to list and search."}, "choose", registries,
 		cmp.Or(s.source, "all"), func(choice tui.Choice) tea.Cmd {
 			s.source, s.page = choice.ID, 1
 			if choice.ID == "all" {
@@ -328,7 +330,7 @@ func (s *screen) pickRegistry(reload func() tea.Cmd) tea.Cmd {
 // Asks for a skill by its name, identifier or address, and the folder among your skills it goes in, then installs it
 func (s *screen) installByName(reload func() tea.Cmd) tea.Cmd {
 	fields := []cards.Field{
-		{ID: "skill", Label: "Skill", Required: true, Help: "A name, an identifier, or the address of a SKILL.md."},
+		{ID: "skill", Label: "Skill", Required: true, Help: "A name, an identifier, or a SKILL.md address."},
 		{ID: "folder", Label: "Folder", Check: func(typed string) string {
 			if typed = strings.TrimSpace(typed); typed != "" && !categoryName.MatchString(typed) {
 				return "lower case letters, digits, -, _ and /"
@@ -393,13 +395,10 @@ func (s *screen) inspectHub(identifier string, after func() tea.Cmd) tea.Cmd {
 		out.Line(skill.GetName(), tui.ToneStep)
 		out.Line(described(skill.GetDescription()), tui.TonePlain)
 		out.Line(from, tui.TonePlain)
-		out.Line("Identifier: "+skill.GetIdentifier(), tui.ToneDim)
-		if tags := skill.GetTags(); len(tags) > 0 {
-			out.Line("Tags: "+strings.Join(tags, ", "), tui.ToneDim)
-		}
 		for _, detail := range skill.GetDetails() {
 			out.Line(detail, tui.ToneDim)
 		}
+		out.Facts(hubFacts(skill.GetIdentifier(), skill.GetTags()))
 		if preview := final.GetPreview(); preview != "" {
 			out.Line("The start of its SKILL.md", tui.ToneStep)
 			out.Markdown(preview)
@@ -488,8 +487,8 @@ func (s *screen) askName(w wanted, pending *skillsv1.Pending, after func() tea.C
 			return "Use lower case letters, digits, - and _, starting with a letter."
 		}
 		return ""
-	}, Help: "The skill at " + pending.GetUrl() + " has no name of its own. Give it one."}
-	return s.kit.Ask(s.hub, "Name the skill", field, "Install", func(name string) tea.Cmd {
+	}, Help: "The skill at " + pending.GetUrl() + " doesn't have a name. Give it one."}
+	return s.kit.Ask(s.hub, "Skill name", field, "Install", func(name string) tea.Cmd {
 		w.name = name
 		return s.stage(w, after)
 	})
@@ -501,7 +500,7 @@ func (s *screen) staged(out tui.Output, w wanted, final *skillsv1.StageResponse,
 	pending := final.GetPending()
 	switch final.GetOutcome() {
 	case skillsv1.Outcome_OUTCOME_NEEDS_NAME:
-		return tui.Outcome{Note: "The skill at " + pending.GetUrl() + " has no name of its own, so it needs one before it is installed.", Info: true,
+		return tui.Outcome{Note: "The skill at " + pending.GetUrl() + " has no name. Give it a name to install it.", Info: true,
 			Next: &tui.Next{Label: "name", Run: func() tea.Cmd { return s.askName(w, pending, after) }}}
 	case skillsv1.Outcome_OUTCOME_STAGED:
 		where := pending.GetCategory()

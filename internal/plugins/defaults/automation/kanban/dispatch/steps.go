@@ -16,12 +16,6 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Most characters of what a tool call works on, and of the first line of what a tool gave back, a line of the log shows
-const (
-	subjectLength = 120
-	resultLength  = 300
-)
-
 // How often the run of a worker that takes steps is noted as making progress
 const beatEvery = time.Minute
 
@@ -78,8 +72,8 @@ func (a *attempt) missed() []string {
 	return []string{line}
 }
 
-// Lines of the log a step makes: what the agent wrote and each tool it called with what the call works on, the first line of what a tool
-// gave back, or a notice. None for a step of another kind
+// entries gives the log lines a step makes: the agent's text, each tool it called with the call's subject, the name of each tool that
+// returned a result, or a notice. It returns an empty list for any other step.
 func entries(step runner.Step) []string {
 	if step.Notice != "" {
 		return []string{step.Notice}
@@ -97,14 +91,14 @@ func entries(step runner.Step) []string {
 		for _, call := range said.GetToolCalls() {
 			def := tools.Def{Name: call.GetName()}
 			line := "→ " + call.GetName()
-			if subject := strs.Head(def.SubjectOf(call.GetArguments()), subjectLength); subject != "" {
+			if subject := def.SubjectOf(call.GetArguments()); subject != "" {
 				line += " " + subject
 			}
 			lines = append(lines, line)
 		}
 	case sessionsv1.Role_ROLE_TOOL:
-		first, _, _ := strings.Cut(strings.TrimSpace(said.GetText()), "\n")
-		lines = append(lines, "← "+cmp.Or(said.GetToolName(), "tool")+": "+strs.Clip(strings.TrimSpace(first), resultLength))
+		// A tool's result is left out of the log, because the worker's session shows it in full
+		lines = append(lines, "← "+cmp.Or(said.GetToolName(), "tool"))
 	}
 	return lines
 }

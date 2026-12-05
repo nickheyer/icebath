@@ -63,13 +63,13 @@ type Item struct {
 	// Part of the report: icebath, Shells, Commands of profiles, Completions, Programs or This computer
 	Group string `protobuf:"bytes,1,opt,name=group,proto3" json:"group,omitempty"`
 	Title string `protobuf:"bytes,2,opt,name=title,proto3" json:"title,omitempty"`
-	// What it is of, such as a file or a folder, as a person reads it
+	// What it is of, such as a file or a folder, as a user reads it
 	Value string `protobuf:"bytes,3,opt,name=value,proto3" json:"value,omitempty"`
 	// good, warn, bad or note
 	State string `protobuf:"bytes,4,opt,name=state,proto3" json:"state,omitempty"`
 	// More about it, whole sentences
 	Detail string `protobuf:"bytes,5,opt,name=detail,proto3" json:"detail,omitempty"`
-	// What to do about it, whole sentences; empty when nothing is to be done
+	// What to do about it, whole sentences. Empty when nothing is to be done
 	Fix string `protobuf:"bytes,6,opt,name=fix,proto3" json:"fix,omitempty"`
 	// Setting up puts it right
 	Repairs bool `protobuf:"varint,7,opt,name=repairs,proto3" json:"repairs,omitempty"`
@@ -177,7 +177,7 @@ func (x *Item) GetFiles() []string {
 type ReportResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Items []*Item                `protobuf:"bytes,1,rep,name=items,proto3" json:"items,omitempty"`
-	// What the person does for the shell they are in, empty when it finds this icebath already
+	// What the user does for the shell they are in, empty when it finds this icebath already
 	Running string `protobuf:"bytes,2,opt,name=running,proto3" json:"running,omitempty"`
 	// What the first start after an install does now, empty when nothing
 	Settling string `protobuf:"bytes,3,opt,name=settling,proto3" json:"settling,omitempty"`
@@ -247,7 +247,7 @@ func (x *ReportResponse) GetHere() bool {
 
 type SetUpRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// The files the person saw named and agreed to, the only ones setting up writes
+	// The files the user saw named and agreed to, the only ones setting up writes
 	Files         []string `protobuf:"bytes,1,rep,name=files,proto3" json:"files,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -347,7 +347,7 @@ func (x *Line) GetState() string {
 type SetUpResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Lines []*Line                `protobuf:"bytes,1,rep,name=lines,proto3" json:"lines,omitempty"`
-	// What the person does for the shell they are in, empty when it finds this icebath
+	// What the user does for the shell they are in, empty when it finds this icebath
 	Running       string `protobuf:"bytes,2,opt,name=running,proto3" json:"running,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

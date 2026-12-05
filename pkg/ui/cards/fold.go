@@ -5,7 +5,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"unicode"
 	"unicode/utf8"
 
 	tea "charm.land/bubbletea/v2"
@@ -21,8 +20,9 @@ const (
 	DefaultFoldCharacters = 2000
 	// Kind of a chip that stands for pasted text
 	PasteChip = "paste"
-	// Characters of the start and of the end of a paste its chip shows, alpha's
-	foldHead, foldTail = 16, 28
+	// foldWhole is the most characters of a paste that its chip shows whole beside its count. A longer paste's chip shows its count alone,
+	// and unfolding the chip shows the paste in full
+	foldWhole = 48
 	// Chips of pastes the prompt keeps at most, and bytes of their text, the newest kept, alpha's
 	maxChips     = 32
 	maxChipBytes = 4 << 20
@@ -33,7 +33,7 @@ const (
 // Label of a chip of a paste as PasteLabel writes it: its start and end around the count of its lines, a number of its own after the count
 // where two pastes would read alike. Its start and end are each left out first and taken as short as they can be, so a match ends at the
 // first ]] after the count and never runs on into the label of the next chip
-var pasteLabel = regexp.MustCompile(`\[\[ (?:[^\n]*? )??\[[0-9][0-9.]*[kM]? lines?(?: #[0-9]+)?\](?: [^\n]*?)?? \]\]`)
+var pasteLabel = regexp.MustCompile(`\[\[ (?:[^\n]*? )??\[[0-9][0-9.]*[kM]? lines?(?: · [0-9]+ characters?)?(?: #[0-9]+)?\](?: [^\n]*?)?? \]\]`)
 
 // Pasted text as the prompt takes it: the line breaks at its end left out, unless it holds nothing else
 func CleanPaste(text string) string {
@@ -63,20 +63,16 @@ func compact(n int) string {
 	return strconv.Itoa(n)
 }
 
-// The start and the end of a text as one line, white space collapsed and ]] broken so a label holds none: the whole of a text of at most 48
-// characters with cut false, otherwise its first 16 and its last 28
-func edges(text string) (head, tail string, cut bool) {
+// shortLine returns a text as one line, white space collapsed and ]] broken so a label holds none, and whether the line is short enough
+// for a chip to show it whole, foldWhole characters at most.
+func shortLine(text string) (string, bool) {
 	one := strings.ReplaceAll(strings.Join(strings.Fields(text), " "), "]]", "] ]")
-	runes := []rune(one)
-	if len(runes) <= foldHead+foldTail+4 {
-		return one, "", false
-	}
-	return strings.TrimRightFunc(string(runes[:foldHead]), unicode.IsSpace), strings.TrimLeftFunc(string(runes[len(runes)-foldTail:]),
-		unicode.IsSpace), true
+	return one, utf8.RuneCountInString(one) <= foldWhole
 }
 
-// Label of the chip a paste folds into, alpha's: [[ head.. [12 lines] .. tail ]] around the count of its lines, the whole of a short one
-// before the count, the count alone for one of white space
+// Label of the chip a paste folds into: [[ text [5 lines] ]] with the whole text of a short paste before the count of its lines, and the
+// counts alone, [[ [12 lines · 840 characters] ]], for a longer paste or one of white space. A label never shows part of its paste, and
+// its exact character count lets a sent message's pastes be read back from it (Unfolded)
 func PasteLabel(text string) string {
 	return chipLabel(text, 0)
 }
@@ -88,18 +84,19 @@ func chipLabel(text string, n int) string {
 	if lines == 1 {
 		count = "[1 line"
 	}
+	one, short := shortLine(text)
+	short = short && one != ""
+	if !short {
+		count += " · " + strconv.Itoa(utf8.RuneCountInString(text)) + " characters"
+	}
 	if n > 1 {
 		count += " #" + strconv.Itoa(n)
 	}
 	count += "]"
-	head, tail, cut := edges(text)
-	switch {
-	case cut:
-		return "[[ " + head + ".. " + count + " .. " + tail + " ]]"
-	case head == "":
-		return "[[ " + count + " ]]"
+	if short {
+		return "[[ " + one + " " + count + " ]]"
 	}
-	return "[[ " + head + " " + count + " ]]"
+	return "[[ " + count + " ]]"
 }
 
 // The text with every label of a paste chip in place of the paste it stands for, in one pass, so a paste that holds a label is never
@@ -157,6 +154,27 @@ func Unfolded(shown, sent string) ([]Folded, bool) {
 	var out []Folded
 	for i, span := range at {
 		label := shown[span[0]:span[1]]
+		// A label with a character count takes exactly that many characters, and the text after it must follow them
+		if n, counted := labelChars(label); counted {
+			k := rest
+			for range n {
+				if k >= end {
+					return nil, false
+				}
+				_, size := utf8.DecodeRuneInString(sent[k:end])
+				k += size
+			}
+			paste, next := sent[rest:k], ""
+			if i < len(at)-1 {
+				next = parts[i+1]
+			}
+			if !reads(label, paste) || !strings.HasPrefix(sent[k:], next) || i == len(at)-1 && k != end {
+				return nil, false
+			}
+			out = append(out, Folded{Label: label, Text: paste})
+			rest = k + len(next)
+			continue
+		}
 		// The last paste runs to the text after the last label. Any other to the first place its own label reads it up to
 		if i == len(at)-1 {
 			paste := sent[rest:end]
@@ -196,15 +214,27 @@ func reads(label, text string) bool {
 	if label == chipLabel(text, 0) {
 		return true
 	}
-	for _, word := range []string{" lines #", " line #"} {
-		if i := strings.Index(label, word); i >= 0 {
-			if j := strings.IndexByte(label[i:], ']'); j >= 0 {
-				n, err := strconv.Atoi(label[i+len(word) : i+j])
-				return err == nil && label == chipLabel(text, n)
-			}
+	if i := strings.LastIndex(label, " #"); i >= 0 {
+		if j := strings.IndexByte(label[i:], ']'); j >= 0 {
+			n, err := strconv.Atoi(label[i+2 : i+j])
+			return err == nil && label == chipLabel(text, n)
 		}
 	}
 	return false
+}
+
+// labelChars returns the character count that a long paste's label gives, and false for a label that shows its paste whole.
+func labelChars(label string) (int, bool) {
+	end := strings.LastIndex(label, " characters")
+	if end < 0 {
+		end = strings.LastIndex(label, " character")
+	}
+	start := strings.LastIndex(label[:max(end, 0)], " · ")
+	if end < 0 || start < 0 {
+		return 0, false
+	}
+	n, err := strconv.Atoi(label[start+len(" · ") : end])
+	return n, err == nil
 }
 
 // Span of runes of the prompt, a label or a paste unfolded into it

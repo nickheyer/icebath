@@ -1,8 +1,10 @@
 package app
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"slices"
 	"strings"
 
@@ -10,7 +12,6 @@ import (
 	"connectrpc.com/connect/v2"
 	"google.golang.org/protobuf/proto"
 
-	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	migratev1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/migrate/v1"
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/migrate/v1/migratev1connect"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
@@ -47,7 +48,7 @@ func (p *plan) open() tea.Cmd {
 		Context: cards.HubContext,
 		Shared:  []string{migrateContext},
 		Primary: "migrate.take",
-		Columns: []render.Column{{}, {Max: 30}, {Flex: 1}, {Max: 34}},
+		Columns: []render.Column{{}, {Rank: render.Stays}, {Flex: 1, Rank: -1}, {}},
 		Rows:    p.cells,
 		Group: func(i int) string {
 			if item := p.at(i); item != nil {
@@ -67,16 +68,18 @@ func (p *plan) open() tea.Cmd {
 			}
 			return nil
 		},
-		Intro:  p.intro,
-		Status: p.status,
-		Banner: func() string {
-			if p.err != nil {
-				return render.Bad(tui.Reason(p.err), p.kit.Env.Theme)
+		Facts: func(i int) []render.Fact {
+			if item := p.at(i); item != nil {
+				return p.facts(item)
 			}
-			return ""
+			return nil
 		},
-		Empty: func() string { return tui.Waiting(p.loaded, p.err, "It has nothing to import.") },
-		Free:  map[string]bool{"migrate.keys": true, "migrate.into": true, "migrate.value": true, "migrate.run": true, "hub.refresh": true},
+		// The import's source and destination are known from the start and the plan's notes show under each item, so no row moves when the
+		// plan is read again
+		IntroFacts: p.introFacts,
+		Status:     p.status,
+		Empty:      func() string { return tui.Waiting(p.loaded, p.err, "No things to import yet.") },
+		Free:       map[string]bool{"migrate.keys": true, "migrate.into": true, "migrate.value": true, "migrate.run": true, "hub.refresh": true},
 		Hints: func(_ *cards.List, i int) []wm.Hint {
 			var hints []wm.Hint
 			if item := p.at(i); item != nil && item.GetState() != migratev1.State_STATE_REFUSED {
@@ -185,13 +188,13 @@ func (p *plan) mark(item *migratev1.Item) string {
 	t := p.kit.Env.Theme
 	switch {
 	case item.GetState() == migratev1.State_STATE_REFUSED:
-		return render.Bad("✗", t)
+		return render.Bad(t.Glyphs.Fail, t)
 	case item.GetComes():
 		return render.Good(t.Glyphs.Check, t)
 	case item.GetState() == migratev1.State_STATE_SAME || item.GetAgain() == migratev1.Again_AGAIN_UNCHANGED:
 		return render.Dim("=", t)
 	case item.GetState() == migratev1.State_STATE_DIFFERS || item.GetAgain() == migratev1.Again_AGAIN_EDITED:
-		return render.Warm("⚠", t)
+		return render.Warm(t.Glyphs.Warn, t)
 	}
 	return render.Dim(t.Glyphs.Hollow, t)
 }
@@ -222,7 +225,7 @@ func (p *plan) fate(item *migratev1.Item) string {
 	return render.Dim("Left", t)
 }
 
-// Words of a way a conflict is settled
+// settled returns the words for a way to settle a conflict.
 func settled(settle string) string {
 	switch settle {
 	case "replace":
@@ -235,24 +238,16 @@ func settled(settle string) string {
 	return "Keeps"
 }
 
-// Lines under the rows about the item in hand
+// detail returns the lines under the rows about the selected item: why it can't come or what importing does, what an earlier import
+// left, its note, what it asks, and where a key goes.
 func (p *plan) detail(item *migratev1.Item) []string {
 	t := p.kit.Env.Theme
-	lines := []string{item.GetTitle() + ": " + item.GetShown()}
-	if item.GetFrom() != "" {
-		lines = append(lines, render.Dim("From "+item.GetFrom(), t))
-	}
-	if item.GetTo() != "" {
-		lines = append(lines, render.Dim("To "+item.GetTo(), t))
-	}
+	var lines []string
 	switch {
 	case item.GetState() == migratev1.State_STATE_REFUSED:
 		lines = append(lines, render.Bad(item.GetWhy(), t))
 	case item.GetDoes() != "":
 		lines = append(lines, item.GetDoes()+".")
-	}
-	if held := item.GetHeld(); held != "" && item.GetState() == migratev1.State_STATE_DIFFERS {
-		lines = append(lines, render.Warm("This profile has: "+held+".", t))
 	}
 	switch item.GetAgain() {
 	case migratev1.Again_AGAIN_UNCHANGED:
@@ -265,29 +260,43 @@ func (p *plan) detail(item *migratev1.Item) []string {
 	case migratev1.Again_AGAIN_DROPPED:
 		lines = append(lines, render.Dim("You left it last time.", t))
 	}
-	if settles := item.GetSettles(); len(settles) > 0 {
-		var words []string
-		for _, settle := range append([]string{"keep"}, settles...) {
-			words = append(words, strings.ToLower(settled(settle)))
-		}
-		lines = append(lines, render.Dim("A conflict "+p.kit.Env.Keys.Display("migrate.settle")+" settles: "+strs.Or(words)+".", t))
-	}
 	if item.GetNote() != "" {
 		lines = append(lines, render.Dim(item.GetNote(), t))
 	}
 	if item.GetAsk() != "" {
-		lines = append(lines, render.Warm(item.GetAsk(), t), "It comes only when you take it with "+p.kit.Env.Keys.Display("migrate.take")+".")
+		lines = append(lines, render.Warm(item.GetAsk(), t), "It comes only when you take it.")
 	}
 	if item.GetSecret() {
-		lines = append(lines, render.Dim("It holds a key, which goes into the profile's .env, never into a settings file.", t))
-	}
-	if part := item.GetOptionId(); part != "" {
-		lines = append(lines, render.Dim("Part of "+p.optionTitle(part)+".", t))
+		lines = append(lines, render.Dim("It contains a key, which goes into the profile's .env, never into a settings file.", t))
 	}
 	return lines
 }
 
-// Title of an option of the source, its id for none
+// facts returns an item's labeled values: where it comes from and goes, this profile's differing value, the ways to settle a conflict,
+// and the option it belongs to.
+func (p *plan) facts(item *migratev1.Item) []render.Fact {
+	t := p.kit.Env.Theme
+	held, settle, part := "", "", ""
+	if item.GetHeld() != "" && item.GetState() == migratev1.State_STATE_DIFFERS {
+		held = render.Warm(item.GetHeld(), t)
+	}
+	if settles := item.GetSettles(); len(settles) > 0 {
+		var words []string
+		for _, each := range append([]string{"keep"}, settles...) {
+			words = append(words, strings.ToLower(settled(each)))
+		}
+		settle = strs.Capital(strs.Or(words))
+	}
+	if id := item.GetOptionId(); id != "" {
+		part = p.optionTitle(id)
+	}
+	return []render.Fact{{Label: "From", Value: item.GetFrom()}, {Label: "To", Value: item.GetTo()},
+		{Label: "This profile has", Value: held}, {Label: "Settle with", Value: settle}, {Label: "Part of", Value: part},
+		{Label: "To know", Value: strings.Join(p.planned.GetNotes(), "\n")},
+		{Label: "Not imported", Value: strings.Join(p.planned.GetLeft(), "\n")}}
+}
+
+// optionTitle returns a source option's title, or its id when it has no title.
 func (p *plan) optionTitle(id string) string {
 	for _, option := range p.source.GetOptions() {
 		if option.GetId() == id {
@@ -297,32 +306,22 @@ func (p *plan) optionTitle(id string) string {
 	return id
 }
 
-// Lines above the rows: where it comes from, where it goes, what is running, and what to know
-func (p *plan) intro() []string {
-	t := p.kit.Env.Theme
-	if p.planned == nil {
-		return nil
+// introFacts returns the labeled values above the rows: where the import comes from and goes. Both have a value before the plan is read,
+// from what was asked, so the rows never move when it arrives.
+func (p *plan) introFacts() []render.Fact {
+	where := cmp.Or(filepath.Clean(p.ask.GetPlace()), p.source.GetTitle())
+	into := cmp.Or(p.ask.GetInto(), p.profile, "This profile")
+	if p.planned != nil {
+		into = p.planned.GetProfile()
+		if p.planned.GetMade() {
+			into += ", a new profile"
+		}
+		where = p.planned.GetPlace().GetLabel()
+		if path := p.planned.GetPlace().GetPath(); path != "" {
+			where = filepath.Clean(path)
+		}
 	}
-	into := p.planned.GetProfile()
-	if p.planned.GetMade() {
-		into += ", a profile made for it"
-	}
-	where := p.planned.GetPlace().GetLabel()
-	if path := p.planned.GetPlace().GetPath(); path != "" {
-		where = fsx.Tilde(path)
-	}
-	lines := []string{fmt.Sprintf("From %s into %s. Nothing changes until you bring it in with %s.", where, into,
-		p.kit.Env.Keys.Display("migrate.run"))}
-	if running := p.planned.GetRunning(); len(running) > 0 {
-		lines = append(lines, render.Warm(p.source.GetTitle()+" is running: "+strings.Join(running, "; ")+". Stop it before bringing it in.", t))
-	}
-	for _, note := range p.planned.GetNotes() {
-		lines = append(lines, render.Dim(note, t))
-	}
-	for _, left := range p.planned.GetLeft() {
-		lines = append(lines, render.Dim("No place in icebath: "+left, t))
-	}
-	return lines
+	return []render.Fact{{Label: "From", Value: cmp.Or(where, p.source.GetTitle())}, {Label: "Into", Value: cmp.Or(into, "This profile")}}
 }
 
 // Trailer of the frame: how many things come, are left, conflict and can't come
@@ -476,9 +475,9 @@ func (p *plan) run() tea.Cmd {
 		}
 	}
 	if comes == 0 {
-		return p.hub.Say("The plan takes nothing in. Take what should come with "+p.kit.Env.Keys.Display("migrate.take")+".", cards.NoteInfo)
+		return p.hub.Say("No items are selected for import. Take includes the selected item.", cards.NoteInfo)
 	}
-	question := fmt.Sprintf("Bring in %s of %s?", strs.Count(comes, "thing"), p.source.GetTitle())
+	question := fmt.Sprintf("Bring in %s from %s?", strs.Count(comes, "thing"), p.source.GetTitle())
 	if len(p.planned.GetRunning()) > 0 {
 		question = p.source.GetTitle() + " is running. Bring it in anyway?"
 	}
@@ -508,8 +507,8 @@ type receiver interface {
 	Close() error
 }
 
-// Runs an import, a later one or an undo on a job page: each step and each thing as it comes, then what it came to. One refused because
-// the program runs offers to go on anyway, as anyway starts it, when anyway is given
+// run runs an import, a repeat import or an undo on a job page: each step and each item as it arrives, then the outcome. When anyway is
+// given, a run refused because the program is running offers to continue anyway, which anyway starts.
 func run(kit *tui.Kit, hub *cards.Hub, title string, start func() (receiver, error), ended, anyway func() tea.Cmd) tea.Cmd {
 	return kit.Job(hub, title, func(out tui.Output) tui.Outcome {
 		out.Status("Starting")
@@ -525,10 +524,10 @@ func run(kit *tui.Kit, hub *cards.Hub, title string, start func() (receiver, err
 				out.Line(kind.Line, tui.ToneStep)
 			case *migratev1.ApplyResponse_Outcome:
 				if kind.Outcome.GetFailed() {
-					out.Line("✗ "+kind.Outcome.GetTitle()+": "+kind.Outcome.GetSaid(), tui.ToneBad)
+					out.Line(kind.Outcome.GetTitle()+": "+kind.Outcome.GetSaid(), tui.ToneBad)
 					outcome.Problems = true
 				} else {
-					out.Line("✓ "+kind.Outcome.GetTitle()+": "+kind.Outcome.GetSaid(), tui.ToneGood)
+					out.Line(kind.Outcome.GetTitle()+": "+kind.Outcome.GetSaid(), tui.ToneGood)
 				}
 			case *migratev1.ApplyResponse_Result:
 				result = kind.Result
@@ -552,7 +551,7 @@ func run(kit *tui.Kit, hub *cards.Hub, title string, start func() (receiver, err
 			out.Line("A snapshot of every profile was taken first: "+snapshot+".", tui.ToneDim)
 		}
 		if folder := result.GetFolder(); folder != "" {
-			out.Line("The account and what was kept for you are in "+fsx.Tilde(folder)+".", tui.ToneDim)
+			out.Line("The account and what was kept for you are in "+filepath.Clean(folder)+".", tui.ToneDim)
 			outcome.Made, outcome.MadeWhat = folder, "Folder"
 		}
 		return outcome

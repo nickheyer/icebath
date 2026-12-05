@@ -18,6 +18,7 @@ import (
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 	"github.com/nickheyer/icebath/v2/pkg/tui"
+	"github.com/nickheyer/icebath/v2/pkg/ui/space"
 )
 
 // Sessions written to whose windows closed, the newest last, each once
@@ -82,9 +83,10 @@ func (c *chat) visit(home string) (agentsummary.Visit, bool) {
 	return v, true
 }
 
-// What the window says once it is gone, printed below it in the terminal: a block for each session the user wrote to from it, the window in
-// front first, then those its windows hold, then those they left, the newest first. Then the sessions still replying or waiting on the user
-// that the window leaves behind, each with what becomes of it. Nothing when no message was sent and no session is left at work
+// Parting returns the window's parting lines, printed under it in the terminal: a block for each session the user wrote to from it, the
+// focused window first, then the sessions its windows show, then the sessions they left, the newest first. Then it lists the sessions still
+// replying or waiting on the user that the window leaves behind, each with its outcome. It returns nothing when no message was sent and no
+// session is still working.
 func (d *desk) Parting(ctx context.Context, own bool) []string {
 	chats := slices.Clone(d.chats)
 	if at := slices.Index(chats, d.front); at > 0 {
@@ -107,13 +109,13 @@ func (d *desk) Parting(ctx context.Context, own bool) []string {
 	var lines []string
 	for i, v := range said {
 		if i > 0 {
-			lines = append(lines, "")
+			lines = append(lines, make([]string, space.Gap)...)
 		}
 		lines = append(lines, v.Lines()...)
 	}
 	if left := d.atWork(ctx, own); len(left) > 0 {
 		if len(lines) > 0 {
-			lines = append(lines, "")
+			lines = append(lines, make([]string, space.Gap)...)
 		}
 		lines = append(append(lines, "Still running when you quit:"), left...)
 	}
@@ -126,9 +128,10 @@ const (
 	phaseWaiting = "waiting"
 )
 
-// Sessions of this terminal still replying or waiting on the user as it quits, those its windows show and those that run with no window,
-// a sentence each naming it and saying what becomes of it, then the subagents at work under them: on the terminal's own server the reply
-// stops with icebath and goes on if the session is opened again within Resume within. On another server it goes on there
+// atWork returns this terminal's sessions still replying or waiting on the user when it quits, both those its windows show and those
+// without a window, one sentence each that names the session and its outcome, then the working subagents under them. On the terminal's own
+// server the reply stops with icebath and continues when the session is opened again within Resume within. On another server it continues
+// there.
 func (d *desk) atWork(ctx context.Context, own bool) []string {
 	type still struct {
 		id, label, profile, phase string
@@ -146,7 +149,7 @@ func (d *desk) atWork(ctx context.Context, own bool) []string {
 		}
 		if phase != "" {
 			seen[c.id] = true
-			all = append(all, still{id: c.id, label: cmp.Or(c.Title(), strs.Head(c.id, 8)), profile: c.on(), phase: phase})
+			all = append(all, still{id: c.id, label: c.Title(), profile: c.on(), phase: phase})
 		}
 	}
 	for _, s := range d.registry.unshown() {
@@ -158,10 +161,12 @@ func (d *desk) atWork(ctx context.Context, own bool) []string {
 			phase = phaseBusy
 		}
 		if phase != "" && !seen[s.GetSessionId()] {
-			all = append(all, still{id: s.GetSessionId(), label: sessionName(s), profile: s.GetProfile(), phase: phase})
+			all = append(all, still{id: s.GetSessionId(), label: d.nameOf(s), profile: s.GetProfile(), phase: phase})
 		}
 	}
 	slices.SortFunc(all, func(a, b still) int { return cmp.Or(strings.Compare(a.label, b.label), strings.Compare(a.id, b.id)) })
+	// Each session sits one nest step in under the heading that Parting puts over them
+	nest := strings.Repeat(" ", space.Lead)
 	var lines []string
 	for _, s := range all {
 		name := "“" + s.label + "”"
@@ -171,22 +176,22 @@ func (d *desk) atWork(ctx context.Context, own bool) []string {
 		}
 		switch {
 		case own && s.phase == phaseWaiting && within > 0:
-			lines = append(lines, "  "+name+" was waiting for your answer. It stops now and asks again if you open it within "+
+			lines = append(lines, nest+name+" was waiting for your answer. It stops now and asks again if you open it within "+
 				strs.Span(within)+".")
 		case own && s.phase == phaseWaiting:
-			lines = append(lines, "  "+name+" was waiting for your answer. It stops now. Send it a message to continue.")
+			lines = append(lines, nest+name+" was waiting for your answer. It stops now. Send it a message to continue.")
 		case own && within > 0:
-			lines = append(lines, "  "+name+" was still replying. The reply stops now and goes on if you open it within "+strs.Span(within)+".")
+			lines = append(lines, nest+name+" was still replying. The reply stops now and goes on if you open it within "+strs.Span(within)+".")
 		case own:
-			lines = append(lines, "  "+name+" was still replying. The reply stops now. Send it a message to continue.")
+			lines = append(lines, nest+name+" was still replying. The reply stops now. Send it a message to continue.")
 		case s.phase == phaseWaiting:
-			lines = append(lines, "  "+name+" waits for your answer on the server. Open it from Sessions.")
+			lines = append(lines, nest+name+" waits for your answer on the server. Open it from Sessions.")
 		default:
-			lines = append(lines, "  "+name+" is still replying on the server. Open it from Sessions to follow it.")
+			lines = append(lines, nest+name+" is still replying on the server. Open it from Sessions to follow it.")
 		}
 	}
 	// Subagents at work under a session of this terminal stop with this process on its own server and keep working on another
-	roots, under := d.registry.families()
+	roots, under := d.families()
 	for _, root := range roots {
 		working := 0
 		for _, s := range under[root.GetSessionId()] {
@@ -197,14 +202,14 @@ func (d *desk) atWork(ctx context.Context, own bool) []string {
 		if working == 0 {
 			continue
 		}
-		name, they, keep := "“"+d.entryTitle(root)+"”", "They stop", "keep"
+		name, they, keep := "“"+d.nameOf(root)+"”", "They stop", "keep"
 		if working == 1 {
 			they, keep = "It stops", "keeps"
 		}
 		if own {
-			lines = append(lines, "  "+name+" had "+strs.Count(working, "subagent")+" running. "+they+" now.")
+			lines = append(lines, nest+name+" had "+strs.Count(working, "subagent")+" running. "+they+" now.")
 		} else {
-			lines = append(lines, "  "+strs.Count(working, "subagent")+" of "+name+" "+keep+" working on the server.")
+			lines = append(lines, nest+strs.Count(working, "subagent")+" of "+name+" "+keep+" working on the server.")
 		}
 	}
 	return lines

@@ -45,6 +45,6 @@ func (s steps) look(_ context.Context, cfg *config.Config) firstrun.Found {
 	if len(lacking) == 0 {
 		return firstrun.Found{Done: true, Said: "Every tool that is on has what it needs."}
 	}
-	return firstrun.Found{Lacks: true, Said: strs.Capital(strs.AndMore(lacking, 4)) + " are on but lack a key or a program to run.",
+	return firstrun.Found{Lacks: true, Said: strs.Capital(strs.And(lacking)) + " are on but lack a key or a program to run.",
 		Offers: lacking}
 }

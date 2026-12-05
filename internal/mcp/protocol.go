@@ -8,7 +8,6 @@ import (
 	"strings"
 
 	"github.com/nickheyer/icebath/v2/internal/tools"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // Revisions the initialize handshake negotiates, newest last
@@ -193,15 +192,8 @@ func (r *CallToolResult) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-// Longest text of one block a user is shown of a result, and longest structured content as JSON
-const (
-	shownText       = 24_000
-	shownStructured = 64_000
-)
-
-// Copy of the result a user reads in a session, small enough to keep with the call: each text cut to what a session shows, each image its
-// thumbnail, an embedded resource its address and its text with its bytes left out, the structured content while it is short enough to
-// show, the metadata left out
+// Shown returns the copy of the result a user reads in a session, kept with the call: each text whole, each image as its thumbnail, an
+// embedded resource as its address and its whole text without its bytes, the structured content whole, and no metadata.
 func (r *CallToolResult) Shown() *CallToolResult {
 	shown := &CallToolResult{IsError: r.IsError}
 	for _, block := range r.Content {
@@ -209,12 +201,12 @@ func (r *CallToolResult) Shown() *CallToolResult {
 			continue
 		}
 		copied := *block
-		copied.Text, copied.Meta = strs.Clip(block.Text, shownText), nil
+		copied.Meta = nil
 		copied.Data, copied.Size = picture(block.Data, block.MimeType, block.Size)
 		if res := block.Resource; res != nil {
 			kept := ResourceContents{URI: res.URI, MimeType: res.MimeType}
 			if res.Text != nil {
-				kept.Text = new(strs.Clip(*res.Text, shownText))
+				kept.Text = new(*res.Text)
 			}
 			if res.Blob != nil {
 				var thumbnail string
@@ -226,11 +218,7 @@ func (r *CallToolResult) Shown() *CallToolResult {
 		}
 		shown.Content = append(shown.Content, &copied)
 	}
-	if r.StructuredContent != nil {
-		if encoded, err := json.Marshal(r.StructuredContent); err == nil && len(encoded) <= shownStructured {
-			shown.StructuredContent = r.StructuredContent
-		}
-	}
+	shown.StructuredContent = r.StructuredContent
 	return shown
 }
 

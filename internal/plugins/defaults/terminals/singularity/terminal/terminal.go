@@ -20,7 +20,6 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/terminal"
 	terminalconfig "github.com/nickheyer/icebath/v2/internal/terminal/config"
 	"github.com/nickheyer/icebath/v2/pkg/proc"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 const (
@@ -79,7 +78,7 @@ func (r *registrant) Backends() []terminal.Backend {
 		Check:     r.check,
 		Doctor:    r.doctor,
 		Prepare:   r.prepare,
-		Readies:   "Builds the .sif image that sandboxes start from, so the first command waits for no build.",
+		Readies:   "Builds the .sif image for sandboxes, so the first command does not wait for a build.",
 		Image:     singularityconfig.Image,
 		Create:    r.create,
 	}}
@@ -149,7 +148,7 @@ func broken(cfg *config.Config, exe string, run told) error {
 	why := ""
 	switch {
 	case errors.Is(run.err, terminal.ErrTimedOut):
-		why = "got no answer within 5 seconds"
+		why = "did not answer within 5 seconds"
 	case run.err != nil:
 		why = "could not run: " + strings.TrimRight(run.err.Error(), ".")
 	case run.captured.Code != 0:
@@ -177,14 +176,14 @@ func (r *registrant) available(ctx context.Context, cfg *config.Config) (apptain
 	captured, err := found.capture(ctx, 10*time.Second, "version")
 	switch {
 	case errors.Is(err, terminal.ErrTimedOut):
-		return apptainer{}, fmt.Errorf("`%s version` got no answer within 10 seconds.", filepath.Base(exe))
+		return apptainer{}, fmt.Errorf("`%s version` did not answer within 10 seconds.", filepath.Base(exe))
 	case errors.Is(err, exec.ErrNotFound) || errors.Is(err, os.ErrNotExist):
 		return apptainer{}, fmt.Errorf("The %s program could not be run.", filepath.Base(exe))
 	case err != nil:
 		return apptainer{}, fmt.Errorf("`%s version` could not run: %w", filepath.Base(exe), err)
 	case captured.Code != 0:
 		return apptainer{}, fmt.Errorf("`%s version` failed with exit code %d: %s", filepath.Base(exe), captured.Code,
-			strs.Head(strings.TrimSpace(captured.Stderr), 200))
+			strings.TrimSpace(captured.Stderr))
 	}
 	return found, nil
 }

@@ -19,16 +19,16 @@ func (r *run) giveBack() {
 	done, err := fsx.RepairTree(dir)
 	switch {
 	case err != nil && !errors.Is(err, fsx.ErrNotElevated):
-		r.step("access", false, "What this run as administrator made in "+dir+" was not given back to your user: "+err.Error())
+		r.step("access", false, "Files created in "+dir+" by this run as administrator were not given back to your user: "+err.Error())
 		r.receipt.owe("access", err.Error(), "/doctor profile.access repairs it.")
 		return
 	case len(done.Failed) > 0:
-		r.step("access", false, strs.Capital(strs.Count(done.Granted, "entry"))+" of "+dir+" given back to your user, "+
+		r.step("access", false, strs.Capital(strs.Count(done.Granted, "entry"))+" in "+dir+" given back to your user, "+
 			strconv.Itoa(len(done.Failed))+" not, such as "+done.Failed[0].Path+": "+done.Failed[0].Why)
 		r.receipt.owe("access", done.Failed[0].Path+": "+done.Failed[0].Why, "/doctor profile.access repairs it.")
 		return
 	}
-	said := "Every entry of " + dir + " is your user's to use after this run as administrator"
+	said := "Every entry in " + dir + " belongs to your user after this run as administrator"
 	if done.Granted > 0 {
 		said += ", " + strs.Count(done.Granted, "entry") + " given back"
 	}

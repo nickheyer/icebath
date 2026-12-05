@@ -263,9 +263,9 @@ func said(out Turned, on bool) string {
 	switch len(out.Elsewhere) {
 	case 0:
 	case 1:
-		parts = append(parts, "The tools of "+out.Elsewhere[0]+" are turned on and off with the server, on its page.")
+		parts = append(parts, "Tools from "+out.Elsewhere[0]+" are turned on and off with the server, on its page.")
 	default:
-		parts = append(parts, "The tools of "+strs.And(out.Elsewhere)+" are turned on and off with their servers, on their pages.")
+		parts = append(parts, "Tools from "+strs.And(out.Elsewhere)+" are turned on and off with their servers, on their pages.")
 	}
 	if len(out.Unknown) > 0 {
 		parts = append(parts, "No tool or group of tools is called "+strs.Or(out.Unknown)+".")

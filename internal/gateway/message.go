@@ -380,11 +380,11 @@ type Settler interface {
 	Settle(ctx context.Context, chat Chat, id string) error
 }
 
-// Connection of an app that shows the tools a reply runs as a card of tasks, such as the plan of a reply in Slack, where the profile asks
-// for task cards and the user did not turn tool progress off. The card replaces the lines of tool progress. Neither is
-// called for a reply that may be left out, as the card stays in the chat whatever the reply comes to
+// Tasker is an app connection that shows a reply's tools as a task card, such as a reply's plan in Slack, when the profile asks for task
+// cards and the user did not turn tool progress off. The card replaces the tool progress lines. Neither method is called for a reply that
+// may be left out, because the card stays in the chat whatever the reply's outcome.
 type Tasker interface {
-	// Shows the tasks of the reply under way, the newest few in the order they started, each time a tool call of the reply starts or
+	// Shows every task in the current reply, in the order they started, each time one of the reply's tool calls starts or
 	// ends: the first call of a reply makes its card and the next ones change it. An error leaves the card as it was for the rest of
 	// the reply, which then shows its tasks as text in a message the host changes; ErrNoCard, for a chat with no place for a card, does
 	// so only where the profile shows tool progress in the chats of the app

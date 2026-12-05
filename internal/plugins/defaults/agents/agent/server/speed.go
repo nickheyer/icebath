@@ -171,8 +171,8 @@ func (a *Agent) firstReply(ctx context.Context, r *run) bool {
 	return said <= 1
 }
 
-// The user steered the reply or answered its question, so they are at the keyboard: the fast window the reply opened runs its whole
-// length again, the windows told. Takes no lock of the run's, so it may be called holding one
+// heard is called when the user steered the reply or answered its question, so they are at the keyboard: the fast window that the reply
+// opened runs its full length again, and the windows are notified. It does not take the run's lock, so callers can hold that lock.
 func (a *Agent) heard(r *run) {
 	if r.speed.window.Extend(time.Now()) {
 		a.timeFast(r)

@@ -66,8 +66,8 @@ type Updater struct {
 	current *run
 	// Streams that follow what befalls the updates, each closed when its follower leaves
 	followers map[chan Event]struct{}
-	// What runs a program with sudo as it can run here, asking the sudo password of whoever sits at a window where sudo needs one; nil
-	// before Sudoing, when sudo asks for none
+	// sudo runs a program with sudo, asking the user at a window for the sudo password when sudo requires a password. It is nil before
+	// Sudoing, and sudo then runs without asking for a password
 	sudo func(ctx context.Context, cfg *config.Config, argv []string) ([]string, string, error)
 
 	ctx    context.Context
@@ -82,8 +82,8 @@ func New(cfg *config.Config, pk *packages.Packages, bk *backup.Backup) *Updater 
 	return u
 }
 
-// Hands the updater what runs a program with sudo as it can run here, such as a restart of a server the system's own service manager runs,
-// asking the sudo password of whoever sits at a window where sudo needs one
+// Sudoing gives the updater the function that runs a program with sudo, such as restarting a server run by the system's service manager,
+// asking the user at a window for the sudo password when sudo requires a password
 func (u *Updater) Sudoing(sudo func(ctx context.Context, cfg *config.Config, argv []string) ([]string, string, error)) {
 	u.sudo = sudo
 }

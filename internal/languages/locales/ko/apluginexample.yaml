@@ -3,7 +3,7 @@
 "Asking the example plugin for its greeting...": "예제 플러그인에 인사말을 묻는 중..."
 "The example plugin did not answer. %s": "예제 플러그인이 응답하지 않았습니다. %s"
 "Greeting": "인사말"
-"Shows how a plugin adds settings of its own": "플러그인이 자체 설정을 추가하는 방법을 보여 줍니다"
+"Settings template for plugin authors": "플러그인 작성자를 위한 설정 템플릿"
 "The text the example plugin shows.": "예제 플러그인이 보여 주는 텍스트입니다."
 "Show the example plugin's greeting": "예제 플러그인의 인사말 보기"
 "Print the example plugin's greeting": "예제 플러그인의 인사말 출력"

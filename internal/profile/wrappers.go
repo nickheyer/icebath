@@ -157,7 +157,7 @@ func collision(folder, name string) (string, error) {
 		return "", err
 	}
 	if alias, ok := readAlias(expected); ok && !sameFolder(alias.folder, folder) {
-		return fmt.Sprintf("%s already opens a profile in the settings folder %s.", canon, fsx.Tilde(alias.folder)), nil
+		return fmt.Sprintf("%s already opens a profile in the settings folder %s.", canon, filepath.Clean(alias.folder)), nil
 	}
 	tool := "which"
 	if runtime.GOOS == "windows" {
@@ -293,7 +293,7 @@ func Command(name string) (done, failed string) {
 	}
 	if onPath, err := AliasesOnPath(); err == nil && !onPath {
 		dir, _ := AliasDir()
-		return "Made the shell command " + fsx.Tilde(path) + ". " + fsx.Tilde(dir) + " is not on your PATH yet: /path puts it there, so it " +
+		return "Made the shell command " + filepath.Clean(path) + ". " + filepath.Clean(dir) + " is not on your PATH yet: /path puts it there, so it " +
 			"runs by its name.", ""
 	}
 	canon, _ := Normalize(name)
@@ -305,7 +305,7 @@ func Command(name string) (done, failed string) {
 func followAlias(folder, old, renamed string) (done, failed string) {
 	aliases, err := aliasesOf(folder)
 	if err != nil {
-		return "", "icebath could not look for the shell command of " + old + ": " + failure(err) + "."
+		return "", "icebath could not look for the shell command for " + old + ": " + failure(err) + "."
 	}
 	alias, ok := aliases[old]
 	if !ok {
@@ -333,7 +333,7 @@ func followAlias(folder, old, renamed string) (done, failed string) {
 	return "The shell command is " + renamed + " now.", ""
 }
 
-// Removes the shell commands icebath wrote for a deleted profile of the settings folder
+// dropAlias removes the shell commands icebath wrote for a deleted profile in the settings folder.
 func dropAlias(folder, name string) (done, failed string) {
 	canon, err := Normalize(name)
 	if err != nil {
@@ -348,7 +348,7 @@ func dropAlias(folder, name string) (done, failed string) {
 		if errors.Is(err, fs.ErrNotExist) {
 			return "", ""
 		}
-		return "", "icebath could not look for the shell command of " + name + ": " + failure(err) + "."
+		return "", "icebath could not look for the shell command for " + name + ": " + failure(err) + "."
 	}
 	var removed, kept []string
 	for _, entry := range entries {
@@ -358,9 +358,9 @@ func dropAlias(folder, name string) (done, failed string) {
 			continue
 		}
 		if os.Remove(path) == nil {
-			removed = append(removed, fsx.Tilde(path))
+			removed = append(removed, filepath.Clean(path))
 		} else {
-			kept = append(kept, fsx.Tilde(path))
+			kept = append(kept, filepath.Clean(path))
 		}
 	}
 	if len(kept) > 0 {

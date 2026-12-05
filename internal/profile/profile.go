@@ -449,8 +449,8 @@ func (p *Profiles) tell(warn io.Writer, profile, text string) {
 	}
 }
 
-// Names how the environment of a program run for a profile is made, such as git copying a distribution: as the terminal makes its
-// commands', the profile's own variables with the credentials no command sees left out
+// Spawning sets how the environment is built for a program run for a profile, such as git copying a distribution. It is built the same
+// way as the terminal's command environment: the profile's variables, without the credentials that commands never see
 func (p *Profiles) Spawning(env func(cfg *config.Config, extra map[string]string) map[string]string) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -728,7 +728,8 @@ func (p *Profiles) SetOpening(name string) error {
 	return p.config.Set(profileconfig.Start, value)
 }
 
-// Profile a new terminal opens with when nothing picks one for the run, the default one when none is kept
+// Opening returns the profile for a new terminal when the run does not pick a profile. It is empty, meaning the default profile, when no
+// start profile is saved
 func (p *Profiles) Opening() string {
 	return strings.TrimSpace(p.config.GetString(profileconfig.Start))
 }

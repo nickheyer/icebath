@@ -94,7 +94,7 @@ func reported(r insights.Report) string {
 		return "No session was used in " + scope + "."
 	}
 	u := r.Usage
-	lines := []string{"**Insights of " + scope + "**", "",
+	lines := []string{"**Insights for " + scope + "**", "",
 		fmt.Sprintf("**Sessions:** %s | **Messages:** %s | **Tool calls:** %s", strs.Thousands(r.Sessions), strs.Thousands(r.Messages),
 			strs.Thousands(r.ToolCalls)),
 		fmt.Sprintf("**Tokens:** %s (in %s, out %s, cached %s, reasoning %s)", strs.Thousands(u.Tokens()), strs.Thousands(u.Input),
@@ -108,42 +108,39 @@ func reported(r insights.Report) string {
 	}
 	if len(r.Models) > 0 {
 		lines = append(lines, "", "**Models:**")
-		for _, m := range r.Models[:min(5, len(r.Models))] {
+		for _, m := range r.Models {
 			on := ""
 			if m.Provider != "" {
 				on = " on " + m.Provider
 			}
-			lines = append(lines, fmt.Sprintf("  %s%s: %s, %s tokens, %s", strs.Clip(m.Model, 40), on, strs.Count(int(m.Sessions), "session"),
+			lines = append(lines, fmt.Sprintf("- %s%s: %s, %s tokens, %s", m.Model, on, strs.Count(int(m.Sessions), "session"),
 				strs.Thousands(m.Tokens()), costWord(m.Usage)))
 		}
 	}
 	if len(r.Sources) > 1 && r.Source == "" {
 		lines = append(lines, "", "**Places:**")
 		for _, place := range r.Sources {
-			lines = append(lines, fmt.Sprintf("  %s: %s, %s", cmp.Or(place.Title, place.Name), strs.Count(int(place.Count), "session"),
+			lines = append(lines, fmt.Sprintf("- %s: %s, %s", cmp.Or(place.Title, place.Name), strs.Count(int(place.Count), "session"),
 				strs.Count(int(place.Messages), "message")))
 		}
 	}
 	if len(r.Tools) > 0 {
-		lines = append(lines, "", "**Top tools:**")
-		for _, tool := range r.Tools[:min(8, len(r.Tools))] {
-			lines = append(lines, fmt.Sprintf("  %s: %s (%.1f%%)", tool.Name, strs.Count(int(tool.Count), "call"), tool.Share))
+		lines = append(lines, "", "**Tools:**")
+		for _, tool := range r.Tools {
+			lines = append(lines, fmt.Sprintf("- %s: %s (%.1f%%)", tool.Name, strs.Count(int(tool.Count), "call"), tool.Share))
 		}
 	}
 	if used := r.Skills.Used; len(used) > 0 {
-		lines = append(lines, "", "**Top skills:**")
-		for _, skill := range used[:min(5, len(used))] {
-			lines = append(lines, fmt.Sprintf("  %s: %s, %s, last used %s", skill.Name, strs.Count(int(skill.Loads), "load"),
+		lines = append(lines, "", "**Skills:**")
+		for _, skill := range used {
+			lines = append(lines, fmt.Sprintf("- %s: %s, %s, last used %s", skill.Name, strs.Count(int(skill.Loads), "load"),
 				strs.Count(int(skill.Edits), "change"), skill.Last.Local().Format("Jan 2")))
 		}
 	}
 	if unused := r.Skills.Unused; r.Skills.Read && len(unused) > 0 {
 		var names []string
-		for _, skill := range unused[:min(5, len(unused))] {
+		for _, skill := range unused {
 			names = append(names, skill.Name)
-		}
-		if rest := len(unused) - len(names); rest > 0 {
-			names = append(names, strconv.Itoa(rest)+" more")
 		}
 		lines = append(lines, "", "**Skills not used in these days:** "+strs.And(names)+".")
 	}

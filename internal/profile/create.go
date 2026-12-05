@@ -49,11 +49,11 @@ type Request struct {
 	Channels bool
 	// Carries over where agent imports sync from
 	SyncImports bool
-	// Seeds no bundled skills
+	// NoSkills skips seeding the bundled skills
 	NoSkills    bool
 	Description string
 	Soul        string
-	// Takes no keys, sign-ins or model: from the profile it is made from for a fresh one, from the source for a copy
+	// NoCredentials skips copying keys, sign-ins and the model: from the launch profile for a fresh profile, or from the source for a copy
 	NoCredentials bool
 	// Profile the request came from, the one in use when empty
 	Launch string
@@ -207,7 +207,7 @@ func (p *Profiles) create(canon string, r Request) (Made, error) {
 	if !r.NoCredentials {
 		copied, err := mirrorKeys(p.Dir(r.Launch), dir, variables(left))
 		if err != nil {
-			made.Warnings = append(made.Warnings, "The API keys of "+r.Launch+" could not be copied into the keys file: "+failure(err)+".")
+			made.Warnings = append(made.Warnings, "The API keys from "+r.Launch+" could not be copied into the keys file: "+failure(err)+".")
 		}
 		made.Keys = copied
 	}

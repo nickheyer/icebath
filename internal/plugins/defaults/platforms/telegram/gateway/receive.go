@@ -336,6 +336,7 @@ func (b *bot) took(u update) {
 		}
 		pressed := gateway.Message{ID: press.ID, Chat: press.Message.place(), From: press.From.person(),
 			Press: &gateway.Press{Data: b.uncarried(press.Data), Message: strconv.FormatInt(press.Message.ID, 10), Token: press.ID}}
+		b.remember(pressed)
 		// What the user sent before they pressed goes on first
 		b.before(writer(pressed))
 		b.link.Receive(pressed)
@@ -984,7 +985,7 @@ func (b *bot) Fetch(ctx context.Context, file gateway.File) (io.ReadCloser, erro
 func (b *bot) tooBig(file gateway.File, limit int64) error {
 	said := fmt.Sprintf("%s is larger than the %s a bot may take from Telegram.", strs.Filled(file.Name, "The file"), strs.Size(float64(limit)))
 	if !b.local {
-		said += " A Bot API server of your own, set as Address in /settings telegram, takes files of up to 2 GB."
+		said += " Your own Bot API server, set as Address in /settings telegram, accepts files up to 2 GB."
 	}
 	return gateway.Refuse(errors.New(said))
 }

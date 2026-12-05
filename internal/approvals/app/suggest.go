@@ -51,6 +51,8 @@ func (p *page) suggest() tea.Cmd {
 		list   *cards.List
 		// asked counts reads requested, heard is the last read answered, and told is the read the hub is waiting on (0 when idle).
 		asked, heard, told uint64
+		// note is the number of the busy note that a reread shows until told answers
+		note int
 	)
 	proposals := func() []*approvalsv1.Proposal { return result.GetProposals() }
 	at := func(i int) *approvalsv1.Proposal {
@@ -75,12 +77,10 @@ func (p *page) suggest() tea.Cmd {
 		return tui.Async(func() func() tea.Cmd {
 			response, failure := p.service.Suggest(p.kit.Env.Ctx, request)
 			return func() tea.Cmd {
-				// The "reading again" note clears once this read answers. A note from other work in the meantime is kept.
+				// A reread's busy note ends when this read answers, and a note from other work in the meantime stays.
 				if told > 0 && ask >= told {
 					told = 0
-					if p.hub.Waiting() {
-						p.hub.Quiet()
-					}
+					p.hub.Over(note)
 				}
 				if ask <= heard {
 					return nil
@@ -88,16 +88,21 @@ func (p *page) suggest() tea.Cmd {
 				heard = ask
 				result, err, loaded = response, failure, true
 				list.Refresh()
-				if err != nil {
-					return p.hub.Fail("Your approval history could not be read. The error was: " + strings.TrimSuffix(tui.Reason(err), ".") + ".")
+				switch {
+				case err != nil:
+					return p.hub.Fail("Your approval history could not be read: " + strings.TrimSuffix(tui.Reason(err), ".") + ".")
+				case len(proposals()) > 0:
+					return nil
+				case days == 0:
+					return p.hub.Say("No command was approved often enough to suggest.", cards.NoteInfo)
 				}
-				return nil
+				return p.hub.Say("No command in the last "+strs.Count(days, "day")+" was approved often enough to suggest.", cards.NoteInfo)
 			}
 		})
 	}
 	// load rereads the suggestions on request. The hub shows a busy note while the previous suggestions stay on screen.
 	load := func() tea.Cmd {
-		p.hub.Busy("Reading your approval history...")
+		note = p.hub.Busy("Reading your approval history...")
 		cmd := read()
 		told = asked
 		return cmd
@@ -109,32 +114,18 @@ func (p *page) suggest() tea.Cmd {
 		Context: cards.HubContext,
 		Primary: "hub.use",
 		Intro: func() []string {
-			lead := "Commands you approved often, which the agent could run without asking."
-			switch {
-			case !loaded:
-				return []string{lead}
-			case err == nil && len(proposals()) == 0 && days == 0:
-				return []string{lead, "Nothing was approved often enough to suggest."}
-			case err == nil && len(proposals()) == 0:
-				return []string{lead, "Nothing in the last " + strs.Count(days, "day") + " was approved often enough to suggest."}
-			}
-			return []string{lead}
+			return []string{"Commands you approved often, which the agent could run without asking."}
 		},
-		Columns: []render.Column{{}, {}, {Flex: 1}},
-		Yield:   []int{2},
-		// Nothing shows until the first read finishes. Until then the list shows a spinner.
+		Columns: []render.Column{{}, {Flex: 1}},
+		// Nothing shows until the first read finishes. Until then the list shows a spinner. The detail pane shows each proposal's
+		// approved commands whole.
 		Rows: func() [][]string {
 			if !loaded {
 				return nil
 			}
 			rows := make([][]string, 0, len(proposals())+len(readings))
 			for _, proposal := range proposals() {
-				example := ""
-				if len(proposal.GetExamples()) > 0 {
-					example = proposal.GetExamples()[0]
-				}
-				rows = append(rows, []string{proposal.GetPattern(), render.Dim("Approved "+strs.Count(int(proposal.GetCount()), "time"), t),
-					render.Dim(example, t)})
+				rows = append(rows, []string{proposal.GetPattern(), render.Dim("Approved "+strs.Count(int(proposal.GetCount()), "time"), t)})
 			}
 			for _, r := range readings {
 				// A number left empty shows as nothing
@@ -142,7 +133,7 @@ func (p *page) suggest() tea.Cmd {
 				if !r.empty || *r.value != 0 {
 					said = r.said(*r.value)
 				}
-				rows = append(rows, []string{r.title, "", said})
+				rows = append(rows, []string{r.title, said})
 			}
 			return rows
 		},
@@ -164,17 +155,17 @@ func (p *page) suggest() tea.Cmd {
 			if proposal.GetKind() == "class" {
 				covers = "Allowing it lets this kind of risky action run without asking."
 			}
-			out := []string{covers}
-			if len(proposal.GetClasses()) > 0 {
-				out = append(out, render.Dim("Flagged as: "+strings.Join(proposal.GetClasses(), ", "), t))
+			examples := make([]string, len(proposal.GetExamples()))
+			for i, example := range proposal.GetExamples() {
+				examples[i] = render.Dim(example, t)
 			}
-			if len(proposal.GetExamples()) > 0 {
-				out = append(out, "", "Commands you approved:")
-				for _, example := range proposal.GetExamples() {
-					out = append(out, render.Dim(example, t))
-				}
+			return render.Blocks([]string{covers}, render.Section("Commands you approved", examples, t))
+		},
+		Facts: func(i int) []render.Fact {
+			if proposal := at(i); proposal != nil {
+				return []render.Fact{{Label: "Flagged as", Value: strings.Join(proposal.GetClasses(), ", ")}}
 			}
-			return out
+			return nil
 		},
 		Empty: func() string { return tui.Waiting(loaded, err, "") },
 		Free:  map[string]bool{"hub.refresh": true},

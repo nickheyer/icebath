@@ -600,7 +600,7 @@ func TestWhatChatsAreToldAndLoad(t *testing.T) {
 		got := a.Rules(cfg, "Telegram", c.chat, c.thread, c.title)
 		if got.Instructions != c.want.Instructions || !slices.Equal(got.Skills, c.want.Skills) || got.Provider != c.want.Provider ||
 			got.Model != c.want.Model || got.Silence != c.want.Silence {
-			t.Errorf("rules of %s %s %s: %+v, want %+v", c.chat, c.thread, c.title, got, c.want)
+			t.Errorf("rules for %s %s %s: %+v, want %+v", c.chat, c.thread, c.title, got, c.want)
 		}
 	}
 	if got := a.Rules(cfg, "no such app", "5", ""); got.Instructions != "" || got.Skills != nil {
@@ -670,7 +670,7 @@ func TestBots(t *testing.T) {
 	if pending, _ := a.Pending(cfg); len(pending) != 0 {
 		t.Fatalf("a bot was given a code: %+v", pending)
 	}
-	// A bot a list names is answered though bots are not, and what lets everyone in lets no bot in
+	// A bot on an allow list is answered even though bots are not, and allowing everyone does not admit bots
 	set(t, cfg, accessconfig.Of(telegram, accessconfig.AllowFrom), []string{"*"})
 	verdict(t, a, cfg, alone, Ignore)
 	set(t, cfg, accessconfig.Of(telegram, accessconfig.AllowEveryone), true)

@@ -24,7 +24,8 @@ import (
 )
 
 const (
-	// Rolling output kept per job
+	// maxOutput is the memory budget for a job's retained output, in characters: older output is dropped past it, and the processes screen
+	// shows what is retained.
 	maxOutput = 200_000
 	// Output tail a completion notice carries by default
 	completionChars = 2000
@@ -224,11 +225,22 @@ func (j *Job) tailLocked(n int) string {
 	return term.StripANSI(strs.Tail(j.output, n))
 }
 
-// Last 2000 characters of the output without ANSI sequences, as the processes screen shows them: cut again only once the output changed,
-// and kept apart from the output so an output that grew since is not held. Read under the job's lock
+// tailNoted returns the last n characters of the output without ANSI sequences, for the model. n is the context budget for the result it
+// goes in: a cut tail starts with a line that says how many earlier characters were omitted, and process_manage log reads them. It is
+// read under the job's lock.
+func (j *Job) tailNoted(n int) string {
+	tail := j.tailLocked(n)
+	if omitted := utf8.RuneCountInString(j.output) - n; omitted > 0 {
+		return fmt.Sprintf("...(%d earlier characters omitted)\n%s", omitted, tail)
+	}
+	return tail
+}
+
+// shownLocked returns the whole retained output without ANSI sequences, for the processes screen. It is stripped again only when the
+// output changed, and kept apart from the output so output that grew since is not held. It is read under the job's lock.
 func (j *Job) shownLocked() string {
 	if j.total != j.shownTotal || len(j.output) != j.shownLen {
-		j.shown, j.shownTotal, j.shownLen = strings.Clone(j.tailLocked(2000)), j.total, len(j.output)
+		j.shown, j.shownTotal, j.shownLen = strings.Clone(term.StripANSI(j.output)), j.total, len(j.output)
 	}
 	return j.shown
 }
@@ -839,7 +851,14 @@ func (r *Jobs) pruneLocked() {
 	for id, j := range r.finished {
 		if !j.scopePending && (!j.finishClaimed || j.completed.isSet()) {
 			prunable[id] = j
-			if time.Since(j.StartedAt) > finishedTTL {
+			// A finished job is kept for its time from its end, so one that ran long stays listed once it ends
+			j.mu.Lock()
+			ended := j.exitedAt
+			j.mu.Unlock()
+			if ended.IsZero() {
+				ended = j.StartedAt
+			}
+			if time.Since(ended) > finishedTTL {
 				expired = append(expired, id)
 			}
 		}
@@ -906,9 +925,9 @@ func (r *Jobs) Running(sessions ...string) bool {
 	return false
 }
 
-// Hands a running job of the session over to another session, such as a subagent's process taken over by the agent that delegated to it:
-// that session owns it from now on and hears of its end in its place, the note saying why it came. The job, nil when the session owns no
-// running job of the id
+// Transfer moves one of the session's running jobs to another session, such as a subagent's process that the delegating agent takes over.
+// The other session owns the job after that and is notified when it ends instead of the first session, and the note gives the reason for
+// the transfer. It returns the job, or nil when the session does not own a running job with that id
 func (r *Jobs) Transfer(cfg *config.Config, from, id, to string, deliver Deliver, note string) *Job {
 	j := r.Get(cfg, from, id)
 	if j == nil || j.Session != from || j.Exited() {

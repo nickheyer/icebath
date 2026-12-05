@@ -212,45 +212,61 @@ func (i Install) image() string {
 	return publishedImage
 }
 
-// Words of what removes the program when icebath does not, whole sentences with the command. Empty when icebath removes it itself
+// removedBy returns why an uninstall keeps a program another tool removes, as one statement that ends with the command. A program
+// installed for every user of a Windows computer needs an administrator terminal.
+func removedBy(tool, command string, administrator bool) string {
+	if administrator {
+		return "Administrators remove it with " + command + "."
+	}
+	return tool + " removes it with " + command + "."
+}
+
+// Removal returns why an uninstall keeps the program, as one statement of 5 to 10 words that ends with the command that removes it. It is
+// empty when icebath removes the program itself.
 func (i Install) Removal() string {
+	machine := false
+	if held, ok := i.Held(); ok && held.Machine {
+		machine = true
+	}
 	switch i.Method {
 	case Checkout:
-		return "icebath was built in the source checkout at " + i.Checkout + ", which an uninstall leaves. Delete that folder to remove the " +
-			"source too."
+		return "It belongs to your source checkout at " + i.Checkout + "."
 	case WinGet:
-		return "WinGet installed icebath, so remove it with winget uninstall --id " + WinGetID + " --exact" + i.elevated() + ", " + closed
+		return removedBy("WinGet", "winget uninstall --id "+WinGetID+" --exact", machine)
 	case Scoop:
-		return "Scoop installed icebath, so remove it with scoop uninstall icebath, " + closed
+		return removedBy("Scoop", "scoop uninstall icebath", false)
 	case Homebrew:
-		return "Homebrew installed icebath, so remove it with brew uninstall icebath."
+		return removedBy("Homebrew", "brew uninstall icebath", false)
 	case Chocolatey:
-		return "Chocolatey installed icebath, so remove it with choco uninstall icebath" + i.elevated() + ", " + closed
+		return removedBy("Chocolatey", "choco uninstall icebath", machine)
 	case Nix:
 		return nixRemoval()
 	case Deb:
 		if proc.Termux() {
-			return "A Termux package holds icebath, so remove it with pkg uninstall " + i.named("icebath") + "."
+			return removedBy("Termux", "pkg uninstall "+i.named("icebath"), false)
 		}
-		return "A Debian package holds icebath, so remove it with sudo apt remove " + i.named("icebath") + "."
+		return removedBy("apt", "sudo apt remove "+i.named("icebath"), false)
 	case RPM:
-		return "An RPM package holds icebath, so remove it with sudo dnf remove " + i.named("icebath") + "."
+		return removedBy("dnf", "sudo dnf remove "+i.named("icebath"), false)
 	case Pacman:
 		if proc.Termux() {
-			return "A Termux package holds icebath, so remove it with pkg uninstall " + i.named("icebath") + "."
+			return removedBy("Termux", "pkg uninstall "+i.named("icebath"), false)
 		}
-		return "An Arch package holds icebath, so remove it with sudo pacman -R " + i.named("icebath-bin") + "."
+		return removedBy("pacman", "sudo pacman -R "+i.named("icebath-bin"), false)
 	case APK:
-		return "An Alpine package holds icebath, so remove it with sudo apk del " + i.named("icebath") + "."
+		return removedBy("apk", "sudo apk del "+i.named("icebath"), false)
 	case Pip:
 		if p, ok := pythonOf(i.Program); ok {
 			return p.removal()
 		}
-		return "pip installed icebath, so remove it with the pip, pipx or uv that installed it: pipx uninstall " + PyPIName + "."
+		return removedBy("pipx", "pipx uninstall "+PyPIName, false)
 	case Image:
 		engine := imageEngine()
-		return "icebath runs from the container image " + i.image() + " here, so remove the container and the image to remove it, such as " +
-			"with " + engine + " rm <container>, then " + engine + " rmi " + i.image() + "."
+		title := engine
+		if engine != "" {
+			title = strings.ToUpper(engine[:1]) + engine[1:]
+		}
+		return removedBy(title, engine+" rmi -f "+i.image(), false)
 	}
 	return ""
 }

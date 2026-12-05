@@ -13,7 +13,7 @@ func Register(cfg *config.Config) {
 		About:  "Image generation and editing through Krea",
 		Order:  60,
 		Settings: []config.Setting{
-			{Key: APIKey, Title: "API key", About: "Your Krea API key.", Help: "Get one at " + KeyLink + ".", Default: "", Env: []string{"KREA_API_KEY"}, Secret: true},
+			{Key: APIKey, Title: "API key", About: "Your Krea API key.", Help: "Get a key at " + KeyLink + ".", Default: "", Env: []string{"KREA_API_KEY"}, Secret: true},
 			{Key: Model, Title: "Model", About: "Krea image model.", Default: DefaultModel, Env: []string{"KREA_IMAGE_MODEL"},
 				Picks: generationconfig.ImageModelOf(Name)},
 			{Key: Creativity, Title: "Creativity", About: "How closely Krea 2 follows the image prompt.", Default: "medium",

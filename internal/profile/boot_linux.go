@@ -179,8 +179,8 @@ func Mounted(path string) bool {
 // processes of the container to read
 const startRecord = "icebath-start.json"
 
-// Keeps what the start of this process did where the other processes of the container read it, when this process prepared the container:
-// written as the account, once it became it, into its runtime folder
+// record saves this process's start record for the container's other processes, when this process prepared the container. The record is
+// written as the account, after the process switched to it, into the account's runtime folder
 func (p *Profiles) record() {
 	p.mu.Lock()
 	boot := p.boot
@@ -193,12 +193,12 @@ func (p *Profiles) record() {
 		err = fsx.Write(filepath.Join(boot.Account.Runtime, startRecord), data, 0o600)
 	}
 	if err != nil {
-		log.Warn().Err(err).Msg("What the start of the container did could not be kept for its other processes")
+		log.Warn().Err(err).Msg("A container's start record could not be saved for its other processes")
 	}
 }
 
-// The start of the process that prepared the container this one runs in, as it kept it in the runtime folder of the account. false when
-// none kept one in this container, such as before it started again
+// Prepared returns the start record that the process which prepared this container saved in the account's runtime folder. It returns
+// false when this container has no saved record, such as when the record is from before a restart
 func (p *Profiles) Prepared() (Boot, bool) {
 	folder := os.Getenv("XDG_RUNTIME_DIR")
 	if folder == "" {

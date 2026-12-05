@@ -109,7 +109,7 @@ func (s services) draw(ctx context.Context, job *generation.Job, request generat
 	job.Record(route, reply["usage"])
 	data := generation.List(reply, "data")
 	if len(data) == 0 {
-		return call.Fail("OpenAI returned no image data", "empty_response")
+		return call.Fail("OpenAI did not return any image data", "empty_response")
 	}
 	first := data[0]
 	path, failure := job.Picture(ctx, call, generation.Text(first, "b64_json"), generation.Text(first, "url"), "openai_"+t.id, "OpenAI", route.BaseURL)

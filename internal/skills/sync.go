@@ -782,7 +782,7 @@ func (s *Scope) Reset(ctx context.Context, name string, restore bool) (string, *
 	case deleted:
 		return fmt.Sprintf("Replaced your copy of %s with the built-in version.", name), synced, nil
 	}
-	return fmt.Sprintf("Copied the built-in version of %s, since you had no copy of it.", name), synced, nil
+	return fmt.Sprintf("Copied the built-in version of %s because you did not have a copy.", name), synced, nil
 }
 
 // Built in skill an install identifier names: a bare name, or a path of this project's own bundled skills. None otherwise

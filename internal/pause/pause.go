@@ -419,7 +419,7 @@ func (p *Pause) Lift(ctx context.Context, scopes ...string) ([]Stop, error) {
 		}
 		path := p.path(profile)
 		if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
-			errs = append(errs, fmt.Errorf("The stop of %s could not be lifted: %v.", stop.Scope(), err))
+			errs = append(errs, fmt.Errorf("The stop on %s could not be lifted: %v.", stop.Scope(), err))
 			continue
 		}
 		p.forget(path)

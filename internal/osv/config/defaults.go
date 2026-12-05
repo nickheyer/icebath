@@ -10,7 +10,7 @@ func Register(cfg *config.Config) {
 	cfg.Register(config.Sections{{
 		Key:   Key,
 		Title: "Malware check",
-		About: "Checks packages for known malware before they run",
+		About: "OSV lookup for packages before they run",
 		Group: config.GroupSafety,
 		Order: 20,
 		Settings: []config.Setting{

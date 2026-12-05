@@ -586,7 +586,8 @@ func (t *Terminal) creation(key string) *sync.Mutex {
 	return lock
 }
 
-// Folder commands start in when nothing names one: the session's for a backend on this machine, the backend's own otherwise
+// defaultCwd returns the starting folder for commands without an explicit folder: the session's folder for a backend on this machine,
+// otherwise the backend's own folder
 func defaultCwd(backend Backend, dir string) string {
 	if !backend.Remote {
 		return dir
@@ -714,12 +715,13 @@ type Moved struct {
 	to string
 }
 
-// What a user is told of where the session's commands and the file tools work now, which read relative paths from the same folder
+// Line returns the message about the session's new working folder for commands and the file tools, which read relative paths from the same
+// folder.
 func (m Moved) Line() string {
 	if m.Followed {
-		return "Commands and the file tools now work in " + fsx.Tilde(m.to) + "."
+		return "Commands and the file tools now work in " + filepath.Clean(m.to) + "."
 	}
-	return "The agent's commands and the file tools keep running in " + m.Place + ", which can't reach " + fsx.Tilde(m.to) + ", so they " +
+	return "The agent's commands and the file tools keep running in " + m.Place + ", which can't reach " + filepath.Clean(m.to) + ", so they " +
 		"still start in " + m.Folder + " there."
 }
 

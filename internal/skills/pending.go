@@ -337,7 +337,8 @@ func ReadOps(text string) ([]Op, error) {
 	return []Op{op}, nil
 }
 
-// Puts the operations a user changed in place of the held write's, checked as skill_manage checks them, its summary said again
+// Revise replaces a waiting write's operations with the user's changed operations, checked the way skill_manage checks them, and writes its
+// summary again.
 func (s *Scope) Revise(ctx context.Context, id string, ops []Op) (pending.Record, error) {
 	if len(ops) == 0 {
 		return pending.Record{}, errors.New("A write needs at least one operation.")
@@ -351,9 +352,5 @@ func (s *Scope) Revise(ctx context.Context, id string, ops []Op) (pending.Record
 	if err != nil {
 		return pending.Record{}, err
 	}
-	summary := gist(ops[0])
-	if len(ops) > 1 {
-		summary = fmt.Sprintf("%s and %s more", gist(ops[0]), strs.Count(len(ops)-1, "operation"))
-	}
-	return s.Queue().Revise(ctx, id, pending.Record{Action: action, Target: target, Summary: summary, Payload: payload})
+	return s.Queue().Revise(ctx, id, pending.Record{Action: action, Target: target, Summary: summarized(ops), Payload: payload})
 }

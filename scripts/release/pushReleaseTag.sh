@@ -126,8 +126,8 @@ else
     state=$(jq -er '.state' <<< "$record") && policy=$(jq -er '.policy' <<< "$record") &&
       head=$(jq -er '.head.sequence // 0' <<< "$record") && [[ $head =~ ^[0-9]+$ ]] ||
       fail "releases/channels/$channel.json on main does not read as the record of a channel, with its state, policy and head."
-    [ "$state" = active ] || fail "The channel $channel is retired in the archive, so it publishes no build."
-    [ "$policy" = release ] || fail "The channel $channel follows a branch in the archive, so it publishes no build."
+    [ "$state" = active ] || fail "The channel $channel is retired in the archive, so it does not publish builds."
+    [ "$policy" = release ] || fail "The channel $channel follows a branch in the archive, so it does not publish builds."
     [ "$head" -le "$last" ] || last=$head
   fi
   tag="v$next-$channel.$((last + 1))"

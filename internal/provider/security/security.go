@@ -74,13 +74,13 @@ func (c checks) connections(_ context.Context, cfg *config.Config) ([]security.F
 		}
 		if security.Cleartext(instance.Spec.BaseURL) {
 			finding := security.Finding{Key: instance.ID + "/plain", Severity: security.Medium,
-				Title: "What goes to " + name + " crosses the network unencrypted",
+				Title: "Requests to " + name + " cross the network unencrypted",
 				About: "Its address, " + security.Shown(instance.Address.As) + ", is plain HTTP on another computer, so the prompts, files and " +
 					"agent replies can be read and changed in transit by others on that network.",
 				Fix: "Give " + name + " an address that starts with https in /providers, or reach it through an SSH tunnel to its own 127.0.0.1."}
 			if keyed {
 				finding.Severity = security.High
-				finding.Title = "The key of " + name + " crosses the network unencrypted"
+				finding.Title = "The " + name + " key crosses the network unencrypted"
 				finding.About = strings.Replace(finding.About, "the prompts, files", "its key and the prompts, files", 1)
 			}
 			out = append(out, finding)
@@ -89,7 +89,7 @@ func (c checks) connections(_ context.Context, cfg *config.Config) ([]security.F
 			!instance.Settings.GetBool(providerconfig.VerifyTLS) {
 			settings := instance.Settings
 			out = append(out, security.Finding{Key: instance.ID + "/certificate", Severity: security.High,
-				Title: "The certificate of " + name + " is not checked",
+				Title: "The " + name + " certificate is not checked",
 				About: "Check certificate is off for " + name + ", so anyone between this computer and its server can pass for it and read " +
 					"its key, the prompts and the replies.",
 				Fix: "Turn Check certificate on for " + name + " in /providers, and give the authority that signed its certificate in CA " +
@@ -99,7 +99,7 @@ func (c checks) connections(_ context.Context, cfg *config.Config) ([]security.F
 					if err := settings.Set(providerconfig.VerifyTLS, true); err != nil {
 						return "", err
 					}
-					return "The certificate of " + name + " is checked now.", nil
+					return "The " + name + " certificate is checked now.", nil
 				}})
 		}
 	}

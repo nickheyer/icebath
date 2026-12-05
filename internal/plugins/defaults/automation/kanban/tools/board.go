@@ -69,6 +69,7 @@ func (r registrant) list(ctx context.Context, c *call) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	// The list is cut at the call's row limit, the model's context budget for it, and the result sets truncated and next_limit
 	truncated := len(tasks) > limit
 	if truncated {
 		tasks = tasks[:limit]

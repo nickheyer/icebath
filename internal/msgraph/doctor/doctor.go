@@ -99,8 +99,8 @@ func (c checks) subscriptions(_ context.Context, cfg *config.Config) ([]doctor.F
 	live := 0
 	for _, s := range c.graph.Kept(cfg, "") {
 		if s.Missed() {
-			out = append(out, doctor.Finding{Status: doctor.Warn, Text: "Microsoft could not deliver some notifications of " +
-				strs.Filled(s.Title, s.Owner), Detail: s.Resource + ", told " + s.MissedAt.Local().Format(time.DateTime),
+			out = append(out, doctor.Finding{Status: doctor.Warn, Text: "Microsoft could not deliver some notifications for " +
+				strs.Filled(s.Title, s.Owner), Detail: s.Resource + ", reported " + s.MissedAt.Local().Format(time.DateTime),
 				Fix: "Changes from around that time were not delivered. Check the resource directly. The subscription is still active.",
 				Key: "missed:" + s.Owner})
 		}

@@ -84,16 +84,16 @@ func (c commands) status(cfg *config.Config) (string, error) {
 	case !standing.On:
 		b.WriteString("The relay is off.\n")
 	case standing.Listening:
-		b.WriteString("The relay takes requests at http://" + standing.Address + "/v1.\n")
+		b.WriteString("The relay accepts requests at http://" + standing.Address + "/v1.\n")
 	default:
-		b.WriteString("The relay is on but takes no requests. " + standing.Problem + "\n")
+		b.WriteString("The relay is on but is not accepting requests. " + standing.Problem + "\n")
 	}
 	clients, err := c.relay.Clients(cfg)
 	if err != nil {
 		return "", err
 	}
 	if len(clients) == 0 {
-		b.WriteString("It has no clients yet. Make one on its page in icebath.\n")
+		b.WriteString("No clients yet.\n")
 	}
 	for _, client := range clients {
 		line := fmt.Sprintf("- %s: %s, %s in, %s out", client.Name, strs.Count(int(client.Used.Requests), "request"),

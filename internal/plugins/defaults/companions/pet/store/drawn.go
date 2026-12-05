@@ -9,22 +9,21 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
-// File of how the windows of each profile last drew the pet, below the folder of the pets
+// DrawnRecord is the file in the pets' folder that saves how each profile's windows last drew the pet.
 const DrawnRecord = "drawn.json"
 
-// How a window last drew the pet of a profile
+// Drawing is how a window last drew a profile's pet: the pet's name, the method the settings ask for, the method the window used, the
+// methods its terminal supports, and the terminal's name.
 type Drawing struct {
-	// Pet drawn, the way the settings ask for, the way the window drew it, and the ways its terminal was found to draw
-	Name  string   `json:"name"`
-	Asked string   `json:"asked"`
-	Drawn string   `json:"drawn"`
-	Draws []string `json:"draws"`
-	// Terminal the window runs in, as it is named
+	Name     string    `json:"name"`
+	Asked    string    `json:"asked"`
+	Drawn    string    `json:"drawn"`
+	Draws    []string  `json:"draws"`
 	Terminal string    `json:"terminal"`
 	At       time.Time `json:"at"`
 }
 
-// Keeps how a window of the profile drew the pet
+// Drew saves how one of the profile's windows drew the pet.
 func (s *Store) Drew(profile string, drawing Drawing) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -38,7 +37,7 @@ func (s *Store) Drew(profile string, drawing Drawing) error {
 	return fsx.Write(filepath.Join(s.dir, DrawnRecord), append(data, '\n'), 0o644)
 }
 
-// How a window of the profile last drew the pet, false when none did
+// Drawn returns how one of the profile's windows last drew the pet. It reports false when none did.
 func (s *Store) Drawn(profile string) (Drawing, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -46,7 +45,7 @@ func (s *Store) Drawn(profile string) (Drawing, bool) {
 	return drawing, ok
 }
 
-// The record of how the windows drew the pet, by profile. Empty when there is none or it does not read
+// drawings returns how the windows drew the pet, by profile. It returns an empty map when the record is missing or invalid.
 func (s *Store) drawings() map[string]Drawing {
 	drawings := map[string]Drawing{}
 	if data, err := os.ReadFile(filepath.Join(s.dir, DrawnRecord)); err == nil && len(data) <= recordMost {

@@ -3,6 +3,7 @@ package app
 import (
 	"cmp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -104,13 +105,11 @@ func (c *chats) open() tea.Cmd {
 	}
 	// The chats come as a list over the view that asked for them, unless the user left that view while they were read
 	asking := c.hub.Top()
-	c.hub.Busy("Reading the chats...")
+	note := c.hub.Busy("Reading the chats...")
 	return tui.Call(c.hub, func() (*gatewayv1.ChatsResponse, error) {
 		return c.service.Chats(c.kit.Env.Ctx, &gatewayv1.ChatsRequest{Profile: c.ask.Profile, App: c.ask.Of})
 	}, func(listed *gatewayv1.ChatsResponse) tea.Cmd {
-		if c.hub.Waiting() {
-			c.hub.Quiet()
-		}
+		c.hub.Over(note)
 		if c.hub.Top() != asking {
 			return nil
 		}
@@ -167,6 +166,8 @@ type page struct {
 	// Count of the changes to what the reads found, the count of the reads asked for, and the read whose answer was taken last
 	found        uint64
 	asked, taken uint64
+	// reading is the number of the busy note that shows while the chat apps are read
+	reading int
 	// Apps in the order the rows list them, as last made
 	rows []*gatewayv1.App
 	// Cells of the rows as last made, with the count of the changes, the style and the words of the clock they were made at
@@ -213,8 +214,8 @@ func (p *page) open() tea.Cmd {
 		Context: cards.HubContext,
 		Shared:  []string{appsContext},
 		Primary: "hub.use",
-		Intro:   p.intro,
-		Columns: []render.Column{{}, {}, {}},
+		Status:  p.status,
+		Columns: []render.Column{{}, {}, {Flex: 1}},
 		Rows:    p.table,
 		Group:   func(i int) string { return heading(p.rows[i]) },
 		Detail: func(i int) []string {
@@ -223,13 +224,19 @@ func (p *page) open() tea.Cmd {
 			}
 			return p.detail(p.rows[i])
 		},
+		Facts: func(i int) []render.Fact {
+			if i < 0 || i >= len(p.rows) {
+				return nil
+			}
+			return facts(p.rows[i])
+		},
 		Words: func(i int) string { return p.rows[i].GetName() + " " + p.rows[i].GetAbout() },
 		Empty: func() string {
 			if !p.loaded {
 				// The spinner along the bottom tells of the first read
 				return ""
 			}
-			return tui.Waiting(p.loaded, p.err, "There are no chat apps here.")
+			return tui.Waiting(p.loaded, p.err, "No chat apps yet.")
 		},
 		OnFocus: func(*cards.List) tea.Cmd { return p.watch() },
 		Free:    map[string]bool{"hub.refresh": true, "chatapps.people": true},
@@ -237,7 +244,7 @@ func (p *page) open() tea.Cmd {
 		Actions: map[string]func(*cards.List, int) tea.Cmd{
 			"hub.use": p.with(p.use),
 			"hub.refresh": func(*cards.List, int) tea.Cmd {
-				p.hub.Busy("Reading the chat apps...")
+				p.reading = p.hub.Busy("Reading the chat apps...")
 				return p.load()
 			},
 			"chatapps.connect": p.with(p.connect),
@@ -249,16 +256,15 @@ func (p *page) open() tea.Cmd {
 	hub, cmd := p.kit.Show(Screen, p.list)
 	p.hub = hub
 	p.hub.OnClose(p.unwatch)
-	p.hub.Busy("Reading the chat apps...")
+	p.reading = p.hub.Busy("Reading the chat apps...")
 	return tea.Batch(cmd, p.load(), p.watch())
 }
 
-// Lines above the rows: how many apps are connected, and what to do while none is turned on
-func (p *page) intro() []string {
+// status returns the frame's trailer: how many apps are connected and how many are turned on, which changes without moving a row.
+func (p *page) status() string {
 	if !p.loaded || p.err != nil {
-		return nil
+		return ""
 	}
-	t := p.kit.Env.Theme
 	on, connected := 0, 0
 	for _, a := range p.apps {
 		if a.GetState() != gatewayv1.State_STATE_OFF {
@@ -269,29 +275,31 @@ func (p *page) intro() []string {
 		}
 	}
 	if on == 0 {
-		return []string{render.Dim("No chat app is turned on yet. Open one to set it up, and your agent answers there.", t)}
+		return "None turned on"
 	}
-	return []string{render.Dim(strs.Count(connected, "chat app")+" connected, of "+strs.Count(on, "app")+" turned on.", t)}
+	return strconv.Itoa(connected) + " connected · " + strconv.Itoa(on) + " turned on"
 }
 
-// Reads the chat apps again, the note under the list that says they are being read going once they are. An answer that comes after the
-// answer of a later read is dropped, and one that finds what the reads found before changes nothing, so a read every little while draws
-// nothing again while the apps stand as they did
+// load reads the chat apps again and ends the reading's busy note. An answer that comes after a later read's answer is dropped, and an
+// answer that finds what the reads found before changes nothing, so a read every little while draws nothing again while the apps stay the
+// same. A failed read raises a toast with the reason when the failure is new or the user asked for the read.
 func (p *page) load() tea.Cmd {
 	p.asked++
 	asked, noted := p.asked, p.hub.Waiting()
 	return tui.AsyncTo(p.hub, func() func() tea.Cmd {
 		listed, err := p.service.List(p.kit.Env.Ctx, &gatewayv1.ListRequest{Profile: p.profile})
 		return func() tea.Cmd {
-			if noted && p.hub.Waiting() {
-				p.hub.Quiet()
-			}
+			p.hub.Over(p.reading)
 			if asked < p.taken {
 				return nil
 			}
 			p.taken = asked
-			if p.take(listed.GetApps(), err) {
+			changed := p.take(listed.GetApps(), err)
+			if changed {
 				p.list.Refresh()
+			}
+			if err != nil && (changed || noted) {
+				return p.hub.Fail(tui.Reason(err))
 			}
 			return nil
 		}
@@ -453,15 +461,15 @@ func (p *page) cells(a *gatewayv1.App) []string {
 			more = "As " + account
 		}
 	case gatewayv1.State_STATE_FAILED:
-		more = strs.Clip(strs.Line(a.GetProblem()), 60)
+		more = strs.Line(a.GetProblem())
 	}
 	if note := a.GetNote(); note != "" && a.GetState() != gatewayv1.State_STATE_OFF {
-		more = strs.Clip(strs.Line(note), 60)
+		more = strs.Line(note)
 	}
 	return []string{a.GetTitle(), p.standing(a), render.Dim(more, t)}
 }
 
-// Lines under the list about the app in hand
+// detail returns the lines under the list about the selected app: its note, then what its state means, otherwise what the app is.
 func (p *page) detail(a *gatewayv1.App) []string {
 	t := p.kit.Env.Theme
 	title := a.GetTitle()
@@ -470,32 +478,33 @@ func (p *page) detail(a *gatewayv1.App) []string {
 		lines = append(lines, note)
 	}
 	switch a.GetState() {
-	case gatewayv1.State_STATE_CONNECTED:
-		said := title + " is connected"
-		if account := a.GetAccount(); account != "" {
-			said += " as " + account
-		}
-		if since := a.GetSince(); since != nil {
-			said += ", since " + render.Relative(since.AsTime())
-		}
-		lines = append(lines, said+".")
-	case gatewayv1.State_STATE_CONNECTING:
-		lines = append(lines, title+" is connecting.")
 	case gatewayv1.State_STATE_FAILED:
-		lines = append(lines, title+" is not connected. "+strs.Full(cmp.Or(a.GetProblem(), "The last connection attempt failed")))
+		lines = append(lines, strs.Full(cmp.Or(a.GetProblem(), "The last connection attempt failed")))
 		if next := a.GetNext(); next != nil {
 			if until := time.Until(next.AsTime()); until > 0 {
-				lines = append(lines, render.Dim("Retrying in "+strs.About(until)+". After resolving the issue, use Connect to retry sooner.", t))
+				lines = append(lines, render.Dim("Retrying in "+strs.About(until)+".", t))
 			}
 		}
 	case gatewayv1.State_STATE_INCOMPLETE:
-		lines = append(lines, title+" needs additional settings to connect.", render.Dim("Open Settings to complete setup.", t))
+		lines = append(lines, title+" needs more settings to connect.")
 	case gatewayv1.State_STATE_ELSEWHERE:
-		lines = append(lines, title+" is connected through another icebath instance on this computer.")
+		lines = append(lines, title+" is connected through another icebath on this computer.")
 	default:
-		lines = append(lines, strs.Full(cmp.Or(a.GetAbout(), title)), render.Dim("Disabled. Open to configure.", t))
+		lines = append(lines, strs.Full(cmp.Or(a.GetAbout(), title)))
 	}
 	return lines
+}
+
+// facts returns the labeled values about a connected app: its account and how long it has been connected.
+func facts(a *gatewayv1.App) []render.Fact {
+	if a.GetState() != gatewayv1.State_STATE_CONNECTED {
+		return nil
+	}
+	since := ""
+	if at := a.GetSince(); at != nil {
+		since = render.Relative(at.AsTime())
+	}
+	return []render.Fact{{Label: "Account", Value: a.GetAccount()}, {Label: "Since", Value: since}}
 }
 
 // Buttons for the app in hand

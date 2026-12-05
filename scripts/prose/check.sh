@@ -31,7 +31,7 @@ exclude='!.git/**
 !pkg/gen/**
 !**/testdata/**
 !**/node_modules/**
-!/scripts/ib-tour/catalog/**
+!/e2e/shots/**
 !LICENSE
 !NOTICE
 !Makefile
@@ -169,8 +169,7 @@ Dockerfile
 .gitignore
 .dockerignore
 .gitattributes
-/packaging/stamps/*
-/scripts/ib-tour/terminal/*'
+/packaging/stamps/*'
 		;;
 	slash)
 		kind=plain

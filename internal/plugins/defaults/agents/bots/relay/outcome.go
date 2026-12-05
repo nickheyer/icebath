@@ -25,7 +25,7 @@ func refusal(reason, why string) mail.End {
 // Why a delivery is refused once its queue wait passed before its reply began
 func (f *follow) busyWhy() string {
 	d := f.delivery
-	return fmt.Sprintf("The Bot Session of %s was busy with other replies for %s, so the message was not delivered. It is safe to send it again.",
+	return fmt.Sprintf("The Bot Session for %s was busy with other replies for %s, so the message was not delivered. It is safe to send it again.",
 		strs.Filled(d.Target, d.Bot), strs.Span(d.Wait))
 }
 

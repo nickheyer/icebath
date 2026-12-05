@@ -52,8 +52,8 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 		schedules.Value = "Run by another icebath on this computer"
 	default:
 		schedules.Value, schedules.Mark = "Not running", status.Warn
-		schedules.Notes = []string{"No icebath runs the scheduled jobs, loops and webhooks of " + profile + " now. Open icebath on it, or start " +
-			"icebath server."}
+		schedules.Notes = []string{"The " + profile + " profile's scheduled jobs, loops and webhooks are not running. Open icebath on the " +
+			"profile, or start icebath server."}
 	}
 	var here, others []runner.Standing
 	for _, standing := range r.runner.Services() {

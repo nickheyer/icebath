@@ -92,14 +92,14 @@ func (State) EnumDescriptor() ([]byte, []int) {
 // A chat app of the profile
 type App struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Name its settings sit under, such as telegram, what a person calls it, and what it is in a phrase
+	// Name its settings sit under, such as telegram, what a user calls it, and what it is in a phrase
 	Name  string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
 	Title string `protobuf:"bytes,2,opt,name=title,proto3" json:"title,omitempty"`
 	About string `protobuf:"bytes,3,opt,name=about,proto3" json:"about,omitempty"`
 	State State  `protobuf:"varint,4,opt,name=state,proto3,enum=icebath.gateway.v1.State" json:"state,omitempty"`
 	// Why the last try to connect failed
 	Problem string `protobuf:"bytes,5,opt,name=problem,proto3" json:"problem,omitempty"`
-	// What the connection waits on the person for, such as a code to enter on their phone
+	// What the connection waits on the user for, such as a code to enter on their phone
 	Note string `protobuf:"bytes,6,opt,name=note,proto3" json:"note,omitempty"`
 	// Since when it stands so, and when a failed one is tried again
 	Since *timestamppb.Timestamp `protobuf:"bytes,7,opt,name=since,proto3" json:"since,omitempty"`
@@ -230,7 +230,7 @@ func (x *App) GetRemedy() *Remedy {
 	return nil
 }
 
-// A switch of an app's settings that may let it connect, which the app's row turns on once the person agrees
+// A switch of an app's settings that may let it connect, which the app's row turns on once the user agrees
 type Remedy struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Key of the switch's setting

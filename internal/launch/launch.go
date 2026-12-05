@@ -46,7 +46,7 @@ type Flag struct {
 	Value string
 }
 
-// Flags of a launch given, by their first spelling, with the values of those that take one in the order they were given
+// Given maps each given launch flag, by its first spelling, to its values in the order they were given.
 type Given map[string][]string
 
 // Whether the flag was given

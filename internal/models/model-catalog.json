@@ -3,13 +3,13 @@
   "updated_at": "2026-11-18T04:15:00Z",
   "metadata": {
     "source": "icebath",
-    "docs": "Settings of icebath that read this catalog: models.catalog.enabled, models.catalog.url, models.catalog.providers.<name>.url and models.kept_for_minutes"
+    "docs": "icebath settings that read this catalog: models.catalog.enabled, models.catalog.url, models.catalog.providers.<name>.url and models.kept_for_minutes"
   },
   "providers": {
     "openrouter": {
       "metadata": {
         "display_name": "OpenRouter",
-        "note": "Descriptions drive picker badges. Live /api/v1/models filters curated ids by tool-calling support and free pricing. The entry labeled \"default\": true is the model icebath silently lands on when the user never picked one."
+        "note": "Descriptions drive picker badges. Live /api/v1/models filters curated ids by tool-calling support and free pricing. The entry labeled \"default\": true is icebath's silent fallback model when the user has not picked a model."
       },
       "models": [
         {

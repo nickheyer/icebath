@@ -33,7 +33,7 @@ func searchDescription(count int, listing string, form toolsearch.Form) string {
 	}
 	description += "Send one keyword query per capability you need. Returns matching tool names " +
 		fmt.Sprintf("and descriptions. Then `%s` loads schemas and `%s` ", DescribeTool, CallTool) +
-		"invokes. Tools already in your tool list need no search."
+		"invokes. Tools already in your tool list do not need a search."
 	if listing == "" {
 		return description
 	}
@@ -142,7 +142,7 @@ func (r *Registry) searchTool(_ context.Context, call *Call) string {
 			unanswered++
 			if sources := scope.sources(); len(sources) > 0 {
 				group.Set("available_sources", sources)
-				group.Set("hint", "This query returned no lexical matches, but the sources above "+
+				group.Set("hint", "This query did not return any lexical matches, but the sources above "+
 					"are connected and their tools remain available. Retry "+
 					"tool_search with the service name plus a concrete action or "+
 					"object before concluding the capability is unavailable.")
@@ -158,10 +158,7 @@ func (r *Registry) searchTool(_ context.Context, call *Call) string {
 func record(entry toolsearch.Entry) *jsonx.Object {
 	required := []any{}
 	for _, name := range entry.Required {
-		if len(required) == 32 {
-			break
-		}
-		required = append(required, string([]rune(name)[:min(len([]rune(name)), 64)]))
+		required = append(required, name)
 	}
 	return jsonx.NewObject("source", entry.Source, "source_name", entry.SourceName, "description", clipped(entry.Description, 500),
 		"required", required)

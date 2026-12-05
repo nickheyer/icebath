@@ -37,8 +37,8 @@ type Build struct {
 	OS, Arch string
 	// Go toolchain it was built with
 	Go string
-	// Build tags, linker flags and CGO_ENABLED as given to go build, which a rebuild of a checkout gives again. A build with -trimpath
-	// records no linker flags, so Flags is empty for one and Trimmed says so
+	// Tags, Flags and CGO are the build tags, linker flags and CGO_ENABLED given to go build, which a checkout rebuild passes again. A
+	// build with -trimpath does not record linker flags, so Flags is empty for that build and Trimmed is true
 	Tags, Flags, CGO string
 	Trimmed          bool
 	// State its stores write, 0 for a program that carries no mark of it
@@ -63,8 +63,8 @@ var pseudo = regexp.MustCompile(`^v[0-9]+\.[0-9]+\.[0-9]+-(?:[0-9A-Za-z.-]+\.)?(
 //
 //	-X github.com/nickheyer/icebath/v2/internal/install.built=icebath-build,v1.4.2,<40 hex>,<RFC 3339>,
 //
-// the three in that order, any of them empty, each followed by its comma. The build info of a build with -trimpath records no linker
-// flags, so the value names itself: Read finds it in a program file by the word it starts with
+// the three in that order, any of them empty, each followed by its comma. A build with -trimpath does not record linker flags in its
+// build info, so the value starts with a marker word: Read finds it in a program file by that word
 var built string
 
 // Start of that value as Read looks for it, put together while the program runs, so the program holds it whole only inside the value

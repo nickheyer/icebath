@@ -70,7 +70,7 @@ func (s *Store) commits(name string) ([]string, error) {
 	}
 	commits := git.Lines(out)
 	if len(commits) == 0 {
-		return nil, errors.New("The checkpoints of " + name + " have no history that can be read.")
+		return nil, errors.New("The checkpoint ref " + name + " has no readable history.")
 	}
 	return commits, nil
 }

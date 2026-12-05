@@ -65,10 +65,10 @@ func repairLibatomic(ctx context.Context, h *Packages, r Reporter, entry, target
 	return retried, ""
 }
 
-// Runs the distribution's libatomic install as root: as it is for icebath running as root, otherwise through sudo as Sudoing named, which
-// asks the sudo password of whoever sits at a window where sudo needs one. Returning whether it ran and the command for the user to
-// run. The package manager is a program of this machine run for no profile, found on its search path and given its variables alone with
-// the proxy it downloads through
+// installLibatomic runs the distribution's libatomic install as root: directly when icebath runs as root, otherwise through the sudo
+// runner set by Sudoing, which asks for the sudo password at a window where sudo needs a password. It returns whether the install ran and
+// the command for the user to run. The package manager runs as a machine program outside any profile, found on the machine's search path,
+// with only the machine's variables and the download proxy.
 func installLibatomic(ctx context.Context, h *Packages, r Reporter) (bool, string) {
 	machine := proc.Machine(libatomicVariables...)
 	path := machine[pathKey(machine)]

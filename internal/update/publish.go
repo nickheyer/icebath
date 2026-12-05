@@ -79,9 +79,9 @@ func Publish(dir string, p Published) ([]string, error) {
 		}
 		switch {
 		case kept.State != "active":
-			return nil, fmt.Errorf("The channel %s is retired, so it publishes no build.", p.Channel)
+			return nil, fmt.Errorf("The channel %s is retired, so it does not publish builds.", p.Channel)
 		case kept.Policy != policyRelease:
-			return nil, fmt.Errorf("The channel %s follows the branch %s, so it publishes no build.", p.Channel, kept.Branch)
+			return nil, fmt.Errorf("The channel %s follows the branch %s, so it does not publish builds.", p.Channel, kept.Branch)
 		case kept.Head != nil && kept.Head.Sequence >= p.Sequence:
 			return nil, fmt.Errorf("The channel %s has published its build %d already, so %s can't follow it.", p.Channel, kept.Head.Sequence,
 				p.Tag)

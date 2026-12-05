@@ -51,8 +51,7 @@ func (d *desk) lobby(argument string) tea.Cmd {
 		Context: cards.HubContext,
 		Shared:  []string{botsContext},
 		Primary: "hub.use",
-		Columns: []render.Column{{}, {Flex: 1, Max: 32}, {Max: 28}, {Flex: 1}},
-		Yield:   []int{3},
+		Columns: []render.Column{{}, {Flex: 1, Rank: render.Stays}, {}, {Flex: 1, Rank: -1}},
 		Rows:    func() [][]string { return l.rows },
 		Group:   func(i int) string { return l.group(l.bot(i)) },
 		Words: func(i int) string {
@@ -60,12 +59,12 @@ func (d *desk) lobby(argument string) tea.Cmd {
 			return strings.Join([]string{bot.GetProfile(), bot.GetTitle(), bot.GetRole()}, " ")
 		},
 		Detail: func(i int) []string { return l.detail(l.bot(i)) },
-		Banner: l.banner,
+		Facts:  func(i int) []render.Fact { return l.facts(l.bot(i)) },
 		Empty: func() string {
 			if !l.loaded {
 				return ""
 			}
-			return tui.Waiting(l.loaded, l.err, "No profile is a bot yet. "+d.kit.Env.Keys.Reach("hub.add")+" makes one.")
+			return tui.Waiting(l.loaded, l.err, "No bots yet.")
 		},
 		OnFocus: func(*cards.List) tea.Cmd {
 			if !l.stale {
@@ -146,52 +145,60 @@ func (l *lobby) open(bot *botsv1.Bot) tea.Cmd {
 	return l.d.page(l.hub, bot.GetHandle())
 }
 
-// Line above the roster naming the peers whose bots could not be read
-func (l *lobby) banner() string {
-	if len(l.unreached) == 0 {
-		return ""
-	}
-	names := make([]string, len(l.unreached))
-	for i, peer := range l.unreached {
+// unreachedText returns the sentence that names the peers with bots that could not be read, with the first reason.
+func unreachedText(unreached []*botsv1.Unreached) string {
+	names := make([]string, len(unreached))
+	for i, peer := range unreached {
 		names[i] = strs.Filled(peer.GetPeer(), "the list of peers")
 	}
-	return render.Dim("The bots of "+strs.And(names)+" could not be read now: "+l.unreached[0].GetWhy(), l.d.kit.Env.Theme)
+	return "The bots on " + strs.And(names) + " could not be read: " + strs.Full(unreached[0].GetWhy())
 }
 
-// Lines under the roster about a bot: its name and handle, its role, its Bot Session and how its messages stand, and its newest message
+// detail returns the lines under the roster about a bot: its name and handle, and its role. Its facts follow.
 func (l *lobby) detail(bot *botsv1.Bot) []string {
 	if bot == nil {
 		return nil
 	}
 	t := l.d.kit.Env.Theme
-	field := func(name, value string) string { return render.Dim(name+": ", t) + value }
-	lines := []string{render.Heading(bot.GetName(), t) + "  " + render.Dim("@"+bot.GetHandle(), t)}
+	lines := []string{render.Heading(bot.GetName(), t) + render.Dim(" · @"+bot.GetHandle(), t)}
 	if bot.GetRole() != "" {
 		lines = append(lines, bot.GetRole())
 	}
-	lines = append(lines, field("State", state(bot)))
+	return lines
+}
+
+// facts returns a bot's labeled values under the roster: its state, its peer, its teammate rules, its Bot Session, its newest session
+// and its newest message.
+func (l *lobby) facts(bot *botsv1.Bot) []render.Fact {
+	if bot == nil {
+		return nil
+	}
+	facts := []render.Fact{{Label: "State", Value: state(bot)}}
 	if bot.GetPeer() != "" {
-		return append(lines, field("Lives on", "the peer "+bot.GetPeer()))
+		return append(facts, render.Fact{Label: "Lives on", Value: "The peer " + bot.GetPeer()})
 	}
+	teammates := "Its teammate rules are off"
 	if bot.GetTeammate() {
-		lines = append(lines, field("Teammates", "its Bot Session knows them and may message them"))
-	} else {
-		lines = append(lines, field("Teammates", "its teammate rules are off"))
+		teammates = "Its Bot Session knows them and can message them"
 	}
-	if chat := bot.GetChat(); chat != nil {
-		lines = append(lines, field("Bot Session", strs.Count(int(chat.GetMessages()), "message")+", active "+ago(chat.GetActive())+" ago"))
-	} else {
-		lines = append(lines, field("Bot Session", "none yet: its first message makes one"))
-	}
+	facts = append(facts, render.Fact{Label: "Teammates", Value: teammates}, botSession(bot))
 	if newest := bot.GetNewest(); newest != nil {
-		lines = append(lines, field("Newest session", strs.Filled(newest.GetTitle(), newest.GetPreview(), newest.GetSession())+", active "+
-			ago(newest.GetActive())+" ago"))
+		facts = append(facts, render.Fact{Label: "Newest session", Value: strs.Filled(newest.GetTitle(), newest.GetPreview(), newest.GetSession()) +
+			", active " + ago(newest.GetActive()) + " ago"})
 	}
 	if last := bot.GetStanding().GetLast(); last != nil {
-		lines = append(lines, field("Newest message", last.GetFrom()+" → @"+last.GetTo()+", "+standing(last)+": "+
-			strs.Clip(strs.Line(last.GetText()), 60)))
+		facts = append(facts, render.Fact{Label: "Newest message", Value: last.GetFrom() + " → @" + last.GetTo() + ", " + standing(last) + ": " +
+			strs.Line(last.GetText())})
 	}
-	return lines
+	return facts
+}
+
+// botSession returns the fact about a bot's Bot Session: its message count and last activity, or that its first message creates it.
+func botSession(bot *botsv1.Bot) render.Fact {
+	if chat := bot.GetChat(); chat != nil {
+		return render.Fact{Label: "Bot Session", Value: strs.Count(int(chat.GetMessages()), "message") + ", active " + ago(chat.GetActive()) + " ago"}
+	}
+	return render.Fact{Label: "Bot Session", Value: "None yet. Its first message creates it"}
 }
 
 // Cells of every bot: the mark of how it stands, its name, its handle and how it stands in words
@@ -208,7 +215,8 @@ func (l *lobby) made() [][]string {
 	return rows
 }
 
-// Reads the roster again, the cursor kept on the bot it was on, then runs then. A read that answers after a read asked later is dropped
+// load reads the roster again, with the cursor kept on its bot, then runs then. A read that answers after a later read was asked is
+// dropped.
 func (l *lobby) load(then func() tea.Cmd) tea.Cmd {
 	l.asked++
 	at, before := l.asked, l.bots
@@ -217,12 +225,21 @@ func (l *lobby) load(then func() tea.Cmd) tea.Cmd {
 		read, err := l.d.service.Roster(ctx, &botsv1.RosterRequest{})
 		same := err == nil && slices.EqualFunc(read.GetBots(), before, func(a, b *botsv1.Bot) bool { return proto.Equal(a, b) })
 		return func() tea.Cmd {
+			var told tea.Cmd
 			if at > l.heard {
 				l.heard = at
 				if !l.loaded {
 					l.hub.Quiet()
 				}
 				changed := !same || !l.loaded || l.err != nil
+				// The first failure after a good read, and peers that newly could not be read, raise the reason once as a toast, so the
+				// watch's reads do not repeat it
+				switch {
+				case err != nil && l.err == nil:
+					told = l.hub.Fail(tui.Reason(err))
+				case err == nil && len(read.GetUnreached()) > 0 && len(l.unreached) == 0:
+					told = l.hub.Fail(unreachedText(read.GetUnreached()))
+				}
 				l.loaded, l.err = true, err
 				if err == nil {
 					l.unreached, l.others = read.GetUnreached(), read.GetOthers()
@@ -238,9 +255,9 @@ func (l *lobby) load(then func() tea.Cmd) tea.Cmd {
 				l.list.Refresh()
 			}
 			if then != nil {
-				return then()
+				return tea.Batch(told, then())
 			}
-			return nil
+			return told
 		}
 	})
 }
@@ -302,7 +319,7 @@ func (l *lobby) add() tea.Cmd {
 	}
 	return l.d.kit.PickFrom(l.hub, "Create bot", []string{"Which profile becomes a bot its teammates can message?"}, "Next", choices, "",
 		func(choice tui.Choice) tea.Cmd {
-			field := cards.Field{Label: "Title", Value: choice.ID, Select: true, Help: "What its teammates and this screen call it."}
+			field := cards.Field{Label: "Title", Value: choice.ID, Select: true, Help: "Name shown to teammates and on this screen."}
 			return l.d.kit.AskAny(l.hub, "Title of the bot", field, "Create",
 				func(title string) tea.Cmd {
 					return act(l.d, l.hub, "Making the bot...", func(ctx context.Context) (*botsv1.AddResponse, error) {
@@ -320,7 +337,7 @@ func (l *lobby) title(bot *botsv1.Bot) tea.Cmd {
 		return l.hub.Fail("A peer bot's title can only be changed on that icebath.")
 	}
 	return l.d.kit.AskAny(l.hub, "Title of @"+bot.GetHandle(), cards.Field{Label: "Title", Value: bot.GetTitle(), Select: true,
-		Help: "What its teammates and this screen call it."}, "Save",
+		Help: "Name shown to teammates and on this screen."}, "Save",
 		func(title string) tea.Cmd {
 			return act(l.d, l.hub, "Saving...", func(ctx context.Context) (*botsv1.AddResponse, error) {
 				return l.d.service.Add(ctx, &botsv1.AddRequest{Name: bot.GetProfile(), Title: &title})

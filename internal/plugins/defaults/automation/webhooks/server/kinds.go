@@ -90,9 +90,9 @@ func Fill(template string, payload any, event string) string {
 	return fill(template, payload, event, "null")
 }
 
-// The value as JSON the agent reads, cut to the length the prompt of every webhook gives an event
+// Shown gives the value as JSON the agent reads, within the model's context budget for a webhook event.
 func Shown(value any) string {
-	return dumped(value, 4000)
+	return dumped(value, eventBudget)
 }
 
 // The webhooks of the profile, by name, the routes the settings declare among them

@@ -165,7 +165,7 @@ type Approval struct {
 	Command, Reason, Title string
 	// Answers it takes, deny last
 	Choices []Choice
-	// Changes to files the action makes, none for an action that changes no file
+	// Edits lists the action's file changes. It is empty when the action does not change any file.
 	Edits []tools.Edit
 }
 

@@ -148,7 +148,7 @@ func (s *Session) callWithInputs(ctx context.Context, method string, params map[
 			return fmt.Errorf("The MCP server %s answered %s with the unknown result type “%s”.", s.opts.Name, method, head.ResultType)
 		}
 		if round+1 >= inputRounds {
-			return fmt.Errorf("The MCP server %s still asked for more input after %d rounds of %s.", s.opts.Name, inputRounds, method)
+			return fmt.Errorf("The MCP server %s still asked for more input after %d input rounds for %s.", s.opts.Name, inputRounds, method)
 		}
 		if params, err = s.fulfill(ctx, method, raw, params); err != nil {
 			return err

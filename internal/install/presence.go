@@ -206,8 +206,8 @@ func Present(announce Announce, busy func() string, end func()) (*Presence, erro
 			p.release = nil
 		}
 		close(p.done)
-		return p, fmt.Errorf("This icebath could not record itself among the icebath processes in %s, so updates and uninstalls of "+
-			"others don't reach it: %v.", folder(), err)
+		return p, fmt.Errorf("This icebath could not register in the process list in %s, so updates and uninstalls from other icebath "+
+			"processes can't reach it: %v.", folder(), err)
 	}
 	go p.watch()
 	return p, nil

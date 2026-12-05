@@ -321,7 +321,7 @@ func archives(ctx context.Context, cfg *config.Config, p *Package, version strin
 	for i, u := range urls {
 		pin := known[u]
 		if pin.SHA256 == "" {
-			reporter(r).Status(fmt.Sprintf("Checking the downloads of %s %s: %d of %d", p.Name, version, i+1, len(urls)))
+			reporter(r).Status(fmt.Sprintf("Checking the %s %s downloads: %d of %d", p.Name, version, i+1, len(urls)))
 			pin = Artifact{URL: u}
 			var err error
 			if p.Digest != nil {

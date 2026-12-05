@@ -87,7 +87,7 @@ func (t *Tokenizers) Remove(k Kept) error {
 		return fmt.Errorf("%s is not an icebath tokenizer folder, so it was not removed.", k.Folder)
 	}
 	if err := os.RemoveAll(k.Folder); err != nil {
-		return fmt.Errorf("The files of %s could not be removed: %w", k.Title(), err)
+		return fmt.Errorf("The files for %s could not be removed: %w", k.Title(), err)
 	}
 	t.mu.Lock()
 	for key, m := range t.loaded {

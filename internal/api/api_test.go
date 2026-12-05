@@ -164,6 +164,6 @@ func TestPagesOfAllowedWebsitesMayCall(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, headers, _ := call(t, http.MethodGet, web.URL+"/v1/models", nil, map[string]string{"Origin": "https://other.example.com"}); headers.Get("Access-Control-Allow-Origin") != "*" {
-		t.Errorf("a star let no website in: %v", headers)
+		t.Errorf("the * origin did not allow another website: %v", headers)
 	}
 }

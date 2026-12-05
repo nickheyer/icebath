@@ -208,7 +208,7 @@ func guideText(t *Tree) string {
 		"## Goldfish reviewers\n\n" +
 		"Spawn every Goldfish with the `delegate_task` tool. Each task of a call starts a\n" +
 		"subagent in a fresh context: it has no conversation history, only the `goal`\n" +
-		"and `context` of its task. icebath registers no named subagent types, so for\n" +
+		"and `context` of its task. icebath does not register named subagent types, so for\n" +
 		"each reviewer:\n\n" +
 		"- put the prompt the skill gives, verbatim, in `goal`;\n" +
 		"- open `context` with the absolute path of the persona file and the line\n" +
@@ -216,8 +216,8 @@ func guideText(t *Tree) string {
 		"  absolute paths of the target and of every standard or resource the persona\n" +
 		"  reads, and any Goldfish context the user supplied. Never copy your own\n" +
 		"  deliberation into it.\n\n" +
-		"The personas are the files of " + root + "/agents, by the frontmatter `name`\n" +
-		"each gives (for example `egm-zoom-out` is `zoom_out.md`).\n\n" +
+		"The personas are the files in " + root + "/agents, identified by the frontmatter\n" +
+		"`name` in each file (for example `egm-zoom-out` is `zoom_out.md`).\n\n" +
 		"Put the reviewers of one stage in one `delegate_task` call, one task each, so\n" +
 		"they run in parallel, and wait for every result before the next stage. Keep\n" +
 		"review stages 5, 6, 7, 8, and 9 sequential, and complete required remediation\n" +

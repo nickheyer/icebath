@@ -60,14 +60,14 @@ func Capture(ctx context.Context, argv []string, timeout time.Duration, env []st
 	return captured, nil
 }
 
-// A program of this machine that exited non-zero
+// ExitError is a local program that exited with a non-zero status.
 type ExitError struct {
 	Argv   []string
 	Code   int
 	Stderr string
 }
 
-// Program and status first so a cut message keeps the cause, the whole command last
+// Error says the program and its exit status first, then what it printed to stderr, then the whole command.
 func (e *ExitError) Error() string {
 	text := strs.Quote(e.Argv[:min(2, len(e.Argv))]...) + " exited with status " + strconv.Itoa(e.Code)
 	if detail := strings.TrimSpace(e.Stderr); detail != "" {

@@ -242,7 +242,7 @@ func (s *stream) flush() {
 	}
 }
 
-// Sends one event: its name when it has one, and its data, a value as JSON and text as it is
+// send writes one server-sent event: the event name when it is set, then the data, with values encoded as JSON and text sent unchanged.
 func (s *stream) send(name string, data any) bool {
 	var body []byte
 	switch value := data.(type) {

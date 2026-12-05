@@ -106,7 +106,7 @@ func (p *places) create(ctx context.Context, at site, name string, spec *protoco
 	return &environment{Shell: r.shell, runner: r}, nil
 }
 
-// Has the extension make the environment of the key, which it may find again where it keeps one for the key
+// make asks the extension to create the key's environment, which the extension can reuse when it already has an environment for the key
 func (r *runner) make(ctx context.Context) error {
 	resources, err := terminal.SandboxResources(r.cfg)
 	if err != nil {
@@ -125,7 +125,7 @@ func (r *runner) make(ctx context.Context) error {
 			strs.Full(err.Error())), "")
 	}
 	if made.GetEnvironment() == "" {
-		return terminal.NewConnectionError("The extension "+r.site.from+" made no place for the commands.", "")
+		return terminal.NewConnectionError("The extension "+r.site.from+" did not make a place for the commands.", "")
 	}
 	r.mu.Lock()
 	r.made = &made
@@ -163,7 +163,7 @@ func (r *runner) again(ctx context.Context) error {
 		r.mu.Unlock()
 	}()
 	log.Warn().Str("extension", r.site.extension).Str("key", r.asked.Key).
-		Msg("The extension of a place no longer knew its environment, so it is made again")
+		Msg("A place's extension no longer knew its environment, so the environment is recreated")
 	if err := r.make(ctx); err != nil {
 		return err
 	}
@@ -307,7 +307,7 @@ func (r *runner) release(request func(environment string) proto.Message) error {
 		ctx, cancel := context.WithTimeout(context.Background(), cleanupLimit)
 		defer cancel()
 		if err := r.places.call(ctx, r.cfg, r.site, request(made.GetEnvironment()), nil, cleanupLimit); err != nil && !unknown(err) {
-			r.places.log(r.cfg.Profile(), r.site.from, err, "The extension of a place did not let go of an environment")
+			r.places.log(r.cfg.Profile(), r.site.from, err, "A place's extension did not release an environment")
 		}
 	})
 	return nil
@@ -350,7 +350,8 @@ func (e *environment) RecoverGone(ctx context.Context, output string) bool {
 	return true
 }
 
-// Argv of this computer that runs the rest inside the environment, where the place's extension, a program, names one. None otherwise
+// ExecPrefix returns the local argv that runs the rest of a command inside the environment, from the site's extension when that extension
+// is a program with streams. It is nil otherwise
 func (e *environment) ExecPrefix(user string, interactive bool) ([]string, error) {
 	r := e.runner
 	made := r.current()
@@ -440,7 +441,7 @@ func (r *runner) command(ctx context.Context, script string) (string, error) {
 	proc.out.Close()
 	code, _ := proc.Wait(0)
 	if err == nil && code != 0 {
-		err = fmt.Errorf("it ended with code %d: %s", code, strs.Tail(strings.TrimSpace(string(output)), 400))
+		err = fmt.Errorf("it ended with code %d: %s", code, strings.TrimSpace(string(output)))
 	}
 	return string(output), err
 }

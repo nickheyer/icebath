@@ -788,7 +788,7 @@ func (m *Manager) install(ctx context.Context, op *Operation, entry mcp.Entry, v
 	settings := m.InstallConfig(op.cfg, entry, dir, values)
 	commit := func() error {
 		if issues, err := m.Save(op.cfg, entry.Name, settings); err != nil || len(issues) > 0 {
-			return cmp.Or(err, fmt.Errorf("The settings of %s look like an attack, so it was not installed.", entry.Name))
+			return cmp.Or(err, fmt.Errorf("%s was not installed because its settings look like an attack.", entry.Name))
 		}
 		for _, spec := range entry.Auth.Env {
 			if v := values[spec.Name]; v != "" && spec.Secret {

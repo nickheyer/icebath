@@ -24,11 +24,11 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Most characters read of one text of a message, most parts read of a message, most bytes of an image or a file a message names by its
-// address, and how long such a file may take to arrive
+// fileLimit is the model's context budget for a file sent with a message: the model gets at most this many characters of the file's text,
+// then a line saying the rest is in the saved file. remoteLimit and remoteWait bound an image or file that a message links by address: its
+// size in bytes, and its download time limit.
 const (
-	textLimit   = 65_536
-	partLimit   = 1_000
+	fileLimit   = 65_536
 	remoteLimit = 50 << 20
 	remoteWait  = time.Minute
 )
@@ -45,17 +45,17 @@ func (c content) visible() bool {
 	return strings.TrimSpace(c.text) != "" || len(c.media) > 0
 }
 
-// A part of a message the API can make nothing of, with the code a client tells it by
+// unreadable returns the failure for a message part the API can't read, with the code a client recognizes it by.
 func unreadable(code, message string, args ...any) *failure {
 	return &failure{Status: http.StatusBadRequest, Kind: invalidRequest, Code: code, Message: fmt.Sprintf(message, args...)}
 }
 
-// The text cut to the most characters read of one text
+// capped returns at most fileLimit characters of a file's text.
 func capped(text string) string {
-	if utf8.RuneCountInString(text) <= textLimit {
+	if utf8.RuneCountInString(text) <= fileLimit {
 		return text
 	}
-	return string([]rune(text)[:textLimit])
+	return string([]rune(text)[:fileLimit])
 }
 
 // One part of a message as clients write it, whichever of the API's dialects it is in
@@ -79,8 +79,8 @@ type filePart struct {
 	Filename string `json:"filename"`
 }
 
-// Reads what a message carries: plain text, or parts of text, images and files. Text only reads the text and says nothing of the rest,
-// as for a message of the conversation so far, whose files were dealt with when it was sent
+// content reads a message's contents: plain text, or parts of text, images and files. With textOnly it reads only the text, as for an
+// earlier message in the conversation, because its files were handled when it was sent.
 func (a *API) content(ctx context.Context, cfg *config.Config, raw json.RawMessage, textOnly bool) (content, error) {
 	raw = bytes.TrimSpace(raw)
 	if len(raw) == 0 || bytes.Equal(raw, []byte("null")) {
@@ -88,14 +88,11 @@ func (a *API) content(ctx context.Context, cfg *config.Config, raw json.RawMessa
 	}
 	var plain string
 	if json.Unmarshal(raw, &plain) == nil {
-		return content{text: capped(plain)}, nil
+		return content{text: plain}, nil
 	}
 	var items []json.RawMessage
 	if err := json.Unmarshal(raw, &items); err != nil {
 		return content{}, unreadable("invalid_content", "The content of a message is neither text nor a list of parts. Send one of them.")
-	}
-	if len(items) > partLimit {
-		items = items[:partLimit]
 	}
 	var out content
 	var texts []string
@@ -103,7 +100,7 @@ func (a *API) content(ctx context.Context, cfg *config.Config, raw json.RawMessa
 		var text string
 		if json.Unmarshal(item, &text) == nil {
 			if text != "" {
-				texts = append(texts, capped(text))
+				texts = append(texts, text)
 			}
 			continue
 		}
@@ -114,7 +111,7 @@ func (a *API) content(ctx context.Context, cfg *config.Config, raw json.RawMessa
 		switch kind := strings.ToLower(strings.TrimSpace(p.Type)); kind {
 		case "text", "input_text", "output_text":
 			if p.Text != "" {
-				texts = append(texts, capped(p.Text))
+				texts = append(texts, p.Text)
 			}
 		case "image_url", "input_image":
 			if textOnly {
@@ -307,10 +304,10 @@ func (a *API) file(ctx context.Context, cfg *config.Config, p part) (string, *se
 	}
 	said, err := a.read(ctx, cfg, data, name)
 	if err != nil {
-		return fmt.Sprintf("[A file came with the message: %s, kept at %s. What it says could not be read here: %s Read the file where it "+
+		return fmt.Sprintf("[A file came with the message: %s, kept at %s. Its contents could not be read here: %s Read the file where it "+
 			"is kept before answering.]", name, at, strings.TrimRight(err.Error(), ".")+"."), nil, nil
 	}
-	told := fmt.Sprintf("[A file came with the message: %s, kept at %s. What it says follows.]\n", name, at)
+	told := fmt.Sprintf("[A file came with the message: %s, kept at %s. Its contents follow.]\n", name, at)
 	if body := capped(said); len(body) < len(said) {
 		return told + body + "\n[It goes on past this point. Read the file where it is kept for the rest.]", nil, nil
 	}

@@ -67,7 +67,7 @@ func RegisterChild(cfg *config.Config, pid int, purpose string) {
 	child := running.Child{PID: pid, Started: time.Now(), Start: start, Boot: bootID(), Purpose: purpose, Profile: cfg.Profile(),
 		Spawner: s.Key()}
 	if argv := cmdline(pid); len(argv) > 0 {
-		child.Argv = strings.Join(argv[:min(len(argv), 10)], " ")
+		child.Argv = strings.Join(argv, " ")
 	}
 	err := s.Update(func(p *running.Process) {
 		p.Children = append(slices.DeleteFunc(p.Children, func(c running.Child) bool { return c.PID == pid || !ChildRunning(c) }), child)

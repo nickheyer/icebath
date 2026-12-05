@@ -82,6 +82,8 @@ type page struct {
 	// Count of the changes to what the reads found, the count of the reads asked for, and the read whose answer was taken last
 	found        uint64
 	asked, taken uint64
+	// reading is the number of the busy note that shows while the people are read
+	reading int
 	// Rows as last made, and the words a search reads of each besides its cells
 	rows  []row
 	words []string
@@ -125,8 +127,8 @@ func (p *page) open(argument string) tea.Cmd {
 		Context: cards.HubContext,
 		Shared:  []string{peopleContext},
 		Primary: "hub.use",
-		Intro:   p.intro,
-		Columns: []render.Column{{}, {}, {}},
+		// Who may write to each app shows under the settings row, so no row moves when the people are read
+		Columns: []render.Column{{}, {}, {Flex: 1}},
 		Rows:    p.table,
 		Group:   func(i int) string { return heading(p.rows[i]) },
 		Detail: func(i int) []string {
@@ -134,6 +136,15 @@ func (p *page) open(argument string) tea.Cmd {
 				return nil
 			}
 			return p.detail(p.rows[i])
+		},
+		Facts: func(i int) []render.Fact {
+			if i < 0 || i >= len(p.rows) {
+				return nil
+			}
+			if p.rows[i].settings {
+				return p.access()
+			}
+			return facts(p.rows[i])
 		},
 		Words: func(i int) string { return p.words[i] },
 		Empty: func() string {
@@ -150,7 +161,7 @@ func (p *page) open(argument string) tea.Cmd {
 			"hub.add":    func(*cards.List, int) tea.Cmd { return p.add() },
 			"hub.remove": p.with(p.remove),
 			"hub.refresh": func(*cards.List, int) tea.Cmd {
-				p.hub.Busy("Reading the people...")
+				p.reading = p.hub.Busy("Reading the people...")
 				return p.load(nil)
 			},
 			"pairing.approve": p.with(p.approve),
@@ -161,7 +172,7 @@ func (p *page) open(argument string) tea.Cmd {
 	p.list.ToggleDetail()
 	hub, cmd := p.kit.Show(Screen, p.list)
 	p.hub = hub
-	p.hub.Busy("Reading the people...")
+	p.reading = p.hub.Busy("Reading the people...")
 	var then func() tea.Cmd
 	switch argument = strings.TrimSpace(argument); argument {
 	case "":
@@ -173,45 +184,42 @@ func (p *page) open(argument string) tea.Cmd {
 	return tea.Batch(cmd, p.load(then))
 }
 
-// Lines above the rows: who may write to each chat app the profile connects, and what to do when it connects none
-func (p *page) intro() []string {
-	if p.listed == nil {
-		return nil
-	}
-	t := p.kit.Env.Theme
-	var lines []string
+// access returns, for each chat app the profile connects, who may write to it, laid out under the settings row.
+func (p *page) access() []render.Fact {
+	var facts []render.Fact
 	for _, app := range p.listed.GetApps() {
 		if app.GetOn() {
-			lines = append(lines, app.GetTitle()+": "+render.Dim(app.GetSummary(), t))
+			facts = append(facts, render.Fact{Label: app.GetTitle(), Value: app.GetSummary()})
 		}
 	}
-	if len(lines) == 0 {
-		lines = append(lines, render.Dim("No chat app is connected yet. Set one up in Settings, under Chat apps.", t))
-	}
-	return lines
+	return facts
 }
 
-// Reads the people again, the note under the list that says they are being read going once they are, then runs then. An answer that comes
-// after the answer of a later read keeps what the later one found, and one that finds what the reads found before changes nothing
+// load reads the people again, ends the reading's busy note, then runs then. An answer that comes after a later read's answer keeps what
+// the later read found, and an answer that finds what the reads found before changes nothing. A failed read raises a toast with the reason
+// when the failure is new or the user asked for the read.
 func (p *page) load(then func() tea.Cmd) tea.Cmd {
 	p.asked++
 	asked, noted := p.asked, p.hub.Waiting()
 	return tui.AsyncTo(p.hub, func() func() tea.Cmd {
 		listed, err := p.service.List(p.kit.Env.Ctx, &accessv1.ListRequest{Profile: p.profile})
 		return func() tea.Cmd {
-			if noted && p.hub.Waiting() {
-				p.hub.Quiet()
-			}
+			p.hub.Over(p.reading)
+			var cmds []tea.Cmd
 			if asked > p.taken {
 				p.taken = asked
-				if p.take(listed, err) {
+				changed := p.take(listed, err)
+				if changed {
 					p.list.Refresh()
+				}
+				if err != nil && (changed || noted) {
+					cmds = append(cmds, p.hub.Fail(tui.Reason(err)))
 				}
 			}
 			if then != nil {
-				return then()
+				cmds = append(cmds, then())
 			}
-			return nil
+			return tea.Batch(cmds...)
 		}
 	})
 }
@@ -368,42 +376,44 @@ func who(name, user string) string {
 	return name + " with the id " + user
 }
 
-// The other things an app knows someone by, as a line, none when it knows of none
-func known(aliases []string) []string {
-	if len(aliases) == 0 {
-		return nil
+// facts returns the labeled values about a row: a stranger's pairing code expiry, when an approved user was let in, and their other app
+// aliases.
+func facts(r row) []render.Fact {
+	switch {
+	case r.pairing != nil:
+		left := "Expired"
+		if until := time.Until(r.pairing.GetExpires().AsTime()); until > 0 {
+			left = "In " + strs.About(until)
+		}
+		return []render.Fact{{Label: "Code expires", Value: left}, {Label: "Also known as", Value: strs.And(r.pairing.GetAliases())}}
+	case r.person != nil:
+		let := ""
+		if at := r.person.GetAt(); at != nil && !r.blocked && r.person.GetOrigin() == accessv1.Origin_ORIGIN_APPROVED {
+			let = render.Relative(at.AsTime())
+		}
+		return []render.Fact{{Label: "Let in", Value: let}, {Label: "Also known as", Value: strs.And(r.person.GetAliases())}}
 	}
-	return []string{"Also known as " + strs.And(aliases) + "."}
+	return nil
 }
 
-// Lines under the list about the row in hand
+// detail returns the lines under the list about the selected row.
 func (p *page) detail(r row) []string {
 	t := p.kit.Env.Theme
 	switch {
 	case r.pairing != nil:
-		left := "The code has run out."
-		if until := time.Until(r.pairing.GetExpires().AsTime()); until > 0 {
-			left = "The code runs out in " + strs.About(until) + "."
-		}
-		lines := []string{who(r.pairing.GetName(), r.pairing.GetUser()) + " wrote on " + p.title(r.pairing.GetPlatform()) +
-			" and was given a pairing code.", render.Dim(left+" Approve them only when you know who they are.", t)}
-		return append(lines, known(r.pairing.GetAliases())...)
+		return []string{who(r.pairing.GetName(), r.pairing.GetUser()) + " wrote on " + p.title(r.pairing.GetPlatform()) +
+			" and was given a pairing code.", render.Dim("Approve them only when you know who they are.", t)}
 	case r.blocked:
-		return append([]string{who(r.person.GetName(), r.person.GetUser()) + " is never answered on " + p.title(r.person.GetPlatform()) + "."},
-			known(r.person.GetAliases())...)
+		return []string{who(r.person.GetName(), r.person.GetUser()) + " is never answered on " + p.title(r.person.GetPlatform()) + "."}
 	case r.person != nil:
 		switch r.person.GetOrigin() {
 		case accessv1.Origin_ORIGIN_LISTED:
-			return []string{r.person.GetUser() + " is listed in the settings of " + p.title(r.person.GetPlatform()) + ".",
+			return []string{r.person.GetUser() + " is listed in the " + p.title(r.person.GetPlatform()) + " settings.",
 				render.Dim("Revoking takes the entry out of those settings.", t)}
 		case accessv1.Origin_ORIGIN_SHARED:
-			return []string{r.person.GetUser() + " is listed for every chat app.", render.Dim("Change that list in Settings.", t)}
+			return []string{r.person.GetUser() + " is listed for every chat app."}
 		}
-		lines := []string{who(r.person.GetName(), r.person.GetUser()) + " may write on " + p.title(r.person.GetPlatform()) + "."}
-		if at := r.person.GetAt(); at != nil {
-			lines = append(lines, render.Dim("Let in "+render.Relative(at.AsTime())+".", t))
-		}
-		return append(lines, known(r.person.GetAliases())...)
+		return []string{who(r.person.GetName(), r.person.GetUser()) + " can write on " + p.title(r.person.GetPlatform()) + "."}
 	case r.code:
 		return []string{"A stranger who writes to a chat app gets a pairing code. Type the code they sent you to let them in."}
 	case r.add:
@@ -555,7 +565,7 @@ func (p *page) add() tea.Cmd {
 		}
 	}
 	if len(apps) == 0 {
-		return p.hub.Fail("There is no chat app to add a person on. Set one up in Settings, under Chat apps.")
+		return p.hub.Fail("Set up a chat app in Settings, under Chat apps, before adding a person.")
 	}
 	return p.hub.Push(cards.NewForm(p.kit.Env, cards.FormSpec{
 		Title: "Add a person",

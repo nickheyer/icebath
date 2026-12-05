@@ -39,7 +39,7 @@ func pausedWords(job *cronv1.Job) []string {
 		held := job.GetModel()
 		switch {
 		case held == "":
-			held = "the default model of " + job.GetProvider()
+			held = "the default model on " + job.GetProvider()
 		case job.GetProvider() != "":
 			held += " on " + job.GetProvider()
 		}

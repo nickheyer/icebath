@@ -378,7 +378,7 @@ func TestFeishuSocket(t *testing.T) {
 		t.Fatalf("the answer to the comment = %v, %v", posted, err)
 	}
 	if nothing, err := b.Send(ctx, comment.Chat, gateway.Outgoing{Text: "NO_REPLY"}); err != nil || nothing.ID() != "" {
-		t.Errorf("an answer that needs no reply = %v, %v", nothing, err)
+		t.Errorf("an answer that does not need a reply = %v, %v", nothing, err)
 	}
 	api.mu.Lock()
 	said := api.replies
@@ -388,7 +388,7 @@ func TestFeishuSocket(t *testing.T) {
 	}
 	if err := b.Edit(ctx, comment.Chat, posted.ID(), gateway.Outgoing{Text: "NO_REPLY"}); err != nil ||
 		len(api.made(http.MethodDelete, "/comments/c1/replies/r3")) != 1 {
-		t.Errorf("an answer changed to need no reply was not taken back: %v", err)
+		t.Errorf("an answer edited to NO_REPLY was not deleted: %v", err)
 	}
 
 	// The comment names the file and the comment it is on, for the tools that read the document and its comments

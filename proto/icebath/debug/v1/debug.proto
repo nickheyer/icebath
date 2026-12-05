@@ -59,7 +59,7 @@ message ShareRequest {
 
 message ShareResponse {
   repeated Link links = 1;
-  // Parts no service took, each with why
+  // failures lists the parts that could not be shared on any service, each with the reason.
   repeated string failures = 2;
 }
 

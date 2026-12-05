@@ -27,7 +27,7 @@ type Scope struct {
 	// program: icebath and what installing it left, the data staying; everything: icebath and the data of the profiles chosen; data: the data
 	// of the profiles chosen, icebath staying
 	Mode string `protobuf:"bytes,1,opt,name=mode,proto3" json:"mode,omitempty"`
-	// Profiles whose data goes, by name; none with every_profile
+	// Profiles whose data goes, by name. None with every_profile
 	Profiles []string `protobuf:"bytes,2,rep,name=profiles,proto3" json:"profiles,omitempty"`
 	// The data of every profile and what they share
 	EveryProfile  bool `protobuf:"varint,3,opt,name=every_profile,json=everyProfile,proto3" json:"every_profile,omitempty"`
@@ -89,7 +89,7 @@ func (x *Scope) GetEveryProfile() bool {
 // One thing of icebath an uninstall finds on the computer
 type Item struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// What it is and where, as a person reads them
+	// What it is and where, as a user reads them
 	Title string `protobuf:"bytes,1,opt,name=title,proto3" json:"title,omitempty"`
 	Where string `protobuf:"bytes,2,opt,name=where,proto3" json:"where,omitempty"`
 	// Profile it is of, empty for one of the whole installation
@@ -259,7 +259,7 @@ type PlanResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// The scope as checked, every profile when each was named
 	Scope *Scope `protobuf:"bytes,1,opt,name=scope,proto3" json:"scope,omitempty"`
-	// Name of the computer the uninstall is of, empty for one that has none, and the word a person types to confirm the uninstall
+	// Name of the computer the uninstall is of, empty for one that has none, and the word a user types to confirm the uninstall
 	Computer string `protobuf:"bytes,2,opt,name=computer,proto3" json:"computer,omitempty"`
 	Confirm  string `protobuf:"bytes,3,opt,name=confirm,proto3" json:"confirm,omitempty"`
 	// The terminal that asked runs in the server's own process
@@ -504,7 +504,7 @@ type Account struct {
 	Ends bool `protobuf:"varint,4,opt,name=ends,proto3" json:"ends,omitempty"`
 	// The terminal that asked runs in the server's own process, which ends as the terminal closes
 	Here bool `protobuf:"varint,5,opt,name=here,proto3" json:"here,omitempty"`
-	// Words for the person once it ended, such as how to install icebath again
+	// Words for the user once it ended, such as how to install icebath again
 	Notes         []string `protobuf:"bytes,6,rep,name=notes,proto3" json:"notes,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

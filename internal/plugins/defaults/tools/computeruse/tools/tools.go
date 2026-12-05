@@ -192,7 +192,8 @@ func stop(h *held, what string) {
 	}
 }
 
-// Lets the session's backend go, as the session ends or its yolo turns, so the next call makes one in the mode that holds then
+// release releases the session's backend when the session ends or its yolo mode changes, so the next call creates a backend in the
+// current mode
 func (r *registrant) release(session string) {
 	r.mu.Lock()
 	h := r.held[session]

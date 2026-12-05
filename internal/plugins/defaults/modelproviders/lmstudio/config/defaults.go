@@ -10,7 +10,7 @@ func Register(cfg *config.Config) {
 	cfg.Register(config.Sections{{
 		Key:   Key,
 		Title: Title,
-		About: "Model loading and memory use in LM Studio",
+		About: "Model loading and memory use",
 		Group: config.GroupModels,
 		Order: 62,
 		Settings: []config.Setting{

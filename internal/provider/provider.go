@@ -95,8 +95,8 @@ type Spec struct {
 	AutoFirst bool
 	// Taken when nothing names a provider and no other kind has a credential, once its own is found outside icebath, as AWS's is
 	AutoLast bool
-	// Its accounts sign in, rather than keep an API key, unless the user gives one: one with none is Not signed in rather than Not
-	// connected
+	// SignIn is set when the kind's accounts sign in instead of storing an API key, unless the user gives a key. An account without a
+	// credential shows Not signed in instead of Not connected.
 	SignIn bool
 
 	SupportsPromptCacheKey     bool
@@ -145,6 +145,9 @@ type Spec struct {
 	CatalogDefault string
 	// Context window the kind knows a model has on an endpoint, 0 when it doesn't. Trusted before any probe
 	ContextLength func(model, baseURL string) int
+	// StartShare returns the context window share at which sessions on the kind's model are summarized in place of the profile's Start at,
+	// given the model's window here. It returns false when the model follows the setting.
+	StartShare func(model string, window int) (StartShare, bool)
 	// Published prices of the kind's models by id
 	Prices map[string]Price
 	// Prices of the requests a tier other than the standard one served, by the tier as the reply names it and then by model id

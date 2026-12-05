@@ -178,7 +178,7 @@ func (l landers) planModel(_ context.Context, cfg *config.Config, thing migrate.
 	target := named(id, v.Name)
 	if id == "" {
 		target = named(strs.Filled(spec.DisplayName, spec.Name), v.Name)
-		fit.Note = "It needs a provider of " + strs.Filled(spec.DisplayName, spec.Name) + ", which comes with this setup or is added on the " +
+		fit.Note = "It needs the " + strs.Filled(spec.DisplayName, spec.Name) + " provider, which comes with this setup or is added on the " +
 			"Providers page."
 	}
 	switch {
@@ -205,7 +205,7 @@ func (l landers) landModel(_ context.Context, cfg *config.Config, thing migrate.
 		case why != "":
 			return migrate.Landed{}, errors.New(why)
 		case found == "":
-			return migrate.Landed{}, fmt.Errorf("The profile has no provider of %s for it. Add one on the Providers page, then bring it in again.",
+			return migrate.Landed{}, fmt.Errorf("The profile has no %s provider. Add the provider on the Providers page, then import this again.",
 				strs.Filled(spec.DisplayName, spec.Name))
 		}
 		id = found
@@ -309,7 +309,7 @@ func instructions(v migrate.Instructions) string {
 func (l landers) planInstructions(_ context.Context, _ *config.Config, thing migrate.Thing) migrate.Fit {
 	v, _ := thing.Value.(migrate.Instructions)
 	if strings.TrimSpace(v.Folder) == "" {
-		return migrate.Fit{State: migrate.Refused, Why: "It needs a target folder. Give one to import it."}
+		return migrate.Fit{State: migrate.Refused, Why: "Give a target folder to import it."}
 	}
 	if !fsx.IsDir(fsx.ExpandHome(v.Folder)) {
 		return migrate.Fit{State: migrate.Refused, Why: "There is no folder " + v.Folder + "."}

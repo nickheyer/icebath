@@ -60,7 +60,7 @@ func (c checks) search(ctx context.Context, cfg *config.Config) ([]doctor.Findin
 	results, err := backend.Search(ctx, cfg, "icebath", 1)
 	if err != nil {
 		return []doctor.Finding{{Status: doctor.Fail, Text: backend.Title + " does not answer a search", Detail: doctor.Said(err), Key: "failed",
-			Fix: "Check the key and the address of " + backend.Title + " in /web."}}, nil
+			Fix: "Check the " + backend.Title + " key and address in /web."}}, nil
 	}
 	detail := "in " + strs.Span(time.Since(began).Round(10*time.Millisecond))
 	if results == nil {

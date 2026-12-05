@@ -97,7 +97,7 @@ func engine(cfg *config.Config, guest *extensions.Guest, item extensions.Item[*p
 				return nil, err
 			}
 			if detector.GetFrameLength() <= 0 {
-				return nil, fmt.Errorf("The wake engine %s of %s hears no frames.", name, title)
+				return nil, fmt.Errorf("The wake engine %s from %s has no frame length.", name, title)
 			}
 			frame := int(detector.GetFrameLength())
 			return &hotword{guest: guest, key: item.Key, handle: detector.GetHandle(), frame: frame, pcm: make([]byte, 0, 2*frame)}, nil
@@ -161,8 +161,8 @@ func (s services) check(_ context.Context, cfg *config.Config) ([]doctor.Finding
 			Fix: "Turn off the other in /extensions, or ask whoever wrote " + e.Title() + " to rename the " + noun + "."})
 	}
 	unpicked := func(noun, name, title string, e *extensions.Extension) {
-		out = append(out, doctor.Finding{Status: doctor.Warn, Text: "What the " + noun + " " + title + " of the extension " + e.Title() +
-			" uses can't be picked: its name " + name + " can't be part of a setting's key", Key: e.Name + "/" + noun + "/" + name,
+		out = append(out, doctor.Finding{Status: doctor.Warn, Text: "Settings for the " + noun + " " + title + " from the extension " + e.Title() +
+			" are unavailable: its name " + name + " can't be part of a setting's key", Key: e.Name + "/" + noun + "/" + name,
 			Fix: "Ask whoever wrote " + e.Title() + " to name the " + noun + " with lower case letters, digits, - and _."})
 	}
 	for _, guest := range s.running(cfg) {

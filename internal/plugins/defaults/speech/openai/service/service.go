@@ -184,7 +184,7 @@ func stream(ctx context.Context, job *speech.Job, text string) (*speech.PCM, err
 	return &speech.PCM{Rate: rate, Chunks: speech.Chunks(response.Body, 64<<10, false)}, nil
 }
 
-// Whether an address is this machine, a private network or a LAN name, where a server needs no key
+// private reports whether an address is this machine, a private network or a LAN name, where a server does not need a key
 func private(address string) bool {
 	parsed, err := url.Parse(address)
 	if err != nil {

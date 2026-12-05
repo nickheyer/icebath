@@ -39,9 +39,9 @@ func servers(_ context.Context, cfg *config.Config) ([]security.Finding, error) 
 		return nil, nil
 	}
 	sides := []struct{ key, title, host, security, verify, securityTitle, verifyTitle string }{
-		{"incoming", "the incoming mail server", emailconfig.IMAPHost, emailconfig.IMAPSecurity, emailconfig.IMAPVerify,
+		{"incoming", "incoming mail server", emailconfig.IMAPHost, emailconfig.IMAPSecurity, emailconfig.IMAPVerify,
 			"Incoming encryption", "Check incoming certificate"},
-		{"outgoing", "the server mail is sent through", emailconfig.SMTPHost, emailconfig.SMTPSecurity, emailconfig.SMTPVerify,
+		{"outgoing", "outgoing mail server", emailconfig.SMTPHost, emailconfig.SMTPSecurity, emailconfig.SMTPVerify,
 			"Outgoing encryption", "Check outgoing certificate"},
 	}
 	var out []security.Finding
@@ -53,7 +53,7 @@ func servers(_ context.Context, cfg *config.Config) ([]security.Finding, error) 
 		if strings.ToLower(strings.TrimSpace(cfg.GetString(side.security))) == emailconfig.Unencrypted {
 			key, title := side.security, side.securityTitle
 			out = append(out, security.Finding{Key: side.key + "/plain", Severity: security.High,
-				Title: "The mailbox reaches " + side.title + " unencrypted",
+				Title: "The mailbox reaches the " + side.title + " unencrypted",
 				About: host + " is reached without encryption, so the mailbox password and every mail the agent reads or writes " +
 					"cross the network in plain text.",
 				Fix:     "Set " + title + " to Automatic or TLS in the Email settings.",
@@ -68,7 +68,7 @@ func servers(_ context.Context, cfg *config.Config) ([]security.Finding, error) 
 		if !cfg.GetBool(side.verify) {
 			key, title := side.verify, side.verifyTitle
 			out = append(out, security.Finding{Key: side.key + "/certificate", Severity: security.High,
-				Title: "The certificate of " + side.title + " is not checked",
+				Title: "The " + side.title + "'s certificate is not checked",
 				About: "Anyone between this computer and " + host + " can impersonate it, read the mailbox password and read and change the " +
 					"mail.",
 				Fix:     "Turn " + title + " on in the Email settings.",

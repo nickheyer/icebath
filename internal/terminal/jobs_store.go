@@ -172,8 +172,8 @@ func checkpointPath(cfg *config.Config, key string) string {
 	return filepath.Join(checkpointsDir(cfg), key+".json")
 }
 
-// Writes the running jobs of the profile this process runs to its own checkpoint, which no other process writes. Nothing for a process
-// that has no record, whose jobs no other process could tell from a live one's
+// checkpoint writes this process's running jobs for the profile to the process's own checkpoint, which no other process writes. It writes
+// nothing for a process without a record, because other processes could not tell its jobs apart from a live process's jobs
 func (r *Jobs) checkpoint(cfg *config.Config) {
 	if cfg == nil {
 		return

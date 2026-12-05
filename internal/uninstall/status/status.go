@@ -16,15 +16,15 @@ func Register(host *status.Status, un *uninstall.Uninstall) {
 	host.Register(report{uninstall: un})
 }
 
-// What the last uninstall left behind that is still on this computer: how many things and when in the brief report, each with where it is
-// and why in the full one. Nothing when it left nothing
+// Sections reports what the last uninstall left behind that is still on this computer: the item count and date in the brief report, and
+// each item with its place and reason in the full report. It reports nothing when nothing was left.
 func (r report) Sections(ctx context.Context, ask status.Ask) []status.Section {
 	record, left, ok := r.uninstall.Remaining(ctx)
 	if !ok || len(left) == 0 {
 		return nil
 	}
-	row := status.Row{Label: "Uninstall", Value: "Left " + strs.Count(len(left), "thing") + " behind on " +
-		record.At.Local().Format("2 Jan 2006 15:04"), Mark: status.Warn, Notes: []string{"The doctor removes them again: /doctor uninstall."}}
+	row := status.Row{Label: "Uninstall", Value: strs.Count(len(left), "item") + " left on " + record.At.Local().Format("2 Jan 2006 15:04"),
+		Mark: status.Warn, Notes: []string{"/doctor uninstall removes them."}}
 	if ask.Depth != status.Brief {
 		for _, l := range left {
 			row.Rows = append(row.Rows, status.Row{Label: l.Title, Value: l.Where, Notes: []string{strs.Full(l.Why)}})

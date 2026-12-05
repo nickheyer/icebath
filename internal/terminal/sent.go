@@ -78,9 +78,10 @@ func Withheld(p, home, profile string) bool {
 	return false
 }
 
-// The sandbox the session runs its commands in, when it has one now, for the files one reply of it names: taken up the first time held is
-// called, which gives it each time after, nil for none and for no session, and let go of by release. folder gives the folder the session
-// works in, read then. An error from it, for a session that is not there, means no sandbox
+// Leased leases the session's current command sandbox, if any, for the files that a single reply from the session mentions. The first
+// held call takes the lease and later calls return the same lease. held returns nil when the session has no sandbox or there is no
+// session, and release releases the lease. folder returns the session's working folder, read at the first held call, and an error from
+// folder, such as for a missing session, means there is no sandbox
 func (t *Terminal) Leased(cfg *config.Config, session string, folder func() (string, error)) (held func() *Lease, release func()) {
 	var lease *Lease
 	asked := false

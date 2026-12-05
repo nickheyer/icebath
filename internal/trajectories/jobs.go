@@ -479,7 +479,7 @@ func (t *Trajectories) Remove(cfg *config.Config, id string) (string, error) {
 	if err := os.RemoveAll(record.Dir); err != nil {
 		return "", fmt.Errorf("The compression folder could not be removed: %v.", err)
 	}
-	return "Forgot the compression. What it wrote stays at " + record.Output + ".", nil
+	return "Forgot the compression. Its output stays at " + record.Output + ".", nil
 }
 
 // Compresses the trajectories and waits for the compression to end, stopping it when the context ends first. How it ended
@@ -765,7 +765,7 @@ func (t *Trajectories) run(ctx context.Context, j *job) {
 	s := settingsOf(cfg, r.Options)
 	started := time.Now()
 	if r.Dry {
-		j.say("Planning a compression of " + r.Input + " without asking for any summary or writing anything.")
+		j.say("Planning to compress " + r.Input + " without requesting summaries or writing files.")
 	} else {
 		j.say("Compressing " + r.Input + " into " + r.Output + ".")
 	}
@@ -789,7 +789,7 @@ func (t *Trajectories) run(ctx context.Context, j *job) {
 				t.end(j, Failed, err.Error())
 				return
 			}
-			j.say("Every summary is asked of " + route.Model + " of " + route.Provider + ".")
+			j.say("Summaries are written by " + route.Model + " on " + route.Provider + ".")
 		} else if !c.helpers.Resolves(ctx, trajectoriesconfig.Task) {
 			t.end(j, Failed, "No helper model can write the summaries. Connect a provider with /providers, or pick a model for "+
 				"Trajectory summaries under Helper models in /settings.")
@@ -964,7 +964,7 @@ func (t *Trajectories) one(ctx context.Context, j *job, c *compressor, s Setting
 		j.mu.Unlock()
 		return out, false
 	case errors.Is(res.err, context.DeadlineExceeded):
-		j.say(fmt.Sprintf("Left out the trajectory of %s, line %d: it took longer than %s.", out.File, out.Line, strs.Span(limit)))
+		j.say(fmt.Sprintf("Skipped the trajectory at %s, line %d: it took longer than %s.", out.File, out.Line, strs.Span(limit)))
 		out.Dropped, out.Timeout = true, true
 	case res.err != nil:
 		j.say(fmt.Sprintf("The trajectory in %s, line %d, was not changed: %v.", out.File, out.Line, res.err))

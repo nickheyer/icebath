@@ -386,7 +386,7 @@ func (s *Store) ReadGuest(ctx context.Context, scope, id string, offset int64) (
 	return file, chunk, nil
 }
 
-// Removes the files held for seats past their time with their bytes, and bytes no file of a seat names any more. How many files went
+// SweepGuests removes expired seat files with their bytes, and any unreferenced seat file bytes, and returns the removed file count
 func (s *Store) SweepGuests(ctx context.Context) (int, error) {
 	var gone []string
 	err := s.write(ctx, func(t *tx) error {

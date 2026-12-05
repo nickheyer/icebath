@@ -1080,7 +1080,7 @@ func poolSubject(e environment, source map[string]any) (func(context.Context) (s
 	case count > 1:
 		return nil, nil, errors.New("The credential_source sets more than one of file, url and certificate. Keep only one.")
 	case count == 0:
-		return nil, nil, errors.New("The credential_source sets none of file, url and certificate. Set one.")
+		return nil, nil, errors.New("The credential_source needs file, url or certificate.")
 	}
 	format, _ := source["format"].(map[string]any)
 	if kind := text(format, "type"); kind != "" && kind != "text" && kind != "json" {

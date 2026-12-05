@@ -38,7 +38,8 @@ func NewStore(dir, server string) *Store {
 
 func (s *Store) Server() string { return s.name }
 
-// Server name made safe for a file name: letters, digits, underscores and dashes
+// fileName returns the server name made safe for a file name: letters, digits, underscores and dashes. It keeps at most 60 characters,
+// so with its suffix the name stays within the file system's 255-byte limit even when each character takes 4 bytes.
 func fileName(name string) string {
 	var b strings.Builder
 	for _, r := range name {
@@ -48,7 +49,7 @@ func fileName(name string) string {
 			b.WriteByte('_')
 		}
 	}
-	return cmp.Or(strs.Head(strings.Trim(b.String(), "_"), 128), "default")
+	return cmp.Or(strs.Head(strings.Trim(b.String(), "_"), 60), "default")
 }
 
 func (s *Store) path(suffix string) string { return filepath.Join(s.dir, fileName(s.name)+suffix) }

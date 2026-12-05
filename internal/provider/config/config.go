@@ -102,8 +102,8 @@ func Rotations() []config.Setting {
 	}
 }
 
-// Fields every account keeps besides those of its kind: its taking turns, its place, and the program whose sign-in it uses when it uses
-// one, each changed on the account's page
+// Kept returns the fields every account has besides its type's fields: rotation, order, and the sign-in program when the account uses a
+// program. Each is changed on the account's page.
 func Kept(keyed bool) []config.Setting {
 	settings := []config.Setting{
 		{Key: InRotation, Title: "Rotation", About: "Include this account in automatic account selection.", Default: false, Custom: true},
@@ -166,8 +166,8 @@ func Instance(kind, title, base, baseEnv, model string, own bool, accounts func(
 		{Key: Account, Title: "Account", About: "Account used for requests.", Default: Sequential, Names: accounts, Picks: PickAccount,
 			Custom: true, Options: func() []config.Option {
 				return append([]config.Option{
-					{Value: Sequential, Title: "Sequential", About: "Try accounts in order and switch when one reaches its limit"},
-					{Value: Rotation, Title: "Rotation", About: "Distribute sessions across participating accounts"}}, accounts()...)
+					{Value: Sequential, Title: "Sequential", About: "Use each account in order until it reaches its limit"},
+					{Value: Rotation, Title: "Rotation", About: "Spread sessions across the accounts in rotation"}}, accounts()...)
 			}},
 		{Key: BaseURL, Title: "Address", About: "Provider API endpoint.",
 			Help: "Also called the Base URL in provider documentation.", Default: base, Env: env, Custom: own, Advanced: !own},

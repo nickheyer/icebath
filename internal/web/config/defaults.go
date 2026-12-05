@@ -9,7 +9,7 @@ func Register(cfg *config.Config, backends func(values *config.Config, capabilit
 		{
 			Key:   Key,
 			Title: "Web search",
-			About: "Web search and page retrieval services",
+			About: "Search and page retrieval services",
 			Group: config.GroupAbilities,
 			Order: 30,
 			Settings: []config.Setting{

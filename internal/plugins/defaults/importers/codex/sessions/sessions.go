@@ -26,7 +26,7 @@ func Register(registry *sessions.Registry) {
 	registry.Register(registrant{})
 }
 
-// Keeps no sessions of its own, only imports those of the Codex CLI
+// Stores returns nil: the Codex importer has no session store and only imports Codex CLI sessions
 func (registrant) Stores() map[string]sessions.Store { return nil }
 
 func (registrant) Importers() []sessions.Importer {

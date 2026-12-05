@@ -118,7 +118,7 @@ func listed(cfg *config.Config) (string, error) {
 	for _, w := range writes {
 		lines = append(lines, fmt.Sprintf("- `%s` %s (%s, %s)", w.ID, w.Summary(), origin(w.Origin), render.Relative(w.Created)))
 	}
-	return strings.Join(append(lines, "", "/memory approve <id> makes one, /memory reject <id> drops it."), "\n"), nil
+	return strings.Join(append(lines, "", "/memory approve <id> applies a change, /memory reject <id> drops it."), "\n"), nil
 }
 
 // Applies the change of the id, or every change held in the order they were made. One that can't be applied still waits, its reason said
@@ -153,7 +153,15 @@ func (c commands) approved(ctx context.Context, cfg *config.Config, id string) (
 			said = append(said, "Applied "+one+".")
 		}
 	}
-	return strings.Join(said, "\n"), nil
+	return items(said), nil
+}
+
+// items returns a single line unchanged and joins several lines into a Markdown list, so the chat puts each on a separate line.
+func items(lines []string) string {
+	if len(lines) < 2 {
+		return strings.Join(lines, "")
+	}
+	return "- " + strings.Join(lines, "\n- ")
 }
 
 // Why a change could not be applied, as the user reads it. It still waits

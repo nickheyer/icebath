@@ -24,7 +24,7 @@ func TestNeutralBackticksBarePathsOnce(t *testing.T) {
 	}
 }
 
-func TestFooterListsTenThenOverflow(t *testing.T) {
+func TestFooterListsEveryFailedFile(t *testing.T) {
 	if got := Text(&Record{}); got != "" {
 		t.Fatalf("empty: %q", got)
 	}
@@ -34,14 +34,14 @@ func TestFooterListsTenThenOverflow(t *testing.T) {
 	}
 	failed.Failed("/repo/fa.py", Failure{Tool: "patch", Preview: "second error is ignored"})
 	lines := strings.Split(Text(failed), "\n")
-	if len(lines) != 12 || !strings.Contains(lines[0], "12 file edit(s) FAILED") {
+	if len(lines) != 13 || !strings.Contains(lines[0], "12 file edit(s) FAILED") {
 		t.Fatalf("footer lines: %d %q", len(lines), lines[0])
 	}
 	if lines[1] != "  • `/repo/fa.py` — [write_file] denied `/etc/x.conf`" {
 		t.Fatalf("entry: %q", lines[1])
 	}
-	if lines[11] != "  • ... and 2 more" {
-		t.Fatalf("overflow: %q", lines[11])
+	if lines[12] != "  • `/repo/fl.py` — [write_file] denied `/etc/x.conf`" {
+		t.Fatalf("last entry: %q", lines[12])
 	}
 	blank := &Record{}
 	blank.Failed("rel.txt", Failure{})
@@ -84,7 +84,7 @@ func TestIdentityAndPreview(t *testing.T) {
 		t.Fatal("case folded where names keep it")
 	}
 	long := strings.Repeat("x ", 200)
-	if got := Preview(long); len([]rune(got)) != 180 || !strings.HasSuffix(got, "...") {
+	if got := Preview(long); got != strings.TrimSpace(long) {
 		t.Fatalf("%d %q", len([]rune(got)), got)
 	}
 	if got := Preview("{\"error\": \"Could not find a match\\nfor old_string\"}"); got != "Could not find a match for old_string" {

@@ -6,6 +6,7 @@ import (
 	"context"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/rs/zerolog/log"
 
@@ -63,8 +64,9 @@ func (s sections) Sections(ctx context.Context, env *prompt.Env) ([]prompt.Secti
 				}
 				text = built.GetText()
 			}
-			if limit := int(spec.GetMaxChars()); limit > 0 {
-				text = strs.Head(text, limit)
+			// The extension sets its section's character limit, and the section ends with a marker where it was cut
+			if limit := int(spec.GetMaxChars()); limit > 0 && utf8.RuneCountInString(text) > limit {
+				text = strs.Head(text, limit) + "\n[cut]"
 			}
 			if strings.TrimSpace(text) != "" {
 				out = append(out, prompt.Section{Tier: tier, Name: name + ":" + id, Text: text})

@@ -243,7 +243,7 @@ func (s Settlement) check() error {
 	case s.Seen < 1:
 		return refuse(causeInvalid, "A finished reply needs its member's last read event.")
 	case s.Passed && s.Reply != "":
-		return refuse(causeInvalid, "A member that passed posted no reply.")
+		return refuse(causeInvalid, "A member that passed can't also post a reply.")
 	case !s.Passed:
 		if err := exact(s.Reply, "reply event id"); err != nil {
 			return err
@@ -775,7 +775,7 @@ func (t *tx) put(ctx context.Context, found Room, id string, actor Actor, payloa
 func (r Room) seats(members ...string) error {
 	for _, id := range members {
 		if _, ok := r.Member(id); !ok {
-			return refuse(causeInvalid, "The room %s seats no member %s.", r.ID, id)
+			return refuse(causeInvalid, "The room %s has no member %s.", r.ID, id)
 		}
 	}
 	return nil

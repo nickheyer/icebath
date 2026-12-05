@@ -207,7 +207,7 @@ func (r *Registrant) Hooks(cfg *config.Config) []hooks.Hook {
 			}
 		}
 		if !(readable && complete) {
-			reason := "an entry of " + shellconfig.Events + " is malformed"
+			reason := "an entry in " + shellconfig.Events + " is malformed"
 			if !readable {
 				reason = "the allowlist is unreadable"
 			}

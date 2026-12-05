@@ -11,8 +11,8 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/batch/server"
 )
 
-// Programs reach the batches over the HTTP API: they list them, start one over a dataset, read one with its statistics and its rows, stop,
-// continue and remove one, and run any words of /batch, answered as the text /batch answers
+// Register exposes batches over the HTTP API: list batches, start a batch over a dataset, read a batch with its statistics and rows, stop,
+// continue or remove a batch, and run any /batch arguments, answered with the same text as /batch.
 func Register(registry *api.Registry, batches *server.Batches, verbs *server.Verbs) {
 	registry.Register(routes{batches: batches, verbs: verbs})
 }
@@ -106,7 +106,7 @@ func (h routes) show(w http.ResponseWriter, r *http.Request, cfg *config.Config)
 	return nil
 }
 
-// Lists the rows of a batch, of the state the request names alone when it names one, from its offset on, at most its limit
+// rows lists a batch's rows from the request's offset, up to its limit, filtered to the requested state when the request gives a state.
 func (h routes) rows(w http.ResponseWriter, r *http.Request, cfg *config.Config) error {
 	query := r.URL.Query()
 	offset, _ := strconv.Atoi(query.Get("offset"))

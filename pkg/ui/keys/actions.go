@@ -78,6 +78,11 @@ var registry = func() []Action {
 		// Window keys follow the leader, as a macOS terminal types a character for an alt chord.
 		act("workspace.next", Global, "next space", "Show the next space"),
 		act("workspace.prev", Global, "previous space", "Show the previous space"),
+		// Every ctrl chord types something in a shell and an alt chord types a character on a Mac, so the notification keys follow the
+		// leader (leader.go)
+		overlay(act("notify.tray", Global, "notifications", "Show or hide the notifications")),
+		overlay(act("notify.clear", Global, "clear notifications", "Remove every notification")),
+		overlay(act("notify.silence", Global, "silence notifications", "Turn pop-up notifications off or on")),
 	)
 	for i := 1; i <= 9; i++ {
 		n := strconv.Itoa(i)
@@ -174,7 +179,8 @@ var registry = func() []Action {
 		quiet(act("search.prev", Search, "previous", "Move to the previous match or row", "up", "ctrl+p")),
 
 		act("confirm.yes", Confirm, "yes", "Confirm", "y"),
-		act("confirm.no", Confirm, "cancel", "Cancel", "esc", "n"),
+		// A question's two buttons show y and n, and esc cancels too.
+		act("confirm.no", Confirm, "cancel", "Cancel", "n", "esc"),
 
 		act("edit.apply", Edit, "apply", "Save the cell", "enter"),
 		act("edit.cancel", Edit, "cancel", "Discard changes to the cell", "esc"),

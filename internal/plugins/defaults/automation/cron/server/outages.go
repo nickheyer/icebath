@@ -17,19 +17,18 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/runner"
 	"github.com/nickheyer/icebath/v2/internal/tools/redact"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // File of the profile's cron folder the holds of its providers are kept in
 func (s *Store) holdsPath() string { return filepath.Join(s.dir, outages.File) }
 
-// The holds of the profile's providers as their file keeps them
+// Holds reads the profile's provider delays from their file
 func (s *Scheduler) Holds(cfg *config.Config) *outages.Book {
 	data, _ := os.ReadFile(storeOf(cfg).holdsPath())
 	return outages.Read(data)
 }
 
-// Changes the holds of the profile under the lock of their file, kept when change returns no error
+// changeHolds applies change to the profile's provider delays under their file's lock, and saves them when change returns nil
 func (s *Store) changeHolds(ctx context.Context, change func(book *outages.Book) error) error {
 	release, err := fsx.Lock(ctx, filepath.Join(s.dir, ".holds.lock"), lockWait)
 	if err != nil {
@@ -230,7 +229,7 @@ func (s *Scheduler) holdProvider(ctx context.Context, cfg *config.Config, job *J
 	var hold outages.Hold
 	err := storeOf(cfg).changeHolds(ctx, func(book *outages.Book) error {
 		h, _ := book.Hold(outages.Hold{Provider: name, Until: outages.Until(reply.Resets), Job: job.ID, Kind: reply.Cause,
-			Error: redact.Text(strs.Clip(failure, 500), false, redact.Ends), Main: providerOf(cfg, job) == ""}, now)
+			Error: redact.Text(failure, false, redact.Ends), Main: providerOf(cfg, job) == ""}, now)
 		hold = *h
 		return nil
 	})

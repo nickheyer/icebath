@@ -76,7 +76,7 @@ const skillShape = "A skill is the instructions for doing a class of task the mo
 	"session loads. A skill carries the workflow and its pitfalls, not a map of the code or a tool's parameters.\n" +
 	"- Rules that always hold, such as a standing preference of the user, live whole in SKILL.md. references/ holds depth needed only " +
 	"sometimes, such as a decision table, a recipe or notes on a domain, each file about one topic and never named after a date or an " +
-	"incident. Extend a file of references/ before you add one.\n" +
+	"incident. Extend a file of references/ before you add a new file.\n" +
 	"- When the skill is wrong, fix the sentence that misled. Never add a correction under it.\n\n"
 
 // What never becomes a skill
@@ -105,8 +105,8 @@ const skillOrder = "Pick the first of these that fits:\n" +
 	"4. A new skill for the class of task, when no skill covers it. Name it for the class, never for a PR, an error, a codename, a library " +
 	"alone or the task of today. A name that only fits today's task means one of the first three fits better.\n\n" +
 	"Read before you write: skill_manage refuses a patch or an edit of a SKILL.md you have not loaded with skill_view in this review, and " +
-	"a change of an existing file you have not loaded with skill_view(name, file_path). What the conversation quoted does not count. A new " +
-	"skill or a new file needs no read. When a write is refused for this, view the skill once and try the write once more.\n\n"
+	"a change to an existing file you have not loaded with skill_view(name, file_path). Text quoted in the conversation does not count. A new " +
+	"skill or a new file does not need a read. When a write is refused for this, view the skill once and try the write once more.\n\n"
 
 // Prompt of a review of the skills alone
 const skillReview = "Review the conversation above and update the skills. Most conversations teach at least one thing worth keeping, so a " +

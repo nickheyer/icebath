@@ -8,14 +8,14 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// One job in steps under its own title, each step a form or a list to pick from shown in the place of the one before. A hub reads the step
-// in view as its view on top, and going back from a step shows the one before as it was left
+// Steps is one job in steps under its own title. Each step is a form or a pick list that replaces the step before it. A hub reads the
+// visible step as its top view, and going back from a step shows the step before it unchanged.
 type Steps struct {
 	title string
 	steps []wm.Card
 }
 
-// Window manager interfaces the steps answer through the step in view
+// The steps answer these window manager interfaces through the visible step.
 var _ interface {
 	wm.Card
 	wm.Contexter
@@ -23,8 +23,11 @@ var _ interface {
 	wm.Statuser
 	wm.Cursorer
 	wm.Raw
+	wm.Typer
 	wm.Answerer
 	wm.Grabber
+	wm.Hoverer
+	wm.Wheeler
 	wm.Selectable
 	wm.Animator
 	wm.Waker
@@ -32,14 +35,14 @@ var _ interface {
 	Fitted
 } = (*Steps)(nil)
 
-// Steps of a job titled as the job is, with no step yet
+// NewSteps returns a job's steps under the job's title, with no step yet.
 func NewSteps(title string) *Steps { return &Steps{title: title} }
 
 func (s *Steps) Title() string    { return s.title }
 func (s *Steps) Init() tea.Cmd    { return nil }
 func (s *Steps) Selectable() bool { return true }
 
-// Step in view, nil before the first
+// Step returns the visible step, and nil before the first step.
 func (s *Steps) Step() wm.Card {
 	if len(s.steps) == 0 {
 		return nil
@@ -47,20 +50,21 @@ func (s *Steps) Step() wm.Card {
 	return s.steps[len(s.steps)-1]
 }
 
-// Steps shown so far, the one in view the last
+// Len returns the number of steps shown so far, including the visible step.
 func (s *Steps) Len() int { return len(s.steps) }
 
-// Shows a step after the one in view, which waits as it was left until the user comes back to it
+// Next shows a step after the visible step, which waits unchanged until the user comes back to it.
 func (s *Steps) Next(step wm.Card) tea.Cmd {
 	var cmds []tea.Cmd
 	if before := s.Step(); before != nil {
+		hoverOf(before, -1, -1)
 		cmds = append(cmds, s.send(before, wm.FocusMsg{}))
 	}
 	s.steps = append(s.steps, step)
 	return tea.Batch(append(cmds, step.Init(), s.send(step, wm.FocusMsg{Focused: true}))...)
 }
 
-// The step in view leaves for good and the one before comes back, false on the first step, which leaves with the steps themselves
+// back closes the visible step permanently and shows the step before it. It returns false on the first step, which closes with the steps.
 func (s *Steps) back() (tea.Cmd, bool) {
 	if len(s.steps) < 2 {
 		return nil, false
@@ -70,7 +74,7 @@ func (s *Steps) back() (tea.Cmd, bool) {
 	return tea.Batch(s.send(gone, wm.FocusMsg{}), closed(gone), s.send(s.Step(), wm.FocusMsg{Focused: true})), true
 }
 
-// Message handed to a step, keeping the card it answers with in its place
+// send passes a message to a step and puts the card that the step returns in the step's place.
 func (s *Steps) send(step wm.Card, msg tea.Msg) tea.Cmd {
 	next, cmd := step.Update(msg)
 	if i := slices.Index(s.steps, step); i >= 0 && next != nil {
@@ -91,7 +95,7 @@ func (s *Steps) Update(msg tea.Msg) (wm.Card, tea.Cmd) {
 	return s, nil
 }
 
-// Tells every step that the job left its hub
+// Closed tells every step that the job left its hub.
 func (s *Steps) Closed() tea.Cmd {
 	var cmds []tea.Cmd
 	for _, step := range s.steps {
@@ -140,29 +144,46 @@ func (s *Steps) Raw() bool {
 	return ok && r.Raw()
 }
 
+// Typing reports whether letters and numbers typed now go into the visible step's text (wm.Typer). It reports false before the first
+// step.
+func (s *Steps) Typing() bool {
+	step := s.Step()
+	return step != nil && wm.TakesText(step)
+}
+
 func (s *Steps) Answers(action string) bool {
 	a, ok := s.Step().(wm.Answerer)
 	return !ok || a.Answers(action)
 }
 
+// Grabs reports whether a press at the cell grabs a control in the visible step, such as its scrollbar's thumb.
 func (s *Steps) Grabs(x, y int) bool {
 	g, ok := s.Step().(wm.Grabber)
 	return ok && g.Grabs(x, y)
 }
 
-// Steps the motion of the step in view, such as the spinner of a page that reads what it shows
+// Hover passes the pointer to the visible step and reports whether its look changed.
+func (s *Steps) Hover(x, y int) bool { return hoverOf(s.Step(), x, y) }
+
+// Wheels reports whether a wheel turn at the cell scrolls one of the visible step's panes.
+func (s *Steps) Wheels(x, y int) bool { return wheelsOf(s.Step(), x, y) }
+
+// Tracks reports whether the visible step follows every pointer move.
+func (s *Steps) Tracks() bool { return tracksAll(s.Step()) }
+
+// Animate steps the visible step's motion, such as a loading page's spinner.
 func (s *Steps) Animate(dt float64) bool {
 	a, ok := s.Step().(wm.Animator)
 	return ok && a.Animate(dt)
 }
 
-// Keeps the frames coming while the step in view moves
+// Awake keeps the frames coming while the visible step moves.
 func (s *Steps) Awake() bool {
 	w, ok := s.Step().(wm.Waker)
 	return ok && w.Awake()
 }
 
-// Rows the tallest step fills, so the hub holds still from step to step
+// Rows returns the tallest step's row count, so the hub holds still from step to step.
 func (s *Steps) Rows(w int) int {
 	n := 0
 	for _, step := range s.steps {

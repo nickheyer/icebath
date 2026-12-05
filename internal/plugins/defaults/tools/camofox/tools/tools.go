@@ -609,7 +609,7 @@ func (s *scope) vision(question, task string) string {
 		}
 		analysis = strings.TrimSpace(analysis)
 		if analysis == "" {
-			analysis = "Vision analysis returned no content."
+			analysis = "Vision analysis did not return any content."
 		}
 		if s.call != nil {
 			s.call.Display = tools.ThumbnailFile(path)

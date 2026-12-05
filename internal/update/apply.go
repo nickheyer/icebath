@@ -308,10 +308,10 @@ func (r *run) stamp(built install.Build) {
 	}
 	stamp.Version, stamp.Commit = built.Version, built.Commit
 	if err := install.WriteStamp(in.Tree, stamp); err != nil {
-		r.receipt.owe("stamp", "The stamp of "+in.Tree+" could not be written: "+err.Error(), "")
+		r.receipt.owe("stamp", "The install stamp in "+in.Tree+" could not be written: "+err.Error(), "")
 		return
 	}
-	r.receipt.step("stamp", true, "The stamp of "+in.Tree+" names "+built.Shown()+" now.")
+	r.receipt.step("stamp", true, "The install stamp in "+in.Tree+" now records "+built.Shown()+".")
 }
 
 // What this process does once the update is over: started again by its service manager, ended once the one who asked heard the end, or

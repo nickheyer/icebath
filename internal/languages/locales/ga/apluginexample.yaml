@@ -3,7 +3,7 @@
 "Asking the example plugin for its greeting...": "Ag iarraidh a bheannachta ar an mbreiseán samplach..."
 "The example plugin did not answer. %s": "Níor fhreagair an breiseán samplach. %s"
 "Greeting": "Beannacht"
-"Shows how a plugin adds settings of its own": "Taispeánann sé conas a chuireann breiseán a shocruithe féin leis"
+"Settings template for plugin authors": "Teimpléad socruithe d'údair breiseán"
 "The text the example plugin shows.": "An téacs a thaispeánann an breiseán samplach."
 "Show the example plugin's greeting": "Taispeáin beannacht an bhreiseáin shamplaigh"
 "Print the example plugin's greeting": "Priontáil beannacht an bhreiseáin shamplaigh"

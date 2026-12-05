@@ -54,13 +54,13 @@ type Proposal struct {
 	Examples []string
 }
 
-// A flagged terminal command that ran, as it is proposed
+// approvedCommand is a flagged terminal command that ran, in the form a proposal uses.
 type approvedCommand struct {
 	// Kind of risky action it was flagged as
 	description string
 	// Entry the allowlist could hold for it: a glob, or the class it was flagged as
 	pattern, kind string
-	// The command as a user is shown it, shortened
+	// example is the whole command the user is shown, with secrets masked.
 	example string
 }
 
@@ -374,8 +374,8 @@ func unconsented(text string) bool {
 	return slices.ContainsFunc(blockMarkers, func(marker string) bool { return strings.Contains(text, marker) })
 }
 
-// The call judged by the reader, its command let go: a hardline command, one not flagged and one of a class too risky to allow propose
-// nothing, any other the entry the allowlist could hold for it
+// judge returns the reader's verdict on the call, with its command released: a hardline command, an unflagged command and one in a class
+// too risky to allow propose nothing, and any other proposes the allowlist entry that could cover it.
 func judge(r *reader, call minedCall) minedCall {
 	command := call.command
 	call.command, call.judged = "", true
@@ -396,7 +396,7 @@ func judge(r *reader, call minedCall) minedCall {
 		pattern, kind = description, "class"
 	}
 	call.proposes = true
-	call.approved = approvedCommand{description: description, pattern: pattern, kind: kind, example: strs.Fit(strings.TrimSpace(shown), 100, "...")}
+	call.approved = approvedCommand{description: description, pattern: pattern, kind: kind, example: strings.TrimSpace(shown)}
 	return call
 }
 
@@ -443,9 +443,9 @@ func unsafeRoot(word string) bool {
 	return unsafeRoots[name] || strings.HasPrefix(name, "mkfs")
 }
 
-// Proposals from the approval history of the profile's sessions active in the last days, the most approved first. Entries the allowlist
-// holds already, as written or as an entry that refers to a variable reads, risky classes and patterns approved fewer than min times are
-// left out. The store is the one of the name, what was read of it kept under that name
+// Suggest returns proposals from the approval history of the profile's sessions active in the last days, the most approved first. It
+// leaves out entries the allowlist already has, written directly or through a variable reference, risky classes, and patterns approved
+// fewer than least times. The store is the named store, and what was read from it is saved under that name.
 func (a *Approvals) Suggest(ctx context.Context, cfg *config.Config, store sessions.Store, name string, days, least, limit int) ([]Proposal, error) {
 	approved, err := a.history(ctx, cfg, store, name, days)
 	if err != nil {
@@ -470,7 +470,7 @@ func (a *Approvals) Suggest(ctx context.Context, cfg *config.Config, store sessi
 		if !slices.Contains(p.Classes, c.description) {
 			p.Classes = append(p.Classes, c.description)
 		}
-		if !slices.Contains(p.Examples, c.example) && len(p.Examples) < 3 {
+		if !slices.Contains(p.Examples, c.example) {
 			p.Examples = append(p.Examples, c.example)
 		}
 	}

@@ -35,9 +35,6 @@ const (
 	MaxTimeout = 300
 )
 
-// Characters of a message and of a reply the events of a folder carry
-const clip = 500
-
 // Events of a hook folder as its HOOK.yaml names them
 const (
 	GatewayStartup   = "gateway:startup"
@@ -138,42 +135,42 @@ func Read(dir string, known func(point string) bool) (Folder, error) {
 	case errors.Is(err, fs.ErrNotExist):
 		return Folder{}, ErrNone
 	case err != nil:
-		return Folder{}, fmt.Errorf("%s of %s can't be read: %s", Manifest, base, strs.Sentence(reason(err)))
+		return Folder{}, fmt.Errorf("%s in %s can't be read: %s", Manifest, base, strs.Sentence(reason(err)))
 	}
 	data = bytes.TrimPrefix(data, []byte{0xef, 0xbb, 0xbf})
 	if !utf8.Valid(data) {
-		return Folder{}, fmt.Errorf("%s of %s is not text in UTF-8.", Manifest, base)
+		return Folder{}, fmt.Errorf("%s in %s is not UTF-8 text.", Manifest, base)
 	}
 	var doc any
 	if err := yaml.Unmarshal(data, &doc); err != nil {
-		return Folder{}, fmt.Errorf("%s of %s does not read as YAML: %s", Manifest, base, strs.Sentence(strings.TrimPrefix(err.Error(), "yaml: ")))
+		return Folder{}, fmt.Errorf("%s in %s is not valid YAML: %s", Manifest, base, strs.Sentence(strings.TrimPrefix(err.Error(), "yaml: ")))
 	}
 	var entry map[string]any
 	switch held := doc.(type) {
 	case nil:
-		return Folder{}, fmt.Errorf("%s of %s is empty, so it declares no hook.", Manifest, base)
+		return Folder{}, fmt.Errorf("%s in %s is empty, so it does not declare a hook.", Manifest, base)
 	case map[string]any:
 		if len(held) == 0 {
-			return Folder{}, fmt.Errorf("%s of %s is empty, so it declares no hook.", Manifest, base)
+			return Folder{}, fmt.Errorf("%s in %s is empty, so it does not declare a hook.", Manifest, base)
 		}
 		entry = held
 	case map[any]any:
-		return Folder{}, fmt.Errorf("%s of %s has a key that is no name, where keys such as events and command were expected.", Manifest, base)
+		return Folder{}, fmt.Errorf("%s in %s has a key that is not a name, instead of keys such as events and command.", Manifest, base)
 	default:
-		return Folder{}, fmt.Errorf("%s of %s is %s, where keys such as events and command were expected.", Manifest, base, kindOf(doc))
+		return Folder{}, fmt.Errorf("%s in %s is %s instead of keys such as events and command.", Manifest, base, kindOf(doc))
 	}
 	f := Folder{Dir: dir, Name: base, Timeout: Timeout}
 	if name, given := entry["name"]; given && name != nil {
 		text, ok := scalar(name)
 		if !ok || strings.TrimSpace(text) == "" {
-			return Folder{}, fmt.Errorf("The name in %s of %s is %s, where text was expected.", Manifest, base, kindOf(name))
+			return Folder{}, fmt.Errorf("The name in %s in %s is %s instead of text.", Manifest, base, kindOf(name))
 		}
 		f.Name = strings.TrimSpace(text)
 	}
 	if description, given := entry["description"]; given && description != nil {
 		text, ok := scalar(description)
 		if !ok {
-			return Folder{}, fmt.Errorf("The description in %s of %s is %s, where text was expected.", Manifest, base, kindOf(description))
+			return Folder{}, fmt.Errorf("The description in %s in %s is %s instead of text.", Manifest, base, kindOf(description))
 		}
 		f.Description = strings.TrimSpace(text)
 	}
@@ -182,13 +179,13 @@ func Read(dir string, known func(point string) bool) (Folder, error) {
 		return Folder{}, err
 	}
 	if len(names) == 0 {
-		return Folder{}, fmt.Errorf("%s of %s names no events, so its command never runs.", Manifest, base)
+		return Folder{}, fmt.Errorf("%s in %s has no events, so its command never runs.", Manifest, base)
 	}
 	for _, name := range names {
 		event, ok := eventOf(name, known)
 		if !ok {
-			return Folder{}, fmt.Errorf("%s of %s names the event %s, which is no event a hook runs on. Its events are %s, or a hook point of icebath "+
-				"by its name, such as pre_tool_call.", Manifest, base, name, strs.And(Events()))
+			return Folder{}, fmt.Errorf("%s in %s has the event %s, which is not a hook event. Hook events are %s, or an icebath hook point's "+
+				"name, such as pre_tool_call.", Manifest, base, name, strs.And(Events()))
 		}
 		if !slices.ContainsFunc(f.Events, func(e Event) bool { return e.Name == event.Name }) {
 			f.Events = append(f.Events, event)
@@ -198,17 +195,17 @@ func Read(dir string, known func(point string) bool) (Folder, error) {
 	text, isText := command.(string)
 	switch {
 	case given && command != nil && !isText:
-		return Folder{}, fmt.Errorf("The command in %s of %s is %s, where text was expected.", Manifest, base, kindOf(command))
+		return Folder{}, fmt.Errorf("The command in %s in %s is %s instead of text.", Manifest, base, kindOf(command))
 	case strings.TrimSpace(text) == "" && fsx.IsFile(filepath.Join(dir, "handler.py")):
-		return Folder{}, fmt.Errorf("%s of %s names no command. Its handler.py is Python source, which icebath does not load: name the program "+
+		return Folder{}, fmt.Errorf("%s in %s has no command. Its handler.py is Python source, which icebath does not load: set the program "+
 			"that handles the events in %s as command:, which reads each event as JSON on its input.", Manifest, base, Manifest)
 	case strings.TrimSpace(text) == "":
-		return Folder{}, fmt.Errorf("%s of %s names no command, so nothing runs on its events.", Manifest, base)
+		return Folder{}, fmt.Errorf("%s in %s has no command, so nothing runs on its events.", Manifest, base)
 	}
 	f.Command = strings.TrimSpace(text)
 	argv, err := strs.Shell(fsx.ExpandHome(f.Command))
 	if err != nil || len(argv) == 0 {
-		return Folder{}, fmt.Errorf("The command in %s of %s can't be read, because its quotes or escapes are not closed.", Manifest, base)
+		return Folder{}, fmt.Errorf("The command in %s in %s can't be read, because its quotes or escapes are not closed.", Manifest, base)
 	}
 	if !filepath.IsAbs(argv[0]) {
 		if local := filepath.Join(dir, filepath.FromSlash(argv[0])); fsx.IsFile(local) {
@@ -222,7 +219,7 @@ func Read(dir string, known func(point string) bool) (Folder, error) {
 	}
 	for _, key := range slices.Sorted(maps.Keys(entry)) {
 		if !slices.Contains([]string{"name", "description", "events", "command", "timeout"}, key) {
-			f.Notes = append(f.Notes, fmt.Sprintf("%s of %s has the key %s, which icebath does not read.", Manifest, base, key))
+			f.Notes = append(f.Notes, fmt.Sprintf("%s in %s has the key %s, which icebath ignores.", Manifest, base, key))
 		}
 	}
 	f.Files, f.Digest = sealed(manifest, data, dir, argv)
@@ -263,7 +260,7 @@ func eventNames(value any, base string) ([]string, error) {
 		for _, item := range v {
 			text, ok := scalar(item)
 			if !ok {
-				return nil, fmt.Errorf("An event in %s of %s is %s, where the name of an event was expected.", Manifest, base, kindOf(item))
+				return nil, fmt.Errorf("An event in %s in %s is %s instead of an event name.", Manifest, base, kindOf(item))
 			}
 			if text = strings.TrimSpace(text); text != "" {
 				out = append(out, text)
@@ -271,7 +268,7 @@ func eventNames(value any, base string) ([]string, error) {
 		}
 		return out, nil
 	}
-	return nil, fmt.Errorf("The events in %s of %s are %s, where a list was expected.", Manifest, base, kindOf(value))
+	return nil, fmt.Errorf("The events in %s in %s are %s instead of a list.", Manifest, base, kindOf(value))
 }
 
 // The event of the name, and the points it is heard on. false for a name that is no event a hook runs on
@@ -320,7 +317,7 @@ func seconds(value any, base string) (int, string) {
 	var n float64
 	switch v := value.(type) {
 	case bool:
-		return Timeout, fmt.Sprintf("The timeout in %s of %s is %s, where seconds were expected, so it may take %d seconds.", Manifest, base,
+		return Timeout, fmt.Sprintf("The timeout in %s in %s is %s instead of seconds, so it can take %d seconds.", Manifest, base,
 			strconv.FormatBool(v), Timeout)
 	case int:
 		n = float64(v)
@@ -333,19 +330,19 @@ func seconds(value any, base string) (int, string) {
 	case string:
 		parsed, err := strconv.ParseFloat(strings.TrimSpace(v), 64)
 		if err != nil {
-			return Timeout, fmt.Sprintf("The timeout in %s of %s is %q, where seconds were expected, so it may take %d seconds.", Manifest, base, v,
+			return Timeout, fmt.Sprintf("The timeout in %s in %s is %q instead of seconds, so it can take %d seconds.", Manifest, base, v,
 				Timeout)
 		}
 		n = math.Trunc(parsed)
 	default:
-		return Timeout, fmt.Sprintf("The timeout in %s of %s is %s, where seconds were expected, so it may take %d seconds.", Manifest, base,
+		return Timeout, fmt.Sprintf("The timeout in %s in %s is %s instead of seconds, so it can take %d seconds.", Manifest, base,
 			kindOf(value), Timeout)
 	}
 	switch {
 	case n < 1:
-		return Timeout, fmt.Sprintf("The timeout in %s of %s is less than a second, so it may take %d seconds.", Manifest, base, Timeout)
+		return Timeout, fmt.Sprintf("The timeout in %s in %s is less than a second, so it can take %d seconds.", Manifest, base, Timeout)
 	case n > MaxTimeout:
-		return MaxTimeout, fmt.Sprintf("The timeout in %s of %s is over the most of %d seconds, so it may take %d.", Manifest, base, MaxTimeout,
+		return MaxTimeout, fmt.Sprintf("The timeout in %s in %s is over the %d second limit, so it can take %d seconds.", Manifest, base, MaxTimeout,
 			MaxTimeout)
 	}
 	return int(n), ""
@@ -538,7 +535,7 @@ func Context(fired string, fields map[string]any, chat Chat) map[string]any {
 			"tool_names": names, "tools": tools}
 	case AgentEnd:
 		out := started(platform, session, chat, text("user_message"))
-		out["response"] = strs.Head(text("assistant_response"), clip)
+		out["response"] = text("assistant_response")
 		out["model"] = text("model")
 		out["provider"] = text("provider")
 		return out
@@ -573,10 +570,10 @@ func Context(fired string, fields map[string]any, chat Chat) map[string]any {
 	return map[string]any{}
 }
 
-// Context of a turn that starts: where, who, and the message, cut to 500 characters
+// started gives a starting turn's context: where, who, and the full message.
 func started(platform, session string, chat Chat, message string) map[string]any {
 	return map[string]any{"platform": platform, "user_id": chat.user(), "chat_id": chat.ID, "thread_id": chat.Thread, "chat_type": chat.kind(),
-		"session_id": session, "message": strs.Head(message, clip)}
+		"session_id": session, "message": message}
 }
 
 // A value read as a list, an empty one for anything else, so a list is never written as nothing

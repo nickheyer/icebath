@@ -16,7 +16,7 @@ func TestBannerArtInTextIsCellsInTheColorsItsTagsName(t *testing.T) {
 	red := color.RGBA{R: 0xff, A: 0xff}
 	cells := Text("\n⠀⠀\n[accent]I[/] [#ff0000 on surface]B[/]\n[bold]x界\n\n", look)
 	if len(cells) != 2 || len(cells[0]) != 9 || len(cells[1]) != 9 {
-		t.Fatalf("%d rows of %v cells, want 2 rows of 9", len(cells), len(cells[0]))
+		t.Fatalf("%d rows with %v cells, want 2 rows with 9", len(cells), len(cells[0]))
 	}
 	want := []mosaic.Cell{{Glyph: "I", Fg: accent}, {Glyph: " "}, {Glyph: "B", Fg: red, Bg: surface}}
 	for i, cell := range want {

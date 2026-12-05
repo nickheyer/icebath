@@ -104,7 +104,7 @@ func upscaleSchema(factors []int) map[string]any {
 		"path. Reference it in your response using the current platform's file-delivery convention.", []string{"image_url"}, map[string]any{
 		"image_url": tools.Property("string", "The image to upscale: a public URL or an absolute local file path from the conversation."),
 		"factor":    factor,
-		"prompt":    tools.Property("string", "What the image shows, used by some upscalers for sharpening. Optional."),
+		"prompt":    tools.Property("string", "Description of the image's content, used by some upscalers for sharpening. Optional."),
 	})
 }
 

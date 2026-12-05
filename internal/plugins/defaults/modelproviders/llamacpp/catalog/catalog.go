@@ -300,7 +300,7 @@ func Parse(data []byte) ([]Entry, error) {
 			}
 			for _, f := range entry.Downloads(variant) {
 				if f.Path == "" || f.Size <= 0 {
-					return nil, fmt.Errorf("A file of %s in the catalog has no path or no size.", entry.ID)
+					return nil, fmt.Errorf("A catalog file for %s has no path or no size.", entry.ID)
 				}
 			}
 		}

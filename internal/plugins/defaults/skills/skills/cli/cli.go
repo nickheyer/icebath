@@ -321,7 +321,7 @@ func configure(service skillsv1connect.SkillsServiceClient) *cobra.Command {
 				}
 			}
 			if len(installed) == 0 {
-				fmt.Fprintln(out, "No skills are installed yet. Find one with icebath skills search <query>, then install it with icebath skills install <identifier>.")
+				fmt.Fprintln(out, "No skills installed yet.")
 				return nil
 			}
 			input := cli.NewConsole(cmd)
@@ -645,8 +645,7 @@ func bundles(service skillsv1connect.SkillsServiceClient) *cobra.Command {
 		}
 		out := cmd.OutOrStdout()
 		if len(response.GetBundles()) == 0 {
-			fmt.Fprintf(out, "You have no skill bundles yet. Make one with:\n  icebath bundles create <name> --skill skill1 --skill skill2\nBundles are kept in %s.\n",
-				response.GetDir())
+			fmt.Fprintln(out, "No skill bundles yet.")
 			return nil
 		}
 		fmt.Fprintf(out, "%s:\n", strs.Count(len(response.GetBundles()), "skill bundle"))
@@ -713,7 +712,7 @@ func bundles(service skillsv1connect.SkillsServiceClient) *cobra.Command {
 		},
 	}
 	create.Flags().StringArrayVarP(&skillNames, "skill", "s", nil, "Skill to put in the bundle, repeat for each")
-	create.Flags().StringVarP(&description, "description", "d", "", "What the bundle is for, shown with its command")
+	create.Flags().StringVarP(&description, "description", "d", "", "Bundle description, shown with its command")
 	create.Flags().StringVarP(&instruction, "instruction", "i", "", "Instruction the model gets along with the skills")
 	create.Flags().BoolVarP(&force, "force", "f", false, "Replace a bundle that has this name")
 	root.AddCommand(

@@ -49,10 +49,10 @@ var (
 
 // StatusServiceClient is a client for the icebath.status.v1.StatusService service.
 type StatusServiceClient interface {
-	// The report of this install as a person reads it on their own computer: a line or two of each feature, every section, or every section
-	// and the checks that reach out; each secret shown by its ends, or only as set
+	// The report of this install as a user reads it on their own computer: a line or two of each feature, every section, or every section
+	// and the checks that reach out. Each secret shown by its ends, or only as set
 	Report(context.Context, *v1.ReportRequest) (*v1.ReportResponse, error)
-	// The setup summary a person pastes when asking for help: every section as plain text, each secret only as set unless keys are asked
+	// The setup summary a user pastes when asking for help: every section as plain text, each secret only as set unless keys are asked
 	// for, the whole text with every other secret in it masked
 	Dump(context.Context, *v1.DumpRequest) (*v1.DumpResponse, error)
 }
@@ -65,10 +65,10 @@ func NewStatusServiceClient(client *connect.Client) StatusServiceClient {
 
 // StatusServiceHandler is an implementation of the icebath.status.v1.StatusService service.
 type StatusServiceHandler interface {
-	// The report of this install as a person reads it on their own computer: a line or two of each feature, every section, or every section
-	// and the checks that reach out; each secret shown by its ends, or only as set
+	// The report of this install as a user reads it on their own computer: a line or two of each feature, every section, or every section
+	// and the checks that reach out. Each secret shown by its ends, or only as set
 	Report(context.Context, *v1.ReportRequest) (*v1.ReportResponse, error)
-	// The setup summary a person pastes when asking for help: every section as plain text, each secret only as set unless keys are asked
+	// The setup summary a user pastes when asking for help: every section as plain text, each secret only as set unless keys are asked
 	// for, the whole text with every other secret in it masked
 	Dump(context.Context, *v1.DumpRequest) (*v1.DumpResponse, error)
 }

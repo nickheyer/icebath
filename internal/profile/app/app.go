@@ -4,6 +4,7 @@ package app
 
 import (
 	"context"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -14,7 +15,6 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/app"
 	"github.com/nickheyer/icebath/v2/internal/profile"
 	profileconfig "github.com/nickheyer/icebath/v2/internal/profile/config"
-	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/config/v1/configv1connect"
 	profilev1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/profile/v1"
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/profile/v1/profilev1connect"
@@ -169,8 +169,8 @@ func elsewhere(row *profilev1.Profile) string {
 	return ""
 }
 
-// The first view: what a profile is, the profiles with the one this terminal uses marked, the row that adds another and the one that
-// describes them all. Opened at export, the export of the profile in use opens over it as the job the user came for
+// open shows the first view: what a profile is, the profiles with this terminal's profile marked, the row that adds another and the row
+// that describes them all. When opened at export, the current profile's export opens over it as the user's task.
 func (p *profiles) open(target string) tea.Cmd {
 	t := p.kit.Env.Theme
 	p.list = cards.NewList(p.kit.Env, cards.ListSpec{
@@ -179,7 +179,6 @@ func (p *profiles) open(target string) tea.Cmd {
 		Key:     Screen,
 		Context: cards.HubContext,
 		Primary: "hub.use",
-		Intro:   func() []string { return []string{"A profile is a separate set of settings, providers and sessions."} },
 		Columns: []render.Column{{}, {}, {Flex: 1}},
 		Rows: func() [][]string {
 			rows := make([][]string, 0, len(p.rows)+2)
@@ -200,6 +199,12 @@ func (p *profiles) open(target string) tea.Cmd {
 				return []string{"Generate missing profile descriptions from their skills and models. Keep descriptions you wrote."}
 			}
 			return []string{"Create, import or install a profile."}
+		},
+		Facts: func(i int) []render.Fact {
+			if row := p.at(i); row != nil {
+				return p.listFacts(row)
+			}
+			return nil
 		},
 		Empty: func() string { return tui.Waiting(p.loaded, p.err, "") },
 		Free:  map[string]bool{"hub.add": true, "hub.refresh": true},
@@ -248,12 +253,10 @@ func (p *profiles) open(target string) tea.Cmd {
 				return nil
 			},
 			"hub.refresh": func(*cards.List, int) tea.Cmd {
-				// The profiles listed stay while they are read again, a spinner under them until they are. A read that fails says why there
-				p.hub.Busy("Reading the profiles...")
+				// The profiles listed stay while they are read again, with a busy note until they are
+				note := p.hub.Busy("Reading the profiles...")
 				return p.load(func() tea.Cmd {
-					if p.hub.Waiting() {
-						p.hub.Quiet()
-					}
+					p.hub.Over(note)
 					return nil
 				})
 			},
@@ -280,7 +283,7 @@ func (p *profiles) open(target string) tea.Cmd {
 			p.point(name)
 			return p.page(name)
 		case named:
-			return p.hub.Fail("There is no profile named " + name + ".")
+			return p.hub.Fail("There is no profile " + name + ".")
 		}
 		return nil
 	}))
@@ -303,7 +306,7 @@ func (p *profiles) at(i int) *profilev1.Profile {
 	return p.rows[i]
 }
 
-// Which row after the profiles row i of the first view is: the one that adds a profile, otherwise the one that describes them all
+// extra returns the first view's row type after profile row i: the row that adds a profile, otherwise the row that describes all profiles.
 func (p *profiles) extra(i int) string {
 	if i == len(p.rows)+1 {
 		return rowDescribeAll
@@ -311,7 +314,8 @@ func (p *profiles) extra(i int) string {
 	return rowAdd
 }
 
-// Reads the profiles and the shell commands that open them, draws every list again and runs then
+// load reads the profiles and the shell commands that open them, draws every list again and runs then. A failed read raises a toast with
+// the reason, which also ends the reading's busy note, and the profiles read before stay listed.
 func (p *profiles) load(then func() tea.Cmd) tea.Cmd {
 	return tui.Async(func() func() tea.Cmd {
 		response, err := p.service.List(p.kit.Env.Ctx, &profilev1.ListRequest{})
@@ -327,16 +331,8 @@ func (p *profiles) load(then func() tea.Cmd) tea.Cmd {
 			p.list.Refresh()
 			p.views.Refresh()
 			switch {
-			case err != nil && (len(p.rows) > 0 || p.hub.Top() != p.list):
-				// What was read before stays listed, so why it could not be read again goes under it. The first view with nothing to
-				// list says why in place of its rows
-				return p.hub.Fail(tui.Reason(err))
 			case err != nil:
-				// No spinner stays under the reason the first view shows in place of its rows
-				if p.hub.Waiting() {
-					p.hub.Quiet()
-				}
-				return nil
+				return p.hub.Fail(tui.Reason(err))
 			case then == nil:
 				return nil
 			}
@@ -365,7 +361,7 @@ func (p *profiles) active() *profilev1.Profile {
 	return p.find(profile.Default)
 }
 
-// Puts the cursor of the first view on the profile
+// point moves the first view's cursor to the profile.
 func (p *profiles) point(name string) {
 	for i, row := range p.rows {
 		if row.GetName() == name {
@@ -374,51 +370,42 @@ func (p *profiles) point(name string) {
 	}
 }
 
-// Lines of what a profile is, under the row in hand: what it is for, then its model, skills, folder, shell command, distribution and former
-// names
+// details returns the lines under the row about a profile: why it can't be used, and what it is for.
 func (p *profiles) details(row *profilev1.Profile) []string {
-	t := p.kit.Env.Theme
 	var lines []string
 	if unusable := row.GetUnusable(); unusable != "" {
-		lines = append(lines, render.Warm(unusable, t))
+		lines = append(lines, render.Warm(unusable, p.kit.Env.Theme))
 	}
 	if description := strings.TrimSpace(row.GetDescription()); description != "" {
 		lines = append(lines, description)
 	}
-	var facts []string
-	if model := row.GetModel(); model != "" {
-		if row.GetProvider() != "" {
-			model += " · " + row.GetProvider()
-		}
-		facts = append(facts, "Model: "+model)
-	}
-	facts = append(facts, strs.Count(int(row.GetSkills()), "skill"))
-	lines = append(lines, render.Dim(strings.Join(facts, " · "), t), render.Dim("Folder: "+fsx.Tilde(row.GetPath()), t))
-	if alias := p.aliases[row.GetName()]; alias != "" {
-		lines = append(lines, render.Dim("Shell command: "+alias, t))
-	}
-	if row.GetDistribution() != "" {
-		lines = append(lines, render.Dim("Installed from the distribution "+row.GetDistribution()+version(row.GetDistributionVersion())+".", t))
-	}
-	if previous := row.GetPreviousNames(); len(previous) > 0 {
-		lines = append(lines, render.Dim("Was called "+strings.Join(previous, ", ")+".", t))
-	}
 	return lines
+}
+
+// listFacts returns a profile's labeled values under the list: its model, skills, folder, shell command, distribution and former names.
+func (p *profiles) listFacts(row *profilev1.Profile) []render.Fact {
+	model := row.GetModel()
+	if model != "" && row.GetProvider() != "" {
+		model += " · " + row.GetProvider()
+	}
+	dist := ""
+	if row.GetDistribution() != "" {
+		dist = row.GetDistribution() + version(row.GetDistributionVersion())
+	}
+	return []render.Fact{{Label: "Model", Value: model}, {Label: "Skills", Value: strs.Number(float64(row.GetSkills()))},
+		{Label: "Folder", Value: filepath.Clean(row.GetPath())}, {Label: "Shell command", Value: p.aliases[row.GetName()]},
+		{Label: "Distribution", Value: dist}, {Label: "Was called", Value: strings.Join(row.GetPreviousNames(), ", ")}}
 }
 
 // Switches this terminal to the profile, then tells every screen the profile's values of the settings it follows. Other terminals keep
 // their profile, and new terminals open with the profile Opens with names
 func (p *profiles) use(name string) tea.Cmd {
-	switching := "Switching to " + name + "..."
-	var waiting tea.Cmd
 	if p.hub != nil && p.hub.Shown() {
-		p.hub.Busy(switching)
-	} else {
-		waiting = p.kit.WM.Toast(switching, wm.Info, wm.DefaultToastTTL)
+		p.hub.Busy("Switching to " + name + "...")
 	}
 	// The screens are read here on the UI loop, which alone changes them, and their settings off it
 	followed := tui.Followed(p.kit.Screens())
-	return tea.Batch(waiting, tui.Async(func() func() tea.Cmd {
+	return tui.Async(func() func() tea.Cmd {
 		ctx := p.kit.Env.Ctx
 		// A switch that would move this terminal off its own server while work is under way there switches nothing and says why
 		if why := p.kit.Refuses(name, "", "switch"); why != "" {
@@ -435,7 +422,7 @@ func (p *profiles) use(name string) tea.Cmd {
 				return p.fail("This terminal did not switch to " + name + ". " + strs.Full(tui.Reason(err)))
 			}
 			now := used.GetProfile().GetName()
-			told := "This terminal uses " + now + " now. Open sessions keep their profile."
+			told := "This terminal now uses " + now + ", and open sessions keep their profile."
 			cmds := []tea.Cmd{p.kit.Changed(profileconfig.Active, strconv.Quote(now))}
 			for key, value := range values {
 				cmds = append(cmds, p.kit.Changed(key, value))
@@ -443,9 +430,9 @@ func (p *profiles) use(name string) tea.Cmd {
 			if p.hub != nil && p.hub.Shown() {
 				return tea.Batch(append(cmds, p.hub.Done(told), p.load(nil))...)
 			}
-			return tea.Batch(append(cmds, p.kit.WM.Toast(told, wm.Success, wm.DefaultToastTTL))...)
+			return tea.Batch(append(cmds, wm.Notify(told, wm.Success))...)
 		}
-	}))
+	})
 }
 
 // Value as YAML of each setting the screens follow, as the profile has it and as it is read for use, which is what the screens act on; one
@@ -473,9 +460,9 @@ func (p *profiles) startup(row *profilev1.Profile) tea.Cmd {
 	return tui.Call(p.hub, func() (*profilev1.SetOpeningResponse, error) {
 		return p.service.SetOpening(p.kit.Env.Ctx, &profilev1.SetOpeningRequest{Name: name})
 	}, func(set *profilev1.SetOpeningResponse) tea.Cmd {
-		told := "New terminals open with " + set.GetProfile().GetName() + " from now on. Open terminals keep their profile."
+		told := "New terminals now open with " + set.GetProfile().GetName() + ", and open terminals keep their profile."
 		if set.GetProfile().GetDefault() {
-			told = "New terminals open with the default profile from now on."
+			told = "New terminals now open with the default profile."
 		}
 		return tea.Batch(p.load(nil), p.hub.Done(told))
 	})
@@ -518,12 +505,12 @@ func (p *profiles) describeAll() tea.Cmd {
 	}, func() tea.Cmd { return p.load(nil) })
 }
 
-// Says why something failed under the page, or in a toast while it is not on screen
+// fail raises a failure toast through the page's hub, which also ends its busy note, or directly when the profiles have no hub.
 func (p *profiles) fail(text string) tea.Cmd {
-	if p.hub != nil && p.hub.Shown() {
+	if p.hub != nil {
 		return p.hub.Fail(text)
 	}
-	return p.kit.WM.Toast(text, wm.Error, wm.DefaultToastTTL)
+	return wm.Notify(text, wm.Error)
 }
 
 // Sentences joined into one paragraph, empty ones left out

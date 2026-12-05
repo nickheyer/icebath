@@ -540,10 +540,10 @@ func (v *Verbs) show(c *call) (string, error) {
 			attempts = append(attempts, fmt.Sprintf("  #%-3d %-12s @%s  %s  %s", run.ID, outcome, cmp.Or(run.Profile, "-"), elapsed,
 				when(run.Started)))
 			if run.Summary != "" {
-				attempts = append(attempts, "        → "+opening(run.Summary, 160))
+				attempts = append(attempts, indented("        → ", run.Summary))
 			}
 			if run.Error != "" {
-				attempts = append(attempts, "        ! "+opening(run.Error, 160))
+				attempts = append(attempts, indented("        ! ", run.Error))
 			}
 		}
 		section(fmt.Sprintf("Runs (%d):", len(runs)), attempts...)
@@ -799,7 +799,7 @@ func (v *Verbs) setModel(c *call) (string, error) {
 		}
 	}
 	_, err = c.store.SetModel(c.ctx, id, model, vendor, effort, c.actor())
-	if said, ok := v.refused(c.ctx, c.store, err, id, "no such task: "+id, "", "cannot set the model of "+id); ok {
+	if said, ok := v.refused(c.ctx, c.store, err, id, "no such task: "+id, "", "cannot set the model for "+id); ok {
 		return "", errors.New(said)
 	}
 	if err != nil {
@@ -824,8 +824,8 @@ func (v *Verbs) setModel(c *call) (string, error) {
 	return fmt.Sprintf("Cleared model override on %s (worker uses its profile default)", id), nil
 }
 
-// Points the task at another workspace from its next run on, named as --workspace and --branch of create name one, such as a task an
-// import parked, whose folder was one of the computer it came from
+// rehome points the task at another workspace from its next run, given in create's --workspace and --branch syntax. It fixes a task
+// that an import parked because its folder was on the original computer
 func (v *Verbs) rehome(c *call) (string, error) {
 	if len(c.Words) != 2 {
 		return "", c.Wrong("Give the task, then its workspace: scratch, worktree, worktree:<path>, dir or dir:<path>.")
@@ -836,7 +836,7 @@ func (v *Verbs) rehome(c *call) (string, error) {
 		return "", err
 	}
 	landed, err := c.store.Rehome(c.ctx, id, workspace, c.actor())
-	if said, ok := v.refused(c.ctx, c.store, err, id, "no such task: "+id, "", "cannot set the workspace of "+id); ok {
+	if said, ok := v.refused(c.ctx, c.store, err, id, "no such task: "+id, "", "cannot set the workspace for "+id); ok {
 		return "", errors.New(said)
 	}
 	if err != nil {
@@ -1087,9 +1087,10 @@ func (v *Verbs) judged(ctx context.Context, from From, store *board.Store, task 
 	case verdict.Done:
 		return ""
 	case verdict.Blocked:
-		return fmt.Sprintf("kanban: goal %s of %s rejected: judge ruled the goal unachievable — %s. %s", handoff, task.ID, reason, blocked)
+		return fmt.Sprintf("kanban: goal %s for %s rejected because the judge ruled the goal unachievable: %s. %s", handoff, task.ID, reason,
+			blocked)
 	}
-	return fmt.Sprintf("kanban: goal %s of %s rejected by judge: %s. %s", handoff, task.ID, reason, more)
+	return fmt.Sprintf("kanban: goal %s for %s rejected by judge: %s. %s", handoff, task.ID, reason, more)
 }
 
 // Changes the title, the details or the priority of the task, or the result of a done task with the summary and metadata of its last
@@ -1489,13 +1490,13 @@ func (v *Verbs) unlink(c *call) (string, error) {
 	return fmt.Sprintf("Unlinked %s -> %s", parent, child), nil
 }
 
-// Moves the task by one of the moves the board offers it, as the screen asks once the user agreed that the worker running it stops: a
-// hand-off closes the worker's run with it, a block or a park closes that run as the worker's own would and stops its turn, and an archive
-// stops it as it always does. The reason is kept as that move keeps one, a block waits on the kind given, none for any, and a park lasts
-// until the time given, the zero time for an unblock. A user who marks a task done gives the evidence a completion asks by doing so,
-// and passes the gate of a swarm's verifier. What there is to tell beyond the column it landed in, which the screen says itself: a block
-// that went to triage as a loop or was kept as needs_input with no parent to wait on, or why a ready task would wait. Otherwise an error
-// saying why it did not move
+// move applies one of the board's moves to the task when the screen requests it, after the user agrees to stop the task's running
+// worker. A hand-off closes the worker's run, a block or a park closes that run the same way as the worker's own block or park and stops
+// its turn, and an archive stops it as usual. Each move saves the reason in its usual way. A block waits on the given kind, or on any
+// kind when kind is empty. A park lasts until the given time, and the zero time means an unblock. A user who marks a task done provides
+// the completion evidence and passes a swarm verifier's gate. It returns a note only when there is more to report than the new column,
+// which the screen already shows: a block that went to triage as a loop or was saved as needs_input with no parent task, or a warning
+// about a ready task that can't start yet. It returns an error when the task did not move
 func (v *Verbs) move(ctx context.Context, from From, store *board.Store, task board.Task, by, reason, kind string,
 	until time.Time) (string, error) {
 	actor, id := cmp.Or(strings.TrimSpace(from.Profile), "user"), task.ID

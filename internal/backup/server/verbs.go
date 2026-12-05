@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -13,7 +14,6 @@ import (
 	backupconfig "github.com/nickheyer/icebath/v2/internal/backup/config"
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/slash"
-	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
@@ -81,7 +81,7 @@ func (v *Verbs) verbs(command string) []verb {
 			run: v.archives},
 		{name: "create", aliases: []string{"take", "new"}, usage: "create [--profile name]... [--alone] [--bare] [--to file]",
 			about: "Take a full backup into one signed archive", flags: "alone bare", values: "to", lists: "profile", run: v.create},
-		{name: "contents", usage: "contents [--profile name]... [--alone] [--bare]", about: "What a full backup would hold now",
+		{name: "contents", usage: "contents [--profile name]... [--alone] [--bare]", about: "List a full backup's contents without taking it",
 			flags: "alone bare", lists: "profile", reads: true, run: v.contents},
 		{name: "verify", aliases: []string{"check-archive"}, usage: "verify <archive|number>",
 			about: "Check an archive's signature and every file in it", reads: true, run: v.verify},
@@ -162,9 +162,9 @@ func (v *Verbs) archives(c *call) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	lines := []string{"Archives in " + fsx.Tilde(v.backup.Folder()) + ":"}
+	lines := []string{"Archives in " + filepath.Clean(v.backup.Folder()) + ":"}
 	if len(archives) == 0 {
-		lines = append(lines, "None yet. /backup create takes one.")
+		lines = append(lines, "No archives yet.")
 	}
 	for i, a := range archives {
 		if a.Manifest == nil {
@@ -226,17 +226,19 @@ func (v *Verbs) create(c *call) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	lines := []string{fmt.Sprintf("Saved %s: %s of %s, %s.", fsx.Tilde(made.Path), strs.Count(len(made.Manifest.Members), "file"),
+	lines := []string{fmt.Sprintf("Saved %s: %s from %s, %s.", filepath.Clean(made.Path), strs.Count(len(made.Manifest.Members), "file"),
 		strs.And(made.Manifest.Profiles), size(made.Size))}
 	if !made.Manifest.Secrets {
-		lines = append(lines, "It contains no keys or passwords.")
+		lines = append(lines, "It has no keys or passwords.")
 	}
 	if len(made.Manifest.Left) > 0 {
 		lines = append(lines, "Excluded by settings: "+strs.And(made.Manifest.Left)+".")
 	}
 	if made.Incomplete() {
-		lines = append(lines, "It is incomplete. "+strs.Count(len(made.Manifest.Failed), "file")+" could not be taken: "+
-			strings.Join(made.Manifest.Failed[:min(5, len(made.Manifest.Failed))], "; ")+".")
+		lines = append(lines, "It is incomplete. "+strs.Count(len(made.Manifest.Failed), "file")+" could not be taken:")
+		for _, failed := range made.Manifest.Failed {
+			lines = append(lines, "  "+failed)
+		}
 	}
 	if len(made.Pruned) > 0 {
 		lines = append(lines, "Removed "+strs.Count(len(made.Pruned), "older archive")+" past those kept.")
@@ -282,16 +284,16 @@ func (v *Verbs) verify(c *call) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return verdictText(fsx.Tilde(path), verdict), nil
+	return verdictText(filepath.Clean(path), verdict), nil
 }
 
-// What a verification found, in words
+// verdictText returns all findings from a verification, in words.
 func verdictText(what string, verdict backup.Verdict) string {
 	head := what + " holds " + strs.Count(len(verdict.Manifest.Members), "file") + ", " + verdict.Signer.String()
 	if len(verdict.Problems) == 0 {
 		return head + ". Every file is intact."
 	}
-	return head + ". It is not whole:\n" + strings.Join(verdict.Problems[:min(10, len(verdict.Problems))], "\n")
+	return head + ". It is not whole:\n" + strings.Join(verdict.Problems, "\n")
 }
 
 func (v *Verbs) restore(c *call) (string, error) {
@@ -305,7 +307,7 @@ func (v *Verbs) restore(c *call) (string, error) {
 		Common: c.Has("common"), Trust: c.Has("trust"), Others: true})
 }
 
-// Restores the backup at the path and says what came of it
+// restoring restores the backup at the path and reports the outcome, with every failure.
 func (v *Verbs) restoring(c *call, path string, r backup.Restoring) (string, error) {
 	outcome, err := v.backup.Restore(c.ctx, path, r, nil)
 	if untrusted, ok := errors.AsType[*backup.UntrustedError](err); ok {
@@ -316,16 +318,18 @@ func (v *Verbs) restoring(c *call, path string, r backup.Restoring) (string, err
 	}
 	parts := slices.Clone(outcome.Scope.Profiles)
 	if outcome.Scope.Shared {
-		parts = append(parts, "what every profile shares")
+		parts = append(parts, "shared data")
 	}
-	lines := []string{fmt.Sprintf("Restored %s of %s.", strs.Count(outcome.Written, "file"), strs.And(parts))}
+	lines := []string{fmt.Sprintf("Restored %s (%s).", strs.Count(outcome.Written, "file"), strs.And(parts))}
 	if outcome.Undo != "" {
-		lines = append(lines, "What it wrote over is in the snapshot "+outcome.Undo+": /snapshot restore "+outcome.Undo+" brings it back.")
+		lines = append(lines, "The overwritten files are in snapshot "+outcome.Undo+". Run /snapshot restore "+outcome.Undo+" to restore them.")
 	}
 	lines = append(lines, outcome.Fewer...)
 	if len(outcome.Failed) > 0 {
-		lines = append(lines, strs.Count(len(outcome.Failed), "file")+" could not be written: "+
-			strings.Join(outcome.Failed[:min(5, len(outcome.Failed))], "; ")+".")
+		lines = append(lines, strs.Count(len(outcome.Failed), "file")+" could not be written:")
+		for _, failed := range outcome.Failed {
+			lines = append(lines, "  "+failed)
+		}
 	}
 	if len(outcome.Kept) > 0 {
 		lines = append(lines, "Kept "+strs.Count(len(outcome.Kept), "local file")+".")
@@ -341,7 +345,7 @@ func (v *Verbs) remove(c *call) (string, error) {
 	if err := v.backup.Remove(c.ctx, path); err != nil {
 		return "", err
 	}
-	return "Removed " + fsx.Tilde(path) + ".", nil
+	return "Removed " + filepath.Clean(path) + ".", nil
 }
 
 // The count the verb's only word gives, zero when it has none
@@ -381,7 +385,7 @@ func (v *Verbs) check(c *call) (string, error) {
 	}
 	lines := []string{strs.Count(len(found), "database") + " failed the check:"}
 	for _, d := range found {
-		line := fmt.Sprintf("  %s (%s): %s", d.Title, fsx.Tilde(d.Path), d.Problem)
+		line := fmt.Sprintf("  %s (%s): %s", d.Title, filepath.Clean(d.Path), d.Problem)
 		if d.Copy != "" {
 			line += " The snapshot " + d.Copy + " holds a good copy."
 		}
@@ -417,7 +421,7 @@ func (v *Verbs) snapshots(c *call) (string, error) {
 		return "", err
 	}
 	if len(snapshots) == 0 {
-		return "No snapshots yet. /snapshot create takes one.", nil
+		return "No snapshots yet.", nil
 	}
 	lines := []string{"Snapshots, the newest first:"}
 	for i, s := range snapshots {

@@ -19,7 +19,7 @@ func Register(registry *security.Registry) {
 
 func (checks) Checks(*config.Config) []security.Check {
 	return []security.Check{
-		{Name: "teams_pipeline.content", Title: "What Teams meetings send", Run: content},
+		{Name: "teams_pipeline.content", Title: "Teams meeting content", Run: content},
 		{Name: "teams_pipeline.token", Title: "A user's Graph token", Run: token},
 	}
 }

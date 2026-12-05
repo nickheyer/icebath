@@ -26,7 +26,7 @@ func working() config.Section {
 		Key:    WorkingKey,
 		Global: true,
 		Title:  "Notifications",
-		About:  "Notifications and progress display",
+		About:  "Bells, progress messages and token count",
 		Group:  config.GroupApp,
 		Order:  28,
 		Settings: []config.Setting{

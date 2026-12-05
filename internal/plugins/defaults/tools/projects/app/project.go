@@ -400,7 +400,7 @@ func (p *page) addFolder(project *projectsv1.Project) tea.Cmd {
 		Title: "Add a folder to " + project.GetTitle(),
 		Fields: []cards.Field{
 			{ID: "folder", Label: "Folder", Value: p.offered(), Path: cards.PathFolder, Base: base, Required: true},
-			{ID: "label", Label: "Label", Help: "What the folder is to the project"},
+			{ID: "label", Label: "Label", Help: "The folder's role in the project, such as web"},
 			{ID: "main", Label: "Main folder", Kind: cards.FieldBool, Value: "false",
 				Help: "The folder its sessions and task worktrees start in from now on"},
 		},
@@ -428,7 +428,7 @@ func (p *page) addFolder(project *projectsv1.Project) tea.Cmd {
 // Takes a folder picked from the project's out of it after the question, the folder itself left as it is
 func (p *page) removeFolder(project *projectsv1.Project) tea.Cmd {
 	id := project.GetId()
-	title := "Remove a folder of " + project.GetTitle()
+	title := "Remove a folder from " + project.GetTitle()
 	return p.kit.Pick(p.hub, title, "Remove", folderChoices(project), "", func(choice tui.Choice) tea.Cmd {
 		path := choice.ID
 		question := cards.Question{Verb: "Remove",
@@ -451,7 +451,7 @@ func (p *page) removeFolder(project *projectsv1.Project) tea.Cmd {
 // Makes a folder picked from the project's its main folder, the main one in hand as the list opens. The main one picked does nothing
 func (p *page) setMain(project *projectsv1.Project) tea.Cmd {
 	id, current := project.GetId(), mainOf(project)
-	title := "Main folder of " + project.GetTitle()
+	title := project.GetTitle() + " main folder"
 	return p.kit.Pick(p.hub, title, "Choose", folderChoices(project), current, func(choice tui.Choice) tea.Cmd {
 		if choice.ID == current {
 			return nil
@@ -462,7 +462,7 @@ func (p *page) setMain(project *projectsv1.Project) tea.Cmd {
 		}, outcome{
 			was: project,
 			said: func(now *projectsv1.Project, changed *projectsv1.ChangeResponse) (string, bool) {
-				said := fsx.Tilde(cmp.Or(mainOf(now), choice.ID)) + " is the main folder of " + now.GetTitle() + " now."
+				said := fsx.Tilde(cmp.Or(mainOf(now), choice.ID)) + " is now " + now.GetTitle() + "'s main folder."
 				return told(said, changed.GetMessage()), false
 			},
 		})
@@ -476,7 +476,7 @@ func (p *page) label(project *projectsv1.Project) tea.Cmd {
 	if len(folders) == 1 {
 		return p.relabel(project, folders[0])
 	}
-	title := "Label a folder of " + project.GetTitle()
+	title := "Label a folder in " + project.GetTitle()
 	return p.kit.Pick(p.hub, title, "Label", folderChoices(project), "", func(choice tui.Choice) tea.Cmd {
 		at := slices.IndexFunc(folders, func(folder *projectsv1.Folder) bool { return folder.GetPath() == choice.ID })
 		if at < 0 {
@@ -491,7 +491,7 @@ func (p *page) label(project *projectsv1.Project) tea.Cmd {
 // typed when the service refused
 func (p *page) relabel(project *projectsv1.Project, folder *projectsv1.Folder) tea.Cmd {
 	id, path := project.GetId(), folder.GetPath()
-	field := cards.Field{ID: "label", Label: "Label", Value: folder.GetLabel(), Select: true, Help: "What the folder is to the project"}
+	field := cards.Field{ID: "label", Label: "Label", Value: folder.GetLabel(), Select: true, Help: "The folder's role in the project, such as web"}
 	return p.question("Label for "+fsx.Tilde(path), field, "Save", func(f *cards.Form, text string) tea.Cmd {
 		label := strs.Line(text)
 		if label == folder.GetLabel() {
@@ -549,7 +549,7 @@ func (p *page) unbind(project *projectsv1.Project) tea.Cmd {
 		}
 		choices = append(choices, tui.Choice{ID: slug, Title: name, Detail: slug})
 	}
-	return p.kit.Pick(p.hub, "Unbind a board of "+project.GetTitle(), "Unbind", choices, "", func(choice tui.Choice) tea.Cmd {
+	return p.kit.Pick(p.hub, "Unbind a board from "+project.GetTitle(), "Unbind", choices, "", func(choice tui.Choice) tea.Cmd {
 		return p.change(nil, func(session string) (*projectsv1.ChangeResponse, error) {
 			return p.service.Bind(p.kit.Env.Ctx, &projectsv1.BindRequest{Profile: p.profile, Board: choice.ID, Session: session,
 				Archived: true})
@@ -581,7 +581,7 @@ func (p *page) archive(project *projectsv1.Project) tea.Cmd {
 	}
 	text += "."
 	if p.active(project) {
-		text += " New sessions of " + p.named + " start in your home folder again."
+		text += " New sessions on " + p.named + " start in your home folder again."
 	}
 	p.list.Confirm(cards.Question{Text: text, Verb: "Archive"}, func() tea.Cmd {
 		return p.change(nil, func(session string) (*projectsv1.ChangeResponse, error) {

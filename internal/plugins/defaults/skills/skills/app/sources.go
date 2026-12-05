@@ -26,13 +26,7 @@ func (s *screen) sources() tea.Cmd {
 		Key:     Screen + ":sources",
 		Context: cards.HubContext,
 		Primary: "hub.use",
-		Intro: func() []string {
-			lines := []string{"GitHub repositories the skill hub searches besides its registries."}
-			if len(s.taps) == 0 {
-				lines = append(lines, "No sources yet.")
-			}
-			return lines
-		},
+		Intro:   func() []string { return []string{"GitHub repositories the skill hub searches besides its registries."} },
 		Columns: configapp.Columns,
 		Rows: func() [][]string {
 			rows := make([][]string, 0, len(s.taps)+1)
@@ -88,7 +82,7 @@ func (s *screen) addSource(list *cards.List) tea.Cmd {
 		}
 		return ""
 	}, Help: "A GitHub repository of skills."}
-	folder := cards.Field{ID: "folder", Label: "Folder", Help: "The folder of the repository that holds its skills."}
+	folder := cards.Field{ID: "folder", Label: "Folder", Help: "The repository folder that contains its skills."}
 	return f.Ask("", []cards.Field{repository, folder}, "Add", func(values map[string]string) tea.Cmd {
 		repo := strings.TrimSpace(values["repo"])
 		return tea.Batch(f.End(), s.tap(repo, values["folder"], false, func() {
@@ -104,8 +98,8 @@ func (s *screen) removeSource(l *cards.List, repo string) tea.Cmd {
 	return nil
 }
 
-// Adds a source with the folder of its skills, gives one there already the folder, or removes it, the note saying what happened. Once it
-// was added and the sources are read again, after puts it in hand
+// tap adds a source with its skills folder, sets the folder on an existing source, or removes the source, and shows a note with the
+// result. After an add or folder change, after runs when the sources are read again
 func (s *screen) tap(repo, folder string, remove bool, after func()) tea.Cmd {
 	s.hub.Busy("Saving...")
 	known := slices.ContainsFunc(s.taps, func(tap *skillsv1.SkillTap) bool { return tap.GetRepo() == repo })
@@ -123,7 +117,7 @@ func (s *screen) tap(repo, folder string, remove bool, after func()) tea.Cmd {
 		case response.GetChanged() && known:
 			s.after = after
 			shown := cmp.Or(strings.Trim(strings.TrimSpace(folder), "/"), "skills")
-			return done("The skill hub now reads the skills of " + repo + " from its " + shown + " folder.")
+			return done("The skill hub now reads skills in " + repo + " from the " + shown + " folder.")
 		case response.GetChanged():
 			s.after = after
 			return done("Added " + repo + ". The skill hub searches it now.")

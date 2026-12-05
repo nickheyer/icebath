@@ -106,8 +106,8 @@ func Parse(key string, table map[string]any, shared string, posted func(kind str
 		case secret == NoAuth:
 			r.Unsigned = true
 		case strings.Contains(secret, "${"):
-			r.Problems = append(r.Problems, fmt.Sprintf("%s: the secret of %s names %s, which the profile does not set, so it reads as written. "+
-				"Set the variable, or a secret store that gives it.", at, secretKey(key, at, r.Shared), secret))
+			r.Problems = append(r.Problems, fmt.Sprintf("%s: the secret at %s refers to %s, which the profile does not set, so it is used literally. "+
+				"Set the variable, or a secret store that provides it.", at, secretKey(key, at, r.Shared), secret))
 		case !r.Unsigned:
 			r.Secret = secret
 		}

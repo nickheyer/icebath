@@ -293,9 +293,9 @@ func Zipped(data []byte) bool {
 	return bytes.HasPrefix(data, []byte("PK\x03\x04"))
 }
 
-// The pet a zip holds, as petdex hands pets out and Export writes them: its pet.json, its sheet and the extension of the sheet's file. The
-// sheet is the file pet.json names, otherwise one of the usual names, otherwise the only picture of the zip. Files are read from the folder
-// that holds pet.json, or from the top
+// Unpack returns the pet in a zip, in the format petdex shares pets and Export writes them: its pet.json, its sheet and the sheet file's
+// extension. The sheet is the file pet.json gives, otherwise a file with one of the usual names, otherwise the zip's only picture. Files
+// are read from the folder that contains pet.json, or from the top.
 func Unpack(data []byte) (Manifest, []byte, string, error) {
 	archive, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
 	if err != nil {
@@ -375,7 +375,9 @@ func Unpack(data []byte) (Manifest, []byte, string, error) {
 	return Manifest{}, nil, "", errors.New("the zip has no sprite sheet")
 }
 
-// Name of a folder for a pet of the title: lower case letters and digits, every run of anything else a dash. Pet for a title with none
+// Slug returns a folder name for a pet with the title: lower case ASCII letters and digits, every run of anything else a dash, or "pet" for
+// a title without any. It keeps at most 200 characters, within the file system's 255-byte name limit with room for a number that tells
+// two pets with one title apart.
 func Slug(title string) string {
 	var b strings.Builder
 	dash := false
@@ -391,8 +393,8 @@ func Slug(title string) string {
 		}
 	}
 	slug := strings.TrimRight(b.String(), "-")
-	if len(slug) > 60 {
-		slug = strings.TrimRight(slug[:60], "-")
+	if len(slug) > 200 {
+		slug = strings.TrimRight(slug[:200], "-")
 	}
 	if slug == "" {
 		return "pet"
@@ -413,7 +415,8 @@ func Unique(name string, taken func(name string) bool) string {
 	}
 }
 
-// Short title of a pet a user described: the first three words of the words, each capitalized, 28 characters at most. Empty for none
+// TitleOf returns a short title for a pet from its description: the first three words, each capitalized, with words dropped from the end
+// past titleMost characters. It returns "" for an empty description.
 func TitleOf(words string) string {
 	fields := strings.Fields(words)
 	fields = fields[:min(len(fields), 3)]
@@ -421,6 +424,12 @@ func TitleOf(words string) string {
 		r, size := utf8.DecodeRuneInString(strings.ToLower(word))
 		fields[i] = string(unicode.ToUpper(r)) + strings.ToLower(word)[size:]
 	}
-	title := []rune(strings.Join(fields, " "))
-	return strings.TrimSpace(string(title[:min(len(title), 28)]))
+	for len(fields) > 1 && utf8.RuneCountInString(strings.Join(fields, " ")) > titleMost {
+		fields = fields[:len(fields)-1]
+	}
+	return strings.Join(fields, " ")
 }
+
+// titleMost is the character limit for a title that TitleOf makes from several words. A title is never cut inside a word, so a single
+// longer word stays whole.
+const titleMost = 28

@@ -57,8 +57,8 @@ func (r report) Sections(ctx context.Context, ask status.Ask) []status.Section {
 	return []status.Section{{Name: status.Safety, Rows: []status.Row{row}}}
 }
 
-// What the key proxy of the profile wrote of its own work while it is turned on, and the audit of its requests once it writes one, which
-// the debug report carries the end of and the logs keep within their size
+// Logs returns the profile's key proxy log while the proxy is turned on, and its request audit after the proxy writes the audit. The
+// debug report includes their last lines, and the logs are capped at their size limit
 func (r report) Logs(cfg *config.Config) []status.Log {
 	if !cfg.GetBool(ironconfig.Enabled) {
 		return nil

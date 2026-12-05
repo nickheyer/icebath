@@ -228,8 +228,8 @@ func (r *Registry) Overridden(cfg *config.Config, model string) (string, bool) {
 	return Overridden(model, table, cfg.Order(key))
 }
 
-// Effort a model of the profile thinks with where nothing of its own names one: the per-model override, otherwise the profile's one effort;
-// false when neither names one
+// EffortOf returns the reasoning effort for a profile model without its own effort setting: the per-model override, otherwise the
+// profile's single effort. It returns false when neither sets an effort.
 func (r *Registry) EffortOf(cfg *config.Config, model string) (string, bool) {
 	if effort, ok := r.Overridden(cfg, model); ok {
 		return effort, true

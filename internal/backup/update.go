@@ -3,12 +3,12 @@ package backup
 import (
 	"context"
 	"fmt"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
 
 	backupconfig "github.com/nickheyer/icebath/v2/internal/backup/config"
-	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
@@ -23,10 +23,10 @@ type Taken struct {
 // How long the backup before an update waits for a backup or a restore going on
 const updateWait = time.Minute
 
-// Takes what the user asked for this update, or what Before an update says when mode is empty: off takes nothing, snapshot the snapshot
-// of every profile, full the snapshot and an archive of everything in the folder of archives, keys and passwords in it as it stays on this
-// computer. A database the snapshot finds damaged is said, with whether the snapshot holds a good copy of it. Each step is said as a line
-// a user reads, say may be nil
+// BeforeUpdate takes what the user asked for this update, or what Before an update says when mode is empty: off takes nothing, snapshot
+// takes the snapshot of every profile, and full takes the snapshot and an archive of everything in the archive folder, with keys and
+// passwords because the archive stays on this computer. It reports a database the snapshot finds damaged, and whether the snapshot has a
+// good copy of it. Each step is reported to the user through say, which may be nil.
 func (b *Backup) BeforeUpdate(ctx context.Context, mode string, say func(line string)) Taken {
 	if say == nil {
 		say = func(string) {}
@@ -75,10 +75,10 @@ func (b *Backup) BeforeUpdate(ctx context.Context, mode string, say func(line st
 		problem("No full backup was taken before the update: " + strs.Sentence(err.Error()) + " The update goes on without one.")
 	case made.Incomplete():
 		taken.Archive = made.Path
-		problem(fmt.Sprintf("The full backup %s is incomplete: %s", fsx.Tilde(made.Path), problems(made.Manifest.Failed, 3)))
+		problem(fmt.Sprintf("The full backup %s is incomplete: %s", filepath.Clean(made.Path), problems(made.Manifest.Failed)))
 	default:
 		taken.Archive = made.Path
-		say(fmt.Sprintf("Saved %s (%s, %s).", fsx.Tilde(made.Path), strs.Size(float64(made.Size)), strs.Rounded(time.Since(started))))
+		say(fmt.Sprintf("Saved %s (%s, %s).", filepath.Clean(made.Path), strs.Size(float64(made.Size)), strs.Rounded(time.Since(started))))
 	}
 	return taken
 }

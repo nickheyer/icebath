@@ -56,7 +56,8 @@ func (r report) Sections(ctx context.Context, ask status.Ask) []status.Section {
 	}
 	if len(statuses) > 0 && !statuses[0].Here {
 		rows = append(rows, status.Row{Label: "Kept by", Value: "Another icebath on this computer",
-			Notes: []string{"The icebath that runs the schedules of " + cfg.Profile() + " keeps its chat apps connected, such as icebath server."}})
+			Notes: []string{"Another icebath, such as icebath server, runs the " + cfg.Profile() + " profile's schedules and keeps its chat apps " +
+				"connected."}})
 	}
 	return []status.Section{{Name: status.Chats, Rows: rows}}
 }

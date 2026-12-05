@@ -247,7 +247,7 @@ func (r *reader) floor(cfg *config.Config, command string, sudoPassword bool) *t
 	}
 	if target := deletesRuntime(cfg, command); target != "" {
 		log.Warn().Str("target", target).Str("command", strs.Head(command, logged)).Msg("Runtime self-delete block")
-		return hardlineRefusal(cfg, "recursive/any delete of "+target, command)
+		return hardlineRefusal(cfg, "recursive/any delete targeting "+target, command)
 	}
 	if description := r.sudoGuess(command, sudoPassword); description != "" {
 		log.Warn().Str("description", description).Str("command", strs.Head(command, logged)).Msg("Sudo stdin guard block")

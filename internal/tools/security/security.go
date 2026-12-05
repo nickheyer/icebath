@@ -82,8 +82,8 @@ func (c checks) code(_ context.Context, cfg *config.Config) ([]security.Finding,
 				source = "the MCP server " + def.MCP
 			}
 			finding.Severity, finding.Title = security.Medium, label+" looks like it runs commands while the "+why.Group+" is off"
-			finding.About = "It is a tool of " + source + ", and its name or description says it runs commands or code, yet " + source +
-				" does not say so to icebath. So it is offered while the " + why.Group + " is off, and the agent can run commands through it."
+			finding.About = "It is a tool from " + source + ", and its name or description says it runs commands or code, but " + source +
+				" does not declare this to icebath. So it is offered while the " + why.Group + " is off, and the agent can run commands through it."
 			finding.Fix = "Turn " + label + " off in /tools while the " + why.Group + " is off, or have " + source + " say that it runs code, " +
 				"so it goes with the " + why.Group + "."
 		default:

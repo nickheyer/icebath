@@ -42,9 +42,9 @@ func Title(target string) string {
 // What the target's file holds, as a user reads it
 func About(target string) string {
 	if target == User {
-		return "What the agent knows of who you are and how you work"
+		return "The agent's notes on who you are and how you work"
 	}
-	return "What the agent noted about your setup, its tools and its lessons"
+	return "The agent's notes on your setup, its tools and lessons learned"
 }
 
 // Heading of the target's block of the system prompt
@@ -369,7 +369,7 @@ func sanitize(entry, file string) string {
 	if pattern == "" {
 		return entry
 	}
-	return fmt.Sprintf("[An entry of %s was left out: it matches %s, a pattern of text that could steer the agent. The user can remove it on "+
+	return fmt.Sprintf("[An entry in %s was left out: it matches %s, a pattern of text that could steer the agent. The user can remove it on "+
 		"the Memory screen.]", file, pattern)
 }
 

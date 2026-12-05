@@ -10,12 +10,12 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // Another coding agent of this computer whose conversations icebath imports, such as Claude Code: what an importer plugin registers
@@ -110,8 +110,8 @@ func (r *Registry) Claim(path string, getenv func(name string) string) []Importe
 	return out
 }
 
-// Conversations of the agent under its root, newest file first, at most limit of them with a message each. Only the newest files are read,
-// one at a time until there are enough
+// Discover returns the agent's conversations under its root, newest file first, each with a message: every conversation, or the newest
+// limit conversations when limit is above zero, reading the newest files one at a time until it has them.
 func (i Importer) Discover(root string, limit int) []*Imported {
 	resolved, err := filepath.EvalSymlinks(root)
 	if err != nil {
@@ -134,7 +134,7 @@ func (i Importer) Discover(root string, limit int) []*Imported {
 	slices.SortFunc(files, func(a, b file) int { return b.modified.Compare(a.modified) })
 	var out []*Imported
 	for _, f := range files {
-		if len(out) >= limit {
+		if limit > 0 && len(out) >= limit {
 			break
 		}
 		if session, err := i.Parse(f.path); err == nil && session.Turns() > 0 {
@@ -225,7 +225,7 @@ func (f *Imported) Settle() {
 	}
 	f.Messages = out
 	if f.Title == "" {
-		f.Title = strs.Head(f.opening(), 120)
+		f.Title = f.opening()
 	}
 }
 
@@ -333,9 +333,14 @@ func (f *Imported) Transcript(title, profile string) *sessionsv1.Transcript {
 	var held origin
 	held.From.Tool, held.From.Path, held.From.Foreign = f.Importer, f.Path, f.ID
 	from, _ := json.Marshal(held)
-	first := strs.Clip(strings.TrimSpace(f.opening()), 60)
-	if first == "" {
-		first = strings.TrimSuffix(filepath.Base(f.Path), filepath.Ext(f.Path))
+	// The session's title gives the agent and the conversation in full: its opening line or first sentence, otherwise its file's name, and
+	// only the agent when neither fits a title
+	named := "Imported from " + title
+	for _, first := range []string{DeriveTitle(f.opening(), ""), strings.TrimSuffix(filepath.Base(f.Path), filepath.Ext(f.Path))} {
+		if whole := named + ": " + first; first != "" && utf8.RuneCountInString(whole) <= MaxTitle {
+			named = whole
+			break
+		}
 	}
 	directory := ""
 	if fsx.IsDir(f.Directory) {
@@ -349,8 +354,7 @@ func (f *Imported) Transcript(title, profile string) *sessionsv1.Transcript {
 		}
 	}
 	return &sessionsv1.Transcript{
-		Session: &sessionsv1.Session{Profile: profile, Source: f.Importer, Directory: directory, Created: created, Title: "Imported from " + title +
-			": " + first, TitleSource: TitleUser, Peer: &sessionsv1.Peer{Origin: string(from)}, EndReason: EndImported},
+		Session:  &sessionsv1.Session{Profile: profile, Source: f.Importer, Directory: directory, Created: created, Title: named, TitleSource: TitleUser, Peer: &sessionsv1.Peer{Origin: string(from)}, EndReason: EndImported},
 		Messages: f.Messages,
 	}
 }

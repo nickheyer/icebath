@@ -29,7 +29,7 @@ func printed() config.Section {
 		Key:    PrintedKey,
 		Global: true,
 		Title:  "Command line sessions",
-		About:  "Reply formatting for command line sessions",
+		About:  "Reply markup and transcript layout",
 		Group:  config.GroupApp,
 		Order:  29,
 		Settings: []config.Setting{

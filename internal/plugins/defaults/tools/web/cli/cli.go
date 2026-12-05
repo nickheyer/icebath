@@ -62,7 +62,7 @@ func (commands) Commands(conn *connect.Client) []*cobra.Command {
 			return say(cmd, service, request)
 		},
 	}
-	choose.Flags().StringVar(&use, "for", "", "What the service is used for: both, searches or pages")
+	choose.Flags().StringVar(&use, "for", "", "Purpose: both, searches or pages")
 	choose.Flags().StringVar(&plan, "plan", "", "Service plan: free, paid or auto")
 	root.AddCommand(choose, &cobra.Command{
 		Use:   "automatic",
@@ -119,7 +119,7 @@ func list(cmd *cobra.Command, service webv1connect.WebServiceClient, profile str
 	}
 	if !listed.GetAvailable() {
 		c.Blank()
-		c.Warning("The agent can't search the web until a service is ready. icebath web use <service> chooses one.")
+		c.Warning("The agent can't search the web until a service is ready. Choose a service with icebath web use <service>.")
 	}
 	return nil
 }

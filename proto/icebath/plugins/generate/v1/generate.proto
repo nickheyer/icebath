@@ -49,9 +49,10 @@ message Service {
   bool chosen = 6;
   // Section of its settings for the kind, whose page is its page
   string section = 7;
-  // Setting of its own model for the kind
+  // model_setting is the setting for the service's own model for the kind.
   string model_setting = 8;
-  // Setting of the API key of its own and where to get one. Empty for a service that uses an account at a provider
+  // key is the setting for the service's own API key, and link is where to get a key. Both are empty for a service that uses a provider
+  // account.
   string key = 9;
   string link = 10;
   // Provider of the profile whose account it uses and its name, empty while the profile has none. The kind of provider a user adds

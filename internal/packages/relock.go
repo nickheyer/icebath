@@ -121,7 +121,7 @@ func (h *Packages) relock(ctx context.Context, cfg *config.Config, names []strin
 	var moved []string
 	for _, name := range names {
 		entry := *declared[name]
-		r.Status(fmt.Sprintf("Working out the Python packages of %s...", entry.Title))
+		r.Status(fmt.Sprintf("Resolving the Python packages for %s...", entry.Title))
 		if err := run.lockExtra(name, &entry); err != nil {
 			failure := Failure(entry.Title, fmt.Sprintf("Its Python packages could not be worked out for Python %s. %s", short, sentenceAbout(err.Error(), "")), "none")
 			if ie, ok := errors.AsType[*InstallError](err); ok {
@@ -272,7 +272,7 @@ func (r *relocking) resolve(name string, e *Extra) ([]Locked, map[string]string,
 			reason := "no version of its requirements installs on this platform"
 			if all := missingWheel.FindAllStringSubmatch(stderr, -1); len(all) > 0 {
 				last := all[len(all)-1]
-				reason = last[1] + last[2] + " publishes no wheel for it under Python " + r.short
+				reason = last[1] + last[2] + " has no wheel for this platform under Python " + r.short
 			}
 			for _, target := range env.targets {
 				unsupported[target] = reason
@@ -323,7 +323,7 @@ func (r *relocking) sourceBuilds(packages []Locked, target string, unsupported m
 		case p.Sdist != nil:
 			built = append(built, p)
 		default:
-			unsupported[target] = p.Name + " " + p.Version + " publishes no wheel for it and no source"
+			unsupported[target] = p.Name + " " + p.Version + " has no wheel or source for this platform"
 		}
 	}
 	return built, nil
@@ -405,7 +405,7 @@ func (r *relocking) lockBuildDeps(name string, built map[string]Locked) ([]Locke
 			probed[p.Name+"=="+p.Version] = true
 			reqs, err := r.sdistBuildRequires(*p.Sdist)
 			if err != nil {
-				return nil, nil, fmt.Errorf("The build requirements of %s %s could not be worked out: %w", p.Name, p.Version, err)
+				return nil, nil, fmt.Errorf("The build requirements for %s %s could not be resolved: %w", p.Name, p.Version, err)
 			}
 			for _, req := range reqs {
 				requires[req] = true

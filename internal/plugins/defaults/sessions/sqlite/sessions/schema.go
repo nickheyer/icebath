@@ -87,6 +87,7 @@ CREATE TABLE IF NOT EXISTS sessions (
 	compression_ineffective_count INTEGER NOT NULL DEFAULT 0,
 	compression_recovery_deadline REAL,
 	compression_overload_streak INTEGER NOT NULL DEFAULT 0,
+	compressions INTEGER NOT NULL DEFAULT 0,
 	rewind_count INTEGER NOT NULL DEFAULT 0,
 	archived INTEGER NOT NULL DEFAULT 0,
 	auto_archived INTEGER NOT NULL DEFAULT 0,
@@ -158,6 +159,23 @@ CREATE TABLE IF NOT EXISTS session_admissions (
 	attempts INTEGER NOT NULL DEFAULT 0
 );
 
+CREATE TABLE IF NOT EXISTS session_delegations (
+	delegation_id TEXT PRIMARY KEY,
+	session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+	started_by TEXT NOT NULL DEFAULT '',
+	completed_at REAL NOT NULL,
+	failed INTEGER NOT NULL DEFAULT 0,
+	record_json TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS session_notes (
+	seq INTEGER PRIMARY KEY AUTOINCREMENT,
+	session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+	after_id INTEGER NOT NULL DEFAULT 0,
+	text TEXT NOT NULL,
+	created_at REAL NOT NULL
+);
+
 -- Sessions each write changed, and the process that wrote, which the watchers of other processes read
 CREATE TABLE IF NOT EXISTS changes (
 	seq INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -209,6 +227,8 @@ CREATE INDEX IF NOT EXISTS idx_messages_session_shown ON messages(session_id, id
 -- Messages by time, which a scan for a search walks newest or oldest first so it stops once it found enough
 CREATE INDEX IF NOT EXISTS ` + timeIndex + ` ON messages(timestamp, id);
 CREATE INDEX IF NOT EXISTS idx_admissions_pending ON session_admissions(session_id, status, seq);
+CREATE INDEX IF NOT EXISTS idx_notes_session ON session_notes(session_id, seq);
+CREATE INDEX IF NOT EXISTS idx_delegations_session ON session_delegations(session_id, completed_at);
 CREATE INDEX IF NOT EXISTS idx_changes_at ON changes(at);
 
 -- Every row written of a session is noted with the process that wrote it, so the watchers of other processes hear which sessions changed
@@ -225,6 +245,11 @@ END;
 CREATE TRIGGER IF NOT EXISTS sessions_changed_delete AFTER DELETE ON sessions
 BEGIN
 	INSERT INTO changes (writer, session_id, at) VALUES (` + writerFunction + `(), old.id, (julianday('now') - 2440587.5) * 86400.0);
+END;
+
+CREATE TRIGGER IF NOT EXISTS session_notes_changed AFTER INSERT ON session_notes
+BEGIN
+	INSERT INTO changes (writer, session_id, at) VALUES (` + writerFunction + `(), new.session_id, (julianday('now') - 2440587.5) * 86400.0);
 END;
 
 -- An edit in place of any column of a message moves neither the count of messages nor the highest id, so it moves this revision of the

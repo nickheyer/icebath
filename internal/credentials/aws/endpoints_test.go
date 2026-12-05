@@ -146,7 +146,7 @@ func TestEndpoints(t *testing.T) {
 		}
 		if c.service.Prefix != "portal.sso" && c.service.Prefix != "oidc" && c.service.Prefix != "sts" {
 			if region := EndpointRegion(at.URL); region != c.region {
-				t.Errorf("%s: EndpointRegion of %s is %q", name, at.URL, region)
+				t.Errorf("%s: EndpointRegion(%s) is %q", name, at.URL, region)
 			}
 		}
 	}
@@ -167,7 +167,7 @@ func TestChoice(t *testing.T) {
 		for name, value := range env {
 			variables[name] = value
 		}
-		return NewChain(Options{Profile: profile, FIPS: own, Switch: "the settings of AWS Bedrock", NoIMDS: true,
+		return NewChain(Options{Profile: profile, FIPS: own, Switch: "AWS Bedrock's settings", NoIMDS: true,
 			Lookup: func(name string) (string, bool) { v, ok := variables[name]; return v, ok }})
 	}
 	off := false
@@ -185,7 +185,7 @@ func TestChoice(t *testing.T) {
 		{"the variable is read over the profile", chain("", nil, map[string]string{"AWS_USE_FIPS_ENDPOINT": "FALSE"}), BedrockRuntime, "us-east-1",
 			"https://bedrock-runtime.us-east-1.amazonaws.com", "AWS_USE_FIPS_ENDPOINT", false},
 		{"the client's switch is read over the variable", chain("", &off, map[string]string{"AWS_USE_FIPS_ENDPOINT": "true"}), BedrockControl,
-			"us-east-1", "https://bedrock.us-east-1.amazonaws.com", "the settings of AWS Bedrock", false},
+			"us-east-1", "https://bedrock.us-east-1.amazonaws.com", "AWS Bedrock's settings", false},
 		{"the service's variable wins over FIPS", chain("", nil, map[string]string{"AWS_ENDPOINT_URL_BEDROCK_RUNTIME": "https://bedrock.example/",
 			"AWS_ENDPOINT_URL": "https://all.example"}), BedrockRuntime, "eu-west-1", "https://bedrock.example", "use_fips_endpoint of the AWS profile default", true},
 		{"the global variable serves a service with none of its own", chain("", nil, map[string]string{"AWS_ENDPOINT_URL": "https://all.example"}),

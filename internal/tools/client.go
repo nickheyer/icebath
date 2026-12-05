@@ -117,8 +117,8 @@ func FreezeClient(variables map[string]string, local bool, extra []string) (*Cli
 	return client, nil
 }
 
-// Value of a behaviour variable for the session: its client's when it has one that may set it, otherwise that of the environment of the
-// session's profile. false when neither sets it
+// Lookup returns a behaviour variable's value for the session: the client's value when the session's client is allowed to set the
+// variable, otherwise the value from the session profile's environment. It returns false when that source does not set the variable.
 func (c *Client) Lookup(cfg *config.Config, name string) (string, bool) {
 	if c == nil || slices.Contains(hostBehaviour, name) && !c.Local {
 		return cfg.LookupEnv(name)

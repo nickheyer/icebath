@@ -37,7 +37,7 @@ const (
 	name  = "retaindb"
 	title = "RetainDB"
 	site  = "https://retaindb.com"
-	// Most text of a stored file the model is handed
+	// The model's context budget, in characters, for a stored file's text: a longer text is cut and the result sets truncated
 	readChars = 32000
 	// Longest a queued exchange waits before it is sent again after a failure
 	retryWait = 30 * time.Second
@@ -45,7 +45,7 @@ const (
 	queueWait = 10 * time.Second
 	// Longest Close waits for the exchange being sent
 	closeWait = 5 * time.Second
-	// Most characters of a refusal the service answers with that are kept
+	// Longest plain body of a refusal that is taken as the service's own words, so a page of HTML or JSON is never shown as one
 	refusalChars = 300
 )
 
@@ -92,7 +92,7 @@ func (k kinds) Kinds() []memory.Kind {
 		},
 		Prompt: func(cfg *config.Config) string {
 			return fmt.Sprintf("# RetainDB memory\nOn, project %s. Find memories with retaindb_search, keep facts with retaindb_remember, read "+
-				"what is known of the user with retaindb_profile, and recall what matters for the task with retaindb_context.", project(cfg))
+				"the user's profile with retaindb_profile, and recall what matters for the task with retaindb_context.", project(cfg))
 		},
 		Open: func(cfg *config.Config) (memory.Service, error) { return open(cfg, k.guard) },
 	}}
@@ -125,14 +125,14 @@ func defs() []tools.Def {
 	}
 	return []tools.Def{
 		def(Profile, "RetainDB profile", "Read what RetainDB knows of you", tools.ReadOnly, tools.IconRead,
-			"Get the lasting profile of the user from long term memory: preferences, facts and patterns.", nil),
+			"Get the user's lasting profile from long term memory: preferences, facts and patterns.", nil),
 		def(Search, "RetainDB search", "Search the memories kept in RetainDB", tools.ReadOnly, tools.IconSearch,
 			"Search the memories kept by meaning. Answers ranked results with how relevant each is.",
 			map[string]any{"query": prop("What to search for.", "", nil), "top_k": prop("Most results, 8 when not given, 20 at most.", "integer", nil)},
 			"query"),
-		def(Context, "RetainDB context", "Recall what matters for the task in hand", tools.ReadOnly, tools.IconSearch,
-			"What long term memory holds that matters most for the task in hand: what is known of the user, and the memories relevant to the task.",
-			map[string]any{"query": prop("The task or question in hand.", "", nil)}, "query"),
+		def(Context, "RetainDB context", "Recall what matters for the current task", tools.ReadOnly, tools.IconSearch,
+			"The long term memory most relevant to the current task: the user's profile, and the memories relevant to the task.",
+			map[string]any{"query": prop("The current task or question.", "", nil)}, "query"),
 		def(Remember, "RetainDB remember", "Keep a fact in RetainDB", tools.Mutates, tools.IconRecord,
 			"Keep a fact, preference or decision in long term memory.",
 			map[string]any{"content": prop("The fact to remember.", "", nil),
@@ -140,10 +140,10 @@ func defs() []tools.Def {
 					"goal", "instruction", "event", "opinion"}}),
 				"importance": prop("How much it matters, from 0 to 1, 0.7 when not given.", "number", nil)}, "content"),
 		def(Forget, "RetainDB forget", "Delete a memory from RetainDB", tools.Mutates, tools.IconKill,
-			"Delete one memory by its id.", map[string]any{"memory_id": prop("Id of the memory to delete.", "", nil)}, "memory_id"),
+			"Delete one memory by its id.", map[string]any{"memory_id": prop("Memory id to delete.", "", nil)}, "memory_id"),
 		def(Upload, "RetainDB upload", "Keep a file in RetainDB", tools.Mutates, tools.IconWrite,
-			"Upload a file of this machine to the RetainDB file store. Answers an rdb:// address any agent can refer to.",
-			map[string]any{"local_path": prop("Path of the file to upload, relative to the session's folder or absolute.", "", nil),
+			"Upload a local file to the RetainDB file store. Answers an rdb:// address any agent can use.",
+			map[string]any{"local_path": prop("File path to upload, relative to the session's folder or absolute.", "", nil),
 				"remote_path": prop("Where it goes in the store, such as /reports/q1.pdf.", "", nil),
 				"scope":       prop("Who may read it, PROJECT when not given.", "", map[string]any{"enum": []any{"USER", "PROJECT", "ORG"}}),
 				"ingest":      prop("Also take memories from the file once it is uploaded, false when not given.", "boolean", nil)}, "local_path"),
@@ -153,12 +153,12 @@ func defs() []tools.Def {
 				"limit": prop("Most files, 50 when not given.", "integer", nil)}),
 		def(Read, "RetainDB read file", "Read a file kept in RetainDB", tools.ReadOnly, tools.IconRead,
 			"Read the text of a stored file by its id.",
-			map[string]any{"file_id": prop("Id of the file, as an upload or the list gave it.", "", nil)}, "file_id"),
+			map[string]any{"file_id": prop("File id from an upload or the list.", "", nil)}, "file_id"),
 		def(Ingest, "RetainDB ingest", "Make a kept file searchable", tools.Mutates, tools.IconRecord,
-			"Take memories from a stored file and make what it holds searchable.", map[string]any{"file_id": prop("Id of the file.", "", nil)},
+			"Take memories from a stored file and make its contents searchable.", map[string]any{"file_id": prop("File id.", "", nil)},
 			"file_id"),
 		def(Delete, "RetainDB delete file", "Delete a file kept in RetainDB", tools.Mutates, tools.IconKill,
-			"Delete a stored file.", map[string]any{"file_id": prop("Id of the file to delete.", "", nil)}, "file_id"),
+			"Delete a stored file.", map[string]any{"file_id": prop("File id to delete.", "", nil)}, "file_id"),
 	}
 }
 
@@ -312,11 +312,11 @@ func reason(status int, data []byte) string {
 			switch v := value.(type) {
 			case string:
 				if text := strs.Line(v); text != "" {
-					return strs.Clip(text, refusalChars)
+					return text
 				}
 			case map[string]any:
 				if text, _ := v["message"].(string); strs.Line(text) != "" {
-					return strs.Clip(strs.Line(text), refusalChars)
+					return strs.Line(text)
 				}
 			}
 		}
@@ -488,7 +488,7 @@ func (s *service) recall(ctx context.Context, session, query string) (string, er
 		parts = append(parts, overlay)
 	}
 	if synthesis != "" {
-		parts = append(parts, "[RetainDB synthesis of the user]\n"+synthesis)
+		parts = append(parts, "[RetainDB synthesis about the user]\n"+synthesis)
 	}
 	if len(parts) == 0 {
 		return "", overlayErr
@@ -590,7 +590,7 @@ func (s *service) flush() bool {
 				return false
 			}
 			log.Warn().Str("profile", s.cfg.Profile()).Str("session", item.Session).Err(err).
-				Msg("An exchange RetainDB refuses for what it holds was dropped from the queue of what waits to be sent")
+				Msg("An exchange that RetainDB refuses because of its contents was dropped from the send queue")
 		}
 		if err := s.change(func(waiting []queued) []queued {
 			out := waiting[:0]

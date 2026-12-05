@@ -17,9 +17,6 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// Most conversations of another agent an import lists
-const importListed = 50
-
 // A row for each agent the server imports from with where it keeps its sessions, one for a file of any of them, then the one that brings
 // back a backup of icebath
 func (s *storage) importJobs() []*job {
@@ -31,7 +28,7 @@ func (s *storage) importJobs() []*job {
 			" into icebath", verb: "choose", run: func(*cards.List) tea.Cmd { return s.discover(importer) }})
 	}
 	if len(titles) > 0 {
-		jobs = append(jobs, &job{title: "File", about: "Copy the conversation in a session file of " + strs.Or(titles) + " you name",
+		jobs = append(jobs, &job{title: "File", about: "Copy a conversation from a " + strs.Or(titles) + " session file",
 			verb: "choose", run: func(*cards.List) tea.Cmd { return s.fromFile() }})
 	}
 	return append(jobs, &job{title: "Backup", about: "Restore sessions from an icebath JSONL export into this profile", verb: "choose",
@@ -43,8 +40,7 @@ func (s *storage) discover(importer *sessionsv1.Importer) tea.Cmd {
 	title := importer.GetTitle()
 	s.hub.Busy("Looking for " + title + " sessions...")
 	return tui.Call(s.hub, func() (*sessionsv1.ImportableResponse, error) {
-		return s.service.Importable(s.kit.Env.Ctx, &sessionsv1.ImportableRequest{Importer: importer.GetName(), Limit: importListed,
-			Profile: s.profile})
+		return s.service.Importable(s.kit.Env.Ctx, &sessionsv1.ImportableRequest{Importer: importer.GetName(), Profile: s.profile})
 	}, func(found *sessionsv1.ImportableResponse) tea.Cmd {
 		s.hub.Quiet()
 		conversations := found.GetSessions()
@@ -58,7 +54,7 @@ func (s *storage) discover(importer *sessionsv1.Importer) tea.Cmd {
 				where = ", in " + filepath.Base(f.GetDirectory())
 			}
 			name := cmp.Or(f.GetTitle(), strings.TrimSuffix(filepath.Base(f.GetPath()), filepath.Ext(f.GetPath())))
-			choices[i] = tui.Choice{ID: f.GetPath(), Title: strs.Clip(name, 60),
+			choices[i] = tui.Choice{ID: f.GetPath(), Title: name,
 				Detail: f.GetModified().AsTime().Local().Format("Jan 2 15:04") + where + ", " + strs.Count(int(f.GetMessages()), "message")}
 		}
 		return s.kit.PickFrom(s.hub, title, []string{"icebath only reads these files and never changes them."}, "Import", choices, "",

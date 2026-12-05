@@ -9,7 +9,7 @@ func Register(cfg *config.Config) {
 		Key:    Key,
 		Global: true,
 		Title:  "Shell commands",
-		About:  "Shell integration and tab completion",
+		About:  "PATH and tab completion",
 		Group:  config.GroupApp,
 		Order:  63,
 		Settings: []config.Setting{

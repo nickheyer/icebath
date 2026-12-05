@@ -22,7 +22,7 @@ func (l *Loops) TakeUp(_ context.Context, cfg *config.Config, cut runner.Cut) ru
 	waits := set != nil && (kind == KindLoop && set.Loop != nil && set.Loop.Status == active && set.Loop.Awaiting ||
 		kind == KindHeartbeat && set.Heartbeat != nil && set.Heartbeat.Status == active && set.Heartbeat.Awaiting)
 	if !waits {
-		return runner.Taking{Way: runner.TakeFail, Why: "What it was started for waits for it no more, so it was not taken up again."}
+		return runner.Taking{Way: runner.TakeFail, Why: "Its loop no longer waits for the wakeup, so the wakeup was not taken up again."}
 	}
 	profile := cfg.Profile()
 	return runner.Taking{Way: runner.TakeResume, Request: cut.Resumed(), Ended: func(run *runner.Run) {

@@ -41,7 +41,7 @@ func Text(text string) []string {
 		if at := strings.LastIndex(line, "\r"); at >= 0 {
 			line = line[at+1:]
 		}
-		lines[i] = strings.TrimRight(strings.ReplaceAll(line, "\t", "    "), " ")
+		lines[i] = strings.TrimRight(render.Untab(line), " ")
 	}
 	start := slices.IndexFunc(lines, func(line string) bool { return line != "" })
 	if start < 0 {
@@ -52,14 +52,6 @@ func Text(text string) []string {
 		end--
 	}
 	return lines[start:end]
-}
-
-// The first rows, at most keep, and a last row counting the rest
-func Clip(rows []string, keep int, look theme.Theme) []string {
-	if len(rows) <= keep {
-		return rows
-	}
-	return append(slices.Clone(rows[:keep]), render.Dim(strs.Count(len(rows)-keep, "more line"), look))
 }
 
 // Rows of notes the tool added for the model that the user should read too, such as a warning, in the accent tone
@@ -200,9 +192,11 @@ func Saved(call Call, look theme.Theme) *Shown {
 	return spilled(call, look)
 }
 
-// A result saved to a file for being too long for the session, as where it went, whatever the tool showed in its place
+// spilled returns a result saved to a file for being too long for the session, regardless of the tool's own display: folded under a head
+// that tells this, its rows the start the model got, and the saved file named, which the window reads and shows in full once the fold
+// opens.
 func spilled(call Call, look theme.Theme) *Shown {
-	path, size, ok := tools.Saved(tools.Unwrapped(call.Result))
+	path, size, preview, ok := tools.Saved(tools.Unwrapped(call.Result))
 	if !ok {
 		return nil
 	}
@@ -210,5 +204,6 @@ func spilled(call Call, look theme.Theme) *Shown {
 	if size != "" {
 		head += " · " + size
 	}
-	return &Shown{Head: render.Dim(head, look), Rows: []string{path}, Open: true}
+	rows := Text(preview)
+	return &Shown{Head: render.Dim(head, look), Rows: rows, Kept: []KeptText{{Path: path, To: len(rows)}}}
 }

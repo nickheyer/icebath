@@ -300,5 +300,5 @@ func (s *service) Revert(ctx context.Context, request *curatorv1.RevertRequest) 
 	if err := s.curator.Revert(ctx, cfg, request.GetId()); err != nil {
 		return nil, connect.NewError(connect.CodeFailedPrecondition, "The change could not be taken back. "+err.Error())
 	}
-	return &curatorv1.ChangeResponse{Message: "The change is taken back. What was there is kept as a change of its own, so this can be taken back too."}, nil
+	return &curatorv1.ChangeResponse{Message: "The change was reverted. The revert is recorded as a new change, so you can revert it too."}, nil
 }

@@ -394,7 +394,7 @@ func (s *store) Discard(ctx context.Context, session string, ids []string) ([]st
 		}
 		for _, id := range ids {
 			if !slices.Contains(discarded, id) {
-				return fmt.Errorf("%s is not a lost message of this session.", id)
+				return fmt.Errorf("%s is not a lost message in this session.", id)
 			}
 		}
 		return nil
@@ -415,8 +415,8 @@ func (s *store) CompressionCooldown(ctx context.Context, id string) (sessions.Co
 	var until, deadline sql.NullFloat64
 	var failure sql.NullString
 	err = db.QueryRowContext(ctx, `SELECT compression_failure_cooldown_until, compression_failure_error, compression_fallback_streak,
-		compression_ineffective_count, compression_recovery_deadline, compression_overload_streak FROM sessions WHERE id = ?`, id).
-		Scan(&until, &failure, &c.FallbackStreak, &c.IneffectiveCount, &deadline, &c.OverloadStreak)
+		compression_ineffective_count, compression_recovery_deadline, compression_overload_streak, compressions FROM sessions WHERE id = ?`, id).
+		Scan(&until, &failure, &c.FallbackStreak, &c.IneffectiveCount, &deadline, &c.OverloadStreak, &c.Compressions)
 	if errors.Is(err, sql.ErrNoRows) {
 		return c, sessions.ErrNotFound
 	}
@@ -537,8 +537,10 @@ func (s *store) Compact(ctx context.Context, id string, through, revision int64,
 		if err := recount(ctx, tx, id); err != nil {
 			return err
 		}
-		// The messages it stores are new to the session, as those an append stores are, so they move its last activity the same way
-		_, err = tx.ExecContext(ctx, `UPDATE sessions SET last_activity_at = MAX(COALESCE(last_activity_at, 0), ?) WHERE id = ?`, now(), id)
+		// The messages it stores are new to the session, as those an append stores are, so they move its last activity the same way, and
+		// the compression is counted with it
+		_, err = tx.ExecContext(ctx, `UPDATE sessions SET last_activity_at = MAX(COALESCE(last_activity_at, 0), ?), compressions = compressions + 1
+			WHERE id = ?`, now(), id)
 		return err
 	})
 	if err == nil {
@@ -593,19 +595,26 @@ func (s *store) Continue(ctx context.Context, id string, revision int64, child *
 			sessions.EndCompression, id); err != nil {
 			return err
 		}
+		// The continuation counts every earlier compression in the conversation, and the compression that made it
 		if _, err := tx.ExecContext(ctx, `INSERT INTO sessions (id, profile, source, surface, owner, owner_since, relation, conversation_id, subagent_id,
 			transcript_path, account, effort, speed, route_from, user_id, session_key, chat_id, chat_type, thread_id, display_name, origin_json, model,
 			model_config, system_prompt_hash, tool_names, parent_session_id, started_at, cwd, git_branch, git_repo_root, billing_provider, billing_base_url,
-			pinned, hidden, archived, yolo, last_read_at)
+			pinned, hidden, archived, yolo, last_read_at, compressions)
 			SELECT ?, profile, source, surface, ?, ?, ?, conversation_id, subagent_id, transcript_path, account, effort, speed, route_from, user_id,
 			session_key, chat_id, chat_type, thread_id, display_name, origin_json, COALESCE(NULLIF(?, ''), model), model_config, system_prompt_hash,
-			tool_names, id, ?, cwd, git_branch, git_repo_root, billing_provider, billing_base_url, pinned, hidden, archived, yolo, last_read_at
+			tool_names, id, ?, cwd, git_branch, git_repo_root, billing_provider, billing_base_url, pinned, hidden, archived, yolo, last_read_at,
+			compressions + 1
 			FROM sessions WHERE id = ?`,
 			childID, s.self(), at, sessions.RelationContinuation, child.GetModel(), at, id); err != nil {
 			return err
 		}
 		// What waited for the session waits for its continuation
 		if _, err := tx.ExecContext(ctx, `UPDATE session_admissions SET session_id = ? WHERE session_id = ?`, childID, id); err != nil {
+			return err
+		}
+		// The continuation shows the earlier session's notices before its own messages, the same way the windows that watched it show them
+		if _, err := tx.ExecContext(ctx, `INSERT INTO session_notes (session_id, after_id, text, created_at) SELECT ?, 0, text, created_at
+			FROM session_notes WHERE session_id = ? ORDER BY seq`, childID, id); err != nil {
 			return err
 		}
 		for _, m := range list {

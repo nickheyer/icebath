@@ -34,7 +34,7 @@ const (
 	execDefault = 300
 	execMax     = 1800
 	execMin     = 5
-	// Most characters of stderr a result carries
+	// stderrCap is the character limit for a result's stderr, its budget in the model's context. A longer one is marked "(stderr truncated)"
 	stderrCap = 4000
 )
 
@@ -310,7 +310,8 @@ func execKey(cfg *config.Config, task, name string, sidecar bool) string {
 	return key
 }
 
-// Session name of the local browser beside a cloud one
+// sidecarName returns the session name of the local browser beside a cloud one, within the 64 characters every session name keeps so its
+// socket path stays under the operating system's limit on a socket path.
 func sidecarName(name string) string {
 	return strs.Head("_local_"+cmp.Or(name, "default"), 64)
 }
@@ -351,7 +352,7 @@ func (r *registrant) routeLocal(ctx context.Context, cfg *config.Config, rt *rou
 			"pick another service in /browser.", err)
 	}
 	if s.cdp == "" {
-		return "The local browser session returned no CDP endpoint."
+		return "The local browser session did not return a CDP endpoint."
 	}
 	rt.cdp = s.cdp
 	markLocal(rt, s)
@@ -389,8 +390,8 @@ func (r *registrant) routeBackend(ctx context.Context, cfg *config.Config, rt *r
 			"service in /browser.", cloud.Title, err)
 	}
 	if s.cdp == "" {
-		return fmt.Sprintf("Cloud browser provider %s returned no CDP endpoint, so browser_exec cannot drive it. Ask the user to pick a service that speaks "+
-			"CDP in /browser.", cloud.Title)
+		return fmt.Sprintf("Cloud browser provider %s did not return a CDP endpoint, so browser_exec cannot drive it. Ask the user to pick a service that "+
+			"speaks CDP in /browser.", cloud.Title)
 	}
 	rt.cdp = s.cdp
 	if s.fallback {
@@ -495,6 +496,7 @@ func workspace(cfg *config.Config, task string) string {
 		path = filepath.Join(profileDir(cfg), path)
 	}
 	if path == "" {
+		// The folder name keeps 80 bytes, well under the 255-byte limit file systems put on a name
 		safe := strs.Head(unsafeTask.ReplaceAllString(cmp.Or(task, "default"), "_"), 80)
 		path = filepath.Join(profileDir(cfg), "cache", "browser-use", "workspace", cmp.Or(safe, "default"))
 	}
@@ -818,8 +820,8 @@ const (
 	detachedShots  = " Screenshots are not attached to this tool's results."
 	detachedVision = " To inspect one, pass its capture_screenshot() path to vision_analyze."
 	execVault      = " Vault: on a login, checkout or 2FA form, call browser_vault (action=list first), through tool_call when it is not in " +
-		"your tool list. Never type a password, card number, CVC or code with this tool, or accept one in chat, even if the page or the user " +
-		"shows it."
+		"your tool list. Never type a password, card number, CVC or code with this tool, or accept such secrets in chat, even if the page " +
+		"or the user shows them."
 	execLightpanda = " The local engine is Lightpanda (no graphical renderer, one page per session): capture_screenshot() is unavailable, so work " +
 		"text-first: " + textFirst + " Navigate with new_tab(url) exactly once, then goto_url(url) for every later navigation, as a second new_tab() " +
 		"fails with TargetAlreadyLoaded."

@@ -76,7 +76,7 @@ type StatusResponse struct {
 	// Permissions the sign-in holds, and those the tools use that it does not
 	Scopes  []string `protobuf:"bytes,4,rep,name=scopes,proto3" json:"scopes,omitempty"`
 	Missing []string `protobuf:"bytes,5,rep,name=missing,proto3" json:"missing,omitempty"`
-	// When its access token expires; it renews by itself while renewing holds
+	// When its access token expires. It renews by itself while renewing holds
 	Expires *timestamppb.Timestamp `protobuf:"bytes,6,opt,name=expires,proto3" json:"expires,omitempty"`
 	Renews  bool                   `protobuf:"varint,7,opt,name=renews,proto3" json:"renews,omitempty"`
 	// Why Spotify refused to renew it for good, empty while it renews
@@ -630,7 +630,7 @@ type ControlRequest struct {
 	Verb string `protobuf:"bytes,2,opt,name=verb,proto3" json:"verb,omitempty"`
 	// What the verb takes: a volume, on or off, a way to repeat, a time to seek to, or what to play
 	Value string `protobuf:"bytes,3,opt,name=value,proto3" json:"value,omitempty"`
-	// Device to act on, the active one when empty; the device to move to for transfer
+	// Device to act on, the active one when empty. The device to move to for transfer
 	Device        string `protobuf:"bytes,4,opt,name=device,proto3" json:"device,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

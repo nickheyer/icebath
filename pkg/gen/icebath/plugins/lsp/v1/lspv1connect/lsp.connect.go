@@ -110,7 +110,7 @@ type LspServiceClient interface {
 	Install(context.Context, *v1.InstallRequest) (LspServiceInstallClientStream, error)
 	// Program a server runs from
 	Which(context.Context, *v1.WhichRequest) (*v1.WhichResponse, error)
-	// Stops the running servers of a profile; the next edit starts them again
+	// Stops the running servers of a profile. The next edit starts them again
 	Stop(context.Context, *v1.StopRequest) (*v1.StopResponse, error)
 	// Adds a server of your own: its name, the command that starts it and the file types it checks
 	Add(context.Context, *v1.AddRequest) (*v1.AddResponse, error)
@@ -157,7 +157,7 @@ type LspServiceHandler interface {
 	Install(context.Context, *v1.InstallRequest, LspServiceInstallServerStream) error
 	// Program a server runs from
 	Which(context.Context, *v1.WhichRequest) (*v1.WhichResponse, error)
-	// Stops the running servers of a profile; the next edit starts them again
+	// Stops the running servers of a profile. The next edit starts them again
 	Stop(context.Context, *v1.StopRequest) (*v1.StopResponse, error)
 	// Adds a server of your own: its name, the command that starts it and the file types it checks
 	Add(context.Context, *v1.AddRequest) (*v1.AddResponse, error)

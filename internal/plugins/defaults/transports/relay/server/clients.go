@@ -229,7 +229,7 @@ func (r *Relay) count(cfg *config.Config, name string, usage *provider.Usage, co
 		return clients, nil
 	})
 	if err != nil {
-		r.log(cfg, "Could not count a request of "+name+": "+err.Error())
+		r.log(cfg, "A request from "+name+" could not be counted: "+err.Error())
 	}
 }
 

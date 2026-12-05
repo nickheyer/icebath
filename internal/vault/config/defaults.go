@@ -8,7 +8,7 @@ func Register(cfg *config.Config) {
 	cfg.Register(config.Sections{{
 		Key:   Key,
 		Title: "Autofill vault",
-		About: "Saved accounts and cards for browser autofill",
+		About: "Saved accounts and payment cards",
 		Group: config.GroupSecrets,
 		Order: 20,
 		Settings: []config.Setting{

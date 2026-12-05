@@ -33,7 +33,7 @@ type Encoding struct {
 func New(name, split string, ranks map[string]int, specials map[string]int) (*Encoding, error) {
 	re, err := pattern.Compile(split, pattern.Fancy)
 	if err != nil {
-		return nil, fmt.Errorf("tiktoken: the split pattern of %s: %w", name, err)
+		return nil, fmt.Errorf("tiktoken: %s split pattern: %w", name, err)
 	}
 	e := &Encoding{Name: name, ranks: ranks, tokens: make(map[int]string, len(ranks)+len(specials)), pattern: re, specials: specials}
 	for token, rank := range ranks {

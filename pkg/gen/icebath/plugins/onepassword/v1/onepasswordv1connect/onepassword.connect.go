@@ -73,7 +73,7 @@ type OnePasswordServiceClient interface {
 	State(context.Context, *v1.StateRequest) (*v1.StateResponse, error)
 	// The 1Password accounts op knows on this computer
 	Accounts(context.Context, *v1.AccountsRequest) (*v1.AccountsResponse, error)
-	// Finds the op program and checks who it signs in as, with the token given or kept, else the account given; only once it is signed in
+	// Finds the op program and checks who it signs in as, with the token given or kept, otherwise the account given. Only once it is signed in
 	// keeps the program, the account, the token variable and a new token, and turns the store on
 	Setup(context.Context, *v1.SetupRequest) (*v1.SetupResponse, error)
 	// Keeps a new service account token once op accepts it, or without asking when told not to verify
@@ -94,7 +94,7 @@ type OnePasswordServiceHandler interface {
 	State(context.Context, *v1.StateRequest) (*v1.StateResponse, error)
 	// The 1Password accounts op knows on this computer
 	Accounts(context.Context, *v1.AccountsRequest) (*v1.AccountsResponse, error)
-	// Finds the op program and checks who it signs in as, with the token given or kept, else the account given; only once it is signed in
+	// Finds the op program and checks who it signs in as, with the token given or kept, otherwise the account given. Only once it is signed in
 	// keeps the program, the account, the token variable and a new token, and turns the store on
 	Setup(context.Context, *v1.SetupRequest) (*v1.SetupResponse, error)
 	// Keeps a new service account token once op accepts it, or without asking when told not to verify

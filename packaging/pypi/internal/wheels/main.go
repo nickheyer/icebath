@@ -134,7 +134,7 @@ func wheelOf(archive string, sums []byte, version, goos, goarch, out string, lic
 		return install.Build{}, "", err
 	}
 	if b.OS != goos || b.Arch != goarch || strings.TrimPrefix(b.Version, "v") != version {
-		return install.Build{}, "", fmt.Errorf("The program of %s is icebath %s for %s/%s, not %s for %s/%s.", filepath.Base(archive), b.Version,
+		return install.Build{}, "", fmt.Errorf("The program in %s is icebath %s for %s/%s, not %s for %s/%s.", filepath.Base(archive), b.Version,
 			b.OS, b.Arch, version, goos, goarch)
 	}
 	tags, err := platformTags(program, goos, goarch)

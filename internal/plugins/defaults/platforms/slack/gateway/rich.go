@@ -14,11 +14,11 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/gateway"
 	"github.com/nickheyer/icebath/v2/internal/gateway/markup"
 	slackconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/slack/config"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Most a message shows of blocks, of the text of a section and of a heading, of the Markdown of a block of Markdown, and of the rows,
-// columns and characters of a table
+// Slack's documented Block Kit limits: 50 blocks in a message, 3,000 characters in a section's text, 150 in a header block, 12,000 in a
+// message's markdown blocks (kept under it here), and 100 rows, 20 columns and 10,000 characters in a table block. Text over a limit is
+// split into more blocks or laid out another way, never cut.
 const (
 	mostBlocks    = 50
 	sectionLimit  = 3000
@@ -66,10 +66,11 @@ func (a *app) Rich(ctx context.Context, place gateway.Chat, into, markdown strin
 	}
 	shown := called(markdown, out.Mentions)
 	set := a.laidOut(shown)
-	if set == nil {
+	// A reply over Slack's message limit goes the usual way, which splits it into several messages
+	text := markup.Render(shown, markup.Slack)
+	if set == nil || utf8.RuneCountInString(text) > messageLimit {
 		return gateway.Sent{}, false, nil
 	}
-	text := strs.Fit(markup.Render(shown, markup.Slack), messageLimit, "...")
 	if into != "" {
 		_, _, _, err := a.at(place).api.UpdateMessageContext(ctx, place.ID, into, slack.MsgOptionText(text, false), slack.MsgOptionBlocks(set...))
 		if err != nil {
@@ -112,12 +113,15 @@ func unshown(err error) (gateway.Sent, bool, error) {
 // hold, or that is not what was shown and was streamed into several messages, goes the usual way in their place
 func (a *app) commit(ctx context.Context, place gateway.Chat, f *flow, markdown string, out gateway.Outgoing) (gateway.Sent, bool, error) {
 	w := a.at(place)
-	fits := utf8.RuneCountInString(markup.Render(called(markdown, out.Mentions), markup.Slack)) <= messageLimit
+	fitting := func(markdown string) bool {
+		return utf8.RuneCountInString(markup.Render(called(markdown, out.Mentions), markup.Slack)) <= messageLimit
+	}
+	fits := fitting(markdown)
 	// What the last message holds: the part of the reply streamed into it, or the whole reply for a message the app changed and for one
 	// the reply is not the end of what was streamed
 	held, streamed := markdown, false
 	switch {
-	case f.native && strings.HasPrefix(markdown, f.sent) && utf8.RuneCountInString(markdown[f.base:]) <= messageLimit:
+	case f.native && strings.HasPrefix(markdown, f.sent) && fitting(markdown[f.base:]):
 		if err := a.grow(ctx, w, place, f, markdown); err != nil {
 			a.link.Log().Debug().Str("chat", place.ID).Err(err).Msg("A reply's ending could not be streamed into its Slack message")
 			a.gone(ctx, w, place, f)
@@ -143,7 +147,7 @@ func (a *app) commit(ctx context.Context, place gateway.Chat, f *flow, markdown 
 	if streamed && set == nil && shown == held {
 		return gateway.Sent{IDs: ids}, true, nil
 	}
-	text := strs.Fit(markup.Render(shown, markup.Slack), messageLimit, "...")
+	text := markup.Render(shown, markup.Slack)
 	_, _, _, err := w.api.UpdateMessageContext(ctx, place.ID, f.ts, slack.MsgOptionText(text, false), slack.MsgOptionBlocks(set...))
 	if err != nil && set != nil && rejected(err) {
 		_, _, _, err = w.api.UpdateMessageContext(ctx, place.ID, f.ts, slack.MsgOptionText(text, false), slack.MsgOptionBlocks())
@@ -272,9 +276,7 @@ func layout(markdown string) []laid {
 		}
 		if heading := headingLine.FindStringSubmatch(line); heading != nil {
 			flush()
-			if block := headed(heading[2]); block != nil {
-				blocks = append(blocks, block)
-			}
+			blocks = append(blocks, headed(heading[2])...)
 			i++
 			continue
 		}
@@ -346,53 +348,15 @@ func layout(markdown string) []laid {
 	return blocks
 }
 
-// The text in parts of at most so many characters, cut at a line end where one is near, otherwise right at the limit, a block of code cut
-// in two closed in the part it starts in and opened again in the next
+// pieces splits the text into parts of at most limit characters, at a blank line, a line end or a space, the way gateway.Split splits a
+// message. A code block split in two is closed in one part and opened again in the next, and no character is lost.
 func pieces(text string, limit int) []string {
-	runes := []rune(text)
-	if len(runes) <= limit {
-		return []string{text}
-	}
-	fenced := strings.Contains(text, "```")
-	room := limit
-	if fenced {
-		room = max(limit-8, limit/2, 1)
-	}
-	var out []string
-	for len(runes) > room {
-		cut := -1
-		for k := min(room, len(runes)) - 1; k >= 0; k-- {
-			if runes[k] == '\n' {
-				cut = k
-				break
-			}
-		}
-		if cut <= 0 {
-			cut = room
-		}
-		out = append(out, string(runes[:cut]))
-		runes = []rune(strings.TrimLeft(string(runes[cut:]), "\n"))
-	}
-	if len(runes) > 0 {
-		out = append(out, string(runes))
-	}
-	if len(out) > 1 && fenced {
-		open := false
-		for i, part := range out {
-			if open {
-				part = "```\n" + part
-			}
-			if open = strings.Count(part, "```")%2 == 1; open {
-				part += "\n```"
-			}
-			out[i] = part
-		}
-	}
-	return out
+	return gateway.Split(text, limit, func(part string) string { return part }, utf8.RuneCountInString)
 }
 
-// A heading as a block of plain text, the marks of bold and code gone and as much of it as a heading holds. nil where nothing is left
-func headed(text string) laid {
+// headed lays out a heading without its bold and code marks. A heading within Slack's 150 character header limit becomes a header block,
+// and a longer one becomes bold section text, so it is never cut. It returns nil when the heading is empty without its marks.
+func headed(text string) []laid {
 	clean := strings.TrimSpace(strings.Map(func(r rune) rune {
 		if strings.ContainsRune("*_~`", r) {
 			return -1
@@ -402,7 +366,14 @@ func headed(text string) laid {
 	if clean == "" {
 		return nil
 	}
-	return laid{"type": "header", "text": map[string]any{"type": "plain_text", "text": strs.Fit(clean, headingLimit, "..."), "emoji": true}}
+	if utf8.RuneCountInString(clean) <= headingLimit {
+		return []laid{{"type": "header", "text": map[string]any{"type": "plain_text", "text": clean, "emoji": true}}}
+	}
+	var out []laid
+	for _, part := range pieces("*"+escaped.Replace(clean)+"*", sectionLimit) {
+		out = append(out, laid{"type": "section", "text": map[string]any{"type": "mrkdwn", "text": part}})
+	}
+	return out
 }
 
 // A block of rich text that holds one element of the kind, made of the elements given

@@ -141,8 +141,8 @@ func (r *Runtime) reach(ctx context.Context, found room.Room, member room.Member
 	case err != nil:
 		return link.Seat{}, link.Catalog{}, err
 	case renewed.Catalog.Policy.Digest != catalog.Policy.Digest:
-		r.mark(ctx, found.ID, member.ID, room.LinkReauthorize, "What the profile may do there changed.")
-		return link.Seat{}, link.Catalog{}, errors.New("What the member may do changed at its icebath, so it is seated again.")
+		r.mark(ctx, found.ID, member.ID, room.LinkReauthorize, "The profile's permissions there changed.")
+		return link.Seat{}, link.Catalog{}, errors.New("The member's permissions changed at its icebath, so it is seated again.")
 	}
 	adopted, err := json.Marshal(renewed.Catalog)
 	if err != nil {

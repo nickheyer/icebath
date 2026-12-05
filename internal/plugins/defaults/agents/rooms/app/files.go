@@ -160,8 +160,7 @@ func (d *desk) upload(ctx context.Context, id, upload, path string, most, whole,
 	case info.Size() == 0:
 		return nil, errors.New(shown + " is empty, and empty files can't be attached.")
 	case most > 0 && info.Size() > most:
-		return nil, errors.New(shown + " is " + render.Bytes(info.Size()) + ", and a room takes files of " + render.Bytes(most) +
-			" at most.")
+		return nil, errors.New(shown + " is " + render.Bytes(info.Size()) + ", over the " + render.Bytes(most) + " limit per file.")
 	case whole > 0 && held+info.Size() > whole:
 		return nil, errors.New("Adding " + shown + " would put the message's files over the " + render.Bytes(whole) +
 			" limit per message. Send the attached files first, or remove them.")
@@ -177,7 +176,7 @@ func (d *desk) upload(ctx context.Context, id, upload, path string, most, whole,
 		return nil, err
 	}
 	if kept.GetFile() == nil {
-		return nil, errors.New("The room did not say what it kept of " + shown + ", so it is not attached. Attach it again.")
+		return nil, errors.New("The room did not return a reference for " + shown + ", so it is not attached. Attach it again.")
 	}
 	return kept.GetFile(), nil
 }

@@ -45,13 +45,13 @@ type bindings struct {
 		words uint64
 		look  theme.ID
 	}
-	// Detail of each row as made since the rows were, whether each was made, and whether they were made while what an action does showed
-	// in its own column and while a search was typed
+	// details has each row's detail lines since the rows were made, detailed marks each row with made lines, and shown says whether the
+	// lines were made while the action's description column was hidden
 	details  [][]string
 	detailed []bool
 	shown    struct {
-		ok             bool
-		doc, searching bool
+		ok  bool
+		doc bool
 	}
 }
 
@@ -75,7 +75,7 @@ func keysCommand(kit *tui.Kit, settings configv1connect.ConfigServiceClient, arg
 	case len(words) > 0 && words[0] == "import" && named != "":
 		return importKeys(kit, settings, named)
 	case len(words) > 0 && words[0] == "import":
-		return kit.WM.Toast("Usage: /keys import <file>", wm.Warn, wm.DefaultToastTTL)
+		return kit.WM.Toast("Give the keymap file to import.", wm.Warn, wm.DefaultToastTTL)
 	case len(words) == 1 && words[0] == "reset":
 		bound.ResetAll()
 		return tea.Batch((&bindings{kit: kit, settings: settings}).save(), kit.WM.Toast("All shortcuts reset to defaults.", wm.Success, wm.DefaultToastTTL))
@@ -121,7 +121,7 @@ func keysCommand(kit *tui.Kit, settings configv1connect.ConfigServiceClient, arg
 	case len(words) == 2 && words[0] == "option" && (words[1] == "on" || words[1] == "off"):
 		return keep(kit, settings, appconfig.Option, strconv.FormatBool(words[1] == "on"))
 	case len(words) > 0 && words[0] == "option":
-		return kit.WM.Toast("Usage: /keys option on|off", wm.Warn, wm.DefaultToastTTL)
+		return kit.WM.Toast("Give on or off to set Option as Alt.", wm.Warn, wm.DefaultToastTTL)
 	}
 	return kit.Open(generalScreen, strings.TrimSpace(atKeys+" "+argument))
 }
@@ -143,11 +143,12 @@ func (b *bindings) push(target string) tea.Cmd {
 		Context: cards.HubContext,
 		Primary: "hub.use",
 		Pick:    true,
-		Columns: []render.Column{{}, {}, {Flex: 1, Whole: true}},
+		Columns: []render.Column{{}, {}, {Flex: 1}},
 		Rows:    b.table,
 		Group:   func(i int) string { return b.groups[i] },
 		Words:   func(i int) string { return b.words[i] },
 		Detail:  b.detail,
+		Facts:   b.facts,
 		Empty:   func() string { return "No shortcuts yet." },
 		Hints: func(_ *cards.List, i int) []wm.Hint {
 			if i < 0 || i >= len(b.rows) {
@@ -223,47 +224,51 @@ func (b *bindings) table() [][]string {
 	return b.cells
 }
 
-// Lines under the list about the shortcut of row i, each made once while the rows stay as they were made, what an action does shows or
-// not in its own column and a search is typed or not
+// detail returns the detail lines about row i's shortcut. It makes each row's lines once, and again after the rows are made again or the
+// action's description column shows or hides.
 func (b *bindings) detail(i int) []string {
 	if i < 0 || i >= len(b.rows) || i >= len(b.details) {
 		return nil
 	}
-	doc, searching := !b.list.Shows(2), b.list.Query() != ""
-	if s := &b.shown; !s.ok || s.doc != doc || s.searching != searching {
-		s.ok, s.doc, s.searching = true, doc, searching
+	doc := !b.list.Shows(2)
+	if s := &b.shown; !s.ok || s.doc != doc {
+		s.ok, s.doc = true, doc
 		clear(b.details)
 		clear(b.detailed)
 	}
 	if !b.detailed[i] {
-		b.details[i], b.detailed[i] = b.lines(b.rows[i], doc, searching), true
+		b.details[i], b.detailed[i] = b.lines(b.rows[i], doc), true
 	}
 	return b.details[i]
 }
 
-// Lines about the shortcut of an action: what it does when its column does not show it, where it works while a search leaves out the
-// heading that says so, and its default once it was changed
-func (b *bindings) lines(action keys.Action, doc, searching bool) []string {
-	bound, t := b.kit.Env.Keys, b.kit.Env.Theme
-	var lines []string
+// lines returns the detail line about an action's shortcut: what the action does, when its own column is hidden.
+func (b *bindings) lines(action keys.Action, doc bool) []string {
 	if doc && action.DocText() != "" {
-		lines = append(lines, strings.TrimSuffix(action.DocText(), ".")+".")
+		return []string{strings.TrimSuffix(action.DocText(), ".") + "."}
 	}
-	if searching {
-		lines = append(lines, render.Dim("Works in: "+strings.ToLower(where(action.Context)), t))
+	return nil
+}
+
+// facts returns the labeled values about row i's shortcut: where it works while a search hides the group headings, and its default keys
+// after it was changed.
+func (b *bindings) facts(i int) []render.Fact {
+	if i < 0 || i >= len(b.rows) {
+		return nil
+	}
+	bound, action := b.kit.Env.Keys, b.rows[i]
+	var facts []render.Fact
+	if b.list.Query() != "" {
+		facts = append(facts, render.Fact{Label: "Works in", Value: where(action.Context)})
 	}
 	if !bound.AtDefault(action.ID) {
-		// A default with no keys draws no line, the same as an unset value
-		lines = append(lines, render.Dim("changed", t))
-		if len(action.Default) > 0 {
-			shown := make([]string, len(action.Default))
-			for i, chord := range action.Default {
-				shown[i] = spelled(bound, action, chord)
-			}
-			lines = append(lines, render.Dim("Default: "+strings.Join(shown, ", "), t))
+		shown := make([]string, len(action.Default))
+		for i, chord := range action.Default {
+			shown[i] = spelled(bound, action, chord)
 		}
+		facts = append(facts, render.Fact{Label: "Default", Value: cmp.Or(strings.Join(shown, ", "), "No shortcut")})
 	}
-	return lines
+	return facts
 }
 
 // What the action runs on again once its default is back, as the second sentence of the question
@@ -320,23 +325,20 @@ func (b *bindings) title(action keys.Action) string {
 
 // Records the next key pressed for the action, after the keys kept, asking first when another action holds it
 func (b *bindings) ask(action keys.Action, kept []string) tea.Cmd {
-	return b.record(action, kept, "")
+	return b.record(action, kept)
 }
 
-// Records a key for the action, a key it can't take refused right where it was pressed, before the prompt to press another
-func (b *bindings) record(action keys.Action, kept []string, refused string) tea.Cmd {
+// record captures a key for the action after the keys kept. A key the action can't use raises a toast with the reason, and the same prompt
+// waits for another key.
+func (b *bindings) record(action keys.Action, kept []string) tea.Cmd {
 	// A key after the leader is recorded alone, the leader's own key going before it
-	press := "the new key for " + b.title(action)
+	prompt := "Press the new key for " + b.title(action) + "."
 	if lead := b.kit.Env.Keys.Display(keys.LeaderID); action.Context == keys.Leader && lead != "" {
-		press = "the key that follows " + lead + " for " + b.title(action)
-	}
-	prompt := "Press " + press + ". " + strs.Capital(b.kit.Env.Keys.Display("capture.cancel")) + " cancels."
-	if refused != "" {
-		prompt = refused + " Press another key for " + b.title(action) + ", or " + b.kit.Env.Keys.Display("capture.cancel") + " to cancel."
+		prompt = "Press the key that follows " + lead + " for " + b.title(action) + "."
 	}
 	b.list.Capture(prompt, func(chord string) tea.Cmd {
 		if why := b.refuses(action, chord); why != "" {
-			return b.record(action, kept, why)
+			return tea.Batch(b.hub.Fail(why), b.record(action, kept))
 		}
 		pressed := spelled(b.kit.Env.Keys, action, chord)
 		holder := b.kit.Env.Keys.Holder(action.ID, chord)
@@ -358,11 +360,8 @@ func (b *bindings) record(action keys.Action, kept []string, refused string) tea
 
 // Why the action can't take the key, as a sentence, empty when it can
 func (b *bindings) refuses(action keys.Action, chord string) string {
-	if action.Refuse == nil {
-		return ""
-	}
-	if why := action.Refuse(b.kit.Env.Keys, chord); why != "" {
-		return spelled(b.kit.Env.Keys, action, chord) + " can't be used, because " + strings.TrimSuffix(why, ".") + "."
+	if why := b.kit.Env.Keys.Refuses(action.ID, chord); why != "" {
+		return spelled(b.kit.Env.Keys, action, chord) + " can't be used because " + strings.TrimSuffix(why, ".") + "."
 	}
 	return ""
 }

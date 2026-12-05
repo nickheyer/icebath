@@ -28,8 +28,8 @@ type loginAction struct {
 	run               func() tea.Cmd
 }
 
-// Question asked in the window once the account its session is on reached its limit: switch to an account ready now, wait for its reset,
-// retry at once, let the session or the provider take turns between accounts, or add an account
+// limitSheet is the question in the window after the session's account reached its limit: switch to a ready account, wait for its reset,
+// retry now, let the session or the provider rotate accounts, or add an account.
 type limitSheet struct {
 	chat  *chat
 	intro string
@@ -38,6 +38,24 @@ type limitSheet struct {
 	// What the last choice came to when it did not go through, and the choice that runs now
 	note    string
 	running bool
+	// drawn has the last laid-out rows and their inputs. picks has the choice on each row, or -1 for a row without a choice, so a click picks
+	// the choice under the pointer. cursor is the cursor choice's last row, which the sheet keeps visible as the cursor moves.
+	drawn  limitLines
+	picks  []int
+	cursor int
+	scroll sheetScroll
+}
+
+// limitLines has a limit sheet's last laid-out rows and their inputs: the width, the look, the cursor's row, whether a choice runs and the
+// last choice's note. It also has the choice on each row and the cursor choice's last row.
+type limitLines struct {
+	width, row int
+	look       theme.ID
+	running    bool
+	note       string
+	lines      []string
+	picks      []int
+	cursor     int
 }
 
 func (q *limitSheet) Title() string      { return "Account limit reached" }
@@ -49,13 +67,20 @@ func (q *limitSheet) Guarded() bool      { return true }
 func (q *limitSheet) Sticky() bool       { return true }
 func (q *limitSheet) PassesWheel() bool  { return true }
 
+// Grabs reports whether a press on the cell grabs the thumb on the sheet's scrollbar, so the drag moves the thumb.
+func (q *limitSheet) Grabs(x, y int) bool { return q.scroll.scroll.Grabs(x, y) }
+
+// Hover lights the part of the sheet's scrollbar under the pointer and reports whether that changed.
+func (q *limitSheet) Hover(x, y int) bool { return q.scroll.hover(x, y) }
+
 // Rows the question takes at the width, as many as the room holds
 func (q *limitSheet) FitIn(w, h int) (int, int) {
 	return w, min(len(q.lines(w)), h)
 }
 
 func (q *limitSheet) View(w, h int) string {
-	return sheetView(q.lines(w), 0, h)
+	lines := q.lines(w)
+	return q.scroll.view(lines, q.picks, q.cursor, w, h, q.chat.kit.Env.Theme)
 }
 
 // No key reaches the question while a choice runs
@@ -67,17 +92,27 @@ func (q *limitSheet) Update(msg tea.Msg) (wm.Card, tea.Cmd) {
 	return q, q.update(msg)
 }
 
-// Buttons of the question: what enter does on the row under the cursor, then putting the question away
+// Hints returns the question's buttons: what enter does on the row under the cursor, then putting the question away. A button without
+// enter, esc, y or n takes a number past the numbered choices (keyed), so no button shows a choice's number.
 func (q *limitSheet) Hints() []wm.Hint {
 	if q.running || len(q.acts) == 0 {
 		return nil
 	}
-	return []wm.Hint{{Action: "palette.pick", Label: q.acts[q.row].verb}, {Action: "palette.close", Label: "not now"}}
+	return keyed(q.chat.kit.Env.Keys, len(q.acts), []wm.Hint{{Action: "palette.pick", Label: q.acts[q.row].verb},
+		{Action: "palette.close", Label: "not now"}})
 }
 
+// update takes the sheet's keys and clicks: the arrows move the cursor, enter, a number key or a click runs a choice, and esc puts the
+// question away.
 func (q *limitSheet) update(msg tea.Msg) tea.Cmd {
+	if q.scroll.mouse(msg) {
+		return nil
+	}
 	switch msg := msg.(type) {
 	case wm.ActionMsg:
+		if q.scroll.act(msg.ID) {
+			return nil
+		}
 		switch msg.ID {
 		case "palette.up":
 			q.row = (q.row - 1 + len(q.acts)) % len(q.acts)
@@ -93,6 +128,12 @@ func (q *limitSheet) update(msg tea.Msg) tea.Cmd {
 			q.row = n - 1
 			return q.pick()
 		}
+	case tea.MouseClickMsg:
+		// A click on a choice runs it, like its number key
+		if row, ok := pickAt(q.picks, q.scroll.top(), msg.Y); ok && msg.Button == tea.MouseLeft {
+			q.row = row
+			return q.pick()
+		}
 	}
 	return nil
 }
@@ -106,17 +147,36 @@ func (q *limitSheet) pick() tea.Cmd {
 	return q.acts[q.row].run()
 }
 
-// Lines of the question at the width: what happened, then each choice with what it does, then the choice that runs or why the last one did
-// not go through, each block a row apart from the next, its text at space.Lead and the cursor in the mark column
+// lines returns the question's rows in a sheet w columns wide: the event, then each choice and its effect, then the running choice or the
+// last choice's failure reason, each block space.Gap rows apart from the next, its text from space.Lead to the sheet's last text column and
+// the cursor in the mark column. It lays the rows out again only when their inputs change.
 func (q *limitSheet) lines(w int) []string {
 	look := q.chat.kit.Env.Theme
+	now := limitLines{width: w, row: q.row, look: look.ID(), running: q.running, note: q.note}
+	if kept := q.drawn; kept.lines != nil && kept.width == now.width && kept.row == now.row && kept.look == now.look &&
+		kept.running == now.running && kept.note == now.note {
+		q.picks, q.cursor = kept.picks, kept.cursor
+		return kept.lines
+	}
+	now.lines = q.draw(lineWidth(w), look)
+	now.picks, now.cursor = q.picks, q.cursor
+	q.drawn = now
+	return now.lines
+}
+
+// draw lays the question's rows out from the mark column, with w columns of text.
+func (q *limitSheet) draw(w int, look theme.Theme) []string {
 	paint := func(tint func(string, theme.Theme) string) func(string) string {
 		return func(text string) string { return tint(text, look) }
 	}
 	lines := append(atLead("", q.intro, w, paint(render.Warm)), make([]string, space.Gap)...)
+	labels := make([]string, len(q.acts))
 	for r, act := range q.acts {
-		lines = append(lines, choiceRows(r+1, len(q.acts), act.label+" · "+act.does, r == q.row, w, look)...)
+		labels[r] = act.label + " · " + act.does
 	}
+	answered, picks, end := choices(labels, q.row, w, look)
+	q.picks, q.cursor = append(unpicked(len(lines)), picks...), len(lines)+end
+	lines = append(lines, answered...)
 	if q.running {
 		lines = append(append(lines, make([]string, space.Gap)...), atLead("", "Working on it...", w, paint(render.Dim))...)
 	}

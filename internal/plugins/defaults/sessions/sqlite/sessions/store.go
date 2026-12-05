@@ -906,7 +906,8 @@ func pause(ctx context.Context, elapsed time.Duration) error {
 	}
 }
 
-// After a commit: a passive checkpoint every so often, the changes no watcher still reads dropped, and a bounded merge of the search index
+// committed runs after a commit: a passive checkpoint every so often, dropping old changes that watchers no longer read, and a bounded
+// search index merge.
 func (s *store) committed(ctx context.Context, db *sql.DB) {
 	n := s.writes.Add(1)
 	if n%checkpointEvery == 0 && s.mode == sqliteconfig.WAL {

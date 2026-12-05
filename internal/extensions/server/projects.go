@@ -199,7 +199,7 @@ func (v *Verbs) project(ctx context.Context, cfg *config.Config, folder, line st
 		if err := host.ForgetPlace(cfg, l.Found.Dir); err != nil {
 			return "", err
 		}
-		return "Forgot what you said of " + l.Extension.Title() + " of this project. The next session working here asks again.", nil
+		return "Forgot your choices for " + l.Extension.Title() + " in this project. The next session here asks again.", nil
 	}
 	// Show, and review as its other word
 	return strings.Join(host.PlaceReview(ctx, cfg, l), "\n"), nil

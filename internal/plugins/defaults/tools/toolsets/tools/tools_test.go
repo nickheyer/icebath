@@ -14,8 +14,8 @@ import (
 	toolsconfig "github.com/nickheyer/icebath/v2/internal/tools/config"
 )
 
-// Tools of this tree by the toolset each belongs to, as the plugins register them, with an MCP server's and two plugins' alpha had no table
-// row for
+// shelf maps each toolset to tools that the plugins register under it, including an MCP server's toolset and two plugin toolsets that did
+// not have a table row in alpha
 var shelf = map[string][]string{
 	"web": {"web_search", "web_extract"}, "terminal": {"terminal", "process_manage"},
 	"file": {"read_file", "write_file", "patch", "search_files"}, "vision": {"vision_analyze"}, "video": {"video_analyze"},

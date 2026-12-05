@@ -6,6 +6,7 @@ package app
 import (
 	"cmp"
 	"fmt"
+	"math"
 	"slices"
 	"strconv"
 	"strings"
@@ -157,11 +158,17 @@ func (p *page) open(argument string) tea.Cmd {
 			}
 			return detail(p.batches[i], p.kit.Env.Theme)
 		},
+		Facts: func(i int) []render.Fact {
+			if i < 0 || i >= len(p.batches) {
+				return nil
+			}
+			return batchFacts(p.batches[i])
+		},
 		Empty: func() string {
 			if !p.loaded {
 				return ""
 			}
-			return tui.Waiting(p.loaded, p.err, "No batches yet. Start one over a dataset with a, or with /batch start <dataset> in a session.")
+			return tui.Waiting(p.loaded, p.err, "No batches yet.")
 		},
 		OnFocus: func(*cards.List) tea.Cmd { return p.watch() },
 		Free:    map[string]bool{"hub.add": true, "hub.refresh": true, "batches.distributions": true},
@@ -265,34 +272,11 @@ func tokens(u *batchv1.Usage) string {
 		strs.Count(int(u.GetApiCalls()), "model call"), cost(u.GetCost()))
 }
 
-// Lines under the list about a batch
+// detail returns the lines under the list about a batch: its compression in progress, and why it stopped. Its facts follow.
 func detail(b *batchv1.Batch, t theme.Theme) []string {
-	o := b.GetOptions()
-	facts := []string{"started " + render.Relative(timeOf(b.GetStarted()))}
-	if ended := timeOf(b.GetEnded()); !ended.IsZero() {
-		facts = append(facts, "ended "+render.Relative(ended))
-	}
-	if b.GetBatches() > 0 {
-		facts = append(facts, fmt.Sprintf("%d of %d batches", b.GetBatchesDone(), b.GetBatches()))
-	}
-	lines := []string{render.Dim(strings.Join(facts, " · "), t), "Dataset: " + o.GetDataset()}
-	how := "Toolsets from the distribution " + o.GetDistribution()
-	if o.GetRestricted() {
-		how = "Toolsets " + cmp.Or(strings.Join(o.GetToolsets(), ", "), "none")
-	}
-	lines = append(lines, how+fmt.Sprintf(", %d workers of %d rows each.", o.GetWorkers(), o.GetBatchSize()))
-	if b.GetDiscarded() > 0 {
-		lines = append(lines, fmt.Sprintf("%d discarded for holding no reasoning.", b.GetDiscarded()))
-	}
-	lines = append(lines, "Tokens: "+tokens(b.GetUsage()))
-	if b.GetTrajectories() != "" {
-		lines = append(lines, render.Dim("Trajectories: "+b.GetTrajectories(), t))
-	}
-	switch {
-	case b.GetCompressed() != "":
-		lines = append(lines, render.Dim("Compressed: "+b.GetCompressed(), t))
-	case b.GetCompression() != "":
-		lines = append(lines, render.Dim("Its trajectories are compressed as "+b.GetCompression()+", on the Trajectories screen.", t))
+	var lines []string
+	if b.GetCompressed() == "" && b.GetCompression() != "" {
+		lines = append(lines, render.Dim("Its trajectories are being compressed as "+b.GetCompression()+", on the Trajectories screen.", t))
 	}
 	if b.GetReason() != "" {
 		lines = append(lines, render.Warm(strs.Full(b.GetReason()), t))
@@ -300,8 +284,34 @@ func detail(b *batchv1.Batch, t theme.Theme) []string {
 	return lines
 }
 
-// Reads the batches again, then runs then. A read that answers after one asked later is dropped, and one that answers the batches the list
-// holds changes nothing
+// batchFacts returns a batch's labeled values: its start and end, its progress, dataset and toolsets, its workers, the rows it discarded,
+// its tokens and its output files.
+func batchFacts(b *batchv1.Batch) []render.Fact {
+	o := b.GetOptions()
+	ended, batches, discarded := "", "", ""
+	if at := timeOf(b.GetEnded()); !at.IsZero() {
+		ended = render.Relative(at)
+	}
+	if b.GetBatches() > 0 {
+		batches = fmt.Sprintf("%d of %d", b.GetBatchesDone(), b.GetBatches())
+	}
+	if b.GetDiscarded() > 0 {
+		discarded = strconv.Itoa(int(b.GetDiscarded())) + ", without reasoning"
+	}
+	toolsets := "From the distribution " + o.GetDistribution()
+	if o.GetRestricted() {
+		toolsets = cmp.Or(strings.Join(o.GetToolsets(), ", "), "None")
+	}
+	return []render.Fact{{Label: "Started", Value: render.Relative(timeOf(b.GetStarted()))}, {Label: "Ended", Value: ended},
+		{Label: "Batches", Value: batches}, {Label: "Dataset", Value: o.GetDataset()}, {Label: "Toolsets", Value: toolsets},
+		{Label: "Workers", Value: fmt.Sprintf("%d, %d rows each", o.GetWorkers(), o.GetBatchSize())}, {Label: "Discarded", Value: discarded},
+		{Label: "Tokens", Value: tokens(b.GetUsage())}, {Label: "Trajectories", Value: b.GetTrajectories()},
+		{Label: "Compressed", Value: b.GetCompressed()}}
+}
+
+// load reads the batches again, then runs then. A read that answers after a later read was asked is dropped, and a read that returns
+// unchanged batches changes nothing. A failed read raises its reason once as a toast: a read the user asked for, or the first
+// failure after a good read, so the watch's reads do not repeat it.
 func (p *page) load(then func() tea.Cmd) tea.Cmd {
 	p.asked++
 	at := p.asked
@@ -313,12 +323,13 @@ func (p *page) load(then func() tea.Cmd) tea.Cmd {
 			var cmds []tea.Cmd
 			if at > p.heard {
 				p.heard = at
+				asked := p.reading
 				if p.reading {
 					p.reading = false
 					p.hub.Quiet()
-					if err != nil && len(p.batches) > 0 {
-						cmds = append(cmds, p.hub.Fail(tui.Reason(err)))
-					}
+				}
+				if err != nil && (asked || p.err == nil) {
+					cmds = append(cmds, p.hub.Fail(tui.Reason(err)))
 				}
 				changed := err != nil || p.err != nil || !same || p.listed != before
 				p.loaded, p.err = true, err
@@ -416,7 +427,7 @@ func number(n int32) string {
 	return strconv.Itoa(int(n))
 }
 
-// Whole number a field holds, zero for none. false for text that is no whole number
+// whole returns the whole number in a field's text, and zero for empty text. It reports false for text that is not a whole number.
 func whole(text string) (int32, bool) {
 	text = strings.TrimSpace(text)
 	if text == "" {
@@ -424,6 +435,25 @@ func whole(text string) (int32, bool) {
 	}
 	n, err := strconv.Atoi(text)
 	return int32(n), err == nil && n >= 0
+}
+
+// wholeCheck returns a number field's problem when its text is neither empty nor a whole number.
+func wholeCheck(text string) string {
+	if _, ok := whole(text); !ok {
+		return "not a whole number"
+	}
+	return ""
+}
+
+// interval returns a time limit field's problem when its text is neither empty nor a duration.
+func interval(text string) string {
+	if text = strings.TrimSpace(text); text == "" {
+		return ""
+	}
+	if _, ok := runner.Interval(text); !ok {
+		return "not a duration such as 30s, 5m or 2h"
+	}
+	return ""
 }
 
 // noToolsets is the choice that holds every row to no toolset at all.
@@ -447,7 +477,7 @@ func (p *page) startForm(toolsets []cards.Choice) tea.Cmd {
 	defaults := p.listed.GetDefaults()
 	var choices []cards.Choice
 	for _, d := range p.listed.GetDistributions() {
-		choices = append(choices, cards.Choice{Value: d.GetName(), Label: d.GetName(), Meaning: strs.Clip(d.GetDescription(), 70)})
+		choices = append(choices, cards.Choice{Value: d.GetName(), Label: d.GetName(), Meaning: d.GetDescription()})
 	}
 	var efforts []cards.Choice
 	for _, effort := range provider.Ladder {
@@ -464,8 +494,9 @@ func (p *page) startForm(toolsets []cards.Choice) tea.Cmd {
 		{ID: "distribution", Label: "Toolsets", Kind: cards.FieldChoice, Value: defaults.GetDistribution(), Choices: choices,
 			Help: "The distribution for sampling each row's toolsets."},
 		{ID: "size", Label: "Batch size", Kind: cards.FieldNumber, Value: number(defaults.GetBatchSize()),
-			Help: "Rows per worker, run one after another."},
-		{ID: "workers", Label: "Workers", Kind: cards.FieldNumber, Value: number(defaults.GetWorkers()), Help: "Batches of rows run at once."},
+			Help: "Rows per worker, run in sequence.", Check: wholeCheck},
+		{ID: "workers", Label: "Workers", Kind: cards.FieldNumber, Value: number(defaults.GetWorkers()), Help: "Batches of rows run at once.",
+			Check: wholeCheck},
 		{ID: "reasoning", Label: "Reasoning", Kind: cards.FieldBool, Value: strconv.FormatBool(defaults.GetRequireReasoning()),
 			Help: "Discard rows without any reasoning in their replies."},
 		{ID: "compress", Label: "Compress", Kind: cards.FieldBool, Value: strconv.FormatBool(defaults.GetCompress()),
@@ -476,23 +507,22 @@ func (p *page) startForm(toolsets []cards.Choice) tea.Cmd {
 		{ID: "speed", Label: "Speed", Kind: cards.FieldChoice, Value: cmp.Or(defaults.GetSpeed(), "normal"), Choices: speeds, More: true,
 			Help: "How fast the provider serves the rows. Slow is cheaper, for a batch that can wait."},
 		{ID: "turns", Label: "Model calls", Kind: cards.FieldNumber, Value: number(defaults.GetMaxTurns()), More: true,
-			Help: "Model call limit per row."},
+			Help: "Model call limit per row.", Check: wholeCheck},
 		{ID: "toolsets", Label: "Only toolsets", Kind: cards.FieldList, Choices: append([]cards.Choice{noToolsets}, toolsets...), More: true,
 			Adding: "Add a toolset", Help: "Use only these toolsets for every row and ignore the distribution."},
 		{ID: "instructions", Label: "Instructions", More: true,
 			Help: "Extra instructions for the agent. They are not saved in the trajectories."},
 		{ID: "prefill", Label: "Examples", Path: cards.PathFile, More: true,
 			Help: "A JSON file with example messages (role and content) sent before each row's messages."},
-		{ID: "samples", Label: "Rows", Kind: cards.FieldNumber, More: true, Help: "Only run this many rows from the start."},
-		{ID: "limit", Label: "Time limit", Value: limit, More: true, Help: "Time limit per row."},
+		{ID: "samples", Label: "Rows", Kind: cards.FieldNumber, More: true, Help: "Only run this many rows from the start.", Check: wholeCheck},
+		{ID: "limit", Label: "Time limit", Value: limit, More: true, Help: "Time limit per row.", Check: interval},
 		{ID: "retries", Label: "Retries", Kind: cards.FieldNumber, Value: number(defaults.GetRetries()), More: true,
-			Help: "Retry limit per failed row."},
+			Help: "Retry limit per failed row.", Check: wholeCheck},
 		{ID: "writable", Label: "Writable folders", Kind: cards.FieldList, Path: cards.PathFolder, More: true, Adding: "Add a folder",
 			Help: "Folders the rows may write to."},
 	}
 	form := cards.NewForm(p.kit.Env, cards.FormSpec{
 		Title:  "New batch",
-		Intro:  []string{"Each dataset row runs in its own session, and its trajectory is saved."},
 		Fields: fields,
 		Submit: "Start",
 		Done: func(f *cards.Form, values map[string]string) tea.Cmd {
@@ -505,17 +535,11 @@ func (p *page) startForm(toolsets []cards.Choice) tea.Cmd {
 				id   string
 				into *int32
 			}{{"size", &o.BatchSize}, {"workers", &o.Workers}, {"turns", &o.MaxTurns}, {"samples", &o.MaxSamples}, {"retries", &o.Retries}} {
-				n, ok := whole(values[field.id])
-				if !ok {
-					return p.hub.Fail("Each number of the batch must be a whole number, or left empty.")
-				}
-				*field.into = n
+				// The fields' checks passed, so each text is empty or a whole number.
+				*field.into, _ = whole(values[field.id])
 			}
 			if text := strings.TrimSpace(values["limit"]); text != "" {
-				length, ok := runner.Interval(text)
-				if !ok {
-					return p.hub.Fail(text + " is not a length of time. Write one in s, m or h.")
-				}
+				length, _ := runner.Interval(text)
 				o.RowTimeout = int32(length / time.Second)
 			}
 			// Toolsets picked hold every row to them, and None holds it to no tool at all
@@ -564,33 +588,36 @@ func rowState(state string, t theme.Theme) string {
 func (p *page) sheet(name string) tea.Cmd {
 	var batch *batchv1.Batch
 	var rows []*batchv1.Row
-	total := 0
 	loaded := false
 	var failed error
 	var list *cards.List
 	asked, heard, gen := 0, 0, 0
 	var made table
-	read := func() tea.Cmd {
+	// read reads the batch and its rows again. A failed read raises its reason as a toast when say is set and on the first failure after a
+	// good read, so the follow's reads do not repeat it.
+	read := func(say bool) tea.Cmd {
 		asked++
 		at := asked
 		return tui.AsyncTo(p.hub, func() func() tea.Cmd {
 			got, err := p.service.Get(p.kit.Env.Ctx, &batchv1.NameRequest{Profile: p.profile, Name: name})
 			var listed *batchv1.RowsResponse
 			if err == nil {
-				listed, err = p.service.Rows(p.kit.Env.Ctx, &batchv1.RowsRequest{Profile: p.profile, Name: name, Limit: 5000})
+				// Every row is read, so the list shows them all
+				listed, err = p.service.Rows(p.kit.Env.Ctx, &batchv1.RowsRequest{Profile: p.profile, Name: name, Limit: math.MaxInt32})
 			}
 			return func() tea.Cmd {
 				if at <= heard {
 					return nil
 				}
 				heard = at
+				told := err != nil && (say || failed == nil)
 				loaded, failed = true, err
 				if err == nil {
-					batch, rows, total = got.GetBatch(), listed.GetRows(), int(listed.GetTotal())
+					batch, rows = got.GetBatch(), listed.GetRows()
 					gen++
 				}
 				list.Refresh()
-				if err != nil && len(rows) > 0 {
+				if told {
 					return p.hub.Fail(tui.Reason(err))
 				}
 				return nil
@@ -605,7 +632,7 @@ func (p *page) sheet(name string) tea.Cmd {
 				if !p.hub.Shown() || !p.hub.Holds(list) {
 					return nil
 				}
-				return tea.Batch(read(), follow())
+				return tea.Batch(read(false), follow())
 			}
 		})
 	}
@@ -617,23 +644,21 @@ func (p *page) sheet(name string) tea.Cmd {
 		Context: cards.HubContext,
 		Shared:  []string{batchContext},
 		Primary: "hub.use",
-		Columns: []render.Column{{}, {}, {}, {}},
-		Banner: func() string {
+		Columns: []render.Column{{Right: true}, {Flex: 1}, {Right: true}},
+		// The frame's trailer shows the batch's state and how many of its rows the list shows.
+		Status: func() string {
 			if batch == nil {
 				return ""
 			}
-			banner := strings.Join(p.cells(batch)[1:], "  ")
-			if total > len(rows) {
-				banner += render.Dim(fmt.Sprintf("  · the first %d of %d rows shown", len(rows), total), p.kit.Env.Theme)
-			}
-			return banner
+			return strings.Join(p.cells(batch)[1:], render.Dim(" · ", p.kit.Env.Theme))
 		},
 		Rows: func() [][]string {
 			return made.of(gen, p.kit.Env.Theme.ID(), false, func() [][]string {
 				look := p.kit.Env.Theme
 				out := make([][]string, len(rows))
 				for i, row := range rows {
-					out[i] = []string{"#" + strconv.Itoa(int(row.GetIndex())), rowState(row.GetState(), look), strs.Clip(row.GetPrompt(), 60),
+					// A row's prompt is long text, so the row leaves it to the detail pane, which shows it in full
+					out[i] = []string{"#" + strconv.Itoa(int(row.GetIndex())), rowState(row.GetState(), look),
 						render.Dim(strs.Thousands(row.GetUsage().GetInput()+row.GetUsage().GetOutput())+" tokens", look)}
 				}
 				return out
@@ -644,25 +669,26 @@ func (p *page) sheet(name string) tea.Cmd {
 				return nil
 			}
 			row, look := rows[i], p.kit.Env.Theme
-			facts := []string{strs.Count(int(row.GetAttempts()), "attempt"), strs.Count(int(row.GetToolCalls()), "tool call")}
-			if started := timeOf(row.GetStarted()); !started.IsZero() {
-				facts = append(facts, "started "+render.Relative(started))
-			}
-			lines := []string{render.Dim(strings.Join(facts, " · "), look)}
-			if len(row.GetToolsets()) > 0 {
-				lines = append(lines, "Toolsets: "+strings.Join(row.GetToolsets(), ", "))
-			}
-			lines = append(lines, "Tokens: "+tokens(row.GetUsage()))
+			var trouble []string
 			if row.GetPartial() {
-				lines = append(lines, render.Warm("It used every model call it may make.", look))
+				trouble = append(trouble, render.Warm("It used all its allowed model calls.", look))
 			}
 			if row.GetError() != "" {
-				lines = append(lines, render.Warm(row.GetError(), look))
+				trouble = append(trouble, render.Warm(row.GetError(), look))
 			}
-			if row.GetSession() != "" {
-				lines = append(lines, render.Dim("Its session opens with enter.", look))
+			return render.Blocks(trouble, strings.Split(render.Untab(row.GetPrompt()), "\n"))
+		},
+		Facts: func(i int) []render.Fact {
+			if i < 0 || i >= len(rows) {
+				return nil
 			}
-			return append(lines, "", row.GetPrompt())
+			row, started := rows[i], ""
+			if at := timeOf(row.GetStarted()); !at.IsZero() {
+				started = render.Relative(at)
+			}
+			return []render.Fact{{Label: "Attempts", Value: strconv.Itoa(int(row.GetAttempts()))},
+				{Label: "Tool calls", Value: strconv.Itoa(int(row.GetToolCalls()))}, {Label: "Started", Value: started},
+				{Label: "Toolsets", Value: strings.Join(row.GetToolsets(), ", ")}, {Label: "Tokens", Value: tokens(row.GetUsage())}}
 		},
 		Empty: func() string {
 			if !loaded {
@@ -692,15 +718,15 @@ func (p *page) sheet(name string) tea.Cmd {
 				if batch == nil {
 					return nil
 				}
-				return tea.Batch(p.toggle(batch), read())
+				return tea.Batch(p.toggle(batch), read(false))
 			},
 			"batches.stats": func(*cards.List, int) tea.Cmd { return p.stats(name) },
 			"batches.log":   func(*cards.List, int) tea.Cmd { return p.log(name) },
-			"hub.refresh":   func(*cards.List, int) tea.Cmd { return read() },
+			"hub.refresh":   func(*cards.List, int) tea.Cmd { return read(true) },
 		},
 	})
 	list.ToggleDetail()
-	return tea.Batch(p.hub.Push(list), read(), follow())
+	return tea.Batch(p.hub.Push(list), read(false), follow())
 }
 
 // The statistics of a batch: the use of each tool, the reasoning of the replies, how long it took and what it took
@@ -710,44 +736,43 @@ func (p *page) stats(name string) tea.Cmd {
 		return p.service.Get(p.kit.Env.Ctx, &batchv1.NameRequest{Profile: p.profile, Name: name})
 	}, func(got *batchv1.GetResponse) tea.Cmd {
 		p.hub.Quiet()
-		t := p.kit.Env.Theme
-		stats := got.GetStatistics()
-		var lines []string
-		if stats == nil {
-			lines = []string{"Statistics are available after a run finishes."}
-		} else {
-			lines = append(lines, render.Group("Rows", t), fmt.Sprintf("Done %d, discarded %d, failed %d, of %d.", got.GetBatch().GetDone(),
-				got.GetBatch().GetDiscarded(), got.GetBatch().GetFailed(), got.GetBatch().GetTotal()),
-				"Took "+strs.Span(time.Duration(stats.GetDurationSeconds()*float64(time.Second)).Round(time.Second))+".", "",
-				render.Group("Reasoning", t))
-			if turns := stats.GetAssistantTurns(); turns > 0 {
-				lines = append(lines, fmt.Sprintf("%s of the agent, %d with reasoning and %d without.", strs.Count(int(turns), "reply"),
-					stats.GetWithReasoning(), stats.GetWithoutReasoning()))
-			} else {
-				lines = append(lines, "No agent replies were saved.")
-			}
-			lines = append(lines, "", render.Group("Tools", t))
-			if len(stats.GetTools()) == 0 {
-				lines = append(lines, "No tool was called.")
-			}
-			for _, tool := range stats.GetTools() {
-				lines = append(lines, fmt.Sprintf("%s  %s, %d succeeded, %d failed, %s%% succeeded", tool.GetName(),
-					strs.Count(int(tool.GetCount()), "call"), tool.GetSuccess(), tool.GetFailure(), strs.Number(tool.GetSuccessRate())))
-			}
-			lines = append(lines, "", render.Group("Tokens", t), tokens(stats.GetUsage()))
-		}
+		stats, b := got.GetStatistics(), got.GetBatch()
 		return p.hub.Push(cards.NewPage(p.kit.Env, cards.PageSpec{Title: name + " statistics", Key: "batches.stats",
-			Lines: func(w int) []string { return wrapped(lines, w) }}))
+			Lines: func(w int) []string { return statLines(b, stats, w, p.kit.Env.Theme) }}))
 	})
 }
 
-// The lines wrapped to the width
-func wrapped(lines []string, w int) []string {
-	var out []string
-	for _, line := range lines {
-		out = append(out, strings.Split(render.Wrap(line, max(w, 20)), "\n")...)
+// statLines returns a batch's statistics page at width w: its rows, its replies' reasoning, its tools as a kit table and its tokens, each a
+// section.
+func statLines(b *batchv1.Batch, stats *batchv1.Statistics, w int, t theme.Theme) []string {
+	if stats == nil {
+		return []string{"Statistics are available after a run finishes."}
 	}
-	return out
+	section := func(title string, facts ...render.Fact) []string {
+		return render.Section(title, render.Facts(facts, w, t), t)
+	}
+	reasoning := []string{"No agent replies were saved."}
+	if turns := stats.GetAssistantTurns(); turns > 0 {
+		reasoning = render.Facts([]render.Fact{{Label: "Replies", Value: strconv.Itoa(int(turns))},
+			{Label: "With reasoning", Value: strconv.Itoa(int(stats.GetWithReasoning()))},
+			{Label: "Without", Value: strconv.Itoa(int(stats.GetWithoutReasoning()))}}, w, t)
+	}
+	tools := []string{"No tool was called."}
+	if len(stats.GetTools()) > 0 {
+		var cells [][]string
+		for _, tool := range stats.GetTools() {
+			cells = append(cells, []string{tool.GetName(), strs.Number(float64(tool.GetCount())), strconv.Itoa(int(tool.GetSuccess())),
+				strconv.Itoa(int(tool.GetFailure())), strs.Number(tool.GetSuccessRate()) + "%"})
+		}
+		tools = strings.Split(render.Table([]render.Column{{Title: "Tool", Flex: 1}, {Title: "Calls", Right: true}, {Title: "Succeeded", Right: true},
+			{Title: "Failed", Right: true}, {Title: "Rate", Right: true}}, cells, w, t), "\n")
+	}
+	return render.Blocks(
+		section("Rows", render.Fact{Label: "Done", Value: strconv.Itoa(int(b.GetDone()))},
+			render.Fact{Label: "Discarded", Value: strconv.Itoa(int(b.GetDiscarded()))}, render.Fact{Label: "Failed", Value: strconv.Itoa(int(b.GetFailed()))},
+			render.Fact{Label: "Total", Value: strconv.Itoa(int(b.GetTotal()))},
+			render.Fact{Label: "Took", Value: strs.Span(time.Duration(stats.GetDurationSeconds() * float64(time.Second)).Round(time.Second))}),
+		render.Section("Reasoning", reasoning, t), render.Section("Tools", tools, t), section("Tokens", render.Fact{Label: "Used", Value: tokens(stats.GetUsage())}))
 }
 
 // The log of a batch, its end followed while it is shown
@@ -764,7 +789,7 @@ func (p *page) log(name string) tea.Cmd {
 				}
 				lines = got.GetLog()
 				if len(lines) == 0 {
-					lines = []string{"The log is empty."}
+					lines = []string{"No log lines yet."}
 				}
 				if got.GetBatch().GetState() != "running" || !p.hub.Shown() || !p.hub.Holds(page) {
 					return nil
@@ -777,14 +802,14 @@ func (p *page) log(name string) tea.Cmd {
 		})
 	}
 	page = cards.NewPage(p.kit.Env, cards.PageSpec{Title: name + " log", Key: "batches.log", Follow: true,
-		Lines: func(w int) []string { return wrapped(lines, w) }})
+		Lines: func(int) []string { return lines }})
 	return tea.Batch(p.hub.Push(page), read())
 }
 
 // The toolset distributions a batch samples from, each with the chances of its toolsets
 func (p *page) distributions() tea.Cmd {
 	t := p.kit.Env.Theme
-	var lines []string
+	var blocks [][]string
 	for _, d := range p.listed.GetDistributions() {
 		title := d.GetName()
 		if d.GetOwn() {
@@ -794,9 +819,9 @@ func (p *page) distributions() tea.Cmd {
 		for i, chance := range d.GetChances() {
 			chances[i] = fmt.Sprintf("%s %d%%", chance.GetToolsets(), chance.GetPercent())
 		}
-		lines = append(lines, title, render.Dim(d.GetDescription(), t), strings.Join(chances, ", "), "")
+		blocks = append(blocks, []string{title, render.Dim(d.GetDescription(), t), strings.Join(chances, ", ")})
 	}
-	lines = append(lines, render.Dim("Add your own under Own distributions in the Batches settings.", t))
+	lines := render.Blocks(blocks...)
 	return p.hub.Push(cards.NewPage(p.kit.Env, cards.PageSpec{Title: "Distributions", Key: "batches.distributions",
-		Lines: func(w int) []string { return wrapped(lines, w) }}))
+		Lines: func(int) []string { return lines }}))
 }

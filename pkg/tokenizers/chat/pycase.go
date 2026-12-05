@@ -8,13 +8,14 @@ import (
 	"golang.org/x/text/cases"
 )
 
-// Python's case operations on strings, as CPython's Objects/unicodeobject.c does them (do_upper, do_lower, do_title, do_capitalize,
-// do_swapcase, do_casefold and the is* methods) with the mappings Tools/unicode/makeunicodedata.py builds: a character's mapping is its
-// unconditional entry of SpecialCasing.txt where it has one, otherwise its simple mapping of UnicodeData.txt, the titlecase falling back to
-// the uppercase as Go's tables do. The conditional entries are left out but for the final sigma, which handle_capital_sigma decides; and
-// case folding is CaseFolding.txt's C and F entries, a character it names none for folding to itself
+// Python's case operations on strings follow CPython's Objects/unicodeobject.c (do_upper, do_lower, do_title, do_capitalize,
+// do_swapcase, do_casefold and the is* methods) with the mappings that Tools/unicode/makeunicodedata.py builds. A character's mapping is
+// its unconditional SpecialCasing.txt entry when that entry exists, otherwise its simple UnicodeData.txt mapping, and the titlecase falls
+// back to the uppercase, like Go's tables. The conditional entries are left out except for the final sigma, which handle_capital_sigma
+// decides. Case folding uses the C and F entries in CaseFolding.txt, and a character without an entry folds to itself.
 
-// Lowercase, titlecase and uppercase of every character SpecialCasing.txt of Unicode 17.0.0 maps unconditionally, read from that file
+// specialCasing maps every character that Unicode 17.0.0's SpecialCasing.txt maps unconditionally to its lowercase, titlecase and
+// uppercase, read from that file.
 var specialCasing = map[rune][3]string{
 	0x00DF: {"\u00DF", "\u0053\u0073", "\u0053\u0053"},             // LATIN SMALL LETTER SHARP S
 	0x0130: {"\u0069\u0307", "\u0130", "\u0130"},                   // LATIN CAPITAL LETTER I WITH DOT ABOVE
@@ -287,7 +288,7 @@ func pySwapcase(s string) string {
 	return b.String()
 }
 
-// Python's str.casefold: Unicode's full case folding, which needs no context
+// pyCasefold is Python's str.casefold: Unicode's full case folding, which does not depend on context.
 func pyCasefold(s string) string {
 	return cases.Fold().String(s)
 }

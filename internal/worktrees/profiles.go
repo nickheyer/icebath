@@ -83,5 +83,5 @@ func (p Profiles) Move(old, renamed string) ([]string, error) {
 			errs = append(errs, &profile.StoreError{Store: repo, Err: fmt.Errorf("`git worktree repair` failed: %w", err)})
 		}
 	}
-	return []string{fmt.Sprintf("Updated the record of %s.", strs.Count(count, "worktree"))}, errors.Join(errs...)
+	return []string{fmt.Sprintf("Updated %s in the worktree record.", strs.Count(count, "worktree"))}, errors.Join(errs...)
 }

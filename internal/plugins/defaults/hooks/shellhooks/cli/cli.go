@@ -38,12 +38,12 @@ const long = "Hooks are your own commands that run when the agent acts, such as 
 	"runs once you allow it.\n\n" +
 	"A hook's command gets the event as JSON on its standard input. Its tools are a pattern of tool names, for the events before and after " +
 	"a tool runs. Its time limit is 60 seconds when not set and at most 5 minutes. A hook that blocks when it fails stops the tool call " +
-	"when it fails or gives no answer.\n\n" +
+	"when it fails or does not answer.\n\n" +
 	"A hook answers with a JSON object on its standard output. Before a tool runs, a hook blocks the call with {\"action\": \"block\", " +
 	"\"message\": ...}, changes its arguments with {\"action\": \"modify\", \"args\": {...}} or approves it with {\"action\": " +
 	"\"approve\", \"message\": ..., \"rule_key\": ...}. Exit status 2 blocks the call too. When code changes are checked, a hook answers " +
 	"{\"action\": \"continue\", \"message\": ...}. Other events take {\"context\": ...}.\n\n" +
-	"A webhook is a web address icebath posts events to, signed with a secret when it has one.\n\n" +
+	"A webhook is a web address that receives icebath's events, signed with the webhook's secret if it has a secret.\n\n" +
 	"Where no one can answer, such as in CI, --accept-hooks or ICEBATH_ACCEPT_HOOKS=1 allows every new hook without asking, and so does " +
 	shellconfig.AutoAccept + ": true in the settings file."
 
@@ -161,7 +161,7 @@ func add(service hooksv1connect.HooksServiceClient) *cobra.Command {
 			return consent(cmd, service, args[0], strings.TrimSpace(args[1]))
 		},
 	}
-	command.Flags().StringVar(&tools, "tools", "", "Pattern of the tools it runs for, such as terminal|write_file")
+	command.Flags().StringVar(&tools, "tools", "", "Tool name pattern to run for, such as terminal|write_file")
 	command.Flags().IntVar(&limit, "time-limit", 0, "Seconds it may run, 60 when not given")
 	command.Flags().BoolVar(&block, "block-when-fails", false, "Block the tool call when it fails or runs out of time")
 	return command
@@ -174,7 +174,7 @@ func consent(cmd *cobra.Command, service hooksv1connect.HooksServiceClient, even
 		fmt.Fprintln(c.Out(), "It does not run until you allow it, which /hooks does.")
 		return nil
 	}
-	fmt.Fprintf(c.Out(), "\n%s runs with all the rights of your user account each time its event happens. Allow only commands you trust.\n", command)
+	fmt.Fprintf(c.Out(), "\n%s runs with your user account's full rights each time its event happens. Allow only commands you trust.\n", command)
 	if !c.Confirm("Allow "+command+" to run on "+event+" from now on?", false) {
 		fmt.Fprintln(c.Out(), "It stays in your settings and does not run until you allow it.")
 		return nil
@@ -194,7 +194,7 @@ func edit(service hooksv1connect.HooksServiceClient) *cobra.Command {
 	command := &cobra.Command{
 		Use:   "edit <event> <command>",
 		Short: "Edit hook commands, tool filters, timeouts and blocking behavior",
-		Long: "Changes what the flags give of the hook that runs the command on the event. An empty --tools runs it for every tool, and a " +
+		Long: "Changes the flags' settings on the hook that runs the command on the event. An empty --tools runs it for every tool, and a " +
 			"--time-limit of 0 puts back 60 seconds. A hook you allowed stays allowed with its new command.",
 		Example: "  icebath hooks edit pre_tool_call ~/hooks/check.sh --tools 'terminal|write_file' --time-limit 30",
 		Args:    cobra.ExactArgs(2),
@@ -221,7 +221,7 @@ func edit(service hooksv1connect.HooksServiceClient) *cobra.Command {
 		},
 	}
 	command.Flags().StringVar(&to, "command", "", "The command it runs from now on")
-	command.Flags().StringVar(&tools, "tools", "", "Pattern of the tools it runs for, empty for every tool")
+	command.Flags().StringVar(&tools, "tools", "", "Tool name pattern to run for. Leave empty to run for every tool")
 	command.Flags().IntVar(&limit, "time-limit", 0, "Seconds it may run, 0 for 60")
 	command.Flags().BoolVar(&block, "block-when-fails", false, "Block the tool call when it fails or runs out of time")
 	return command
@@ -314,7 +314,7 @@ func webhooks(service hooksv1connect.HooksServiceClient) *cobra.Command {
 	set := &cobra.Command{
 		Use:   "set <webhook> <field> <value>",
 		Short: "Edit webhook settings",
-		Long: "Changes one field of the webhook: address, events (names joined by commas), name, tools (a pattern of tool names), time-limit " +
+		Long: "Changes one webhook field: address, events (names joined by commas), name, tools (a pattern of tool names), time-limit " +
 			"(seconds), secret or secret-variable. An empty value puts the default back.",
 		Example: "  icebath hooks webhooks set https://example.com/hooks events post_tool_call,session_end\n" +
 			"  icebath hooks webhooks set Build secret-variable WEBHOOK_SECRET",
@@ -404,7 +404,7 @@ func yamlValue(field, typed string) (string, error) {
 		return string(data), err
 	case field == shellconfig.Timeout:
 		if _, err := strconv.Atoi(typed); err != nil {
-			return "", errors.New("The time limit is whole seconds, such as 10.")
+			return "", errors.New("The time limit is a whole number of seconds, such as 10.")
 		}
 		return typed, nil
 	}
@@ -446,7 +446,7 @@ func listed(cmd *cobra.Command, service hooksv1connect.HooksServiceClient) error
 			eventList(response))
 	}
 	if len(hooks) == 0 {
-		fmt.Fprintln(out, "You have no hooks yet. /hooks adds one.")
+		fmt.Fprintln(out, "No hooks yet.")
 		fmt.Fprintln(out, "The events are "+eventList(response)+".")
 	} else {
 		byEvent := map[string][]*hooksv1.Hook{}
@@ -507,7 +507,7 @@ func listed(cmd *cobra.Command, service hooksv1connect.HooksServiceClient) error
 		}
 	}
 	if len(webhooks) == 0 {
-		fmt.Fprintln(out, "\nYou have no webhooks. /hooks adds one.")
+		fmt.Fprintln(out, "\nNo webhooks yet.")
 		return nil
 	}
 	fmt.Fprintf(out, "\n%s:\n\n", strs.Count(len(webhooks), "webhook"))
@@ -564,7 +564,7 @@ func tested(cmd *cobra.Command, service hooksv1connect.HooksServiceClient, event
 			}
 			payload = string(encoded)
 		} else {
-			fmt.Fprintf(out, "⚠ %s does not hold a JSON object, so the made-up event is used as it is.\n", file)
+			fmt.Fprintf(out, "⚠ %s does not contain a JSON object, so the sample event is used unchanged.\n", file)
 		}
 	}
 	response, err := service.Test(cmd.Context(), &hooksv1.TestRequest{Event: event, Tool: tool, Payload: payload})
@@ -608,14 +608,14 @@ func printRun(out io.Writer, run *hooksv1.Run) {
 		fmt.Fprintf(out, "      %s\n", ended(run))
 		for _, stream := range []struct{ name, text string }{{"Output", run.GetStdout()}, {"Errors", run.GetStderr()}} {
 			if text := strings.TrimSpace(stream.text); text != "" {
-				fmt.Fprintf(out, "      %s: %s\n", stream.name, strs.Clip(text, 400))
+				fmt.Fprintf(out, "      %s: %s\n", stream.name, text)
 			}
 		}
 	}
 	if run.GetDirective() != "" {
 		fmt.Fprintf(out, "      icebath reads its answer as %s\n", run.GetDirective())
 	} else {
-		fmt.Fprintln(out, "      icebath reads no answer from it, so it changes nothing.")
+		fmt.Fprintln(out, "      icebath does not read an answer from it, so it changes nothing.")
 	}
 }
 
@@ -645,7 +645,7 @@ func checked(cmd *cobra.Command, service hooksv1connect.HooksServiceClient) erro
 	out := cmd.OutOrStdout()
 	checks := response.GetChecks()
 	if len(checks) == 0 {
-		fmt.Fprintln(out, "You have no hooks, so there is nothing to check. /hooks adds one.")
+		fmt.Fprintln(out, "No hooks to check.")
 		return nil
 	}
 	fmt.Fprintf(out, "Checking %s...\n\n", strs.Count(len(checks), "hook"))
@@ -705,6 +705,6 @@ func doctorOne(out io.Writer, check *hooksv1.Checked) {
 	case check.GetOutput() == "json":
 		fmt.Fprintf(out, "      ✓ It answered a made-up event with valid JSON. %s\n", ended(run))
 	default:
-		fmt.Fprintf(out, "      ✗ Its answer is not valid JSON. %s It printed: %s\n", ended(run), strs.Clip(strings.TrimSpace(run.GetStdout()), 120))
+		fmt.Fprintf(out, "      ✗ Its answer is not valid JSON. %s It printed: %s\n", ended(run), strings.TrimSpace(run.GetStdout()))
 	}
 }

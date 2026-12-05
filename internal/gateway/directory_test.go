@@ -92,7 +92,7 @@ func TestPlacesAToolSendsTo(t *testing.T) {
 		"nowhere:c1":       `There is no chat app named "nowhere". The ones connected are testapp.`,
 		"":                 `There is no chat app named "". The ones connected are testapp.`,
 		"testapp:weekend":  `Test App has 2 chats called "weekend": testapp:g9 and testapp:g8. Use the chat's id instead.`,
-		"testapp:#nothing": `Test App has no known chat called "#nothing". List the available targets and use one.`,
+		"testapp:#nothing": `Test App has no known chat called "#nothing". List the available targets, then use one of them.`,
 	} {
 		if _, err := g.Post(ctx, "default", "", aim, "lost"); err == nil || err.Error() != want {
 			t.Errorf("a message for %q gave %v", aim, err)

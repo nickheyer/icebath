@@ -228,7 +228,7 @@ func (s *Store) Edit(ctx context.Context, id string, edit Edit, actor string) (L
 			}
 			changed = append(changed, fields[1:]...)
 			if err := t.event(id, run, EventEdited, map[string]any{"fields": fields, "result_len": len([]rune(*edit.Result)),
-				"summary": strs.Nullable(headline(summary, 400)), "actor": actor}); err != nil {
+				"summary": strs.Nullable(strings.TrimSpace(summary)), "actor": actor}); err != nil {
 				return err
 			}
 		}
@@ -600,7 +600,7 @@ func (s *Store) shape(spec Spec) (Spec, error) {
 			return Spec{}, err
 		}
 		if workspace.Path = board.Workdir; workspace.Path == "" {
-			return Spec{}, fmt.Errorf("A dir workspace needs a folder. Set one for the task, or set a board default with /kanban boards "+
+			return Spec{}, fmt.Errorf("A dir workspace needs a folder. Set the task's folder, or set a board default with /kanban boards "+
 				"workdir %s <path>.", s.Slug())
 		}
 	}
@@ -670,8 +670,8 @@ func (t *tx) end(run int64, outcome, summary, failure string, metadata map[strin
 	return n > 0, nil
 }
 
-// Records a run that began and ended at the time of the transaction, for a change that closed no open run, such as a person completing a task
-// nobody claimed. Its id
+// synthesize records a run that began and ended at the transaction time, for a change that did not close an open run, such as a user
+// completing an unclaimed task. It returns the run's id
 func (t *tx) synthesize(task Task, lane, outcome, summary string, metadata map[string]any) (int64, error) {
 	result, err := t.Exec(`INSERT INTO task_runs (task_id, profile, lane, claim, max_runtime, started_at, ended_at, outcome, summary, `+
 		`metadata) VALUES (?, ?, ?, '', ?, ?, ?, ?, ?, ?)`, task.ID, task.Assignee, lane, int64(task.MaxRuntime/time.Second), epoch(t.now),
@@ -727,16 +727,6 @@ func orNull(run int64) any {
 		return nil
 	}
 	return run
-}
-
-// First line of the text that is not blank, at most n characters. Empty for none
-func headline(text string, n int) string {
-	for line := range strings.SplitSeq(text, "\n") {
-		if line = strings.TrimSpace(line); line != "" {
-			return strs.Head(line, n)
-		}
-	}
-	return ""
 }
 
 // The words trimmed, blank ones left out, each once in the order given. Never nil

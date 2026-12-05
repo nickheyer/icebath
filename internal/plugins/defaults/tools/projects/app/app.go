@@ -96,7 +96,10 @@ func (screens) Screens(conn *connect.Client) []tui.Screen {
 					p.profile, p.session = cmp.Or(name, shown.Profile()), shown.Session()
 				}
 			}
-			p.named = cmp.Or(p.profile, window, "this profile")
+			p.named = "this profile"
+			if on := cmp.Or(p.profile, window); on != "" {
+				p.named = "the " + on + " profile"
+			}
 			return p.open(rest)
 		},
 	}}
@@ -153,9 +156,8 @@ type page struct {
 	}
 }
 
-// What the list shows of the projects, made once for each change of them, each look and each day, as the day a project was made reads
-// as its time on that day alone: the cells of each row, the words a search reads of each, the lines of the detail of each and the lines
-// above the rows
+// drawing caches the project list's contents for each project: its row cells, search words, detail lines and facts. It is recreated for
+// each change to the projects, each look and each day, because a project created today shows its time without a date.
 type drawing struct {
 	ok     bool
 	shows  int
@@ -164,7 +166,7 @@ type drawing struct {
 	cells  [][]string
 	words  []string
 	detail [][]string
-	intro  []string
+	facts  [][]render.Fact
 }
 
 // Opens the list and reads the projects, then runs what the argument asks over it: the form of a new project, or words of /projects
@@ -177,9 +179,7 @@ func (p *page) open(argument string) tea.Cmd {
 		Context: cards.HubContext,
 		Shared:  []string{projectsContext},
 		Primary: "hub.use",
-		Intro:   func() []string { return p.drawing().intro },
-		Columns: []render.Column{{}, {Title: "name", Max: 28}, {Title: "folders", Max: 44}, {Title: "what it is for", Flex: 1}},
-		Yield:   []int{3, 2},
+		Columns: []render.Column{{}, {Title: "name", Rank: render.Stays}, {Title: "folders", Rank: -1}, {Title: "what it is for", Flex: 1, Rank: -2}},
 		// The very rows made last while nothing they show changed, which the list takes as rows that did not change
 		Rows: func() [][]string { return p.drawing().cells },
 		Group: func(i int) string {
@@ -201,8 +201,13 @@ func (p *page) open(argument string) tea.Cmd {
 			}
 			return nil
 		},
+		Facts: func(i int) []render.Fact {
+			if facts := p.drawing().facts; i >= 0 && i < len(facts) {
+				return facts[i]
+			}
+			return nil
+		},
 		Status: p.status,
-		Banner: p.banner,
 		Empty:  p.empty,
 		// Back in view, such as once a view over it closed, the list reads the projects again, and every little while from then on
 		OnFocus: func(*cards.List) tea.Cmd {
@@ -283,8 +288,8 @@ func (p *page) tick() tea.Cmd {
 	})
 }
 
-// Reads the projects again on the user's word, saying so under the list until they come unless other work in flight says something
-// there already. Why they could not be read shows above the rows
+// reread reads the projects again when the user asks, with a note under the list until they arrive, unless other work in flight already
+// shows a note there. A failed read raises its reason as a toast.
 func (p *page) reread() tea.Cmd {
 	if p.hub.Waiting() {
 		return p.load(nil)
@@ -322,6 +327,9 @@ func (p *page) load(then func() tea.Cmd) tea.Cmd {
 				p.heard = at
 				if !p.loaded {
 					p.hub.Quiet()
+				}
+				if err != nil && (p.err == nil || then != nil) {
+					cmds = append(cmds, p.hub.Fail(tui.Reason(err)))
 				}
 				p.loaded, p.err = true, err
 				switch {
@@ -404,9 +412,9 @@ func (p *page) drawing() *drawing {
 		return d
 	}
 	*d = drawing{ok: true, shows: p.shows, look: look, day: day, cells: make([][]string, len(p.rows)), words: make([]string, len(p.rows)),
-		detail: make([][]string, len(p.rows)), intro: p.intro()}
+		detail: make([][]string, len(p.rows)), facts: make([][]render.Fact, len(p.rows))}
 	for i, project := range p.rows {
-		d.cells[i], d.words[i], d.detail[i] = p.cells(project), wordsOf(project), p.detail(project)
+		d.cells[i], d.words[i], d.detail[i], d.facts[i] = p.cells(project), wordsOf(project), p.detail(project), facts(project, p.kit.Env.Theme)
 	}
 	return d
 }
@@ -513,37 +521,22 @@ func wordsOf(project *projectsv1.Project) string {
 	return strings.Join(append(said, project.GetBoards()...), " ")
 }
 
-// Lines above the rows: where new sessions of the profile start, and where the session in front works. Made into the drawing once the
-// projects changed
-func (p *page) intro() []string {
-	if p.view == nil {
-		return nil
-	}
-	var lines []string
+// starts returns the part of the trailer that says where the profile's new sessions start: in the active project, or in your home folder
+// while there is none or its main folder is gone.
+func (p *page) starts() string {
 	switch active := find(p.view, p.view.GetActive()); {
-	case active == nil:
-		lines = append(lines, "New sessions of "+p.named+" start in your home folder.")
-	case gone(active):
-		lines = append(lines, "New sessions of "+p.named+" start in your home folder, as the main folder "+fsx.Tilde(mainOf(active))+" of "+
-			active.GetTitle()+" is gone from this computer.")
+	case active == nil, gone(active):
+		return "new sessions start in your home folder"
 	default:
-		lines = append(lines, "New sessions of "+p.named+" start in "+active.GetTitle()+", in "+fsx.Tilde(mainOf(active))+".")
+		return "new sessions start in " + active.GetTitle()
 	}
-	if folder := p.view.GetFolder(); p.session != "" && folder != "" {
-		if here := find(p.view, p.view.GetHere()); here != nil {
-			lines = append(lines, "This session works in "+here.GetTitle()+", in "+fsx.Tilde(folder)+".")
-		} else {
-			lines = append(lines, "This session works in no project, in "+fsx.Tilde(folder)+".")
-		}
-	}
-	return lines
 }
 
-// Lines under the list about a project: its title with its slug and id, what it is for, whether new sessions start in it and the session
-// in front works in it, the boards bound to it, its folders, the main one first, and when it was made
+// detail returns the lines under the list about a project: its title with its slug and id, what it is for, and whether new sessions start
+// in it and the current session works in it. Its facts follow.
 func (p *page) detail(project *projectsv1.Project) []string {
 	t := p.kit.Env.Theme
-	lines := []string{render.Heading(project.GetTitle(), t) + "  " + render.Dim(project.GetSlug()+" · "+project.GetId(), t)}
+	lines := []string{render.Heading(project.GetTitle(), t) + render.Dim(" · "+project.GetSlug()+" · "+project.GetId(), t)}
 	if description := strings.TrimSpace(project.GetDescription()); description != "" {
 		lines = append(lines, description)
 	}
@@ -558,65 +551,57 @@ func (p *page) detail(project *projectsv1.Project) []string {
 	if p.here(project) {
 		lines = append(lines, render.Cool("This session works here, in "+fsx.Tilde(p.view.GetFolder())+".", t))
 	}
-	if boards := project.GetBoards(); len(boards) > 0 {
-		lines = append(lines, render.Dim("Boards: "+strings.Join(boards, ", "), t))
-	}
+	return lines
+}
+
+// facts returns a project's labeled values: its main folder, its other folders one per line, the boards bound to it, and when it was
+// created.
+func facts(project *projectsv1.Project, t theme.Theme) []render.Fact {
+	var main string
+	var others []string
 	for i, folder := range project.GetFolders() {
-		line := "  " + fsx.Tilde(folder.GetPath())
-		if i == 0 {
-			line = "★ " + fsx.Tilde(folder.GetPath())
-		}
+		line := fsx.Tilde(folder.GetPath())
 		if label := folder.GetLabel(); label != "" {
 			line += " (" + label + ")"
 		}
 		if folder.GetMissing() {
-			line += render.Warm(" · gone", t)
+			line += render.Warm(" · missing", t)
 		}
-		lines = append(lines, line)
+		if i == 0 {
+			main = line
+			continue
+		}
+		others = append(others, line)
 	}
-	if created := project.GetCreated(); created != nil {
-		lines = append(lines, render.Dim("Made "+render.When(created.AsTime()), t))
+	created := ""
+	if at := project.GetCreated(); at != nil {
+		created = render.When(at.AsTime())
 	}
-	return lines
+	return []render.Fact{{Label: "Main folder", Value: main}, {Label: "Other folders", Value: strings.Join(others, "\n")},
+		{Label: "Boards", Value: strings.Join(project.GetBoards(), ", ")}, {Label: "Created", Value: created}}
 }
 
-// Trailer of the list: how many projects it shows, and whether archived ones are among them
+// status returns the list's trailer: how many projects it shows, whether archived projects are shown or how many are hidden, and where
+// new sessions start.
 func (p *page) status() string {
 	if !p.loaded || p.view == nil {
 		return ""
 	}
 	text := strs.Count(len(p.rows), "project")
-	if p.archived {
+	if hidden := len(p.view.GetProjects()) - len(p.rows); p.archived {
 		text += " · archived shown"
+	} else if hidden > 0 {
+		text += " · " + strconv.Itoa(hidden) + " archived hidden"
 	}
-	return text
+	return text + " · " + p.starts()
 }
 
-// Line above the rows while the projects could not be read again and the rows are those the list held before
-func (p *page) banner() string {
-	if p.err == nil || len(p.rows) == 0 {
-		return ""
-	}
-	said := "The projects could not be read again, so the list shows what it held before. " + strs.Full(tui.Reason(p.err))
-	return render.Warm(said, p.kit.Env.Theme)
-}
-
-// What the list says while it shows no project: why the projects could not be read, that every project is archived while those are
-// hidden, otherwise how to make one
+// empty returns the list's static empty text, and nothing before the first read, while the hub's foot shows its spinner.
 func (p *page) empty() string {
-	switch {
-	case !p.loaded:
-		// The spinner along the bottom tells of the first read
+	if !p.loaded {
 		return ""
-	case p.err != nil:
-		return "The projects could not be read. " + strs.Full(tui.Reason(p.err)) + " " + p.kit.Env.Keys.Display("hub.refresh") +
-			" reads them again."
-	case len(p.view.GetProjects()) > 0:
-		return "Every project is archived. " + p.kit.Env.Keys.Display("projects.archived") + " shows them."
-	case p.offered() == "":
-		return "No projects yet. Add one with your work folder, such as ~/code/site."
 	}
-	return "No projects yet. Add one, such as the folder " + p.whose() + " works in."
+	return tui.Waiting(p.loaded, p.err, "No projects yet.")
 }
 
 // Buttons for the project in hand, then those of the screen
@@ -660,11 +645,11 @@ func (p *page) actions(project *projectsv1.Project) tea.Cmd {
 	offer(live && !p.active(project), "use", "Use project", p.moves(project))
 	offer(p.active(project), "clear", "Stop working in it", "New sessions start in your home folder again")
 	offer(p.enters(project), "enter", "Move this session here", p.entering())
-	offer(true, "edit", "Edit", "Its name, what it is for and its mark")
+	offer(true, "edit", "Edit", "Its name, purpose and mark")
 	offer(live, "add-folder", "Add a folder", "Add another folder to the project")
 	offer(many, "remove-folder", "Remove a folder", "Remove a folder from the project without deleting it")
 	offer(many, "main", "Set the main folder", "The folder its sessions and task worktrees start in")
-	offer(live, "label", "Label a folder", "What a folder is to the project, such as web")
+	offer(live, "label", "Label a folder", "A folder's role in the project, such as web")
 	offer(live && len(p.bindable(project)) > 0, "bind", "Bind a board", "Link a task board's new tasks to it")
 	offer(len(project.GetBoards()) > 0, "unbind", "Unbind a board", "Stop linking that board's new tasks to a project")
 	offer(live, "archive", "Archive", "Hide it, stop matching its folders and unbind its boards")
@@ -752,9 +737,18 @@ func (p *page) command(words string) tea.Cmd {
 				return tea.Batch(p.hub.Fail(strs.Full(tui.Reason(err))), p.load(nil))
 			}
 			p.hub.Quiet()
-			cmds := []tea.Cmd{p.hub.Push(p.output(ran.GetOutput())), p.load(nil)}
-			if !ran.GetOk() {
-				cmds = append(cmds, p.hub.Fail(cmp.Or(strs.Last(ran.GetOutput()), "That did not work.")))
+			cmds := []tea.Cmd{p.load(nil)}
+			title := "/projects " + strings.Fields(words)[0]
+			// A failure with a one-line output and a success without output report through a toast in place of a page
+			switch output := strings.TrimSpace(ran.GetOutput()); {
+			case !ran.GetOk() && !strings.Contains(output, "\n"):
+				cmds = append(cmds, p.hub.Fail(cmp.Or(strs.Full(output), title+" failed.")))
+			case !ran.GetOk():
+				cmds = append(cmds, p.hub.Push(p.output(output)), p.hub.Fail(title+" failed."))
+			case output == "":
+				cmds = append(cmds, p.hub.Done("Ran "+title+"."))
+			default:
+				cmds = append(cmds, p.hub.Push(p.output(output)))
 			}
 			return tea.Batch(cmds...)
 		}
@@ -763,7 +757,7 @@ func (p *page) command(words string) tea.Cmd {
 
 // Page of what words of /projects answered, its markdown drawn again only when the width it is read at or the style changes
 func (p *page) output(text string) *cards.Page {
-	text = literal(cmp.Or(strings.TrimSpace(text), "It answered nothing."))
+	text = literal(strings.TrimSpace(text))
 	width := 0
 	var look theme.ID
 	var drawn []string

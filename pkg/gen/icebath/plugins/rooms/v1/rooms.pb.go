@@ -32,10 +32,10 @@ type Member struct {
 	Profile string `protobuf:"bytes,2,opt,name=profile,proto3" json:"profile,omitempty"`
 	// Name it is addressed by with an @ before it, the name of the profile when empty as a room is created
 	Handle string `protobuf:"bytes,3,opt,name=handle,proto3" json:"handle,omitempty"`
-	// What a person reads for it, its handle when empty
+	// What a user reads for it, its handle when empty
 	Name string `protobuf:"bytes,4,opt,name=name,proto3" json:"name,omitempty"`
 	// A member of another icebath: the peer it is seated through as the profile that seated it names it, or as a room to make names the
-	// peer to seat it at; the profile there, the peer's own when empty as a room is created; and the id of that icebath
+	// peer to seat it at. The profile there, the peer's own when empty as a room is created. And the id of that icebath
 	Peer         string `protobuf:"bytes,5,opt,name=peer,proto3" json:"peer,omitempty"`
 	PeerProfile  string `protobuf:"bytes,6,opt,name=peer_profile,json=peerProfile,proto3" json:"peer_profile,omitempty"`
 	Installation string `protobuf:"bytes,7,opt,name=installation,proto3" json:"installation,omitempty"`
@@ -933,7 +933,7 @@ type Task struct {
 	// How often it was started, and how often a stop of it was asked: what Retry and Discard are fenced on
 	Generation int64 `protobuf:"varint,7,opt,name=generation,proto3" json:"generation,omitempty"`
 	Cancels    int64 `protobuf:"varint,8,opt,name=cancels,proto3" json:"cancels,omitempty"`
-	// Seq of the message of the person it answers
+	// Seq of the message of the user it answers
 	Source  int64                  `protobuf:"varint,9,opt,name=source,proto3" json:"source,omitempty"`
 	Created *timestamppb.Timestamp `protobuf:"bytes,10,opt,name=created,proto3" json:"created,omitempty"`
 	Updated *timestamppb.Timestamp `protobuf:"bytes,11,opt,name=updated,proto3" json:"updated,omitempty"`
@@ -944,7 +944,7 @@ type Task struct {
 	// Why it waits or what kind of failure it was, and why it failed
 	Reason string `protobuf:"bytes,15,opt,name=reason,proto3" json:"reason,omitempty"`
 	Error  string `protobuf:"bytes,16,opt,name=error,proto3" json:"error,omitempty"`
-	// The person may have it tried again
+	// The user may have it tried again
 	Retryable     bool `protobuf:"varint,17,opt,name=retryable,proto3" json:"retryable,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1229,7 +1229,7 @@ func (x *Approval) GetChoice() string {
 	return ""
 }
 
-// A reply, or the preparation of the room, that waits on the person
+// A reply, or the preparation of the room, that waits on the user
 type Pending struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// What Retry and Discard take: the id of a task, or prepare: and a seq for the preparation of a room that stalled
@@ -1433,9 +1433,9 @@ type Status struct {
 	Working bool `protobuf:"varint,2,opt,name=working,proto3" json:"working,omitempty"`
 	// A reply whose outcome is not known, or one that is being stopped, holds the next ones up
 	Blocked bool `protobuf:"varint,3,opt,name=blocked,proto3" json:"blocked,omitempty"`
-	// Its preparation failed too often, and is left alone until the person sends a message or has it tried again
+	// Its preparation failed too often, and is left alone until the user sends a message or has it tried again
 	Stalled bool `protobuf:"varint,4,opt,name=stalled,proto3" json:"stalled,omitempty"`
-	// How many things wait on the person: approvals, and replies to try again or let go
+	// How many things wait on the user: approvals, and replies to try again or let go
 	Waiting int32 `protobuf:"varint,5,opt,name=waiting,proto3" json:"waiting,omitempty"`
 	// Replies of each standing
 	Counts map[string]int32 `protobuf:"bytes,6,rep,name=counts,proto3" json:"counts,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"varint,2,opt,name=value"`
@@ -1562,9 +1562,9 @@ type Actor struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// user, member, host or system
 	Kind string `protobuf:"bytes,1,opt,name=kind,proto3" json:"kind,omitempty"`
-	// Id of the member, of the icebath that hosts the room, or local for the person at this computer
+	// Id of the member, of the icebath that hosts the room, or local for the user at this computer
 	Id string `protobuf:"bytes,2,opt,name=id,proto3" json:"id,omitempty"`
-	// What a person reads for it, and the profile a member answers as or a message was sent from
+	// What a user reads for it, and the profile a member answers as or a message was sent from
 	Name          string `protobuf:"bytes,3,opt,name=name,proto3" json:"name,omitempty"`
 	Profile       string `protobuf:"bytes,4,opt,name=profile,proto3" json:"profile,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -1712,7 +1712,7 @@ func (x *File) GetMime() string {
 // Where a reply stands in the discussion it is part of
 type Coordinates struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Id of the event of the message of the person the discussion answers, and the thread that message is on
+	// Id of the event of the message of the user the discussion answers, and the thread that message is on
 	Discussion string `protobuf:"bytes,1,opt,name=discussion,proto3" json:"discussion,omitempty"`
 	Thread     string `protobuf:"bytes,2,opt,name=thread,proto3" json:"thread,omitempty"`
 	// Member whose reply it is, its place among the members that answer in its round and the round, both from 0
@@ -1805,7 +1805,7 @@ func (x *Coordinates) GetTurn() string {
 	return ""
 }
 
-// A message of the person: message.user
+// A message of the user: message.user
 type Message struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Thread        string                 `protobuf:"bytes,1,opt,name=thread,proto3" json:"thread,omitempty"`
@@ -2192,7 +2192,7 @@ func (x *Cancellation) GetReason() string {
 	return ""
 }
 
-// A reply waits for the person to have it tried again or let go: turn.deferred
+// A reply waits for the user to have it tried again or let go: turn.deferred
 type Deferral struct {
 	state       protoimpl.MessageState `protogen:"open.v1"`
 	Coordinates *Coordinates           `protobuf:"bytes,1,opt,name=coordinates,proto3" json:"coordinates,omitempty"`
@@ -2515,7 +2515,7 @@ func (x *Activity) GetReason() string {
 	return ""
 }
 
-// The person let a discussion that paused go on: room.continued
+// The user let a discussion that paused go on: room.continued
 type Continuation struct {
 	state      protoimpl.MessageState `protogen:"open.v1"`
 	Discussion string                 `protobuf:"bytes,1,opt,name=discussion,proto3" json:"discussion,omitempty"`

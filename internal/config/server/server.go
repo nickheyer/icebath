@@ -297,7 +297,8 @@ func (s *service) Set(ctx context.Context, request *configv1.SetRequest) (*confi
 	if err := yaml.Unmarshal([]byte(request.GetValue()), &value); err != nil {
 		return nil, connect.NewError(connect.CodeInvalidArgument, err.Error())
 	}
-	// What an input stores: an empty one the empty value of a setting that has one, refused for any other. null puts the default back
+	// An empty input stores the setting's empty value when the setting has an empty value, and is refused for any other setting. null
+	// restores the default
 	if known {
 		if value, err = setting.Input(value); err != nil {
 			return nil, connect.NewError(connect.CodeInvalidArgument, err.Error())
@@ -908,7 +909,7 @@ func marshal(value any) (string, error) {
 	return strings.TrimSpace(string(text)), nil
 }
 
-// Number with a point as YAML writes one: the fewest digits that read back as it, and .inf, -.inf and .nan
+// yamlFloat writes a decimal number in YAML form: the shortest digits that parse back to the same value, and .inf, -.inf and .nan
 func yamlFloat(n float64) string {
 	switch {
 	case math.IsInf(n, 1):

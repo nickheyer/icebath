@@ -33,8 +33,8 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Most a message holds where the profile does not say, how many choices one poll offers, the longest label of a choice and the longest
-// text sent as the caption of a file
+// WhatsApp's limits: 4,096 characters in a message unless the profile sets another limit, 12 options in a poll, 100 characters in a poll
+// option and 1,024 in a caption. The host splits a longer reply into several messages.
 const (
 	messageLimit = 4096
 	mostChoices  = 12
@@ -67,10 +67,10 @@ const (
 	editMargin   = time.Minute
 )
 
-const hint = "You are on WhatsApp. Standard Markdown is rewritten to WhatsApp's own marks: bold, italic, struck text, code and blocks of " +
-	"code show, headings become bold lines, links are written out with their address, and tables are shown as a block of plain text. " +
-	"Keep replies short and conversational, because people read them on a phone. To mention someone, write @ and their name as the chat " +
-	"knows them, or @ and their phone number with its country code and no plus, such as @15551234567. To send a file, put " +
+const hint = "You are on WhatsApp. Standard Markdown is rewritten to WhatsApp's own marks: bold, italic, struck text, code and code " +
+	"blocks show, headings become bold lines, links are written out with their address, and tables are shown as a block of plain text. " +
+	"Keep replies short and conversational, because people read them on a phone. To mention someone, write @ and their name in the " +
+	"chat, or @ and their phone number with its country code and no plus, such as @15551234567. To send a file, put " +
 	"MEDIA:/absolute/path on its own line: images, audio and video show in the chat, a GIF plays as a moving picture, with " +
 	"[[audio_as_voice]] an audio file is sent as a voice message, and other files arrive as documents."
 
@@ -78,17 +78,18 @@ const hint = "You are on WhatsApp. Standard Markdown is rewritten to WhatsApp's 
 // one WhatsApp plays
 func Register(registry *gateway.Registry, sounds *speech.Speech) {
 	registry.Register(gateway.Platform{
-		Name:        whatsappconfig.Name,
-		Title:       "WhatsApp",
-		About:       "An account linked as a device",
-		VoiceFormat: "ogg",
-		Limit:       messageLimit,
-		LimitOf:     longest,
-		Render:      func(markdown string) string { return clean(markup.Render(markdown, markup.Stars)) },
-		Buttons:     true,
-		Hint:        hint,
-		Access:      whatsappconfig.Shape,
-		Ready:       func(cfg *config.Config) bool { return digits(cfg.GetString(whatsappconfig.PhoneNumber)) != "" },
+		Name:         whatsappconfig.Name,
+		Title:        "WhatsApp",
+		About:        "An account linked as a device",
+		VoiceFormat:  "ogg",
+		Limit:        messageLimit,
+		LimitOf:      longest,
+		Render:       func(markdown string) string { return clean(markup.Render(markdown, markup.Stars)) },
+		Buttons:      true,
+		LongestLabel: labelLimit,
+		Hint:         hint,
+		Access:       whatsappconfig.Shape,
+		Ready:        func(cfg *config.Config) bool { return digits(cfg.GetString(whatsappconfig.PhoneNumber)) != "" },
 		Connect: func(ctx context.Context, link *gateway.Link) (gateway.Connection, error) {
 			return connect(ctx, link, sounds)
 		},
@@ -183,12 +184,12 @@ func connect(ctx context.Context, link *gateway.Link, sounds *speech.Speech) (ga
 	container := sqlstore.NewWithDB(db, "sqlite", notes.Sub("store"))
 	if err := container.Upgrade(ctx); err != nil {
 		db.Close()
-		return nil, fmt.Errorf("The keys of the WhatsApp device could not be opened: %w", err)
+		return nil, fmt.Errorf("The WhatsApp device's keys could not be opened: %w", err)
 	}
 	keys, err := container.GetFirstDevice(ctx)
 	if err != nil {
 		db.Close()
-		return nil, fmt.Errorf("The keys of the WhatsApp device could not be read: %w", err)
+		return nil, fmt.Errorf("The WhatsApp device's keys could not be read: %w", err)
 	}
 	prepare(ctx, link)
 	d := newDevice(link, whatsmeow.NewClient(keys, notes.Sub("client")), db, sounds)
@@ -229,7 +230,7 @@ func connect(ctx context.Context, link *gateway.Link, sounds *speech.Speech) (ga
 		return nil, ctx.Err()
 	case <-time.After(2 * openLimit):
 		d.Close()
-		return nil, errors.New("WhatsApp did not sign the device in. Check that the phone of the account is online, then connect again.")
+		return nil, errors.New("WhatsApp did not sign the device in. Check that the account's phone is online, then connect again.")
 	}
 	return d, nil
 }
@@ -249,7 +250,7 @@ func prepare(ctx context.Context, link *gateway.Link) {
 		version, err := whatsmeow.GetLatestVersion(asking, link.Client(versionLimit))
 		if err != nil {
 			link.Log().Warn().Err(err).
-				Msg("The newest version of WhatsApp Web could not be learned, so devices speak the one icebath knows")
+				Msg("The current WhatsApp Web version could not be found, so devices use the version icebath knows")
 			return
 		}
 		store.SetWAVersion(*version)
@@ -269,7 +270,7 @@ func (d *device) pair(ctx context.Context) error {
 	number := digits(d.link.Config.GetString(whatsappconfig.PhoneNumber))
 	code, err := d.client.PairPhone(ctx, number, true, whatsmeow.PairClientChrome, "Chrome (Linux)")
 	if err != nil {
-		return fmt.Errorf("WhatsApp gave no code to link the device with: %w. Check Number in /settings whatsapp.", err)
+		return fmt.Errorf("WhatsApp did not return a code for linking the device: %w. Check Number in /settings whatsapp.", err)
 	}
 	d.link.Tell(fmt.Sprintf("To link WhatsApp, open WhatsApp on the phone of +%s, go to Linked devices, Link a device, Link with phone "+
 		"number instead, and type %s.", number, code))
@@ -359,7 +360,7 @@ func (d *device) event(raw any) {
 		// WhatsApp's library lets go of the keys of a device the account unlinked, so the next connection links a new one
 		d.lost(errors.New("WhatsApp unlinked the device. A new code to link it comes with the next try."))
 	case *events.StreamReplaced:
-		d.lost(errors.New("Another program took over this WhatsApp device. Stop it, as one device can be open in one place alone."))
+		d.lost(errors.New("Another program took over this WhatsApp device. Stop it, because a device can be open in only one place."))
 	case *events.TemporaryBan:
 		d.lost(banned(e))
 	case *events.ClientOutdated:
@@ -398,7 +399,7 @@ func (d *device) receipt(e *events.Receipt) {
 		logger.Warn().Msg("WhatsApp could not deliver a message the device sent")
 		return
 	}
-	logger.Info().Msg("A message the device sent was " + became)
+	logger.Info().Msg("A sent message was " + became)
 }
 
 // The account the device is linked to, empty before it is

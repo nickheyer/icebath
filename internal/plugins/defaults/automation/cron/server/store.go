@@ -174,7 +174,7 @@ func cloned(jobs []*Job) []*Job {
 	return out
 }
 
-// Changes the jobs under the lock of the file, read from the file itself, saved when change returns no error
+// Change applies change to the jobs under the file's lock, reading them from the file itself, and saves them when change returns nil
 func (s *Store) Change(ctx context.Context, change func(jobs []*Job) ([]*Job, error)) error {
 	release, err := s.lock(ctx)
 	if err != nil {

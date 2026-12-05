@@ -147,7 +147,7 @@ func TestRepetitiveTextRoundTrips(t *testing.T) {
 		big := repeat(c, 10_000)
 		for _, value := range []string{big, " " + big, " " + big + "\n"} {
 			if got := enc.Decode(enc.Encode(value, false)); got != value {
-				t.Errorf("%d runs of %q do not round trip", len(value), c)
+				t.Errorf("%q repeated to %d characters does not round trip", c, len(value))
 			}
 		}
 	}

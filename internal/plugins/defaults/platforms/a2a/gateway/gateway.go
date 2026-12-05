@@ -283,7 +283,7 @@ func (s *Agents) connect(_ context.Context, link *gateway.Link) (gateway.Connect
 	}
 	switch {
 	case a.security.narrowed():
-		link.Tell("Your A2A agent only answers local requests because no token is set. Set one in /settings a2a to make it listen on " +
+		link.Tell("Your A2A agent only answers local requests because no token is set. Set a token in /settings a2a to make it listen on " +
 			written(cfg, a2aconfig.Host) + ".")
 	case a.security.closed():
 		link.Tell("Your A2A agent can be reached from other computers but has no trusted agents, so it refuses every request. " +
@@ -406,12 +406,12 @@ func (a *agent) Send(_ context.Context, chat gateway.Chat, out gateway.Outgoing)
 	return sent, nil
 }
 
-// Hears that the agent has nothing more to write in a talk: a request that still waits there gets no answer, and is told what was said
-// beside the reply, which is where a reply that failed says why
+// Finished handles the agent finishing its output in a conversation. Each request still waiting there fails without an answer, and is
+// given the agent's side messages, which is where a failed reply gives its reason
 func (a *agent) Finished(_ context.Context, chat gateway.Chat) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	why := strs.Filled(a.asides[chat.ID], "[agent produced no reply]")
+	why := strs.Filled(a.asides[chat.ID], "[agent did not reply]")
 	delete(a.asides, chat.ID)
 	for _, w := range a.pending[chat.ID] {
 		w.resolve(failed, why)
@@ -527,7 +527,7 @@ func (a *agent) skills() []any {
 	for _, name := range names {
 		tags := []any{name}
 		slices.Sort(groups[name])
-		for _, tool := range groups[name][:min(len(groups[name]), 10)] {
+		for _, tool := range groups[name] {
 			tags = append(tags, tool)
 		}
 		skills = append(skills, object{"id": "toolset." + name, "name": name, "description": fmt.Sprintf("icebath's %s tools", name),

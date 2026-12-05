@@ -228,7 +228,7 @@ func picture(ctx context.Context, cfg *config.Config, part *jsonx.Object) (*sess
 	case strings.HasPrefix(address, "http://") || strings.HasPrefix(address, "https://"):
 		return fetch(ctx, cfg, address)
 	}
-	return nil, fmt.Errorf("The image %s of the prompt is neither a data address nor one of the web.", strs.Head(address, 80))
+	return nil, fmt.Errorf("The prompt's image %s is not a data address or a web address.", address)
 }
 
 // Image at an address of the web, through the profile's guard of the web and its proxy

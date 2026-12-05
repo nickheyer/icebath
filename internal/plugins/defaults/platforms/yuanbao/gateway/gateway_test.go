@@ -255,7 +255,7 @@ func TestYuanbao(t *testing.T) {
 		base64.StdEncoding.EncodeToString(record1) + `"}}}]}`)
 	direct := heard.Next(t)
 	if direct.ID != "m2" || direct.Chat.ID != "U-CY" || direct.Chat.Kind != gateway.Direct || direct.From.Name != "Cy" || !direct.Mentioned ||
-		direct.Text != "see this [The user passed on these messages of another chat]\nCy: first line  [document: plan.pdf]" {
+		direct.Text != "see this [The user forwarded these messages from another chat]\nCy: first line  [document: plan.pdf]" {
 		t.Errorf("the direct message came as %+v, text %q", direct, direct.Text)
 	}
 	if len(direct.Files) != 1 || direct.Files[0].Name != "plan.pdf" || direct.Files[0].Size != 7 {

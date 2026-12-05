@@ -210,8 +210,8 @@ func (a *account) Menu(_ context.Context, commands []gateway.Command) error {
 	return nil
 }
 
-// The text as the command it names, where it opens with an exclamation mark before the name of a command the chats know, its
-// underscores read as dashes where only that names one. The text as it is otherwise
+// banged turns text that starts with an exclamation mark and a known chat command into that slash command. Underscores in the command
+// name count as dashes when only the dashed name is a known command. Other text is returned unchanged
 func (a *account) banged(text string) string {
 	if !strings.HasPrefix(text, "!") {
 		return text

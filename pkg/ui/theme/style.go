@@ -103,7 +103,8 @@ func Parse(fallback string, data []byte) (Theme, error) {
 }
 
 // Sets the marks a style file names over those of its base, each by its name lower cased with any underscores left out: one text for a
-// mark, a list of texts for the frames of the spinner, one text of eight symbols for the steps of the ramp
+// mark, a list of texts for the frames of the spinner, one text of eight symbols for the steps of the ramp. The ellipsis is always three
+// periods, so a style file can't set it.
 func marked(into *Glyphs, named map[string]any) error {
 	marks := reflect.ValueOf(into).Elem()
 	for _, name := range slices.Sorted(maps.Keys(named)) {
@@ -113,6 +114,8 @@ func marked(into *Glyphs, named map[string]any) error {
 		switch {
 		case !field.IsValid():
 			return fmt.Errorf("unknown glyph %s", name)
+		case key == "ellipsis":
+			return fmt.Errorf("glyph %s cannot be set in a style file", name)
 		case field.Kind() == reflect.String:
 			text, ok := value.(string)
 			if !ok || strings.TrimSpace(text) == "" {

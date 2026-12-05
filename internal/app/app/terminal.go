@@ -1,10 +1,10 @@
 package app
 
 import (
+	"cmp"
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
-	"charm.land/lipgloss/v2"
 
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 	"github.com/nickheyer/icebath/v2/pkg/termsetup"
@@ -12,6 +12,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
 	"github.com/nickheyer/icebath/v2/pkg/ui/keys"
 	"github.com/nickheyer/icebath/v2/pkg/ui/render"
+	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
@@ -65,12 +66,11 @@ func openSetup(kit *tui.Kit, argument string) tea.Cmd {
 	case len(words) == 1:
 		t, ok := termsetup.Find(words[0])
 		if !ok {
-			return kit.WM.Toast("There is no terminal called "+words[0]+" to set up. The terminals are "+strs.And(terminalIDs())+".", wm.Warn,
-				wm.DefaultToastTTL)
+			return kit.WM.Toast("There is no terminal "+words[0]+". The terminals are "+strs.And(terminalIDs())+".", wm.Warn, wm.DefaultToastTTL)
 		}
 		named = []termsetup.Terminal{t}
 	default:
-		return kit.WM.Toast("Usage: /terminal-setup [terminal], or /terminal-setup undo [terminal].", wm.Warn, wm.DefaultToastTTL)
+		return kit.WM.Toast("Give at most one terminal to set up or undo.", wm.Warn, wm.DefaultToastTTL)
 	}
 	return tui.Async(func() func() tea.Cmd {
 		sys := termsetup.Here(kit.Env.Ctx)
@@ -119,6 +119,7 @@ func showSetup(kit *tui.Kit, plans []termsetup.Plan, undo bool) tea.Cmd {
 				return nil
 			}
 			busy = true
+			note := hub.Busy("Applying the setup...")
 			made := plans
 			return tui.Async(func() func() tea.Cmd {
 				var done, notes, failed []string
@@ -151,6 +152,7 @@ func showSetup(kit *tui.Kit, plans []termsetup.Plan, undo bool) tea.Cmd {
 				}
 				return func() tea.Cmd {
 					busy = false
+					hub.Over(note)
 					var said []string
 					switch {
 					case len(done) == 0:
@@ -180,20 +182,13 @@ func showSetup(kit *tui.Kit, plans []termsetup.Plan, undo bool) tea.Cmd {
 	return cmd
 }
 
-// Lines of the page of the plans
+// setupLines returns the plan page's lines: a section for each terminal that says what the terminal misses, each program the setup runs and
+// each file it writes with the lines it adds, or the plan's notes when it changes nothing.
 func setupLines(kit *tui.Kit, plans []termsetup.Plan, undo bool) []string {
 	t := kit.Env.Theme
-	bold := lipgloss.NewStyle().Bold(true).Foreground(t.Accent)
-	var lines []string
-	for i, plan := range plans {
-		if i > 0 {
-			lines = append(lines, "")
-		}
-		name := plan.Terminal.Name
-		if name == "" {
-			name = "This terminal"
-		}
-		lines = append(lines, bold.Render(name))
+	var sections [][]string
+	for _, plan := range plans {
+		lines := []string{render.Group(cmp.Or(plan.Terminal.Name, "This terminal"), t)}
 		if plan.Terminal.Known != "" {
 			lines = append(lines, render.Dim("Known here as "+plan.Terminal.Known+".", t))
 		}
@@ -201,7 +196,7 @@ func setupLines(kit *tui.Kit, plans []termsetup.Plan, undo bool) []string {
 			lines = append(lines, "It does not send "+strs.And(plan.Missing)+".")
 		}
 		if plan.Refused != "" {
-			lines = append(lines, plan.Refused)
+			sections = append(sections, append(lines, plan.Refused))
 			continue
 		}
 		for _, change := range plan.Changes {
@@ -213,25 +208,24 @@ func setupLines(kit *tui.Kit, plans []termsetup.Plan, undo bool) []string {
 			case change.After == nil:
 			case change.Before == nil:
 				lines = append(lines, "Creates "+change.Path+":")
-				lines = append(lines, added(change)...)
+				lines = append(lines, added(change, t)...)
 			case undo:
 				lines = append(lines, "Removes the /terminal-setup changes from "+change.Path+" and saves a backup as "+change.Backup+".")
 			default:
 				lines = append(lines, "Adds to "+change.Path+" and saves a backup as "+change.Backup+":")
-				lines = append(lines, added(change)...)
+				lines = append(lines, added(change, t)...)
 			}
 		}
 		if len(plan.Changes) == 0 {
 			lines = append(lines, plan.Notes...)
-		} else if key := kit.Env.Keys.Display(setupWrite); key != "" {
-			lines = append(lines, render.Dim(key+" applies the changes. Nothing is written before that.", t))
 		}
+		sections = append(sections, lines)
 	}
-	return lines
+	return render.Blocks(sections...)
 }
 
-// The lines a change adds to its file, indented, each that is not in it before
-func added(change termsetup.Change) []string {
+// added returns the lines that a change adds to its file, dim like other quoted file content, leaving out the lines the file has already.
+func added(change termsetup.Change, t theme.Theme) []string {
 	before := map[string]int{}
 	for _, line := range strings.Split(string(change.Before), "\n") {
 		before[line]++
@@ -242,7 +236,7 @@ func added(change termsetup.Change) []string {
 			before[line]--
 			continue
 		}
-		out = append(out, "    "+line)
+		out = append(out, render.Dim(line, t))
 	}
 	return out
 }

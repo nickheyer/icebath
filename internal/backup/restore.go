@@ -102,7 +102,7 @@ func (b *Backup) Restore(ctx context.Context, path string, r Restoring, progress
 	return out, err
 }
 
-// Restore while the lock of backups and restores is held
+// restore restores while the backup and restore lock is held.
 func (b *Backup) restore(ctx context.Context, path string, r Restoring, progress Progress) (Outcome, error) {
 	src, err := openSource(path)
 	if err != nil {
@@ -146,7 +146,7 @@ func (b *Backup) restore(ctx context.Context, path string, r Restoring, progress
 		}
 	}
 	if len(damaged) > 0 {
-		return out, errors.New("The backup is damaged, so nothing was restored. " + problems(damaged, 5))
+		return out, errors.New("The backup is damaged, so nothing was restored. " + problems(damaged))
 	}
 	if short := room(writes); short != "" {
 		return out, errors.New(short)
@@ -172,7 +172,7 @@ func (b *Backup) writings(m *Manifest, r Restoring) ([]writing, []string, Scope,
 	asked := r.Profiles
 	switch {
 	case r.Common && (r.Alone || !m.Holds(sharedPart)):
-		return nil, nil, Scope{}, errors.New("The backup contains no shared data.")
+		return nil, nil, Scope{}, errors.New("The backup has no shared data.")
 	case r.Common:
 		asked = nil
 	case len(asked) == 0:
@@ -393,9 +393,9 @@ func (b *Backup) counts(ctx context.Context, writes []writing) map[string]tally 
 	return out
 }
 
-// Writes one member over its place, empty when it went, otherwise why it did not: a database into the file in use through SQLite, a link
-// when it stays in its part or the backup is trusted, a file a backup without keys holds without its credentials with those of the file
-// in use put back, any other file through a file beside it that takes its place
+// put writes one member over its location and returns why it failed, empty when it succeeded: a database into the file in use through
+// SQLite, a link when it stays in its part or the backup is trusted, a file from a backup without keys with the current file's
+// credentials restored, and any other file through a temporary file beside it that replaces it.
 func (b *Backup) put(ctx context.Context, src source, w writing, trusted, bare bool) string {
 	if err := os.MkdirAll(filepath.Dir(w.at), 0o700); err != nil {
 		return strs.Sentence(err.Error())
@@ -408,7 +408,9 @@ func (b *Backup) put(ctx context.Context, src source, w writing, trusted, bare b
 		return strs.Sentence(err.Error())
 	}
 	defer r.Close()
-	staged, err := os.CreateTemp(filepath.Dir(w.at), "."+strs.Head(filepath.Base(w.at), 80)+"."+strconv.Itoa(os.Getpid())+"-*.restore")
+	// The staged file's name keeps at most 50 characters of the restored file's name, so with the process id and the random part beside
+	// it the name stays within the file system's 255-byte limit even when each character takes 4 bytes.
+	staged, err := os.CreateTemp(filepath.Dir(w.at), "."+strs.Head(filepath.Base(w.at), 50)+"."+strconv.Itoa(os.Getpid())+"-*.restore")
 	if err != nil {
 		return strs.Sentence(err.Error())
 	}

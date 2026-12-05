@@ -2,7 +2,6 @@ package uninstall
 
 import (
 	"context"
-	"path/filepath"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/install"
@@ -17,13 +16,14 @@ func Register(host *uninstall.Uninstall) {
 	host.Register(left{})
 }
 
-// What updates of this install left outside the settings folder: the folder its processes share for its updates, with the lock, the last
-// look for a newer version and the journal of a swap, and the programs an update moved aside or staged beside the program
+// Leftovers returns what this install's updates created outside the settings folder: the update data folder its processes share, with
+// the lock, the last version check and the swap journal, and each program copy an update moved aside or staged beside the program. Every
+// running process in the install can write the update data folder again, so it is removed once more after icebath closes.
 func (left) Leftovers(context.Context, *config.Config) []uninstall.Leftover {
 	var out []uninstall.Leftover
 	if shared := update.Shared(); fsx.Lexists(shared) {
-		out = append(out, uninstall.Leftover{Title: "Shared update data", Where: shared, Part: uninstall.Program,
-			Paths: []string{shared}})
+		out = append(out, uninstall.Leftover{Title: "Update data folder", Where: shared, Part: uninstall.Program, Paths: []string{shared},
+			Again: true})
 	}
 	program := install.Current().Program
 	if program == "" {
@@ -33,9 +33,8 @@ func (left) Leftovers(context.Context, *config.Config) []uninstall.Leftover {
 	if staged := install.Staged(program); fsx.Lexists(staged) {
 		paths = append(paths, staged)
 	}
-	if len(paths) > 0 {
-		out = append(out, uninstall.Leftover{Title: "Programs an update left beside icebath", Where: filepath.Dir(program),
-			Part: uninstall.Program, Paths: paths})
+	for _, path := range paths {
+		out = append(out, uninstall.Leftover{Title: "Update program copy", Where: path, Part: uninstall.Program, Paths: []string{path}})
 	}
 	return out
 }

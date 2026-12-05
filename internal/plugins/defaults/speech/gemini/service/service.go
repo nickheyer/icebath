@@ -168,7 +168,7 @@ func headers(apiKey, address string) map[string]string {
 func synthesize(ctx context.Context, job *speech.Job, request speech.Request) (string, error) {
 	apiKey := key(job)
 	if apiKey == "" {
-		return "", speech.Misconfigured(config.KeyEnv + " not set. Get one at " + config.Link)
+		return "", speech.Misconfigured(config.KeyEnv + " is not set. Get a key at " + config.Link)
 	}
 	model, voice := job.Text(config.Model, config.DefaultModel), job.Text(config.Voice, config.DefaultVoice)
 	address := base(job)
@@ -192,7 +192,7 @@ func synthesize(ctx context.Context, job *speech.Job, request speech.Request) (s
 		if err != nil {
 			return "", err
 		}
-		detail := speech.Prefix(string(raw), 300)
+		detail := speech.Readable(string(raw))
 		var parsed any
 		if json.Unmarshal(raw, &parsed) == nil {
 			if message := httpx.Message(parsed); message != "" {
@@ -255,7 +255,7 @@ func audio(data map[string]any) (string, error) {
 		encoded, _ := inline["data"].(string)
 		return encoded, nil
 	}
-	return "", fmt.Errorf("Gemini TTS response contained no audio data")
+	return "", fmt.Errorf("Gemini TTS response did not contain any audio data")
 }
 
 // PCM of a sentence from streamGenerateContent's server sent events, each inline part decoded as it arrives. The request is made as the

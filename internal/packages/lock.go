@@ -138,7 +138,7 @@ func (l *lockfile) save() error {
 	for _, name := range slices.Sorted(maps.Keys(l.touched)) {
 		intended, kept := l.user[name]
 		if now, ok := current[name]; ok && !reflect.DeepEqual(now, l.base[name]) && !reflect.DeepEqual(now, intended) {
-			return &StaleError{Message: fmt.Sprintf("Another icebath changed the pin of %s meanwhile, so this pin was not kept. Try again.", name)}
+			return &StaleError{Message: fmt.Sprintf("Another icebath changed the %s pin in the meantime, so this pin was not saved. Try again.", name)}
 		}
 		if kept {
 			updated[name] = intended

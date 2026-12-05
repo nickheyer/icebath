@@ -220,7 +220,7 @@ func (c *Composer) drop(msg tea.PasteMsg) tea.Cmd {
 			c.follow()
 			var told []tea.Cmd
 			if len(found.attached) > 0 {
-				words := lang.T("Attached %s.", lang.Window().ListMore(4, found.attached...))
+				words := lang.T("Attached %s.", lang.Window().List(found.attached...))
 				if undo := c.keys.Display("text.undo"); undo != "" {
 					words += " " + lang.T("%s puts the paths back as text.", undo)
 				}
@@ -264,11 +264,11 @@ func (c *Composer) carriesImages(text string) bool {
 	return filedrop.Looks(text) && filedrop.ImageExtensions[strings.ToLower(filepath.Ext(token))]
 }
 
-// Sends the message with the images it carries, read off the UI loop: those its labels name, and the one whose path was typed at its
-// start, as a terminal that pastes no text as a paste types a dropped path, which takes a label in its place and leaves the rest as the
-// message, alpha's question when nothing follows. The images are read from the message as typed, then its chips of pastes are expanded. An
-// image that can't be read is said in a notice, and the message goes without it. So is a file attached to the prompt that was recalled
-// with it and can't be read any more
+// sendImages sends the message with its images, read off the UI loop: the images referenced by its labels, and an image path typed at its
+// start. A terminal that does not paste text as a paste types a dropped path instead, so that path is replaced by a label, and the rest
+// becomes the message, or alpha's question when nothing follows. The images are read from the message as typed, then its paste chips are
+// expanded. An image that can't be read is reported in a notice, and the message is sent without it. The same applies to a file attached
+// to a recalled prompt that can no longer be read
 func (c *Composer) sendImages(session, text string, files []Attachment, chips []Chip) tea.Cmd {
 	base := c.base()
 	return func() tea.Msg {

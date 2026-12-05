@@ -3,12 +3,15 @@ package wm
 import (
 	"encoding/json"
 	"slices"
+	"strings"
 
 	tea "charm.land/bubbletea/v2"
+
+	"github.com/nickheyer/icebath/v2/pkg/ui/lang"
 )
 
-// What the manager keeps between runs: the arrangement new workspaces take, the workspace on the stage, the commands run lately and every
-// open workspace as it stands. The style and the motion are settings of the app, which keep them
+// Layout is what the manager saves between runs: the arrangement new workspaces take, the workspace on the stage, the recent commands,
+// whether toasts are silenced, and every open workspace's current state. The app saves the style and the motion with its settings.
 type Layout struct {
 	Ratio float64 `json:"ratio,omitempty"`
 	Mode  string  `json:"mode,omitempty"`
@@ -16,8 +19,16 @@ type Layout struct {
 	// Index of the workspace on the stage
 	Active int `json:"active,omitempty"`
 	// Command ids run lately, newest first
-	Recent     []string          `json:"recent,omitempty"`
+	Recent []string `json:"recent,omitempty"`
+	// Silenced is true while notifications only enter the log, without a toast
+	Silenced   bool              `json:"silenced,omitempty"`
 	Workspaces []WorkspaceLayout `json:"workspaces,omitempty"`
+}
+
+// Preferences returns the layout without its windows: the arrangement new workspaces take, the commands run lately and whether toasts are
+// silenced, for a run that does not reopen the previous run's windows.
+func (l Layout) Preferences() Layout {
+	return Layout{Ratio: l.Ratio, Mode: l.Mode, Main: l.Main, Recent: slices.Clone(l.Recent), Silenced: l.Silenced}
 }
 
 // One workspace as it stands, its tiles in stage order
@@ -58,9 +69,9 @@ type SplitLayout struct {
 	B        *SplitLayout `json:"b,omitempty"`
 }
 
-// Layout as it stands, the arrangement new workspaces take following the workspace on the stage
+// Layout returns the current layout. New workspaces take the stage workspace's arrangement.
 func (m *Model) Layout() Layout {
-	l := Layout{Ratio: m.Ratio(), Mode: m.mode.String(), Main: m.main, Active: m.active, Recent: slices.Clone(m.recent)}
+	l := Layout{Ratio: m.Ratio(), Mode: m.mode.String(), Main: m.main, Active: m.active, Recent: slices.Clone(m.recent), Silenced: m.silenced}
 	if ws := m.Active(); ws != nil {
 		l.Mode = ws.mode.String()
 		l.Main = ws.MainCount()
@@ -197,6 +208,11 @@ func (l WorkspaceLayout) Rekeyed(id string, rename func(key string) string) Work
 	return out
 }
 
+// unrestored raises the warning for a window that reopened without the state it saved, named by its title.
+func (m *Model) unrestored(c Card, err error) tea.Cmd {
+	return m.Toast(lang.T("%s reopened without its saved state: %s", strings.TrimSpace(c.Title()), lang.Error(err)), Warn, 0)
+}
+
 // Tree with every leaf key passed through rename, leaves it returns empty for dropped and their cuts collapsed
 func (n *SplitLayout) rekeyed(rename func(key string) string) *SplitLayout {
 	if n == nil {
@@ -255,9 +271,13 @@ func treeOf(l *SplitLayout, tiles map[string]*entry, seen map[*entry]bool) *node
 	return n
 }
 
-// Applies the arrangement new workspaces take and the commands run lately of a saved layout, the workspaces open now taking the
-// arrangement too
+// Restore applies a saved layout's arrangement for new workspaces, its commands run lately and whether toasts are silenced. The workspaces
+// open now take the arrangement too.
 func (m *Model) Restore(l Layout) {
+	if m.silenced != l.Silenced {
+		m.silenced = l.Silenced
+		m.owed = true
+	}
 	if l.Ratio > 0 {
 		m.ratio = clampRatio(l.Ratio)
 		for _, ws := range m.spaces {
@@ -278,7 +298,7 @@ func (m *Model) Restore(l Layout) {
 	}
 	for _, ws := range m.spaces {
 		if ws.mode == Dwindle && ws.tree == nil {
-			ws.rebuildTree(m.stage(), m.gaps())
+			ws.rebuildTree(m.stage(), m.grid())
 		}
 		m.retarget(ws)
 	}
@@ -288,9 +308,9 @@ func (m *Model) Restore(l Layout) {
 	}
 }
 
-// Opens the cards of a saved workspace and lays them out as saved: a card resolve makes takes the state it kept before it starts, a tab
-// group is made again around the tabs resolve makes of it, and a key resolve makes nothing for, or one open already elsewhere, is skipped.
-// The cards the workspace holds already keep their place before the saved ones
+// RestoreWorkspace opens a saved workspace's cards and lays them out as saved. Each card that resolve makes gets its saved state before it
+// starts, and a tab group is recreated around the tabs that resolve makes for it. A key without a card from resolve, or with a card already
+// open elsewhere, is skipped. The workspace's current cards keep their places before the saved cards.
 func (m *Model) RestoreWorkspace(ws *Workspace, l WorkspaceLayout, resolve func(key string) Card) tea.Cmd {
 	if ws == nil || !slices.Contains(m.spaces, ws) {
 		return nil
@@ -322,7 +342,7 @@ func (m *Model) RestoreWorkspace(ws *Workspace, l WorkspaceLayout, resolve func(
 		if s, ok := c.(Stateful); ok {
 			if raw, kept := l.Cards[key]; kept {
 				if err := s.SetState(raw); err != nil {
-					cmds = append(cmds, m.Toast(key+": "+err.Error(), Warn, 0))
+					cmds = append(cmds, m.unrestored(c, err))
 				}
 			}
 		}
@@ -354,7 +374,7 @@ func (m *Model) RestoreWorkspace(ws *Workspace, l WorkspaceLayout, resolve func(
 				g.cards = held
 				if raw, kept := l.Cards[key]; kept {
 					if err := g.SetState(raw); err != nil {
-						cmds = append(cmds, m.Toast(key+": "+err.Error(), Warn, 0))
+						cmds = append(cmds, m.unrestored(g, err))
 					}
 				}
 				c = g
@@ -412,7 +432,7 @@ func (m *Model) RestoreWorkspace(ws *Workspace, l WorkspaceLayout, resolve func(
 		ws.tree = treeOf(l.Tree, byKey, map[*entry]bool{})
 		for _, e := range tiles {
 			if ws.tree.find(e) == nil {
-				ws.insertLeaf(e, nil)
+				ws.insertLeaf(e, nil, m.grid())
 			}
 		}
 		ws.syncTiles()

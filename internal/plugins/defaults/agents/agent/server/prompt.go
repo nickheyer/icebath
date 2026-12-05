@@ -224,7 +224,7 @@ func (a *Agent) Personality(id, name string) (string, error) {
 			if personality.Name == current {
 				mark = " · In use"
 			}
-			lines = append(lines, "- `"+personality.Name+"`: "+strs.Clip(personality.About(), 50)+mark)
+			lines = append(lines, "- `"+personality.Name+"`: "+personality.About()+mark)
 		}
 		return strings.Join(append(lines, "", "Usage: /personality [name|none]"), "\n"), nil
 	}

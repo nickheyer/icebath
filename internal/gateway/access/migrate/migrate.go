@@ -89,7 +89,7 @@ func (l landers) undo(ctx context.Context, cfg *config.Config, landed migrate.La
 		if err != nil {
 			return "", err
 		}
-		line := "Took back the leave of " + id + " to write on " + landed.Name + "."
+		line := "Revoked write access on " + landed.Name + " for " + id + "."
 		if revoked.Still != "" {
 			line += " " + revoked.Still
 		}

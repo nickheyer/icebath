@@ -296,7 +296,7 @@ func (t *Tokenizers) Offer(ctx context.Context, cfg *config.Config, route provid
 		case !errors.Is(err, errNotKept):
 			continue
 		}
-		err = ask(ctx, "install:tokenizer:"+s.Name(), "Download the tokenizer of "+s.Name(), t.offered(s))
+		err = ask(ctx, "install:tokenizer:"+s.Name(), "Download the tokenizer for "+s.Name(), t.offered(s))
 		if ctx.Err() != nil {
 			return
 		}
@@ -328,7 +328,7 @@ func (t *Tokenizers) offered(s Source) string {
 		}
 		return about + ". It counts this model's tokens exactly."
 	}
-	return "The tokenizer files of " + s.Name() + ", from the model hub. They count this model's tokens exactly."
+	return "Tokenizer files for " + s.Name() + ", from the model hub. They count this model's tokens exactly."
 }
 
 // agreedKey marks a context whose load may download, as a session agreed or a user named the tokenizer.
@@ -357,7 +357,7 @@ func (t *Tokenizers) isAgreed(key string) bool {
 func (t *Tokenizers) Model(ctx context.Context, cfg *config.Config, route provider.Route) (*Model, error) {
 	sources := t.Registry.Tokenizers(ctx, cfg, route)
 	if len(sources) == 0 {
-		return nil, fmt.Errorf("No tokenizer is known for the model %s of %s, so its tokens can only be estimated.", route.Model, route.Provider)
+		return nil, fmt.Errorf("No tokenizer is known for the model %s on %s, so its tokens can only be estimated.", route.Model, route.Provider)
 	}
 	var errs []error
 	for _, s := range sources {

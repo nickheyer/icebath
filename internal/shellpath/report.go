@@ -268,7 +268,7 @@ func onUserPath(dir string) bool {
 	return slices.ContainsFunc(install.UserPath(), func(entry string) bool { return sameFolder(entry, dir) })
 }
 
-// Whether two names of folders name one, case aside where the system ignores it and a separator at the end aside
+// sameFolder reports whether two folder paths point to the same folder, ignoring case on case-insensitive systems and a trailing separator
 func sameFolder(a, b string) bool {
 	a, b = strings.TrimRight(filepath.Clean(a), `\/`), strings.TrimRight(filepath.Clean(b), `\/`)
 	if runtime.GOOS == "windows" || runtime.GOOS == "darwin" {
@@ -326,8 +326,8 @@ func everyone(dir string) bool {
 	return os.Getuid() == 0 && sameFolder(dir, install.Bin(true))
 }
 
-// Each family of shells the user uses: whether a new shell of it finds the folder of the command, and the lines icebath added whose
-// folder is gone
+// shells reports, for each shell family the user uses, whether a new shell finds the command's folder, and the lines icebath added for a
+// missing folder.
 func (s *ShellPath) shells(l look, add func(Item)) {
 	dir := l.folder()
 	// Root puts the shared commands folder on PATH through one script, in place of each shell's startup files
@@ -344,42 +344,42 @@ func (s *ShellPath) shells(l look, add func(Item)) {
 		key := "shell:" + string(shell)
 		lined := install.PathLine(shell, dir, l.home) != ""
 		writes := lined && !everyone(dir) && !termuxBin(dir)
-		item := Item{Group: GroupShells, Title: shell.Title(), Value: strings.Join(tildes(found.Lacking), ", "), Key: key, Repairs: writes}
+		item := Item{Group: GroupShells, Title: shell.Title(), Value: strings.Join(cleaned(found.Lacking), ", "), Key: key, Repairs: writes}
 		switch {
 		case found.Finds() && len(found.Setting) > 0:
 			how := "a line you wrote"
 			if len(found.Marked) > 0 {
 				how = "a line icebath added"
 			}
-			add(Item{Group: GroupShells, Title: shell.Title(), Value: strings.Join(tildes(found.Setting), ", "), State: Good, Key: key,
-				Detail: "A new " + shell.Title() + " finds " + fsx.Tilde(dir) + " through " + how + "."})
+			add(Item{Group: GroupShells, Title: shell.Title(), Value: strings.Join(cleaned(found.Setting), ", "), State: Good, Key: key,
+				Detail: "A new " + shell.Title() + " finds " + filepath.Clean(dir) + " through " + how + "."})
 			continue
 		case found.Finds():
 			add(Item{Group: GroupShells, Title: shell.Title(), Value: "The PATH it starts with", State: Good, Key: key,
-				Detail: "A new " + shell.Title() + " finds " + fsx.Tilde(dir) + " on the PATH it starts with."})
+				Detail: "A new " + shell.Title() + " finds " + filepath.Clean(dir) + " on the PATH it starts with."})
 			continue
 		case len(found.Setting) > 0:
 			item.State = Warn
-			item.Detail = "Some shells of " + shell.Title() + " find " + fsx.Tilde(dir) + ", and those that read " +
-				strs.And(tildes(found.Lacking)) + " do not."
+			item.Detail = "Some " + shell.Title() + " shells find " + filepath.Clean(dir) + ", but not shells that read " +
+				strs.And(cleaned(found.Lacking)) + "."
 			item.Fix = "Set up adds the line that puts it on PATH there."
 		default:
 			item.State = Bad
-			item.Detail = "A new " + shell.Title() + " does not find " + fsx.Tilde(dir) + "."
-			item.Fix = "Set up adds the line that puts it on PATH to " + strs.And(tildes(found.Lacking)) + "."
+			item.Detail = "A new " + shell.Title() + " does not find " + filepath.Clean(dir) + "."
+			item.Fix = "Set up adds the line that puts it on PATH to " + strs.And(cleaned(found.Lacking)) + "."
 		}
 		switch {
 		case writes:
 			item.Files = found.Lacking
 		case !lined:
-			item.Fix = "Put " + fsx.Tilde(dir) + " on its PATH yourself, because a startup file can't contain its name."
+			item.Fix = "Put " + filepath.Clean(dir) + " on its PATH yourself, because a startup file can't contain its name."
 		default:
 			item.Fix = ""
 		}
 		add(item)
 	}
 	for _, gone := range staleLines(l.home) {
-		add(Item{Group: GroupShells, Title: "Line of a folder that is gone", Value: fsx.Tilde(gone.rc), State: Warn, Repairs: true,
+		add(Item{Group: GroupShells, Title: "Line of a folder that is gone", Value: filepath.Clean(gone.rc), State: Warn, Repairs: true,
 			Key: "stale:" + gone.rc + ":" + gone.dir, Detail: "A line icebath added puts " + gone.dir + " on PATH, and that folder is gone.",
 			Fix:   "Set up removes the line, or recreates the folder if it is this icebath's command folder.",
 			Files: []string{gone.rc}})
@@ -392,11 +392,11 @@ func termuxBin(dir string) bool {
 	return prefix != "" && sameFolder(dir, filepath.Join(prefix, "bin"))
 }
 
-// Paths as a user reads them, the home written ~
-func tildes(paths []string) []string {
+// cleaned returns every path cleaned and written in full.
+func cleaned(paths []string) []string {
 	out := make([]string, len(paths))
 	for i, path := range paths {
-		out[i] = fsx.Tilde(path)
+		out[i] = filepath.Clean(path)
 	}
 	return out
 }
@@ -419,7 +419,7 @@ func staleLines(home string) []stale {
 	return out
 }
 
-// Shell commands of the profiles: whether a shell finds their folder, and those of profiles that are gone
+// aliases reports the profiles' shell commands: whether a shell finds their folder, and the commands of deleted profiles.
 func (s *ShellPath) aliases(l look, add func(Item)) {
 	aliases, err := profile.Aliases()
 	if err != nil {
@@ -444,13 +444,13 @@ func (s *ShellPath) aliases(l look, add func(Item)) {
 		case !s.config.Exists(name):
 			item.State, item.Repairs, item.Files = Warn, true, []string{path}
 			item.Detail = "It opens the profile " + name + ", which is gone."
-			item.Fix = "Set up removes " + fsx.Tilde(path) + "."
+			item.Fix = "Set up removes " + filepath.Clean(path) + "."
 		case !found:
 			item.State = Warn
-			item.Detail = "Its folder " + fsx.Tilde(dir) + " is not on your shells' PATH, so it only runs by absolute path."
+			item.Detail = "Its folder " + filepath.Clean(dir) + " is not on your shells' PATH, so it only runs by absolute path."
 			if files := pathFiles(l, dir); len(files) > 0 {
 				item.Repairs, item.Files = true, files
-				item.Fix = "Set up puts " + fsx.Tilde(dir) + " on PATH."
+				item.Fix = "Set up puts " + filepath.Clean(dir) + " on PATH."
 			}
 		}
 		add(item)
@@ -470,7 +470,7 @@ func folderFound(l look, dir string) bool {
 	return true
 }
 
-// The completions of the shells the user uses: whether each is written
+// completions reports whether each of the user's shells has its completions written.
 func (s *ShellPath) completions(l look, add func(Item)) {
 	if !s.config.GetBool(shellpathconfig.Completions) {
 		add(Item{Group: GroupCompletions, Title: "Completions", Value: "Off", State: Note, Key: "completions",
@@ -484,7 +484,7 @@ func (s *ShellPath) completions(l look, add func(Item)) {
 		key := "completion:" + string(c.Shell)
 		loaded := len(c.RC) == 0 || slices.ContainsFunc(c.RC, func(rc string) bool { return slices.Contains(install.ShellLines(rc), c.Line) })
 		if fsx.IsFile(c.Path) && loaded {
-			add(Item{Group: GroupCompletions, Title: c.Shell.Title(), Value: fsx.Tilde(c.Path), State: Good, Key: key,
+			add(Item{Group: GroupCompletions, Title: c.Shell.Title(), Value: filepath.Clean(c.Path), State: Good, Key: key,
 				Detail: "Tab completes icebath commands, flags and arguments."})
 			continue
 		}
@@ -494,7 +494,7 @@ func (s *ShellPath) completions(l look, add func(Item)) {
 				files = append(files, rc)
 			}
 		}
-		add(Item{Group: GroupCompletions, Title: c.Shell.Title(), Value: fsx.Tilde(c.Path), State: Note, Repairs: true, Key: key,
+		add(Item{Group: GroupCompletions, Title: c.Shell.Title(), Value: filepath.Clean(c.Path), State: Note, Repairs: true, Key: key,
 			Detail: "icebath completions are not installed for " + c.Shell.Title() + ".", Fix: "Set up writes them.", Files: files})
 	}
 }

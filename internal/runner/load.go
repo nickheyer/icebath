@@ -17,7 +17,7 @@ func (r *Runner) followed(tell func(follower Follower)) {
 		func() {
 			defer func() {
 				if p := recover(); p != nil {
-					log.Error().Str("follower", fmt.Sprintf("%T", follower)).Interface("panic", p).Msg("What follows the runs broke")
+					log.Error().Str("follower", fmt.Sprintf("%T", follower)).Interface("panic", p).Msg("A run follower panicked")
 				}
 			}()
 			tell(follower)

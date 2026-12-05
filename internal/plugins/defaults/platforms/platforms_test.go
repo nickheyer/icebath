@@ -17,6 +17,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/terminal"
 	"github.com/nickheyer/icebath/v2/internal/tokenizers"
 	"github.com/nickheyer/icebath/v2/internal/tools"
+	"github.com/nickheyer/icebath/v2/internal/uninstall"
 )
 
 // Settings of a profile nobody set anything up in, with every chat app registered, and the registries they registered in
@@ -30,7 +31,7 @@ func registered(t *testing.T) (*config.Config, *plugins.Registries) {
 	cfg.Register(config.Sections{{Key: gatewayconfig.Key, Title: "Chat apps"}})
 	registries := &plugins.Registries{Config: cfg, Gateway: &gateway.Registry{}, Tools: &tools.Registry{}, Hooks: &hooks.Registry{},
 		Terminal: &terminal.Registry{}, Packages: &packages.Registry{}, Speech: &speech.Registry{},
-		Security: &security.Registry{}, Tokenizers: &tokenizers.Registry{}}
+		Security: &security.Registry{}, Tokenizers: &tokenizers.Registry{}, Uninstall: &uninstall.Registry{}}
 	Register(registries)
 	// The variables of whoever runs the test set nothing up here
 	for _, section := range cfg.Sections() {
@@ -50,8 +51,8 @@ func registered(t *testing.T) (*config.Config, *plugins.Registries) {
 	return cfg, registries
 }
 
-// A profile nobody set anything up in connects no chat app: an app that needs something set waits for it, and one that needs nothing,
-// as turning it on is what links an account by a code or starts a server, stays off until the user turns it on
+// An unconfigured profile does not connect any chat app. An app that needs settings waits for them, and an app without required settings
+// stays off until the user turns it on, because turning it on links an account by a code or starts a server
 func TestNoAppConnectsBeforeItIsSetUp(t *testing.T) {
 	cfg, registries := registered(t)
 	apps := registries.Gateway.Platforms(cfg)

@@ -181,7 +181,7 @@ func (h *Packages) extraNames() []string {
 
 // Refusal of an extra no feature declares
 func (h *Packages) unknownExtra(name string) *InstallError {
-	return Failure(name, "No icebath feature needs a program with that name.", "Pick one in /programs.")
+	return Failure(name, "No icebath feature needs a program with that name.", "Pick a program in /programs.")
 }
 
 // Python minor and full version the pinned interpreter is
@@ -572,7 +572,7 @@ func provisioningFailure(title string, ie *InstallError) *InstallError {
 	remedy := ie.Remedy
 	switch remedy {
 	case retryDownloadRemedy:
-		remedy = "Check that this computer reaches the address in the error, through its proxy when it uses one. Then install " + title +
+		remedy = "Check that this computer can reach the address in the error, including through any proxy it uses. Then install " + title +
 			" again in /programs."
 	case usualRemedy:
 		remedy = "Install " + title + " again in /programs, or choose Check there to see what is wrong."

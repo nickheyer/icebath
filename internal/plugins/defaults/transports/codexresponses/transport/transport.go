@@ -58,7 +58,7 @@ func (r *registrant) Factories() map[provider.APIMode]provider.Factory {
 	}
 }
 
-// Whether the session replays no encrypted reasoning to the model any more
+// off reports whether the session no longer replays encrypted reasoning to the model.
 func (r *registrant) off(session, model string) bool {
 	_, ok := r.replayOff.Load(session + "\x00" + model)
 	return ok
@@ -592,8 +592,8 @@ func (c *client) once(ctx context.Context, p *prepared, w watchdogs, attempt int
 			elapsed, attemptElapsed := now.Sub(clocks.call), now.Sub(clocks.attempt)
 			switch {
 			case w.firstEventOn && clocks.event.IsZero() && attemptElapsed > w.firstEvent:
-				log.Warn().Msgf("Codex stream produced no parsed stream event within TTFB cutoff (%.0fs > %.0fs, model=%s). Backend "+
-					"accepted the connection but sent no stream events. Killing connection so the retry loop can reconnect.",
+				log.Warn().Msgf("Codex stream did not produce a parsed stream event within TTFB cutoff (%.0fs > %.0fs, model=%s). Backend "+
+					"accepted the connection but did not send any stream events. Killing connection so the retry loop can reconnect.",
 					attemptElapsed.Seconds(), w.firstEvent.Seconds(), p.model)
 				return nil, events, kill(with(fmt.Sprintf("%s sent nothing in its first %s. Connecting again.", p.model, span(attemptElapsed)),
 					"\n"), with(fmt.Sprintf("%s sent nothing in its first %s, past the first output wait of %s. Raise First output wait in "+
@@ -611,7 +611,7 @@ func (c *client) once(ctx context.Context, p *prepared, w watchdogs, attempt int
 				if w.afterProgress {
 					point = "the model began writing"
 				}
-				log.Warn().Msgf("Codex stream produced no SSE events for %.0fs after %s (threshold %.0fs, model=%s, context=~%s tokens). "+
+				log.Warn().Msgf("Codex stream did not produce any SSE events for %.0fs after %s (threshold %.0fs, model=%s, context=~%s tokens). "+
 					"Killing connection so the retry loop can reconnect.", idle.Seconds(), point, w.idle.Seconds(), p.model,
 					strs.Thousands(w.tokens))
 				return nil, events, kill(fmt.Sprintf("The reply from %s went quiet for %s after %s. Connecting again.", p.model, span(idle), point),

@@ -12,16 +12,19 @@ import (
 	agentv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/agent/v1"
 )
 
-// Shortest time between two lists of the sessions this process runs sent on one stream, so a burst of changes is told once
+// ongoingEvery is the minimum pause between two running session lists that one stream sends, so a burst of changes sends one list.
 const ongoingEvery = 200 * time.Millisecond
 
-// Streams of the sessions this process runs, each told when that list or a field of it may have changed
+// ongoingRetry is the pause before the running sessions are read again after the store could not be read.
+const ongoingRetry = 2 * time.Second
+
+// ongoing keeps the running session streams, each woken when the list or a field in it may have changed.
 type ongoing struct {
 	mu      sync.Mutex
 	streams map[chan struct{}]struct{}
 }
 
-// Tells every stream of the sessions this process runs that the list may have changed. Never blocks
+// stir wakes every running session stream, because the list may have changed. It never blocks.
 func (a *Agent) stir() {
 	a.ongoing.mu.Lock()
 	defer a.ongoing.mu.Unlock()
@@ -33,9 +36,10 @@ func (a *Agent) stir() {
 	}
 }
 
-// Sends the sessions this process runs, with what each is doing, at once and each time the list or a field of it changes, until the
-// caller or icebath goes: the one place a window learns what runs here. Changes the store hears of from other processes, such as a title,
-// are told too. Mine in each says whether the window asking may write that session
+// followOngoing sends the running sessions, with each session's activity, immediately and each time the list or a field in it changes,
+// until the caller or icebath stops: the one place a window learns what runs here. Changes that other processes make in the store, such as
+// a title, are sent too. Mine in each says whether the window asking may write that session. A list read while the store can't be read is
+// never sent (liveIn), so the window keeps the details it has, and the list is read again after a pause.
 func (a *Agent) followOngoing(ctx context.Context, window string, own bool, send func([]*agentv1.LiveSession) error) error {
 	wake := make(chan struct{}, 1)
 	a.ongoing.mu.Lock()
@@ -56,9 +60,15 @@ func (a *Agent) followOngoing(ctx context.Context, window string, own bool, send
 		changes = feed
 	}
 	var last []*agentv1.LiveSession
+	var retry <-chan time.Time
 	sent := false
 	tell := func() error {
-		now := a.liveIn(ctx, "", window, own)
+		now, err := a.liveIn(ctx, "", window, own)
+		if err != nil {
+			retry = time.After(ongoingRetry)
+			return nil
+		}
+		retry = nil
 		if sent && slices.EqualFunc(now, last, func(x, y *agentv1.LiveSession) bool { return proto.Equal(x, y) }) {
 			return nil
 		}
@@ -78,6 +88,7 @@ func (a *Agent) followOngoing(ctx context.Context, window string, own bool, send
 		case <-a.ctx.Done():
 			return connect.NewError(connect.CodeUnavailable, "icebath is shutting down.")
 		case <-wake:
+		case <-retry:
 		case ids, ok := <-changes:
 			if !ok {
 				changes = nil
@@ -87,7 +98,7 @@ func (a *Agent) followOngoing(ctx context.Context, window string, own bool, send
 				continue
 			}
 		}
-		// A burst of changes is told once, after it settles a little
+		// A burst of changes sends one list, after it settles a little
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
@@ -99,7 +110,8 @@ func (a *Agent) followOngoing(ctx context.Context, window string, own bool, send
 	}
 }
 
-// Whether this process runs any of the sessions of the ids, true for none named, which a change of the whole store sends
+// runsAny reports whether this process runs a session with any of the ids. An empty list, which a change to the entire store sends, counts
+// as true.
 func (a *Agent) runsAny(ids []string) bool {
 	if len(ids) == 0 {
 		return true

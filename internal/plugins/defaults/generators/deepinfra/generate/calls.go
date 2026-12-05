@@ -21,14 +21,11 @@ const (
 
 var videoEnded = strs.Set("completed", "succeeded", "failed", "error", "cancelled", "canceled")
 
-// Picker row of a catalog model, its price per picture when the catalog gives one
-func row(item map[string]any, clip int) generation.Model {
+// row gives a catalog model's picker row with its full description, and its price per picture when the catalog lists a price.
+func row(item map[string]any) generation.Model {
 	id := generation.Text(item, "id")
 	metadata := generation.Object(item["metadata"])
 	description := generation.Text(metadata, "description")
-	if clip > 0 {
-		description = strs.Head(description, clip)
-	}
 	out := generation.Model{ID: id, Title: id[strings.LastIndex(id, "/")+1:], Strengths: description}
 	if unit, ok := generation.Object(metadata["pricing"])["per_image_unit"].(float64); ok {
 		out.Price = fmt.Sprintf("$%.4f an image", unit)
@@ -39,7 +36,7 @@ func row(item map[string]any, clip int) generation.Model {
 func (s *services) imageModels(ctx context.Context, cfg *config.Config) []generation.Model {
 	var rows []generation.Model
 	for _, item := range s.tagged(ctx, cfg, "image-gen") {
-		rows = append(rows, row(item, 0))
+		rows = append(rows, row(item))
 	}
 	return rows
 }
@@ -47,7 +44,7 @@ func (s *services) imageModels(ctx context.Context, cfg *config.Config) []genera
 func (s *services) videoModels(ctx context.Context, cfg *config.Config) []generation.Model {
 	var rows []generation.Model
 	for _, item := range s.tagged(ctx, cfg, "video-gen") {
-		rows = append(rows, row(item, 80))
+		rows = append(rows, row(item))
 	}
 	return rows
 }
@@ -103,7 +100,7 @@ func (s *services) draw(ctx context.Context, job *generation.Job, request genera
 	}
 	data := generation.List(reply, "data")
 	if len(data) == 0 {
-		return call.Fail("DeepInfra returned no image data", "empty_response")
+		return call.Fail("DeepInfra did not return any image data", "empty_response")
 	}
 	short := model[strings.Index(model, "/")+1:]
 	path, failure := job.Picture(ctx, call, generation.Text(data[0], "b64_json"), generation.Text(data[0], "url"), "deepinfra_"+strings.ReplaceAll(short, ":", "_"),

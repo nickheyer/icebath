@@ -111,7 +111,6 @@ func (p *page) open(argument string) tea.Cmd {
 		Key:     Screen,
 		Context: cards.HubContext,
 		Primary: "hub.use",
-		Intro:   p.intro,
 		Columns: configapp.Columns,
 		Rows: func() [][]string {
 			var advanced []string
@@ -128,7 +127,8 @@ func (p *page) open(argument string) tea.Cmd {
 			}
 			return "Options"
 		},
-		Detail: func(i int) []string { return p.detail(shown[i], p.root.Cut(i, 2)) },
+		Detail: func(i int) []string { return p.detail(shown[i]) },
+		Facts:  func(i int) []render.Fact { return p.options.Facts(shown[i].setting) },
 		Empty:  func() string { return tui.Waiting(p.loaded, p.err, "") },
 		Free:   map[string]bool{"hub.refresh": true},
 		Hints: func(_ *cards.List, i int) []wm.Hint {
@@ -198,15 +198,6 @@ func (p *page) open(argument string) tea.Cmd {
 	p.options = configapp.NewRows(p.kit, hub, p.settings, p.profile)
 	p.watch(p.root)
 	return tea.Batch(cmd, p.load(true, func() tea.Cmd { return p.run(argument) }))
-}
-
-// What the page is, then while a variable of the environment names the browser, that it wins
-func (p *page) intro() []string {
-	lines := []string{"The browser the agent uses to open web pages."}
-	if variable := p.status.GetVariable(); p.loaded && variable != "" {
-		lines = append(lines, render.Warm(variable+" sets the agent's browser and overrides this page while it is set.", p.kit.Env.Theme))
-	}
-	return lines
 }
 
 // Runs what the command names: connecting, disconnecting, closing your browser, or the page of a service. Nothing more for the state
@@ -306,7 +297,7 @@ func stateWords(place *browserv1.Service, t theme.Theme) string {
 }
 
 // Lines under the rows about the row in hand
-func (p *page) detail(r row, cut bool) []string {
+func (p *page) detail(r row) []string {
 	t := p.kit.Env.Theme
 	switch {
 	case r.own && p.status.GetConnected():
@@ -318,16 +309,16 @@ func (p *page) detail(r row, cut bool) []string {
 		return []string{"Close the browser that holds your profile, so the agent can copy your sign-ins.",
 			render.Dim("It asks first, since tabs you didn't save are lost.", t)}
 	case r.setting != nil:
-		return p.options.Detail(r.setting, cut)
+		return p.options.Detail(r.setting)
 	case r.place != nil:
 		return []string{r.place.GetAbout() + "."}
 	}
 	return nil
 }
 
-// Reads the browser and where pages open, then the option rows when settings says something other than the options themselves may have
-// changed them, then draws every list again and runs then. A read that answers after a later one is dropped, then running with what the
-// later one read
+// load reads the browser and the places pages open in, then the option rows when settings reports that something other than the options
+// may have changed them, then draws every list again and runs then. A read that answers after a later read is dropped, and then runs with
+// the later read's results. A failed read raises its reason once as a toast.
 func (p *page) load(settings bool, then func() tea.Cmd) tea.Cmd {
 	p.reads++
 	at, ctx, profile := p.reads, p.kit.Env.Ctx, p.profile
@@ -338,7 +329,8 @@ func (p *page) load(settings bool, then func() tea.Cmd) tea.Cmd {
 			places, err = p.service.Services(ctx, &browserv1.ServicesRequest{Profile: profile})
 		}
 		return func() tea.Cmd {
-			if at > p.heard {
+			heard := at > p.heard
+			if heard {
 				p.heard = at
 				// What was read of the browser shows whether or not the options can be read after it
 				p.loaded, p.err = true, err
@@ -351,6 +343,10 @@ func (p *page) load(settings bool, then func() tea.Cmd) tea.Cmd {
 				p.asked = 0
 				p.hub.Quiet()
 			}
+			var failed tea.Cmd
+			if heard && err != nil {
+				failed = p.hub.Fail(tui.Reason(err))
+			}
 			after := func() tea.Cmd {
 				if then == nil || p.err != nil {
 					return nil
@@ -358,12 +354,12 @@ func (p *page) load(settings bool, then func() tea.Cmd) tea.Cmd {
 				return then()
 			}
 			if !settings {
-				return after()
+				return tea.Batch(failed, after())
 			}
-			return p.options.Load(func() tea.Cmd {
+			return tea.Batch(failed, p.options.Load(func() tea.Cmd {
 				p.refresh()
 				return after()
-			})
+			}))
 		}
 	})
 }

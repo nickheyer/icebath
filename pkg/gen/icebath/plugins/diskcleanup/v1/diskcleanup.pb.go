@@ -142,7 +142,7 @@ type Item struct {
 	Due string `protobuf:"bytes,6,opt,name=due,proto3" json:"due,omitempty"`
 	// Why it is dropped, empty for one that is not
 	Why string `protobuf:"bytes,7,opt,name=why,proto3" json:"why,omitempty"`
-	// Tool that made it, manual for one a person tracked
+	// Tool that made it, manual for one a user tracked
 	By            string `protobuf:"bytes,8,opt,name=by,proto3" json:"by,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -243,7 +243,7 @@ type Run struct {
 	Deleted int32  `protobuf:"varint,3,opt,name=deleted,proto3" json:"deleted,omitempty"`
 	Folders int32  `protobuf:"varint,4,opt,name=folders,proto3" json:"folders,omitempty"`
 	Freed   int64  `protobuf:"varint,5,opt,name=freed,proto3" json:"freed,omitempty"`
-	// What it left in place and stopped tracking, and why; deletions that failed
+	// What it left in place and stopped tracking, and why. Deletions that failed
 	Kept          []string `protobuf:"bytes,6,rep,name=kept,proto3" json:"kept,omitempty"`
 	Errors        []string `protobuf:"bytes,7,rep,name=errors,proto3" json:"errors,omitempty"`
 	unknownFields protoimpl.UnknownFields

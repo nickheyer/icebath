@@ -5,16 +5,14 @@ import (
 	"strings"
 
 	"github.com/nickheyer/icebath/v2/internal/tools/diff"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
 	"github.com/nickheyer/icebath/v2/pkg/ui/render"
+	"github.com/nickheyer/icebath/v2/pkg/ui/space"
 	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
 )
 
-// Most files and lines of a diff shown before the rest is counted
-const (
-	diffFiles = 6
-	diffLines = 80
-)
+// DiffShown is the number of a diff's lines that show while the fold over them is folded, followed by a row that counts the rest and opens
+// the fold. The open fold shows every line.
+const DiffShown = 80
 
 // Lines a diff adds and removes, as +3 -1 in their tones
 func Changed(text string, look theme.Theme) string {
@@ -34,110 +32,82 @@ func Changed(text string, look theme.Theme) string {
 	return render.Good(fmt.Sprintf("+%d", added), look) + " " + render.Bad(fmt.Sprintf("-%d", removed), look)
 }
 
-// Rows of a diff, at most six files and 80 lines of it, the rest counted in a last row. Only the rows shown are painted
-func Diff(text string, look theme.Theme) []string {
+// Diff returns every diff line as a row, width columns wide: a long line's wrapped rows are joined by line breaks under its text, so a fold
+// counts the diff's lines. Each row is painted once.
+func Diff(text string, width int, look theme.Theme) []string {
 	var out []string
-	omittedFiles, omittedLines := 0, 0
-	all := diff.Parse(text)
-	for i, file := range all {
-		count, left := rowCount(file), diffLines-len(out)
-		if i >= diffFiles || left <= 0 {
-			omittedFiles++
-			omittedLines += count
-			continue
-		}
-		out = append(out, fileRows(file, look, left)...)
-		if count <= left {
-			continue
-		}
-		omittedLines += count - left
-		omittedFiles += 1 + len(all) - i - 1
-		for _, rest := range all[i+1:] {
-			omittedLines += rowCount(rest)
-		}
-		break
-	}
-	if omittedFiles > 0 || omittedLines > 0 {
-		summary := strs.Count(omittedLines, "more line") + " not shown"
-		if omittedFiles > 0 {
-			summary = strs.Count(omittedLines, "more line") + " in " + strs.Count(omittedFiles, "more file") + " not shown"
-		}
-		out = append(out, render.Dim(summary, look))
+	for _, file := range diff.Parse(text) {
+		out = append(out, fileRows(file, width, look)...)
 	}
 	return out
 }
 
-// Rows of the diff of one file, at most limit of them painted: its names as one arrow line, what is said of it beside its lines, hunk heads
-// in the accent, added and removed lines in their tones, and a line that ends its file without a line end marked as such
-func fileRows(file diff.File, look theme.Theme, limit int) []string {
-	if limit <= 0 {
-		return nil
+// signGap is the number of blank columns between a diff line's sign and its text: the blank after a mark in the mark column.
+const signGap = space.Lead - space.Mark
+
+// signed returns a diff line's rows width columns wide: its sign, signGap blanks and its text, wrapped under the text, each row painted in
+// the line's tone. A width too narrow for a column of text past the sign and its blank wraps the line whole from its first column.
+func signed(line string, width int, paint func(string, theme.Theme) string, look theme.Theme) []string {
+	sign, text := line[:1], render.Untab(strings.Join(diff.Split(line[1:]), ""))
+	room := width - space.Mark - signGap
+	if room < 1 {
+		var rows []string
+		for _, part := range strings.Split(render.Wrap(sign+strings.Repeat(" ", signGap)+text, max(width, 1)), "\n") {
+			rows = append(rows, paint(part, look))
+		}
+		return rows
 	}
-	out := make([]string, 0, min(limit, rowCount(file)))
+	parts := strings.Split(render.Wrap(text, room), "\n")
+	rows := make([]string, len(parts))
+	for i, part := range parts {
+		if i == 0 {
+			rows[i] = paint(sign+strings.Repeat(" ", signGap)+part, look)
+			continue
+		}
+		rows[i] = paint(strings.Repeat(" ", space.Mark+signGap)+part, look)
+	}
+	return rows
+}
+
+// fileRows returns one file's diff rows, width columns wide, one for each line: the file names as one arrow line, the file's notes, hunk
+// heads in the accent, added and removed lines in their tones with each line's sign in its own column, and a mark after a line that ends
+// its file without a line end.
+func fileRows(file diff.File, width int, look theme.Theme) []string {
+	var out []string
+	add := func(rows ...string) {
+		out = append(out, strings.Join(rows, "\n"))
+	}
 	switch {
 	case file.To == "":
 	case file.From == "":
-		out = append(out, render.Heading(file.To, look))
+		add(render.Heading(file.To, look))
 	default:
-		out = append(out, render.Heading(file.From+" → "+file.To, look))
+		add(render.Heading(file.From+" → "+file.To, look))
 	}
 	for _, note := range file.Notes {
-		if len(out) >= limit {
-			return out
-		}
 		if strings.HasPrefix(note, "#") {
-			out = append(out, render.Heading(note, look))
+			add(render.Heading(note, look))
 			continue
 		}
-		out = append(out, render.Dim(note, look))
+		add(render.Dim(note, look))
 	}
 	for _, hunk := range file.Hunks {
 		if hunk.Head != "" {
-			if len(out) >= limit {
-				return out
-			}
-			out = append(out, render.Warm(hunk.Head, look))
+			add(render.Warm(hunk.Head, look))
 		}
 		for _, line := range hunk.Lines {
-			if len(out) >= limit {
-				return out
-			}
-			row := strings.ReplaceAll(strings.Join(diff.Split(line), ""), "\t", "    ")
 			switch line[0] {
 			case '+':
-				out = append(out, render.Good(row, look))
+				add(signed(line, width, render.Good, look)...)
 			case '-':
-				out = append(out, render.Bad(row, look))
+				add(signed(line, width, render.Bad, look)...)
 			default:
-				out = append(out, render.Dim(row, look))
+				add(signed(line, width, render.Dim, look)...)
 			}
 			if !diff.Ends(line) {
-				if len(out) >= limit {
-					return out
-				}
-				out = append(out, render.Dim(diff.NoNewline, look))
+				add(render.Dim(diff.NoNewline, look))
 			}
 		}
 	}
 	return out
-}
-
-// How many rows the diff of one file takes, counted without painting them
-func rowCount(file diff.File) int {
-	n := len(file.Notes)
-	if file.To != "" {
-		n++
-	}
-	for _, hunk := range file.Hunks {
-		if hunk.Head != "" {
-			n++
-		}
-		for _, line := range hunk.Lines {
-			n++
-			if !diff.Ends(line) {
-				n++
-			}
-		}
-	}
-	return n
 }

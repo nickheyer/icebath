@@ -56,7 +56,7 @@ func docx(data []byte) (string, error) {
 		})
 		lines = append(lines, strings.Split(b.String(), "\n")...)
 	}
-	return joined(lines, "DOCX contains no extractable text")
+	return joined(lines, "DOCX has no extractable text")
 }
 
 // Visible worksheets as rows of tab separated cells under a heading each

@@ -546,7 +546,7 @@ func (s *Scope) viewPlugin(ctx context.Context, name, file string, preprocess bo
 	return nil, ""
 }
 
-// A namespaced skill as a view, read only, with the other skills of its namespace named
+// servePlugin returns a namespaced skill as a read-only view, listing the other skills in its namespace.
 func (s *Scope) servePlugin(ctx context.Context, p Plugin, file string, preprocess bool) Result {
 	qualified := p.Qualified()
 	content, err := readText(p.Path)
@@ -594,7 +594,7 @@ func (s *Scope) servePlugin(ctx context.Context, p Plugin, file string, preproce
 		"success":          true,
 		"name":             qualified,
 		"content":          banner + rendered,
-		"description":      strs.Fit(text(fm["description"]), MaxDescription, "..."),
+		"description":      text(fm["description"]),
 		"linked_files":     linked,
 		"readiness_status": Available,
 		"skill_dir":        dir,

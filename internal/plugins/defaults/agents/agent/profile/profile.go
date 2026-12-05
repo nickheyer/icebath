@@ -57,8 +57,8 @@ func (registrant) Summarize(cfg *config.Config) profile.Summary {
 		Provider: strings.TrimSpace(cast.ToString(cfg.Written(agentconfig.Provider)))}
 }
 
-// Sets the model a new profile was asked to run with, otherwise has one that names no model and provider of its own, a clone's included,
-// take those of the profile it was made from
+// Made sets the requested model on a new profile. When no model was requested, a new profile that lacks its own model and provider,
+// clones included, copies them from the launching profile.
 func (r registrant) Made(making profile.Making) ([]string, error) {
 	target := r.config.In(making.Profile)
 	if making.Model != "" && making.Provider != "" {

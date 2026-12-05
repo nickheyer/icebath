@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/nickheyer/icebath/v2/internal/gateway"
 	"github.com/nickheyer/icebath/v2/internal/gateway/markup"
@@ -101,11 +102,12 @@ func (r *robot) say(ctx context.Context, chat gateway.Chat, kind string, param m
 	return toPerson + sent.Key, settled(err)
 }
 
-// What a notice of the message shows: its first line, without the marks of Markdown
+// title returns the message's notification title: its full first line, without Markdown markup. DingTalk does not document a limit for
+// a markdown message's title.
 func title(text string) string {
 	for _, line := range strings.Split(markup.Render(text, markup.Plain), "\n") {
 		if line = strings.TrimSpace(line); line != "" {
-			return strs.Clip(line, 40)
+			return line
 		}
 	}
 	return "Message"
@@ -131,11 +133,20 @@ func (r *robot) withChoices(chat gateway.Chat, text string, rows [][]gateway.But
 	return strings.TrimSpace(text + "\n\n" + strings.Join(lines, "\n\n")), data
 }
 
-// Posts the message: its text with its choices as links, then each file by its kind
+// Send posts the message: its text with its choices as links, then each file by its kind. When the links take the text past messageLimit,
+// the text is sent first on its own and the choices follow in another message, so nothing is cut.
 func (r *robot) Send(ctx context.Context, chat gateway.Chat, out gateway.Outgoing) (gateway.Sent, error) {
 	var sent gateway.Sent
 	if out.Text != "" || len(out.Buttons) > 0 {
 		text, data := r.withChoices(chat, out.Text, out.Buttons)
+		if utf8.RuneCountInString(text) > messageLimit && out.Text != "" {
+			id, err := r.say(ctx, chat, "sampleMarkdown", map[string]any{"title": title(out.Text), "text": out.Text})
+			if err != nil {
+				return sent, err
+			}
+			sent.IDs = append(sent.IDs, id)
+			text, data = r.withChoices(chat, "", out.Buttons)
+		}
 		id, err := r.say(ctx, chat, "sampleMarkdown", map[string]any{"title": title(text), "text": text})
 		if err != nil {
 			return sent, err

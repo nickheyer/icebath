@@ -117,7 +117,7 @@ func BotThings(product, category string, bots []Bot, ask Ask) Setup {
 		for _, skill := range bot.Skills {
 			label := strings.TrimSpace(skill.Name)
 			if label == "" || skill.Folder == "" && strings.TrimSpace(skill.Instructions) == "" {
-				setup.Left = append(setup.Left, "A skill of "+name+" with no name or no text.")
+				setup.Left = append(setup.Left, name+" has a skill without a name or text.")
 				continue
 			}
 			identity := skill.Folder + "\x00" + skill.Instructions
@@ -195,15 +195,15 @@ func BotThings(product, category string, bots []Bot, ask Ask) Setup {
 	return setup
 }
 
-// SKILL.md of a skill a bot carries as text: its name and description in the front matter, its text after a heading
+// skillText returns the SKILL.md for a bot's text skill: its name and description in the front matter, and its text after a heading.
 func skillText(product, name string, skill BotSkill) string {
 	return SkillText(name, skill.Name, strs.Filled(skill.Description, product+" skill: "+skill.Name), skill.Instructions)
 }
 
-// Text of a SKILL.md: its name and its description, on one line of at most 300 characters, as front matter, then its body, under a
-// heading of its title when it opens with none
+// SkillText returns a SKILL.md's text: its name and description on one line as front matter, then its body, under a heading with its title
+// when the body opens without one. The description keeps at most 1024 characters, the Agent Skills specification's limit.
 func SkillText(name, title, description, body string) string {
-	quoted, _ := json.Marshal(strs.Head(strings.Join(strings.Fields(description), " "), 300))
+	quoted, _ := json.Marshal(strs.Head(strings.Join(strings.Fields(description), " "), 1024))
 	body = strings.TrimSpace(body)
 	if !strings.HasPrefix(body, "# ") {
 		body = "# " + strings.TrimSpace(title) + "\n\n" + body

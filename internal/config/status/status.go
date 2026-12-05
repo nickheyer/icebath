@@ -102,7 +102,7 @@ func kept(path string) string {
 	return path
 }
 
-// A value as it is written, in a line: a list by its items, a table by how many entries it has, a length of time in words
+// shown returns the whole value written on one line: a list by its items, a table by its entry count and names, a duration in words.
 func shown(value any) string {
 	switch v := value.(type) {
 	case nil:
@@ -112,22 +112,22 @@ func shown(value any) string {
 	case time.Duration:
 		return strs.Span(v)
 	case string:
-		return strs.Clip(strs.Line(v), 120)
+		return strs.Line(v)
 	case []string:
-		return strs.Clip(strings.Join(v, ", "), 120)
+		return strings.Join(v, ", ")
 	case []any:
 		items := make([]string, len(v))
 		for i, item := range v {
 			items[i] = shown(item)
 		}
-		return strs.Clip(strings.Join(items, ", "), 120)
+		return strings.Join(items, ", ")
 	case map[string]any:
 		names := make([]string, 0, len(v))
 		for name := range v {
 			names = append(names, name)
 		}
 		slices.Sort(names)
-		return strs.Count(len(v), "entry") + ": " + strs.Clip(strings.Join(names, ", "), 100)
+		return strs.Count(len(v), "entry") + ": " + strings.Join(names, ", ")
 	}
 	if text, err := cast.ToStringE(value); err == nil {
 		return text

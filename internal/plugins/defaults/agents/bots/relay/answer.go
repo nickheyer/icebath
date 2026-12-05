@@ -6,7 +6,8 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Most characters of a reply an answer carries back. The whole reply stays in the Bot Session it was written in
+// answerChars is the number of characters of a reply that an answer carries back into the asking agent's session, its budget in that
+// agent's context. A longer reply ends in a note that it was cut and that the full reply is in the answering bot's Bot Session
 const answerChars = 100_000
 
 // The bot a delivery went to, by its name and handle as the bot that sent it reads them, and who it is as the author of the answer
@@ -72,12 +73,12 @@ func (f *follow) tell(done mail.Delivery) {
 		if done.Silent {
 			said = who + " read your message and had nothing to add."
 		} else {
-			said = who + " answered: " + strs.Clip(strs.Line(done.Reply), 200)
+			said = who + " answered: " + strs.Line(done.Reply)
 		}
 	case mail.Cancelled:
 		said = "Your message to " + who + " was stopped."
 	case mail.Failed:
-		said = "The reply of " + who + " to your message failed: " + strs.Full(done.Error)
+		said = "The reply from " + who + " to your message failed: " + strs.Full(done.Error)
 	case mail.Refused:
 		said = "Your message to " + who + " was not delivered: " + strs.Full(done.Error)
 	default:

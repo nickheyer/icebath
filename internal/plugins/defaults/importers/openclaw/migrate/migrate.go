@@ -38,7 +38,7 @@ var options = []migrate.Option{
 	{ID: "soul", Title: "SOUL.md", About: "Its persona, as who the agent is"},
 	{ID: "workspace-agents", Title: "Workspace instructions", About: "Its AGENTS.md, into a folder you give"},
 	{ID: "memory", Title: "MEMORY.md", About: "Its long-term memory, as the agent's notes"},
-	{ID: "user-profile", Title: "USER.md", About: "What it knew of you"},
+	{ID: "user-profile", Title: "USER.md", About: "Its notes about you"},
 	{ID: "messaging-settings", Title: "Messaging settings", About: "People let in on Telegram, and its working folder"},
 	{ID: "secret-settings", Title: "Allowlisted secrets", About: "The Telegram bot token", Keys: true},
 	{ID: "command-allowlist", Title: "Command allowlist", About: "Commands it ran without asking"},

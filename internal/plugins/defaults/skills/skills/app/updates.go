@@ -20,15 +20,15 @@ var checkWords = map[string]string{"up_to_date": "Up to date", "update_available
 
 // What the page says of the record of an install whose skill is not among the skills, by how it stands
 var leftWords = map[string]string{
-	"orphaned":        "Its folder is gone, so only the record of its install is left.",
-	"invalid_install": "The record of its install points outside your skills folder, so removing it leaves its files alone.",
+	"orphaned":        "Its folder is missing, so only its install record is left.",
+	"invalid_install": "Its install record points outside your skills folder, so removing the record leaves its files untouched.",
 }
 
 // What removing the record of an install whose skill is not among the skills asks first, by how it stands. None for one that can't be
 // removed
 var forgetWords = map[string]string{
 	"orphaned":        "Its folder is gone already.",
-	"invalid_install": "Its files stay as they are.",
+	"invalid_install": "Its files stay untouched.",
 }
 
 // Opens the skills you installed from the hub, each with how it stands against its source as soon as that is checked, enter opening its
@@ -41,7 +41,6 @@ func (s *screen) updates() tea.Cmd {
 		records  []*skillsv1.UpdateCheck
 		recordOf map[string]*skillsv1.UpdateCheck
 		loaded   bool
-		failed   error
 		list     *cards.List
 		// Checks asked for, of which only the last is shown, and the checks shown
 		asked, answers int
@@ -78,7 +77,7 @@ func (s *screen) updates() tea.Cmd {
 				if s.hub.Waiting() {
 					s.hub.Quiet()
 				}
-				loaded, failed = true, err
+				loaded = true
 				records = response.GetSkills()
 				recordOf = make(map[string]*skillsv1.UpdateCheck, len(records))
 				for _, c := range records {
@@ -86,6 +85,9 @@ func (s *screen) updates() tea.Cmd {
 				}
 				answers++
 				list.Refresh()
+				if err != nil {
+					return s.hub.Fail(tui.Reason(err))
+				}
 				return nil
 			}
 		})
@@ -96,7 +98,7 @@ func (s *screen) updates() tea.Cmd {
 		return tea.Batch(s.reload(), check())
 	}
 	acts := []*act{
-		{title: "Update every skill", about: "Gets the newest version of each skill, keeping those you changed as they are.", verb: "update",
+		{title: "Update every skill", about: "Gets the newest version of each skill, except the skills you changed.", verb: "update",
 			run: func(*cards.List) tea.Cmd { return s.update("", false, again) }},
 		{title: "Update over your changes", about: "Gets the newest version of each skill, replacing changes you made.", verb: "update",
 			run: func(*cards.List) tea.Cmd { return s.update("", true, again) }},
@@ -146,33 +148,40 @@ func (s *screen) updates() tea.Cmd {
 		Key:     Screen + ":updates",
 		Context: cards.HubContext,
 		Primary: "hub.use",
-		Intro: func() []string {
-			fill()
-			lines := []string{"The skills you installed from the skill hub."}
-			if failed != nil && len(shown)+len(gone) > 0 {
-				lines = append(lines, render.Warm("They could not be checked. "+tui.Reason(failed), t))
-			}
-			return lines
-		},
+		Intro:   func() []string { return []string{"The skills you installed from the skill hub."} },
 		Columns: configapp.Columns,
 		Rows:    fill,
-		// Until both your skills and how they stand are read, the list says it is reading them in place of saying none is installed
-		Empty: func() string { return tui.Waiting(loaded && s.loaded, s.err, "None is installed now.") },
+		// Until both your skills and their update status are read, the list shows the loading spinner in place of its empty text
+		Empty: func() string { return tui.Waiting(loaded && s.loaded, s.err, "No hub skills yet.") },
 		Detail: func(i int) []string {
 			switch {
 			case i < 0:
 				return nil
 			case i < len(shown):
-				lines := []string{described(shown[i].GetDescription())}
-				if record := recordOf[shown[i].GetName()]; record != nil {
-					lines = append(lines, render.Dim("From "+registry(record.GetSource())+".", t), render.Dim("Identifier: "+record.GetIdentifier(), t))
-				}
-				return lines
+				return []string{described(shown[i].GetDescription())}
 			case i < len(shown)+len(gone):
-				record := gone[i-len(shown)]
-				return []string{cmp.Or(leftWords[record.GetStatus()], "Its skill is not among your skills."), render.Dim("Identifier: "+record.GetIdentifier(), t)}
+				return []string{cmp.Or(leftWords[gone[i-len(shown)].GetStatus()], "Its skill is no longer among your skills.")}
 			}
 			return []string{acts[i-len(shown)-len(gone)].about}
+		},
+		Facts: func(i int) []render.Fact {
+			var record *skillsv1.UpdateCheck
+			switch {
+			case i < 0:
+				return nil
+			case i < len(shown):
+				record = recordOf[shown[i].GetName()]
+			case i < len(shown)+len(gone):
+				record = gone[i-len(shown)]
+			}
+			if record == nil {
+				return nil
+			}
+			source := ""
+			if i < len(shown) {
+				source = registry(record.GetSource())
+			}
+			return []render.Fact{{Label: "From", Value: source}, {Label: "Identifier", Value: record.GetIdentifier()}}
 		},
 		Hints: func(_ *cards.List, i int) []wm.Hint {
 			switch {
@@ -237,8 +246,8 @@ func (s *screen) checkState(status string) string {
 // Removes the record of an install from the hub whose skill is not among the skills, after the question that says what becomes of its
 // files, then runs then
 func (s *screen) forget(l *cards.List, name, files string, then func() tea.Cmd) tea.Cmd {
-	l.Confirm(cards.Question{Text: "Remove the record of " + name + "? " + files, Verb: "Remove"}, func() tea.Cmd {
-		s.hub.Busy("Removing the record of " + name + "...")
+	l.Confirm(cards.Question{Text: "Remove the install record for " + name + "? " + files, Verb: "Remove"}, func() tea.Cmd {
+		s.hub.Busy("Removing the install record for " + name + "...")
 		request := &skillsv1.UninstallRequest{Scope: s.scope(), Name: name}
 		return tui.Call(s.hub, func() (*skillsv1.UninstallResponse, error) {
 			return s.service.Uninstall(s.kit.Env.Ctx, request)
@@ -248,7 +257,7 @@ func (s *screen) forget(l *cards.List, name, files string, then func() tea.Cmd) 
 			}
 			// What comes after says it is busy first, so the note of what was done stays once it is over
 			next := then()
-			return tea.Batch(next, s.hub.Done("Removed the record of "+name+"."))
+			return tea.Batch(next, s.hub.Done("Removed the install record for "+name+"."))
 		})
 	})
 	return nil

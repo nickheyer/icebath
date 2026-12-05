@@ -26,7 +26,7 @@ const (
 	// Most tokens of snippets for all pages of one read, and for each page
 	maxTokens        = 16384
 	maxTokensPerPage = 4096
-	// Longest query the snippets of a read are picked by
+	// Length limit for the search key that picks a read's snippets. The key is made of the URLs' words and is never shown
 	maxQuery = 500
 )
 

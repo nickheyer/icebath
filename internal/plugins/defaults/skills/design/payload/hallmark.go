@@ -21,7 +21,7 @@ var HallmarkScripts = []string{"capture", "imagegen", "install", "install-hook",
 // Path below the projects of one of Hallmark's scripts. An error for a script it does not ship
 func HallmarkScript(name string) (string, error) {
 	if !slices.Contains(HallmarkScripts, name) {
-		return "", fmt.Errorf("Hallmark ships no script %s.", name)
+		return "", fmt.Errorf("Hallmark does not ship a script named %s.", name)
 	}
 	return HallmarkSkill + "/scripts/" + name + ".mjs", nil
 }

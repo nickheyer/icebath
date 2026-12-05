@@ -77,7 +77,7 @@ func display() config.Section {
 		Key:    DisplayKey,
 		Global: true,
 		Title:  "Session display",
-		About:  "Message and status display",
+		About:  "Timestamps, detail level and status line",
 		Group:  config.GroupApp,
 		Order:  27,
 		Settings: []config.Setting{
@@ -106,9 +106,9 @@ func display() config.Section {
 				)},
 			{Key: StatusBar, Title: "Status line", About: "Where to show the session's model, context usage and cost.",
 				Default: toggle.StatusBottom, Slash: "statusbar", Options: config.Options(
-					config.Option{Value: toggle.StatusTop, Title: "Bar", About: "Top bar"},
-					config.Option{Value: toggle.StatusBottom, Title: "Window", About: "Session window border"},
-					config.Option{Value: toggle.StatusOff, Title: "Off", About: "Hide status details but keep activity visible"},
+					config.Option{Value: toggle.StatusTop, Title: "Bar", About: "Top bar, with the rest in the focused window when the bar is full"},
+					config.Option{Value: toggle.StatusBottom, Title: "Window", About: "Window border, or above the prompt when the border is full"},
+					config.Option{Value: toggle.StatusOff, Title: "Off", About: "Only in the facts panel. Activity stays visible"},
 				)},
 			{Key: StatusFields, Title: "Status fields", About: "Fields included in the status line.", Default: FieldNames(), Slash: "statusbar",
 				Advanced: true, Options: Fields},

@@ -42,7 +42,8 @@ func whole(t *testing.T, name string) []byte {
 	return entry.ReplaceAll(fixture(t, name), []byte("$1 "))
 }
 
-// The converter reads a PDF whole: its text holds every page, and it marks no page, which is why the pages are taken out one by one
+// TestConverterReadsAPDFWhole checks that the converter reads a full PDF: its text has every page without page markers, which is why
+// Pages splits out the pages one by one.
 func TestConverterReadsAPDFWhole(t *testing.T) {
 	text, err := New().Extract(context.Background(), whole(t, "three.pdf"), "three.pdf", converterAlone)
 	if err != nil {

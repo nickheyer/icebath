@@ -30,7 +30,7 @@ var formats = []cards.Choice{
 var previewColumns = []render.Column{{Title: "Last used"}, {Title: "From"}, {Title: "Title", Flex: 1}}
 
 func (s *storage) saveJobs() []*job {
-	return []*job{{title: "Export", about: "Save the sessions you pick to files, or send one to Hugging Face", verb: "choose",
+	return []*job{{title: "Export", about: "Save selected sessions to files, or upload a session to Hugging Face", verb: "choose",
 		run: func(*cards.List) tea.Cmd { return s.exportFlow() }}}
 }
 
@@ -84,7 +84,7 @@ func (s *storage) exportFlow() tea.Cmd {
 		}
 		filter, narrowed, err := s.filtered(values)
 		if err != nil {
-			return s.hub.Fail(err.Error())
+			return s.hub.Fail(tui.Reason(err))
 		}
 		// Sessions a filter picks are backed up whole, pinned and archived ones too, so the export holds what a cleanup of them would take
 		if narrowed || filter.ActiveBefore != nil {
@@ -126,7 +126,7 @@ func (s *storage) withToken(f *tui.Flow, request *sessionsv1.SaveRequest) tea.Cm
 				if values["keep"] != "true" {
 					return tea.Batch(f.End(), s.export(request))
 				}
-				s.hub.Busy("Keeping the token...")
+				s.hub.Busy("Saving the token...")
 				return tui.Call(s.hub, func() (*configv1.PutResponse, error) {
 					return s.settings.Put(s.kit.Env.Ctx, &configv1.PutRequest{Key: export.TokenVariables[0], Value: request.GetToken(), Profile: s.profile})
 				}, func(*configv1.PutResponse) tea.Cmd {

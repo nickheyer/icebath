@@ -80,19 +80,14 @@ type page struct {
 	profile string
 	hub     *cards.Hub
 	card    *cards.Page
-	// How NeMo Relay stood as last read, why it could not be read, and when the first read was asked
+	// standing is NeMo Relay's status as last read, and err is the last read's failure
 	standing *nemorelayv1.Standing
 	err      error
 	loaded   bool
-	asked    time.Time
-	// What the last change said, and whether it went
-	said     string
-	saidWell bool
 	watching bool
 }
 
 func (p *page) open() tea.Cmd {
-	p.asked = time.Now()
 	p.card = cards.NewPage(p.kit.Env, cards.PageSpec{
 		Title:   "NeMo Relay",
 		Key:     Screen,
@@ -116,15 +111,10 @@ func (p *page) open() tea.Cmd {
 				{Action: "nemorelay.keep", Label: "disable"}, {Action: "nemorelay.restart", Label: "restart"}, {Action: "nemorelay.log", Label: "log"},
 				{Action: "nemorelay.settings", Label: "settings"}}
 		},
-		Frame: func() (int, bool) {
-			if p.loaded {
-				return -1, false
-			}
-			return cards.SpinFrame(p.asked), true
-		},
 	})
 	hub, cmd := p.kit.Show(Screen, p.card)
 	p.hub = hub
+	p.hub.Busy("Reading the NeMo Relay status...")
 	return tea.Batch(cmd, p.load(), p.watch())
 }
 
@@ -132,17 +122,17 @@ func (p *page) open() tea.Cmd {
 var phases = map[string]string{"stopped": "Starts with the next message", "installing": "Being installed", "starting": "Starting",
 	"running": "Running", "waiting": "Ended, and starts again shortly", "broken": "Can't start"}
 
-// Lines of the page at the width given: whether NeMo Relay is on and how its runtime stands, its plugins, what it did, what its plugins saw
-// lately and what went wrong
+// lines returns the page's lines at width w: whether NeMo Relay is on, its runtime and plugins as kit facts, its counts, what its plugins
+// saw lately and what went wrong, each a block, and last the warning that a restart is needed, so its coming and going moves nothing
+// above it. The page is blank while the hub's foot shows the first read's spinner, and shows the kit's static failed text when no read
+// has succeeded.
 func (p *page) lines(w int) []string {
 	t := p.kit.Env.Theme
-	width := max(w, 1)
-	wrap := func(text string) []string { return strings.Split(render.Wrap(text, width), "\n") }
 	switch {
 	case !p.loaded:
-		return []string{cards.Spinning("Reading how NeMo Relay stands...", p.asked, t)}
-	case p.err != nil && p.standing == nil:
-		return wrap(render.Bad("How NeMo Relay stands could not be read. "+tui.Reason(p.err), t))
+		return nil
+	case p.standing == nil:
+		return []string{render.Dim(tui.Waiting(p.loaded, p.err, ""), t)}
 	}
 	s := p.standing
 	var lines []string
@@ -158,29 +148,22 @@ func (p *page) lines(w int) []string {
 	default:
 		lines = append(lines, render.Warm(t.Glyphs.Warn+" On, "+strings.ToLower(phases[s.GetPhase()]), t))
 	}
-	lines = append(lines, "")
-	lines = append(lines, wrap(warning)...)
-	lines = append(lines, "")
-	facts := [][2]string{{"Runtime", phases[s.GetPhase()]}}
+	version, why, said := "", "", ""
 	if s.GetRelay() != "" {
-		facts = append(facts, [2]string{"Version", fmt.Sprintf("NeMo Relay %s on Python %s, process %d", s.GetRelay(), s.GetPython(), s.GetPid())})
+		version = fmt.Sprintf("NeMo Relay %s on Python %s, process %d", s.GetRelay(), s.GetPython(), s.GetPid())
 	}
-	if s.GetWhy() != "" && s.GetPhase() != "running" {
-		facts = append(facts, [2]string{"Why", s.GetWhy()})
+	if s.GetPhase() != "running" {
+		why = s.GetWhy()
 	}
-	facts = append(facts, [2]string{"Installed", installed[s.GetInstalled()]}, [2]string{"Plugins file", s.GetPluginsFile()})
-	if paths := s.GetConfigPaths(); len(paths) > 0 {
-		facts = append(facts, [2]string{"Read from", strings.Join(paths, ", ")})
+	if s.GetOn() {
+		said = s.GetPluginsSaid()
 	}
-	if s.GetPluginsSaid() != "" && s.GetOn() {
-		facts = append(facts, [2]string{"Plugins", s.GetPluginsSaid()})
-	}
-	for _, fact := range facts {
-		lines = append(lines, wrap(render.Dim(fact[0]+": ", t)+fact[1])...)
-	}
-	if plugins := s.GetPlugins(); len(plugins) > 0 {
-		lines = append(lines, "")
-		for _, plugin := range plugins {
+	runtime := render.Facts([]render.Fact{{Label: "Runtime", Value: phases[s.GetPhase()]}, {Label: "Version", Value: version},
+		{Label: "Why", Value: why}, {Label: "Installed", Value: installed[s.GetInstalled()]}, {Label: "Plugins file", Value: s.GetPluginsFile()},
+		{Label: "Read from", Value: strings.Join(s.GetConfigPaths(), ", ")}, {Label: "Plugins", Value: said}}, w, t)
+	var plugins []render.Fact
+	for _, plugin := range s.GetPlugins() {
+		{
 			var state string
 			switch plugin.GetState() {
 			case "loaded":
@@ -200,59 +183,62 @@ func (p *page) lines(w int) []string {
 			if plugin.GetDynamic() {
 				name += " (" + plugin.GetKind() + ")"
 			}
-			lines = append(lines, wrap(name+": "+state)...)
+			plugins = append(plugins, render.Fact{Label: name, Value: state})
 		}
 	}
+	var restart []string
 	if s.GetRestartNeeded() {
-		lines = append(lines, "")
-		lines = append(lines, wrap(render.Warm(t.Glyphs.Warn+" The plugins file or the plugins kept off changed since NeMo Relay started. "+
-			"Press r to start it again with them.", t))...)
+		restart = []string{render.Warm(t.Glyphs.Warn+" The plugins file or the disabled plugins changed since NeMo Relay started. Restart it "+
+			"to use them.", t)}
 	}
-	if counts := s.GetCounts(); counts != nil && counts.GetStarts() > 0 {
-		lines = append(lines, "")
-		lines = append(lines, wrap(render.Dim("Since icebath started: ", t)+fmt.Sprintf("%s, %s, %s, %s, %s", strs.Count(int(counts.GetTools()),
-			"tool call"), strs.Count(int(counts.GetModels()+counts.GetStreams()), "model request"), strs.Count(int(counts.GetRefusals()), "refusal"),
-			strs.Count(int(counts.GetFallbacks()), "call without Relay"), strs.Count(int(counts.GetExits()), "exit")))...)
+	var counts []string
+	if c := s.GetCounts(); c != nil && c.GetStarts() > 0 {
+		// The counts run from icebath's start
+		counts = render.Facts([]render.Fact{{Label: "Tool calls", Value: strs.Number(float64(c.GetTools()))},
+			{Label: "Model requests", Value: strs.Number(float64(c.GetModels() + c.GetStreams()))},
+			{Label: "Refusals", Value: strs.Number(float64(c.GetRefusals()))}, {Label: "Calls without Relay", Value: strs.Number(float64(c.GetFallbacks()))},
+			{Label: "Exits", Value: strs.Number(float64(c.GetExits()))}}, w, t)
 	}
+	var seen []render.Fact
 	if events := s.GetEvents(); len(events) > 0 {
-		lines = append(lines, "", render.Dim("What the plugins saw last:", t))
 		for _, event := range events[max(0, len(events)-8):] {
-			lines = append(lines, wrap(render.Dim(event.GetKind()+" ", t)+strs.Filled(event.GetName(), event.GetCategory()))...)
+			seen = append(seen, render.Fact{Label: event.GetKind(), Value: strs.Filled(event.GetName(), event.GetCategory())})
 		}
 	}
+	var wrong []render.Fact
 	if failures := s.GetFailures(); len(failures) > 0 {
-		lines = append(lines, "", render.Dim("What went wrong lately:", t))
 		for _, failure := range failures[max(0, len(failures)-5):] {
 			at := ""
 			if failure.GetAt() != nil {
-				at = render.Relative(failure.GetAt().AsTime()) + " "
+				at = render.Relative(failure.GetAt().AsTime())
 			}
-			lines = append(lines, wrap(render.Warm(at+failure.GetWhat(), t))...)
+			wrong = append(wrong, render.Fact{Label: at, Value: render.Warm(failure.GetWhat(), t)})
 		}
 	}
-	if p.said != "" {
-		said := render.Good(p.said, t)
-		if !p.saidWell {
-			said = render.Bad(p.said, t)
-		}
-		lines = append(lines, "")
-		lines = append(lines, wrap(said)...)
-	}
-	return lines
+	return render.Blocks(lines, []string{warning}, runtime, render.Facts(plugins, w, t), counts,
+		render.Section("Plugin events", render.Facts(seen, w, t), t), render.Section("Recent failures", render.Facts(wrong, w, t), t), restart)
 }
 
 // Words of how the runtime's Python set stands
-var installed = map[string]string{"absent": "No, it installs as NeMo Relay is turned on", "current": "Yes, as icebath pins it", "outdated": "Yes, with older pins",
+var installed = map[string]string{"absent": "No, it installs when NeMo Relay is turned on", "current": "Yes, with icebath's pins", "outdated": "Yes, with older pins",
 	"broken": "Yes, and it no longer runs", "unsupported": "Can't be installed on this computer"}
 
-// Reads how NeMo Relay stands
+// load reads NeMo Relay's status. A failed read raises its reason as a toast on the first read and on the first failure after a good read,
+// so the watch's reads do not repeat it.
 func (p *page) load() tea.Cmd {
 	return tui.AsyncTo(p.hub, func() func() tea.Cmd {
 		got, err := p.service.Status(p.kit.Env.Ctx, &nemorelayv1.ProfileRequest{Profile: p.profile})
 		return func() tea.Cmd {
+			if !p.loaded {
+				p.hub.Quiet()
+			}
+			told := err != nil && p.err == nil
 			p.loaded, p.err = true, err
 			if err == nil {
 				p.standing = got.GetStanding()
+			}
+			if told {
+				return p.hub.Fail(tui.Reason(err))
 			}
 			return nil
 		}
@@ -360,7 +346,8 @@ func (p *page) edit() tea.Cmd {
 	return tui.Call(p.hub, func() (*nemorelayv1.PluginsResponse, error) {
 		return p.service.Plugins(p.kit.Env.Ctx, &nemorelayv1.ProfileRequest{Profile: p.profile})
 	}, func(got *nemorelayv1.PluginsResponse) tea.Cmd {
-		return tea.Batch(p.hub.Done(""), tui.EditText(p.kit.Env.Ctx, "plugins.toml", got.GetText(), func(edited string, err error) tea.Cmd {
+		p.hub.Quiet()
+		return tea.Batch(tui.EditText(p.kit.Env.Ctx, "plugins.toml", got.GetText(), func(edited string, err error) tea.Cmd {
 			switch {
 			case errors.Is(err, tui.ErrNoEditor):
 				return p.hub.Fail("No editor is set. Set EDITOR to the editor you use, or edit " + got.GetFile() + " directly.")
@@ -374,21 +361,20 @@ func (p *page) edit() tea.Cmd {
 	})
 }
 
-// Saves the plugins file once NeMo Relay reads it without an error, saying what it found
+// save saves the plugins file once NeMo Relay reads it without an error, and reports the outcome with NeMo Relay's findings in a toast.
 func (p *page) save(text string) tea.Cmd {
 	p.hub.Busy("Saving the plugins file...")
 	return tui.Call(p.hub, func() (*nemorelayv1.PluginsResponse, error) {
 		return p.service.Save(p.kit.Env.Ctx, &nemorelayv1.SaveRequest{Profile: p.profile, Text: text})
 	}, func(saved *nemorelayv1.PluginsResponse) tea.Cmd {
 		if !saved.GetSaved() {
-			p.said, p.saidWell = saved.GetFailure(), false
-			return tea.Batch(p.hub.Fail("The plugins file was not saved."), p.load())
+			return tea.Batch(p.hub.Fail(strings.TrimSpace("The plugins file was not saved. "+strs.Full(saved.GetFailure()))), p.load())
 		}
-		p.said, p.saidWell = "Saved the plugins file. The plugins run as it says from the next message on.", true
+		said := "Saved the plugins file. The plugins use it from the next message."
 		for _, diagnostic := range saved.GetDiagnostics() {
-			p.said += " " + strs.Capital(diagnostic.GetLevel()) + ": " + strs.Full(diagnostic.GetMessage())
+			said += " " + strs.Capital(diagnostic.GetLevel()) + ": " + strs.Full(diagnostic.GetMessage())
 		}
-		return tea.Batch(p.hub.Done("Saved the plugins file."), p.load())
+		return tea.Batch(p.hub.Done(said), p.load())
 	})
 }
 
@@ -414,7 +400,7 @@ func (p *page) keep() tea.Cmd {
 			if off {
 				return p.hub.Done(choice.Title + " stays off. NeMo Relay starts again without it.")
 			}
-			return p.hub.Done(choice.Title + " runs again as the file sets it. NeMo Relay starts again with it.")
+			return p.hub.Done(choice.Title + " follows the plugins file again, and NeMo Relay restarts with it.")
 		})
 	})
 }
@@ -439,7 +425,7 @@ func (p *page) reinstall() tea.Cmd {
 
 // Shows the end of the runtime's log on a page of its own
 func (p *page) log() tea.Cmd {
-	return p.kit.Job(p.hub, "Log of NeMo Relay", func(out tui.Output) tui.Outcome {
+	return p.kit.Job(p.hub, "NeMo Relay log", func(out tui.Output) tui.Outcome {
 		got, err := p.service.Log(p.kit.Env.Ctx, &nemorelayv1.LogRequest{Profile: p.profile, Lines: logged})
 		if err != nil {
 			return tui.Outcome{Err: err}

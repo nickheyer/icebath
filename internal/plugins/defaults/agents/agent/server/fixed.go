@@ -15,13 +15,12 @@ import (
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
-// Values of the keys a session holds of its own as the settings given give them, for a session about to run on them for good: every key
-// as they write it, one they leave empty kept empty so a value the profile takes later never shows through. An empty Provider resolved to
-// the first provider with credentials, which is never looked for again. The provider's default model as its settings write it where none
-// is named; and
-// the account choice of that provider with what it does once an account runs out. While no provider can be found the provider, the model
-// and the account choice are left out, to be fixed at the first turn that finds one. With the sentence that says a provider found on this
-// computer was added to the profile, empty for none
+// sessionValues returns the values a session saves as its own from the given settings, for a session about to run on them permanently.
+// Every key keeps its written value, and an empty key stays empty so a later profile value never shows through. An empty Provider
+// resolves to the first provider with credentials, and that search never runs again. The provider's default model from its settings fills
+// an unset model, and the provider's account choice comes with its behavior when an account runs out. While no provider can be found,
+// the provider, model and account choice are left out and fixed at the first turn that finds a provider. The second result is the
+// sentence reporting that a provider found on this computer was added to the profile, or empty when no provider was added.
 func (a *Agent) sessionValues(settings *config.Config) (map[string]any, string) {
 	values := map[string]any{}
 	for _, key := range agentconfig.SessionKeys() {

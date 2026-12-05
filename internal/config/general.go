@@ -24,7 +24,7 @@ const (
 	BackendKey = StorageKey + ".backend"
 )
 
-// Registers the settings of icebath itself, a time zone checked as it is saved
+// general registers icebath's own settings, with the time zone checked when it is saved.
 func (c *Config) general() {
 	c.Register(Sections{{
 		Key:    StorageKey,
@@ -38,13 +38,13 @@ func (c *Config) general() {
 			{Key: BackendKey, Title: "Backend", About: "Where every profile's settings come from.", Default: "file",
 				Options: Options(Option{Value: "file", Title: "File", About: "Each profile's config.yaml on this computer"},
 					Option{Value: "remote", Title: "Remote Config", About: "A settings server your administrator runs"}),
-				Env:     []string{BackendEnv}, Apply: Restart, Advanced: true},
+				Env: []string{BackendEnv}, Apply: Restart, Advanced: true},
 		},
 	}})
 	c.Register(Sections{{
 		Key:   GeneralKey,
 		Title: "General",
-		About: "Keys, time zone and terminal windows",
+		About: "Language, keyboard, mouse and time zone",
 		Group: GroupApp,
 		Order: 20,
 		Settings: []Setting{
@@ -58,7 +58,7 @@ func (c *Config) general() {
 			return nil
 		}
 		if _, err := time.LoadLocation(name); err != nil {
-			return fmt.Errorf("%s is not a time zone this computer knows. Pick one from the list.", name)
+			return fmt.Errorf("%s is not a valid time zone on this computer. Pick a time zone from the list.", name)
 		}
 		return nil
 	}})

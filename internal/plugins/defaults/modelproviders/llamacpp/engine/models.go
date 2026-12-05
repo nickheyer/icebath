@@ -229,8 +229,8 @@ func (e *Engine) keepDownload(model string, d *Downloaded) error {
 	return fsx.Write(e.DownloadsPath(), data, 0o644)
 }
 
-// Removes a model from the folder: unloaded first when the server holds it, every part of it, the companions no other model of the folder
-// uses, the window it grew to and the record of its download
+// Delete removes a model from the folder: it unloads the model first when the server has it loaded, then removes every part, the
+// companion files unused by other models in the folder, the context window it grew to and its download record.
 func (e *Engine) Delete(ctx context.Context, cfg *config.Config, id string) error {
 	model, ok := e.Model(id)
 	if !ok {
@@ -264,7 +264,7 @@ func (e *Engine) Delete(ctx context.Context, cfg *config.Config, id string) erro
 	e.setWindow(id, 0)
 	failed = append(failed, e.keepDownload(id, nil))
 	if err := errors.Join(failed...); err != nil {
-		return fmt.Errorf("Some files of %s could not be removed: %w", id, err)
+		return fmt.Errorf("Some %s files could not be removed: %w", id, err)
 	}
 	if r, running := e.Running(); running {
 		e.refit(ctx, r)

@@ -164,15 +164,16 @@ func (s *Scope) CreateDir() string {
 	return ""
 }
 
-// Where new skills are created, as the user reads it: a folder the settings name by a reference to a variable as they write it
+// CreateDisplay returns the folder where new skills are created, in full, and a folder the settings give as a variable reference is shown
+// the way the settings write it.
 func (s *Scope) CreateDisplay() string {
 	if dir := s.CreateDir(); dir != "" {
 		if written := strings.TrimSpace(cast.ToString(s.Config.Written(skillsconfig.CreateDir))); config.Referencing(written) {
 			return strings.TrimSuffix(written, "/") + "/"
 		}
-		return fsx.Tilde(dir) + "/"
+		return filepath.Clean(dir) + "/"
 	}
-	return fsx.Tilde(s.Dir()) + "/"
+	return filepath.Clean(s.Dir()) + "/"
 }
 
 // One skill folder with its precedence

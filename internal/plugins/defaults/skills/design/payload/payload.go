@@ -104,9 +104,9 @@ func Folder(cfg *config.Config) string {
 	return filepath.Join(cfg.Dir(), filepath.FromSlash(Cache))
 }
 
-// The tree of the settings folder, written once for the digest: in a folder beside it renamed into place once whole, a tree another
-// process wrote meanwhile kept. What no running process serves is taken out: the trees of other digests no process holds, so an icebath
-// carrying other packs never takes out the tree another serves while both run, and the folders of writes that never finished
+// Materialize writes the settings folder's tree once per digest, into a sibling folder that is renamed into place when complete, and
+// keeps a tree that another process wrote in the meantime. It removes unused data: trees for other digests without a process lock, so an
+// icebath with other packs never removes a tree that another running icebath serves, and folders from unfinished writes
 func Materialize(cfg *config.Config) (*Tree, error) {
 	root := Folder(cfg)
 	digest := Digest()
@@ -159,8 +159,8 @@ func hold(root, digest string) {
 	}
 }
 
-// Takes out of the folder what no running process serves: the lock files of processes that ended, the trees of other digests no process
-// holds a lock file of, the folders of their writes, and those of writes of this digest left long ago
+// sweep removes unused entries from the folder: lock files from ended processes, trees for other digests without a process lock file,
+// their write folders, and old abandoned write folders for this digest
 func sweep(root, digest string) {
 	entries, err := os.ReadDir(root)
 	if err != nil {

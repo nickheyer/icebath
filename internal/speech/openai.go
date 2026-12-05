@@ -21,7 +21,6 @@ import (
 	"github.com/rs/zerolog/log"
 
 	"github.com/nickheyer/icebath/v2/pkg/httpx"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // Address of OpenAI's API, where an audio client goes when given none
@@ -41,7 +40,8 @@ type OpenAI struct {
 	Headers map[string]string
 }
 
-// Speech client of the profile's environment as OpenAI's SDK makes one: two tries after the first, ten minutes each
+// SpeechClient returns a speech client for the profile's environment, set up like the OpenAI SDK client: two retries after the first
+// try, with a ten minute timeout each.
 func SpeechClient(env httpx.Env, key, base string) OpenAI {
 	return OpenAI{Key: key, BaseURL: base, Retries: 2, Timeout: 600 * time.Second, Env: env}
 }
@@ -54,7 +54,7 @@ type APIError struct {
 
 // The status and what the service said, its own message when the body carries one
 func (e *APIError) Error() string {
-	return fmt.Sprintf("Error code %d: %s", e.Status, strs.Head(cmp.Or(httpx.Message(e.Body), Text(e.Body)), 500))
+	return fmt.Sprintf("Error code %d: %s", e.Status, cmp.Or(httpx.Message(e.Body), Text(e.Body)))
 }
 
 // A connection to the API that broke, or a try that ran out of time
@@ -271,7 +271,7 @@ func TranscriptOf(reply any) (string, error) {
 			if failure := v["error"]; failure != nil && failure != "" && failure != false {
 				return "", &ReplyError{Message: Text(failure)}
 			}
-			return "", &ReplyError{Message: "Transcription response contained no text"}
+			return "", &ReplyError{Message: "Transcription response has no text"}
 		}
 		text = strings.TrimSpace(s)
 	default:
@@ -380,7 +380,7 @@ func (r Recognizer) Replied(response *http.Response, err error, path, label stri
 		return r.CloudFailure(err, path, label+" transcription", ""), nil
 	}
 	if response.StatusCode != http.StatusOK {
-		message := Prefix(string(raw), 300)
+		message := Readable(string(raw))
 		var parsed map[string]any
 		if json.Unmarshal(raw, &parsed) == nil {
 			if d := detail(parsed); d != "" {

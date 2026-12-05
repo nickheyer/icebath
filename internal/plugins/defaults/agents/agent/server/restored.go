@@ -26,10 +26,10 @@ func (a *Agent) restoredNote(r *run, settings *config.Config, session *sessionsv
 		paths := restore.Paths()
 		a.tools.Outdated(settings, r.sessionID(), restore.Folder, paths)
 		if len(paths) == 0 {
-			lines = append(lines, "Every file of "+restore.Folder+" was put back as checkpoint "+restore.To+" had it.")
+			lines = append(lines, "Every file in "+restore.Folder+" was put back as checkpoint "+restore.To+" had it.")
 			continue
 		}
-		lines = append(lines, "These files were put back as checkpoint "+restore.To+" had them: "+strs.AndMore(paths, 10)+".")
+		lines = append(lines, "These files were put back as checkpoint "+restore.To+" had them: "+strs.And(paths)+".")
 	}
 	return "[System note: files in this session's folder changed outside this conversation. " + strings.Join(lines, " ") +
 		" Read them again before you change them.]"

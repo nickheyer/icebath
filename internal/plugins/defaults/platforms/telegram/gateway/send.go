@@ -66,8 +66,8 @@ func (b *bot) target(id string) any {
 	return "@" + id
 }
 
-// Adds where in the chat a call goes to its parameters: the business account it writes as, the topic of a person in the chat of the
-// direct messages of a channel, or the topic. The first topic of a forum is the chat itself, which Telegram wants no topic named for
+// within adds the call's destination in the chat to its parameters: the business account to write as, a user's topic in a channel's
+// direct messages chat, or the topic. Telegram requires calls to a forum's first topic, which is the chat itself, to omit the topic id
 func within(params map[string]any, thread string) {
 	if connection, ok := business(thread); ok {
 		params["business_connection_id"] = connection
@@ -438,7 +438,7 @@ func (b *bot) oversized(file gateway.File) error {
 	}
 	said := fmt.Sprintf("%s is larger than the %s a bot may send on Telegram.", strs.Filled(file.Name, "The file"), strs.Size(float64(limit)))
 	if !b.local {
-		said += " A Bot API server of your own, set as Address in /settings telegram, sends files of up to 2 GB."
+		said += " Your own Bot API server, set as Address in /settings telegram, sends files up to 2 GB."
 	}
 	return gateway.Refuse(errors.New(said))
 }
@@ -461,8 +461,9 @@ func form(params map[string]any) map[string]string {
 	return fields
 }
 
-// Posts pictures as one album, the first carrying the caption: each by its address when it has one, otherwise its bytes, a large one as a
-// JPEG of the size of Telegram's photos. An album Telegram refuses goes back to the host, which sends each picture alone
+// album posts pictures as a single album with the caption on the first picture. Each picture is sent by its address when it has an
+// address, otherwise by its bytes, and a large picture is sent as a JPEG at Telegram's photo size. When Telegram refuses the album, the
+// host sends each picture separately
 func (b *bot) album(ctx context.Context, place gateway.Chat, out gateway.Outgoing, caption string) ([]message, error) {
 	params := b.addressed(place, out)
 	delete(params, "reply_markup")
@@ -523,11 +524,11 @@ func method(kind string) (string, string) {
 	return "sendDocument", "document"
 }
 
-// Posts one file: by its address when it has one, which Telegram reads itself, otherwise its bytes, which it reads too when Telegram could
-// not. A large picture of this computer goes as a JPEG of the size of Telegram's photos. A video says how large its pictures are, how long
-// it lasts and what it shows before it plays, and a recording how long it lasts, as far as the computer reads them. A picture Telegram
-// will not show as a photo, being too large or of a shape it refuses, goes as a document. A file larger than Telegram takes from bots is
-// refused before anything is sent
+// file posts a single file: by its address when it has an address, which Telegram fetches itself, otherwise by its bytes, which are also
+// sent when Telegram could not fetch the address. A large local picture is sent as a JPEG at Telegram's photo size. A video includes its
+// dimensions, duration and a thumbnail, and a recording its duration, when this computer can read them. A picture that Telegram will not
+// show as a photo, because of its size or shape, is sent as a document. A file over Telegram's bot upload limit is refused before
+// anything is sent
 func (b *bot) file(ctx context.Context, place gateway.Chat, out gateway.Outgoing, file gateway.File, caption string) (*message, error) {
 	call, field := method(file.Kind)
 	if call == "sendPhoto" {
@@ -686,12 +687,12 @@ func (b *bot) Typing(ctx context.Context, place gateway.Chat) error {
 	return err
 }
 
-// Marks a message with the emoji, in place of any mark the bot set on it before. Telegram marks messages with a set of emoji of its
-// own: one of the host's it lacks is marked with the nearest it has, and any other it refuses is refused with what to use instead. A
-// bot marks no message of a business account's chat
+// React adds the emoji as the bot's reaction to a message, replacing any earlier reaction from the bot. Telegram allows only its own
+// emoji set: a host emoji missing from that set is replaced with the nearest emoji in it, and any other refused emoji is refused with the
+// emoji to use instead. A bot can't react in a business account's chat
 func (b *bot) React(ctx context.Context, place gateway.Chat, id, emoji string) error {
 	if _, ok := business(place.Thread); ok {
-		return gateway.Refuse(errors.New("Telegram lets a bot mark no message of a chat it answers in for a business account."))
+		return gateway.Refuse(errors.New("Telegram does not let a bot react to messages in a chat it answers for a business account."))
 	}
 	if near, ok := nearest[emoji]; ok {
 		emoji = near
@@ -712,7 +713,7 @@ func (b *bot) Unreact(ctx context.Context, place gateway.Chat, id, _ string) err
 	return b.reaction(ctx, place, id, []map[string]any{})
 }
 
-// Pins a message at the top of its chat without a sound on the phones of its people. A bot pins no message of a business account's chat
+// Pin pins a message at the top of its chat without notifying the chat's members. A bot can't pin messages in a business account's chat
 func (b *bot) Pin(ctx context.Context, place gateway.Chat, id string) error {
 	return b.pinning(ctx, "pinChatMessage", place, id)
 }
@@ -725,11 +726,11 @@ func (b *bot) Unpin(ctx context.Context, place gateway.Chat, id string) error {
 // Pins or unpins a message, as the method names
 func (b *bot) pinning(ctx context.Context, method string, place gateway.Chat, id string) error {
 	if _, ok := business(place.Thread); ok {
-		return gateway.Refuse(errors.New("Telegram lets a bot pin no message of a chat it answers in for a business account."))
+		return gateway.Refuse(errors.New("Telegram does not let a bot pin messages in a chat it answers for a business account."))
 	}
 	number, err := strconv.ParseInt(id, 10, 64)
 	if err != nil {
-		return gateway.Refuse(fmt.Errorf("%q is no id of a message of Telegram, which is a number.", id))
+		return gateway.Refuse(fmt.Errorf("%q is not a Telegram message id, which is a number.", id))
 	}
 	params := map[string]any{"chat_id": b.target(place.ID), "message_id": number}
 	if method == "pinChatMessage" {
@@ -741,19 +742,62 @@ func (b *bot) pinning(ctx context.Context, method string, place gateway.Chat, id
 func (b *bot) reaction(ctx context.Context, place gateway.Chat, id string, marks []map[string]any) error {
 	number, err := strconv.ParseInt(id, 10, 64)
 	if err != nil {
-		return gateway.Refuse(fmt.Errorf("%q is no id of a message of Telegram, which is a number.", id))
+		return gateway.Refuse(fmt.Errorf("%q is not a Telegram message id, which is a number.", id))
 	}
 	return b.call(ctx, "setMessageReaction", map[string]any{"chat_id": b.target(place.ID), "message_id": number, "reaction": marks}, nil)
 }
 
-// Answers the press of a button, which Telegram shows as waiting until it is answered, with a line shown to who pressed when there is
-// one: a short line for a moment, a longer one in a box they close
-func (b *bot) Acknowledge(ctx context.Context, press gateway.Press, text string) error {
-	params := map[string]any{"callback_query_id": press.Token}
-	if text != "" {
-		params["text"], params["show_alert"] = strs.Clip(text, 190), utf8.RuneCountInString(text) > 60 || strings.Contains(text, "\n")
+// pressKept is how long a pressed button's chat is remembered for its answer. Telegram refuses answers to older presses.
+const pressKept = 15 * time.Minute
+
+// pressed is where a button was pressed: the chat, the message the button is under, and when.
+type pressed struct {
+	place   gateway.Chat
+	message string
+	at      time.Time
+}
+
+// remember records where a button was pressed, so an answer too long for Telegram's toast can be posted in that chat. Presses older than
+// pressKept are forgotten.
+func (b *bot) remember(press gateway.Message) {
+	now := time.Now()
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.presses == nil {
+		b.presses = map[string]pressed{}
 	}
-	return b.call(ctx, "answerCallbackQuery", params, nil)
+	for token, kept := range b.presses {
+		if now.Sub(kept.at) > pressKept {
+			delete(b.presses, token)
+		}
+	}
+	b.presses[press.Press.Token] = pressed{place: press.Chat, message: press.Press.Message, at: now}
+}
+
+// Acknowledge answers a button press, which Telegram shows as waiting until it is answered. A text that fits Telegram's 200 character
+// limit for an answer shows to the user who pressed: a short line as a toast, a longer one in a box they close. A longer text is posted in
+// full in the chat, in reply to the button's message, split into several messages when it is over the message limit.
+func (b *bot) Acknowledge(ctx context.Context, press gateway.Press, text string) error {
+	b.mu.Lock()
+	where, known := b.presses[press.Token]
+	delete(b.presses, press.Token)
+	b.mu.Unlock()
+	params := map[string]any{"callback_query_id": press.Token}
+	long := utf8.RuneCountInString(text) > answerLimit
+	if text != "" && !long {
+		params["text"], params["show_alert"] = text, utf8.RuneCountInString(text) > 60 || strings.Contains(text, "\n")
+	}
+	err := b.call(ctx, "answerCallbackQuery", params, nil)
+	if !long || !known {
+		return err
+	}
+	render := func(markdown string) string { return markup.Render(markdown, markup.HTML) }
+	for _, part := range gateway.Split(text, messageLimit, render, markup.UTF16) {
+		if _, failed := b.Send(ctx, where.place, gateway.Outgoing{Text: part, Reply: where.message}); failed != nil {
+			return failed
+		}
+	}
+	return err
 }
 
 // Answers a press nothing can be made of, so the button stops showing as waiting

@@ -127,8 +127,8 @@ func (r *reading) approvals() {
 	}
 }
 
-// An MCP server of its config, as Codex writes one: its headers and those it reads from variables, the variable of its bearer token, the
-// variables it hands on, its time limits and the tools it gives or leaves
+// server reads an MCP server entry from the Codex config: its headers, including headers read from variables, its bearer token variable,
+// its forwarded variables, its time limits and its enabled and disabled tools
 func (r *reading) server(name string, entry map[string]any) (migrate.Server, bool) {
 	shaped := map[string]any{}
 	for key, value := range entry {

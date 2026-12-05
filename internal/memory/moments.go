@@ -295,8 +295,8 @@ func (m *Memory) remember(session string, ask Ask) {
 // Most sessions whose last ask is kept at once
 const mostAsked = 1024
 
-// Hands the service the exchange a turn of the session ended with, and has it recall in the background for the next turn with the ask of
-// this one, both in order on the profile's worker. A turn whose message gave nothing to search with queues no recall
+// Keep sends the service the exchange that ended a session turn, then makes it recall in the background for the next turn using this
+// turn's request, both in order on the profile's worker. A turn without searchable text in its message does not queue a recall.
 func (m *Memory) Keep(cfg *config.Config, session string, turn Exchange) {
 	service, name, ok := m.serving(cfg)
 	if !ok {

@@ -25,7 +25,7 @@ const (
 type StateRequest struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	// Whether a person reads the writes waiting now, which Doctor counts as the queue looked at
+	// Whether a user reads the writes waiting now, which Doctor counts as the queue looked at
 	Looked        bool `protobuf:"varint,2,opt,name=looked,proto3" json:"looked,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -85,10 +85,10 @@ type Target struct {
 	Used    int64    `protobuf:"varint,4,opt,name=used,proto3" json:"used,omitempty"`
 	Limit   int64    `protobuf:"varint,5,opt,name=limit,proto3" json:"limit,omitempty"`
 	Enabled bool     `protobuf:"varint,6,opt,name=enabled,proto3" json:"enabled,omitempty"`
-	// Name of the file as a person reads it, and what it holds
+	// Name of the file as a user reads it, and what it holds
 	Title string `protobuf:"bytes,7,opt,name=title,proto3" json:"title,omitempty"`
 	About string `protobuf:"bytes,8,opt,name=about,proto3" json:"about,omitempty"`
-	// When each entry was written, by its place in entries; the Unix epoch for one whose writing no record holds
+	// When each entry was written, by its place in entries. The Unix epoch for one whose writing no record holds
 	Written       []*timestamppb.Timestamp `protobuf:"bytes,9,rep,name=written,proto3" json:"written,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -329,7 +329,7 @@ type Service struct {
 	Lacks    string   `protobuf:"bytes,5,opt,name=lacks,proto3" json:"lacks,omitempty"`
 	Settings []string `protobuf:"bytes,6,rep,name=settings,proto3" json:"settings,omitempty"`
 	Tools    []string `protobuf:"bytes,7,rep,name=tools,proto3" json:"tools,omitempty"`
-	// Package of the program it runs, which installs from Programs; empty for none
+	// Package of the program it runs, which installs from Programs. Empty for none
 	Program       string `protobuf:"bytes,8,opt,name=program,proto3" json:"program,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -740,7 +740,7 @@ func (x *PendingRequest) GetId() string {
 
 type ChangeResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// What became of it, as a person reads it
+	// What became of it, as a user reads it
 	Message       string `protobuf:"bytes,1,opt,name=message,proto3" json:"message,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1013,14 +1013,14 @@ func (x *Category) GetCount() int64 {
 type JourneyEvent struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	At    *timestamppb.Timestamp `protobuf:"bytes,1,opt,name=at,proto3" json:"at,omitempty"`
-	// remembered, learned, changed or curated: an entry of the notes written, a skill made, a skill changed by the agent or the person, or
+	// remembered, learned, changed or curated: an entry of the notes written, a skill made, a skill changed by the agent or the user, or
 	// the curator's work on a skill
 	Kind string `protobuf:"bytes,2,opt,name=kind,proto3" json:"kind,omitempty"`
 	// Node it is of, empty for a skill the journey no longer holds
 	Node string `protobuf:"bytes,3,opt,name=node,proto3" json:"node,omitempty"`
 	// Name of the skill, or the first line of the entry
 	Name string `protobuf:"bytes,4,opt,name=name,proto3" json:"name,omitempty"`
-	// What happened, a sentence a person reads
+	// What happened, a sentence a user reads
 	What          string `protobuf:"bytes,5,opt,name=what,proto3" json:"what,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1215,7 +1215,7 @@ func (x *NodeRequest) GetId() string {
 type NodeResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Text  string                 `protobuf:"bytes,1,opt,name=text,proto3" json:"text,omitempty"`
-	// A skill, whose whole SKILL.md the text is, else an entry of the notes
+	// A skill, whose whole SKILL.md the text is, otherwise an entry of the notes
 	Skill         bool `protobuf:"varint,2,opt,name=skill,proto3" json:"skill,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

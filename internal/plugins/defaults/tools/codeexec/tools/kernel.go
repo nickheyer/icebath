@@ -57,7 +57,7 @@ func (a *authority) dispatch(r *registrant, name string, args json.RawMessage) s
 	return r.invoke(a.ctx, a.call, name, args, a.calls.Add(1))
 }
 
-// Runs a tool call a script made the way the agent runs one, its whole result handed back
+// invoke runs a script's tool call the same way the agent runs tool calls, and returns the full result.
 func (r *registrant) invoke(ctx context.Context, parent *tools.Call, name string, args json.RawMessage, n int64) string {
 	call := &tools.Call{Name: name, RawArgs: string(args), ToolCallID: fmt.Sprintf("%s_exec_%d", cmp.Or(parent.ToolCallID, "execute_code"), n),
 		SessionID: parent.SessionID, Env: parent.Env}

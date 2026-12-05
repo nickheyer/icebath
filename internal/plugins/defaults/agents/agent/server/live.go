@@ -1,6 +1,7 @@
 package server
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"slices"
@@ -15,83 +16,156 @@ import (
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
-// Sessions of the profile this process runs, of every profile for none, and what each is doing, by id, as this process's own window sees
-// them
+// Live returns what the running sessions on the profile are doing, or on every profile for an empty profile, sorted by id, as this
+// process's own window sees them.
 func (a *Agent) Live(profile string) []*agentv1.LiveSession {
-	return a.liveIn(a.ctx, profile, "", true)
+	live, _ := a.liveIn(a.ctx, profile, "", true)
+	return live
 }
 
-// Sessions of the profile this process runs, of every profile for none, and what each is doing, by id: the records read in one call to
-// the store, the runs read under their locks with nothing read from the store meanwhile. Mine says whether the window asking may write it
-func (a *Agent) liveIn(ctx context.Context, profile, window string, own bool) []*agentv1.LiveSession {
+// liveIn returns what the running sessions on the profile are doing, or on every profile for an empty profile, sorted by id. Mine in each
+// says whether the window asking may write that session.
+//
+// I1: every running session is listed with every detail filled, however long it has run or sat idle. Its record is read by its id,
+// whichever process the store has as its owner, so a session with lapsed ownership, or one that a compression just continued, keeps its
+// details. Its name is its title, otherwise the opening words in its first message (sessions.Named), never its id. Its model and provider
+// fall back on the route that its state last showed while its record has neither, and its conversation start is read once and kept
+// (startOf).
+//
+// I2: a read that fails never empties a detail. Each run keeps its record as last read and falls back on it. The error is returned only
+// when a run has no record read at all and the store can't be read, and a caller then keeps the list it has rather than send this one.
+//
+// I4: a running session with a record that no longer has this process as its owner is taken back (reclaim).
+func (a *Agent) liveIn(ctx context.Context, profile, window string, own bool) ([]*agentv1.LiveSession, error) {
 	runs := a.held()
 	if len(runs) == 0 {
-		return []*agentv1.LiveSession{}
+		return []*agentv1.LiveSession{}, nil
 	}
+	ids := make([]string, len(runs))
+	for i, r := range runs {
+		ids[i] = r.sessionID()
+	}
+	store, err := a.store()
 	records := map[string]*sessionsv1.Session{}
-	if store, err := a.store(); err == nil {
-		if owned, err := store.Owned(ctx, profile); err == nil {
-			for _, session := range owned {
+	if err == nil {
+		var read []*sessionsv1.Session
+		if read, err = store.Sessions(ctx, ids); err == nil {
+			for _, session := range read {
 				records[session.GetId()] = session
 			}
 		}
 	}
+	unread := err
+	if unread != nil {
+		store = nil
+	}
 	out := make([]*agentv1.LiveSession, 0, len(runs))
+	var missing error
 	for _, r := range runs {
 		id := r.sessionID()
-		session := records[id]
 		r.mu.Lock()
 		if profile != "" && r.profile != profile {
 			r.mu.Unlock()
 			continue
 		}
+		read := records[id]
+		// A session that a compression just continued gave its title to its continuation, which the run moves to a moment later, so the
+		// record as last read is used until then
+		if read.GetEndReason() == sessions.EndCompression {
+			read = nil
+		}
+		session := read
+		if session != nil {
+			r.known = session
+		} else {
+			session = r.known
+		}
 		watchers := 0
 		for _, n := range r.life.clients {
 			watchers += n
 		}
-		// A session waits on the user for an approval, its questions, or an account that ran out, whose question a window asks
-		waiting := len(a.approvals.Pending(id)) > 0 || r.questions != nil || r.heldOn != ""
+		// A session waits on the user for an approval, for answers to its questions, or for a choice about an account that ran out, which a
+		// window asks
+		waiting := len(a.approvals.Pending(id)) > 0 || r.waitsOnUser()
 		live := &agentv1.LiveSession{SessionId: id, Busy: r.busy, Waiting: waiting,
 			Watchers: int32(watchers), Holder: r.holder, Mine: a.mayWrite(r, window, own), Profile: r.profile, Surface: r.surface, Failed: r.failed,
-			Activity: r.wait}
+			Activity: r.activityNow(), ProviderTitle: r.routed.provider, Model: r.routed.model}
 		c := r.child
 		r.mu.Unlock()
 		// A subagent's goal is the task it was given
 		if c != nil {
 			live.SubagentId, live.Goal = c.id, c.named()
 		}
-		if session != nil {
-			live.ParentId, live.Relation, live.Title = session.GetParentId(), session.GetRelation(), session.GetTitle()
-			live.ConversationId, live.Model = session.GetConversationId(), session.GetModel()
-			// A subagent's session run again here after the run that started it is gone still names the subagent it is
-			if live.SubagentId == "" {
-				live.SubagentId = session.GetSubagentId()
-			}
-			live.Started = a.conversationStartOf(records, session)
-			live.ProviderTitle = a.providerTitle(a.config.In(session.GetProfile()), session.GetProvider())
-			if g := goalOf(session); g.held() && live.Goal == "" {
-				live.Goal = g.Goal
-			}
-			if live.Activity == "" {
-				live.Activity = session.GetActivity()
-			}
+		if session == nil {
+			missing = cmp.Or(unread, error(sessions.ErrNotFound))
+			out = append(out, live)
+			continue
+		}
+		live.ParentId, live.Relation, live.Title = session.GetParentId(), session.GetRelation(), sessions.Named(session)
+		live.ConversationId = session.GetConversationId()
+		live.Model = cmp.Or(session.GetModel(), live.GetModel())
+		if title := a.providerTitle(a.config.In(session.GetProfile()), session.GetProvider()); session.GetProvider() != "" && title != "" {
+			live.ProviderTitle = title
+		}
+		// A subagent's session that runs again here after its starting run ended still has its subagent id
+		if live.SubagentId == "" {
+			live.SubagentId = session.GetSubagentId()
+		}
+		live.Started = a.startOf(r, store, session)
+		if g := goalOf(session); g.held() && live.Goal == "" {
+			live.Goal = g.Goal
+		}
+		if live.Activity == "" {
+			live.Activity = session.GetActivity()
+		}
+		if read != nil && lapsed(read) {
+			a.reclaim(r)
 		}
 		out = append(out, live)
 	}
 	slices.SortFunc(out, func(x, y *agentv1.LiveSession) int { return strings.Compare(x.GetSessionId(), y.GetSessionId()) })
-	return out
+	return out, missing
 }
 
-// When the conversation the session is part of began, read from the records given when they hold its first session
-func (a *Agent) conversationStartOf(records map[string]*sessionsv1.Session, session *sessionsv1.Session) *timestamppb.Timestamp {
-	if first, ok := records[session.GetConversationId()]; ok {
-		return first.GetCreated()
+// startOf returns when the run's conversation began: when the first session in its compression chain was made. It is read once and kept
+// in the run, because it never changes, so a session far down a chain of compressions keeps its start. A read that fails, or a store that
+// can't be reached (nil), gives the session's own start for now, and the start is read again next time.
+func (a *Agent) startOf(r *run, store sessions.Store, session *sessionsv1.Session) *timestamppb.Timestamp {
+	r.mu.Lock()
+	started := r.started
+	r.mu.Unlock()
+	if started != nil || session == nil {
+		return started
 	}
-	store, err := a.store()
-	if err != nil {
-		return session.GetCreated()
+	started, sure := session.GetCreated(), true
+	if first := session.GetConversationId(); first != "" && first != session.GetId() {
+		switch read, err := a.firstOf(store, first); {
+		case err == nil:
+			started = read.GetCreated()
+		case !errors.Is(err, sessions.ErrNotFound):
+			sure = false
+		}
 	}
-	return a.conversationStart(store, session)
+	if sure && started != nil {
+		r.mu.Lock()
+		r.started = started
+		r.mu.Unlock()
+	}
+	return started
+}
+
+// firstOf reads the first session record in a conversation. A store that can't be reached (nil) gives an error other than ErrNotFound.
+func (a *Agent) firstOf(store sessions.Store, id string) (*sessionsv1.Session, error) {
+	if store == nil {
+		return nil, errors.New("the session store can't be reached")
+	}
+	return store.Get(a.ctx, id)
+}
+
+// lapsed reports whether a running session's record no longer has this process as its owner, while the session did not end. A compression
+// ends the session it continues, which then belongs to nobody.
+func lapsed(session *sessionsv1.Session) bool {
+	return session.GetEnded() == nil && !session.GetOwner().GetHere()
 }
 
 // Lets go of a session this process runs, stopping its turn. It stays stored and goes on wherever it is written next. One this process

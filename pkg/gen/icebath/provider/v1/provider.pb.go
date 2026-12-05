@@ -87,7 +87,7 @@ type Account struct {
 	Active           bool   `protobuf:"varint,4,opt,name=active,proto3" json:"active,omitempty"`
 	CredentialOrigin Origin `protobuf:"varint,5,opt,name=credential_origin,json=credentialOrigin,proto3,enum=icebath.provider.v1.Origin" json:"credential_origin,omitempty"`
 	CredentialSource string `protobuf:"bytes,6,opt,name=credential_source,json=credentialSource,proto3" json:"credential_source,omitempty"`
-	// How it signs in: api_key, oauth, aws_sigv4 or gcp_oauth; empty while it has no credential to use
+	// How it signs in: api_key, oauth, aws_sigv4 or gcp_oauth. Empty while it has no credential to use
 	Auth string `protobuf:"bytes,7,opt,name=auth,proto3" json:"auth,omitempty"`
 	// ready, limited, needs_sign_in, dead, or unavailable while it has no credential
 	Status string `protobuf:"bytes,8,opt,name=status,proto3" json:"status,omitempty"`
@@ -109,8 +109,8 @@ type Account struct {
 	Expires *timestamppb.Timestamp `protobuf:"bytes,16,opt,name=expires,proto3" json:"expires,omitempty"`
 	// Whether its sign-in can be renewed
 	Renewable bool `protobuf:"varint,18,opt,name=renewable,proto3" json:"renewable,omitempty"`
-	// Why it has no credential to use, in sentences a person reads: nothing kept at all, the variable it reads unset, the sign-in of the
-	// program it uses not found; empty while it has one
+	// Why it has no credential to use, in sentences a user reads: nothing kept at all, the variable it reads unset, the sign-in of the
+	// program it uses not found. Empty while it has one
 	Missing string `protobuf:"bytes,19,opt,name=missing,proto3" json:"missing,omitempty"`
 	// State in one to three words, by the one function every page and command uses: Signed in, Connected, Not signed in, Not connected,
 	// then when it applies in use and limit reached until a time
@@ -328,7 +328,7 @@ type Provider struct {
 	Section string `protobuf:"bytes,17,opt,name=section,proto3" json:"section,omitempty"`
 	// Whether icebath can send it requests
 	Usable bool `protobuf:"varint,18,opt,name=usable,proto3" json:"usable,omitempty"`
-	// Account its choice names: the one it always uses, else the first it tries; empty while it has none
+	// Account its choice names: the one it always uses, otherwise the first it tries. Empty while it has none
 	Account  string     `protobuf:"bytes,19,opt,name=account,proto3" json:"account,omitempty"`
 	Accounts []*Account `protobuf:"bytes,20,rep,name=accounts,proto3" json:"accounts,omitempty"`
 	// Whether a plugin registers its kind
@@ -337,23 +337,23 @@ type Provider struct {
 	Hidden bool `protobuf:"varint,22,opt,name=hidden,proto3" json:"hidden,omitempty"`
 	// Whether its kind can say what its accounts may still spend
 	Usage bool `protobuf:"varint,23,opt,name=usage,proto3" json:"usage,omitempty"`
-	// What it last said the account in use may still spend, while that is fresh; unset until it has been asked, which a listing does in the
+	// What it last said the account in use may still spend, while that is fresh. Unset until it has been asked, which a listing does in the
 	// background
 	AccountUsage *AccountUsage `protobuf:"bytes,24,opt,name=account_usage,json=accountUsage,proto3" json:"account_usage,omitempty"`
 	// What it does held to one account that reached its limit: fail or rotate
 	OnExhausted string `protobuf:"bytes,26,opt,name=on_exhausted,json=onExhausted,proto3" json:"on_exhausted,omitempty"`
 	// Held to the account named in account
 	Pinned bool `protobuf:"varint,27,opt,name=pinned,proto3" json:"pinned,omitempty"`
-	// Takes turns between its accounts marked for rotation; neither this nor pinned takes every account in order
+	// Takes turns between its accounts marked for rotation. Neither this nor pinned takes every account in order
 	Rotate bool `protobuf:"varint,28,opt,name=rotate,proto3" json:"rotate,omitempty"`
 	// Variables and programs its credential is not taken from
 	Ignored []string `protobuf:"bytes,29,rep,name=ignored,proto3" json:"ignored,omitempty"`
 	// Whether a request can go to it now, by the one test that the providers screen, the model picker and the agent use
 	Ready bool `protobuf:"varint,30,opt,name=ready,proto3" json:"ready,omitempty"`
-	// Why it is not ready and what to do, in sentences a person reads; empty while it is ready
+	// Why it is not ready and what to do, in sentences a user reads. Empty while it is ready
 	Why string `protobuf:"bytes,31,opt,name=why,proto3" json:"why,omitempty"`
 	// Credential found outside its accounts: an API key in a variable or the sign-in of another program on this computer, which it takes
-	// when it has no account, and after its accounts while it tries every account in order; unspecified when none is found
+	// when it has no account, and after its accounts while it tries every account in order. Unspecified when none is found
 	OutsideOrigin Origin `protobuf:"varint,32,opt,name=outside_origin,json=outsideOrigin,proto3,enum=icebath.provider.v1.Origin" json:"outside_origin,omitempty"`
 	OutsideSource string `protobuf:"bytes,33,opt,name=outside_source,json=outsideSource,proto3" json:"outside_source,omitempty"`
 	// Account that requests go out with now, empty for the credential outside its accounts and while it is not ready
@@ -361,16 +361,16 @@ type Provider struct {
 	// Requests go out with the credential found outside its accounts now
 	OutsideUsed bool `protobuf:"varint,35,opt,name=outside_used,json=outsideUsed,proto3" json:"outside_used,omitempty"`
 	// State in one to three words, by the one function every page and command uses: Connected, Signed in, Not connected, Not signed in,
-	// Ready, or Needs … with what it needs
+	// Ready, or Needs ... with what it needs
 	State string `protobuf:"bytes,36,opt,name=state,proto3" json:"state,omitempty"`
 	// State as a sentence, the first line of its page: who it is connected as, or the one thing wrong and the one thing to do
 	Standing string `protobuf:"bytes,37,opt,name=standing,proto3" json:"standing,omitempty"`
-	// The address of its server is the person's to give, as a server of their own's is
+	// The address of its server is the user's to give, as a server of their own's is
 	Own bool `protobuf:"varint,38,opt,name=own,proto3" json:"own,omitempty"`
-	// Its accounts sign in, rather than keep an API key, unless the person gives one
+	// Its accounts sign in, rather than keep an API key, unless the user gives one
 	SignsIn bool `protobuf:"varint,39,opt,name=signs_in,json=signsIn,proto3" json:"signs_in,omitempty"`
 	// While it is not ready, the other way out than the one its first line names, as a sentence the pane of one option says, and that
-	// option's setting by its name below the provider; empty for none
+	// option's setting by its name below the provider. Empty for none
 	Instead       string `protobuf:"bytes,40,opt,name=instead,proto3" json:"instead,omitempty"`
 	InsteadOf     string `protobuf:"bytes,41,opt,name=instead_of,json=insteadOf,proto3" json:"instead_of,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -708,11 +708,11 @@ type Spec struct {
 	Keyed bool `protobuf:"varint,14,opt,name=keyed,proto3" json:"keyed,omitempty"`
 	// Place among the well-known kinds offered first, 1 at the top; 0 for a kind listed by name with the rest
 	Rank uint32 `protobuf:"varint,15,opt,name=rank,proto3" json:"rank,omitempty"`
-	// Its accounts sign in, rather than keep an API key, unless the person gives one
+	// Its accounts sign in, rather than keep an API key, unless the user gives one
 	SignsIn bool `protobuf:"varint,16,opt,name=signs_in,json=signsIn,proto3" json:"signs_in,omitempty"`
-	// The address of a provider of it is the person's to give, as a server of their own's is
+	// The address of a provider of it is the user's to give, as a server of their own's is
 	Own bool `protobuf:"varint,17,opt,name=own,proto3" json:"own,omitempty"`
-	// A provider of it has no address until the person gives one
+	// A provider of it has no address until the user gives one
 	NeedsAddress  bool `protobuf:"varint,18,opt,name=needs_address,json=needsAddress,proto3" json:"needs_address,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1121,8 +1121,8 @@ type ModelsResponse struct {
 	Details []*Model `protobuf:"bytes,2,rep,name=details,proto3" json:"details,omitempty"`
 	// The models stand in for a list the provider could not give
 	Fallback bool `protobuf:"varint,3,opt,name=fallback,proto3" json:"fallback,omitempty"`
-	// Why the provider gave no list of models of its own and what to do, in sentences a person reads: the address it could not reach, the
-	// error it answered with, or a list with nothing in it; empty when it gave one
+	// Why the provider gave no list of models of its own and what to do, in sentences a user reads: the address it could not reach, the
+	// error it answered with, or a list with nothing in it. Empty when it gave one
 	Unlisted      string `protobuf:"bytes,4,opt,name=unlisted,proto3" json:"unlisted,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1195,7 +1195,7 @@ type Model struct {
 	// Tokens it takes in at once and gives out at most, 0 when not known
 	Context   int64 `protobuf:"varint,3,opt,name=context,proto3" json:"context,omitempty"`
 	MaxOutput int64 `protobuf:"varint,4,opt,name=max_output,json=maxOutput,proto3" json:"max_output,omitempty"`
-	// USD for a million tokens, as decimal text; empty when not known
+	// USD for a million tokens, as decimal text. Empty when not known
 	InputPrice     string `protobuf:"bytes,5,opt,name=input_price,json=inputPrice,proto3" json:"input_price,omitempty"`
 	OutputPrice    string `protobuf:"bytes,6,opt,name=output_price,json=outputPrice,proto3" json:"output_price,omitempty"`
 	CacheReadPrice string `protobuf:"bytes,7,opt,name=cache_read_price,json=cacheReadPrice,proto3" json:"cache_read_price,omitempty"`
@@ -1203,7 +1203,7 @@ type Model struct {
 	Abilities string `protobuf:"bytes,8,opt,name=abilities,proto3" json:"abilities,omitempty"`
 	// Whether it takes a reasoning effort, when that is known
 	Reasoning *bool `protobuf:"varint,9,opt,name=reasoning,proto3,oneof" json:"reasoning,omitempty"`
-	// Efforts it takes, least first, as its kind or the provider's listing names them; empty when neither does
+	// Efforts it takes, least first, as its kind or the provider's listing names them. Empty when neither does
 	Efforts []string `protobuf:"bytes,10,rep,name=efforts,proto3" json:"efforts,omitempty"`
 	// Its reasoning can't be turned off
 	MandatoryReasoning bool `protobuf:"varint,11,opt,name=mandatory_reasoning,json=mandatoryReasoning,proto3" json:"mandatory_reasoning,omitempty"`
@@ -1325,7 +1325,7 @@ type GuardRequest struct {
 	Model    string `protobuf:"bytes,2,opt,name=model,proto3" json:"model,omitempty"`
 	// Profile to act on, the one in use when empty
 	Profile string `protobuf:"bytes,3,opt,name=profile,proto3" json:"profile,omitempty"`
-	// For the switch of a session's model: the tokens the session holds, and the model it ran on; none for a pick of a setting
+	// For the switch of a session's model: the tokens the session holds, and the model it ran on. None for a pick of a setting
 	Held          int64  `protobuf:"varint,4,opt,name=held,proto3" json:"held,omitempty"`
 	From          string `protobuf:"bytes,5,opt,name=from,proto3" json:"from,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -1399,16 +1399,16 @@ func (x *GuardRequest) GetFrom() string {
 
 type GuardResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// What the guards say, in order; none when the pick goes ahead unasked
+	// What the guards say, in order. None when the pick goes ahead unasked
 	Warnings []*ModelWarning `protobuf:"bytes,1,rep,name=warnings,proto3" json:"warnings,omitempty"`
 	// Heading of the confirmation, and every warning's words in one text
 	Title string `protobuf:"bytes,2,opt,name=title,proto3" json:"title,omitempty"`
 	Text  string `protobuf:"bytes,3,opt,name=text,proto3" json:"text,omitempty"`
 	// Token of a confirmation of this very pick, which SetModel of the agent takes as confirm
 	Token string `protobuf:"bytes,4,opt,name=token,proto3" json:"token,omitempty"`
-	// A person may have the guards stop asking about the model
+	// A user may have the guards stop asking about the model
 	Lasting bool `protobuf:"varint,5,opt,name=lasting,proto3" json:"lasting,omitempty"`
-	// Model guards never allow the pick, whatever a person answers: it is refused
+	// Model guards never allow the pick, whatever a user answers: it is refused
 	Never         bool `protobuf:"varint,6,opt,name=never,proto3" json:"never,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1612,7 +1612,7 @@ func (x *AllowRequest) GetProfile() string {
 
 type AllowResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// What the person is told
+	// What the user is told
 	Said          string `protobuf:"bytes,1,opt,name=said,proto3" json:"said,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1657,7 +1657,7 @@ func (x *AllowResponse) GetSaid() string {
 
 type UsageRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Provider of the profile; when empty, the first connected one whose kind can say
+	// Provider of the profile. When empty, the first connected one whose kind can say
 	Provider string `protobuf:"bytes,1,opt,name=provider,proto3" json:"provider,omitempty"`
 	// Profile to act on, the one in use when empty
 	Profile       string `protobuf:"bytes,2,opt,name=profile,proto3" json:"profile,omitempty"`
@@ -1953,7 +1953,7 @@ type AddRequest struct {
 	Title string `protobuf:"bytes,3,opt,name=title,proto3" json:"title,omitempty"`
 	// Profile to act on, the one in use when empty
 	Profile string `protobuf:"bytes,4,opt,name=profile,proto3" json:"profile,omitempty"`
-	// Address of its server, for a kind whose address is the person's to give; the kind's own when empty
+	// Address of its server, for a kind whose address is the user's to give. The kind's own when empty
 	BaseUrl       string `protobuf:"bytes,5,opt,name=base_url,json=baseUrl,proto3" json:"base_url,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -2127,7 +2127,7 @@ type RemoveResponse struct {
 	Cleared []string `protobuf:"bytes,1,rep,name=cleared,proto3" json:"cleared,omitempty"`
 	// What named the provider and was cleared, a phrase each, such as Model of Agent or 2 sessions
 	Named []string `protobuf:"bytes,2,rep,name=named,proto3" json:"named,omitempty"`
-	// What the removal did, one or two sentences a person reads
+	// What the removal did, one or two sentences a user reads
 	Said          string `protobuf:"bytes,3,opt,name=said,proto3" json:"said,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -2187,7 +2187,7 @@ func (x *RemoveResponse) GetSaid() string {
 type RenameRequest struct {
 	state    protoimpl.MessageState `protogen:"open.v1"`
 	Provider string                 `protobuf:"bytes,1,opt,name=provider,proto3" json:"provider,omitempty"`
-	// Name shown; the kind's name for none
+	// Name shown. The kind's name for none
 	Title string `protobuf:"bytes,2,opt,name=title,proto3" json:"title,omitempty"`
 	// Profile to act on, the one in use when empty
 	Profile       string `protobuf:"bytes,3,opt,name=profile,proto3" json:"profile,omitempty"`
@@ -2293,16 +2293,16 @@ func (x *RenameResponse) GetProvider() *Provider {
 type ConnectRequest struct {
 	state    protoimpl.MessageState `protogen:"open.v1"`
 	Provider string                 `protobuf:"bytes,1,opt,name=provider,proto3" json:"provider,omitempty"`
-	// Account already there to keep the credential in; a new account when empty, unless one signs in as the same identity
+	// Account already there to keep the credential in. A new account when empty, unless one signs in as the same identity
 	Account string `protobuf:"bytes,2,opt,name=account,proto3" json:"account,omitempty"`
-	// Name the account is shown by, as the person gave it: a new account is named after the identity, else the way it signs in, when empty;
+	// Name the account is shown by, as the user gave it: a new account is named after the identity, otherwise the way it signs in, when empty;
 	// one already there keeps its own
 	Title string `protobuf:"bytes,3,opt,name=title,proto3" json:"title,omitempty"`
 	// Fields of the credential by their names below the account, each as YAML, null for none
 	Fields map[string]string `protobuf:"bytes,4,rep,name=fields,proto3" json:"fields,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
 	// Profile to act on, the one in use when empty
 	Profile string `protobuf:"bytes,5,opt,name=profile,proto3" json:"profile,omitempty"`
-	// Who the sign-in signed in as, such as an email; empty when not known
+	// Who the sign-in signed in as, such as an email. Empty when not known
 	Identity      string `protobuf:"bytes,6,opt,name=identity,proto3" json:"identity,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -2491,7 +2491,7 @@ type RemoveAccountResponse struct {
 	Cleared []string `protobuf:"bytes,1,rep,name=cleared,proto3" json:"cleared,omitempty"`
 	// What named the account and was cleared, a phrase each
 	Named []string `protobuf:"bytes,2,rep,name=named,proto3" json:"named,omitempty"`
-	// What the removal did, one or two sentences a person reads
+	// What the removal did, one or two sentences a user reads
 	Said          string `protobuf:"bytes,3,opt,name=said,proto3" json:"said,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -2619,7 +2619,7 @@ func (x *SetTurnsRequest) GetProfile() string {
 
 type SetTurnsResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// What changed, one sentence a person reads
+	// What changed, one sentence a user reads
 	Said          string `protobuf:"bytes,1,opt,name=said,proto3" json:"said,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -2734,7 +2734,7 @@ func (x *SetOutsideRequest) GetProfile() string {
 
 type SetOutsideResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// What changed, one sentence a person reads
+	// What changed, one sentence a user reads
 	Said          string `protobuf:"bytes,1,opt,name=said,proto3" json:"said,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -2840,7 +2840,7 @@ func (x *SetOfferedRequest) GetProfile() string {
 
 type SetOfferedResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// What changed, one sentence a person reads
+	// What changed, one sentence a user reads
 	Said          string `protobuf:"bytes,1,opt,name=said,proto3" json:"said,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -2891,7 +2891,7 @@ type Limit struct {
 	Model string `protobuf:"bytes,2,opt,name=model,proto3" json:"model,omitempty"`
 	// Tokens it reads at once, 0 for what icebath finds
 	ContextWindow int64 `protobuf:"varint,3,opt,name=context_window,json=contextWindow,proto3" json:"context_window,omitempty"`
-	// Whether it uses tools, sees images and reasons; unset for what icebath finds
+	// Whether it uses tools, sees images and reasons. Unset for what icebath finds
 	Tools     *bool `protobuf:"varint,4,opt,name=tools,proto3,oneof" json:"tools,omitempty"`
 	Vision    *bool `protobuf:"varint,5,opt,name=vision,proto3,oneof" json:"vision,omitempty"`
 	Reasoning *bool `protobuf:"varint,6,opt,name=reasoning,proto3,oneof" json:"reasoning,omitempty"`
@@ -3925,7 +3925,7 @@ type MoveAccountRequest struct {
 	state    protoimpl.MessageState `protogen:"open.v1"`
 	Provider string                 `protobuf:"bytes,1,opt,name=provider,proto3" json:"provider,omitempty"`
 	Account  string                 `protobuf:"bytes,2,opt,name=account,proto3" json:"account,omitempty"`
-	// Place from 0, the first tried; clamped to the places there are
+	// Place from 0, the first tried. Clamped to the places there are
 	Priority int32 `protobuf:"varint,3,opt,name=priority,proto3" json:"priority,omitempty"`
 	// Profile to act on, the one in use when empty
 	Profile       string `protobuf:"bytes,4,opt,name=profile,proto3" json:"profile,omitempty"`
@@ -4040,7 +4040,7 @@ type RenameAccountRequest struct {
 	state    protoimpl.MessageState `protogen:"open.v1"`
 	Provider string                 `protobuf:"bytes,1,opt,name=provider,proto3" json:"provider,omitempty"`
 	Account  string                 `protobuf:"bytes,2,opt,name=account,proto3" json:"account,omitempty"`
-	// Name shown, as the person typed it: the key the account is kept under follows it
+	// Name shown, as the user typed it: the key the account is kept under follows it
 	Name string `protobuf:"bytes,3,opt,name=name,proto3" json:"name,omitempty"`
 	// Profile to act on, the one in use when empty
 	Profile       string `protobuf:"bytes,4,opt,name=profile,proto3" json:"profile,omitempty"`
@@ -4155,7 +4155,7 @@ type StatusRequest struct {
 	Provider string                 `protobuf:"bytes,1,opt,name=provider,proto3" json:"provider,omitempty"`
 	// Profile to act on, the one in use when empty
 	Profile string `protobuf:"bytes,2,opt,name=profile,proto3" json:"profile,omitempty"`
-	// A check the person asked for, which may ask the provider who the sign-in is and whether it gives a token; a look never does
+	// A check the user asked for, which may ask the provider who the sign-in is and whether it gives a token. A look never does
 	Check         bool `protobuf:"varint,3,opt,name=check,proto3" json:"check,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

@@ -7,21 +7,18 @@ import (
 	"github.com/charmbracelet/x/ansi"
 )
 
-// Title of the terminal's window and tab made of a mark and parts, as alpha composes it: the mark, then the parts that say something, the
-// first cut to the columns given with an ellipsis, joined by a middle dot. Every escape sequence and control character is left out, so no
-// part, such as a title a model wrote, can end the title's sequence and write one of its own
-func Title(mark string, columns int, parts ...string) string {
+// Title returns the title of the terminal's window and tab made of a mark and parts: the mark, then every part that says something, whole,
+// joined by a middle dot. The terminal shows as much of the title as its tab has room for. Every escape sequence and control character is
+// left out, so no part, such as a title a model wrote, can end the title's sequence and write one of its own.
+func Title(mark string, parts ...string) string {
 	var said []string
-	for i, part := range parts {
+	for _, part := range parts {
 		part = strings.Join(strings.Fields(strings.Map(func(r rune) rune {
 			if unicode.IsControl(r) || unicode.In(r, unicode.Zl, unicode.Zp) {
 				return ' '
 			}
 			return r
 		}, ansi.Strip(part))), " ")
-		if i == 0 && columns > 0 && ansi.StringWidth(part) > columns {
-			part = ansi.Truncate(part, columns, "...")
-		}
 		if part != "" {
 			said = append(said, part)
 		}

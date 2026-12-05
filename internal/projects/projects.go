@@ -72,7 +72,7 @@ func (p Project) paths() []string {
 	return paths
 }
 
-// Whether the text names the project as Get finds one: by its id, its slug or its name, in any case
+// answers reports whether the text matches the project the same way Get does: by id, slug or name, in any case
 func (p Project) answers(text string) bool {
 	text = strings.Join(strings.Fields(text), " ")
 	return text != "" && (strings.EqualFold(text, p.ID) || strings.ToLower(text) == p.Slug || strings.EqualFold(text, p.Name))
@@ -139,7 +139,7 @@ func (r *Registry) Hooks() Hooks {
 			case err != nil:
 				return err
 			case hooks.Bind == nil:
-				return fmt.Errorf("The board %s is kept by a feature that binds no board to a project.", slug)
+				return fmt.Errorf("The board %s belongs to a feature that does not bind boards to projects.", slug)
 			}
 			return hooks.Bind(ctx, slug, project)
 		},
@@ -151,7 +151,7 @@ func (r *Registry) Hooks() Hooks {
 			case hooks.Unbind != nil:
 				return hooks.Unbind(ctx, slug, project)
 			case hooks.Bind == nil:
-				return false, fmt.Errorf("The board %s is kept by a feature that binds no board to a project.", slug)
+				return false, fmt.Errorf("The board %s belongs to a feature that does not bind boards to projects.", slug)
 			}
 			if err := hooks.Bind(ctx, slug, ""); err != nil {
 				return false, err

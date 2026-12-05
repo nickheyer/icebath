@@ -128,8 +128,9 @@ func (s *service) Diff(ctx context.Context, request *checkpointsv1.DiffRequest) 
 	return &checkpointsv1.DiffResponse{Hash: sha, Stat: diff.Stat, Diff: diff.Patch}, nil
 }
 
-// What changed in the session's project since the checkpoint the reference names, or since its oldest kept one, the session's baseline,
-// for none. And the snapshot compared with. Its steps that read stop once the context ends, which it then answers
+// Diff returns the changes in the session's project since the referenced checkpoint, or since the oldest saved checkpoint (the session's
+// baseline) when the reference is empty, and the compared snapshot. Its reads stop when the context ends, and it then returns the
+// context's error.
 func Diff(ctx context.Context, scope *checkpoints.Scope, reference string) (*checkpoints.Diff, string, error) {
 	if reference == "" {
 		if err := refuse(scope); err != nil {
@@ -245,7 +246,7 @@ func (s *service) ClearLegacy(ctx context.Context, request *checkpointsv1.ClearL
 func Report(restored *checkpointsv1.RestoreResponse) []string {
 	if restored.GetSafe() && len(restored.GetRestored()) == 0 && len(restored.GetKeptEdits()) > 0 {
 		return []string{"Nothing was restored, because you changed every one of those files yourself since the checkpoint: " +
-			strs.AndMore(restored.GetKeptEdits(), 6) + ".", "Run /rollback <N> --all to restore them anyway."}
+			strs.And(restored.GetKeptEdits()) + ".", "Run /rollback <N> --all to restore them anyway."}
 	}
 	target := "your files"
 	if restored.GetFile() != "" {
@@ -257,13 +258,13 @@ func Report(restored *checkpointsv1.RestoreResponse) []string {
 	}
 	lines := []string{head + ".", "A checkpoint of how they were just before was saved first, so you can undo this."}
 	if edits := restored.GetKeptEdits(); len(edits) > 0 {
-		lines = append(lines, "Kept the changes you made yourself to "+strs.AndMore(edits, 6)+".", "Run /rollback <N> --all to restore those files too.")
+		lines = append(lines, "Kept the changes you made yourself to "+strs.And(edits)+".", "Run /rollback <N> --all to restore those files too.")
 	}
 	if oversize := restored.GetKeptOversize(); len(oversize) > 0 {
-		lines = append(lines, "Kept "+strs.AndMore(oversize, 6)+" unchanged, because they are too large for checkpoints and were not saved.")
+		lines = append(lines, "Kept "+strs.And(oversize)+" unchanged, because they are too large for checkpoints and were not saved.")
 	}
 	if failed := restored.GetFailedDeletes(); len(failed) > 0 {
-		lines = append(lines, "⚠ Could not delete "+strs.AndMore(failed, 6)+", so they are still there.")
+		lines = append(lines, "⚠ Could not delete "+strs.And(failed)+", so they are still there.")
 	}
 	return lines
 }

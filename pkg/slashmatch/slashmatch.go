@@ -397,7 +397,7 @@ func walk(n *node, words []string, at int, offer func(Slot)) []int {
 	if !n.many {
 		return ends
 	}
-	// A piece that repeats matches again from each place it ended at, until it goes no further
+	// A repeating piece matches again from each end position until it stops advancing
 	all, frontier := slices.Clone(ends), ends
 	for len(frontier) > 0 {
 		var further []int
@@ -431,7 +431,7 @@ func step(n *node, words []string, at int, offer func(Slot)) []int {
 			offer(Slot{Hole: n.hole})
 			return nil
 		}
-		// A hole of a profile takes a word that names one with @, any other hole any word but an option
+		// A profile hole accepts only a word starting with @. Any other hole accepts any word except an option or a word starting with @
 		if strings.HasPrefix(n.hole, "@") != strings.HasPrefix(words[at], "@") || strings.HasPrefix(words[at], "--") {
 			return nil
 		}

@@ -77,7 +77,7 @@ func UpdateLock(ctx context.Context, skillsDir string, change func(lock *Lock) (
 
 // Display form of a path, the user's home folder as ~
 func Display(p string) string {
-	return fsx.Tilde(p)
+	return filepath.Clean(p)
 }
 
 // Folders directly in a folder that hold a skill somewhere below, hidden folders left out, sorted

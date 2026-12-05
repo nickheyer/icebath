@@ -66,7 +66,7 @@ func (screens) Screens(conn *connect.Client) []tui.Screen {
 				}
 				look, known := kit.Env.Styles.Named(name)
 				if !known {
-					return kit.WM.Toast("There is no style named "+name+". The styles are "+strs.And(kit.Env.Styles.Names())+".", wm.Warn,
+					return kit.WM.Toast("There is no style "+name+". The styles are "+strs.And(kit.Env.Styles.Names())+".", wm.Warn,
 						wm.DefaultToastTTL)
 				}
 				return keep(kit, settings, appconfig.Style, strconv.Quote(look.Name))
@@ -221,7 +221,7 @@ func pickPicture(kit *tui.Kit, hub *cards.Hub, ask tui.Ask) tea.Cmd {
 		Primary: "hub.use",
 		Pick:    true,
 		Intro:   func() []string { return ask.Intro },
-		Columns: []render.Column{{}, {}, {Flex: 1, Whole: true}},
+		Columns: []render.Column{{}, {Rank: render.Stays}, {Flex: 1}},
 		Rows: func() [][]string {
 			return [][]string{
 				{kit.Mark(true, current == brand.Own), brand.Own, ""},
@@ -326,7 +326,7 @@ func pickStyle(kit *tui.Kit, hub *cards.Hub, ask tui.Ask) tea.Cmd {
 		Primary: "hub.use",
 		Pick:    true,
 		Intro:   func() []string { return ask.Intro },
-		Columns: []render.Column{{}, {}, {Flex: 1, Whole: true}},
+		Columns: []render.Column{{}, {Rank: render.Stays}, {Flex: 1}},
 		Rows: func() [][]string {
 			t := kit.Env.Theme
 			if rows != nil && worn == t.ID() {

@@ -9,6 +9,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 	"github.com/nickheyer/icebath/v2/pkg/term"
@@ -92,6 +93,22 @@ type Env struct {
 	Graphics *gfx.Terminal
 	// Send passes a message to the program from outside its update loop
 	Send func(tea.Msg)
+	// Screen returns the terminal's size in cells, which sets the inset beside every vertical line. It is nil before the app has a screen
+	Screen func() (cols, rows int)
+}
+
+// InsetX returns the number of blank columns between a vertical line and the content beside it on this terminal, the same inset that the
+// window manager keeps inside a frame's border. A card sets every vertical line inside it, and every two framed boxes side by side, this
+// many columns apart from their neighbors. It is space.InsetX while the terminal's size is unknown.
+func (e *Env) InsetX() int {
+	if e == nil || e.Screen == nil {
+		return space.InsetX
+	}
+	cols, _ := e.Screen()
+	if cols <= 0 {
+		return space.InsetX
+	}
+	return space.InsetXAt(cols)
 }
 
 // Shell returns the program that a terminal window starts: the command line in the settings, otherwise the system shell, which is found on
@@ -120,7 +137,7 @@ func (e *Env) OwnShell() (term.Command, bool) {
 	return term.Command{Path: words[0], Args: words[1:]}, true
 }
 
-// run runs a command from a step that cannot return one, and sends the command's message to the program.
+// run runs a command from a step that cannot return a command, and sends the command's message to the program.
 func (e *Env) run(cmd tea.Cmd) {
 	if cmd == nil || e.Send == nil {
 		return
@@ -143,7 +160,7 @@ type Attachment struct {
 }
 
 // SubmitMsg is the input that a session composer sends to its agent. Text has every paste chip expanded. Shown is the text as typed, with
-// its chips, and it is empty when the text had no chips.
+// its chips, and it is empty when the text has no chips.
 type SubmitMsg struct {
 	Session     string
 	Text        string
@@ -190,15 +207,62 @@ func listMove(id string, sel, n, page int) int {
 	return sel
 }
 
-// textWidth returns the text width in a pane w columns wide: the pane less the mark column and its blank on the left, and less the
-// scrollbar's rail on the right.
-func textWidth(w int) int { return max(w-space.Lead-space.Rail, 1) }
+// litEdge is the number of blank columns after a pane's last text column and before the scrollbar's rail. A highlighted row spans them,
+// so the text inside a highlight has the same blank after it as the blank between the mark column and the text, and the highlight ends a
+// rail's blank column away from the scrollbar.
+const litEdge = space.Lead - space.Mark
 
-// lineWidth returns the row width in a pane w columns wide, from the mark column to the last text column, which a highlight spans.
+// textLeast is the narrowest text column: the two cells that a wide character takes, so wrapped text never runs past its column.
+// paneLeast is the narrowest pane that shows text: the mark column and its blank, the narrowest text column, the blank after it and the
+// rail. A narrower pane shows nothing, because the text would have to give up a blank that sets it off a line.
+const (
+	textLeast = 2
+	paneLeast = space.Lead + textLeast + litEdge + space.Rail
+)
+
+// Pane layout from left to right, the same in every card: the mark column, a blank, the text, litEdge blank columns, and the scrollbar's
+// rail, which is a blank column and the bar. A pane narrower than paneLeast stays blank.
+
+// textWidth returns the text width in a pane w columns wide: the pane less the mark column and its blank on the left, and less the blank
+// after the text and the scrollbar's rail on the right.
+func textWidth(w int) int { return max(w-space.Lead-litEdge-space.Rail, 1) }
+
+// lineWidth returns the row width in a pane w columns wide, from the mark column over the blank after the last text column. A highlighted
+// row spans this width, so its edge stays a rail's blank column away from the scrollbar.
 func lineWidth(w int) int { return max(w-space.Rail, 1) }
 
-// leadPad is the run of blanks that sets text at a pane's text column.
-var leadPad = strings.Repeat(" ", space.Lead)
+// leadPad is the run of blanks that sets text at a pane's text column, and edgePad is the run of blanks after the last text column.
+var (
+	leadPad = strings.Repeat(" ", space.Lead)
+	edgePad = strings.Repeat(" ", litEdge)
+)
+
+// lined returns one row of text in a pane w columns wide: set at the text column, padded to the last text column and followed by the blank
+// after it. The card wraps the text to the text width first.
+func lined(text string, w int) string {
+	return leadPad + render.Fit(text, textWidth(w)) + edgePad
+}
+
+// narrow reports whether a pane w columns wide is too narrow to show text with its blanks, so the card shows nothing.
+func narrow(w int) bool { return w < paneLeast }
+
+// blank returns h empty rows, which a pane too narrow for text shows.
+func blank(h int) string { return strings.Repeat("\n", max(h-1, 0)) }
+
+// markLead returns a glyph in the mark column and the blank after it, both painted, so the text after them starts at the text column. A
+// glyph wider than the mark column, which only a style file can set, is left out so the text never moves.
+func markLead(glyph string, paint func(string) string) string {
+	if ansi.StringWidth(glyph) > space.Mark {
+		glyph = ""
+	}
+	return paint(padRight(glyph, space.Lead))
+}
+
+// dimmed returns text in the dim color, which stays dim after each reset that ends a styled part inside the text. Every card shows the
+// intro lines above its content this way.
+func dimmed(text string, t theme.Theme) string {
+	return render.Paint(lipgloss.NewStyle().Foreground(t.TextDim), text)
+}
 
 // ruled is the number of rows that a rule takes between two blocks in a pane, with a gap above it and a gap below it.
 const ruled = space.Gap + 1 + space.Gap
@@ -206,26 +270,74 @@ const ruled = space.Gap + 1 + space.Gap
 // gaps returns the blank rows between two blocks in a pane.
 func gaps() []string { return make([]string, space.Gap) }
 
-// emptyView returns the dim text centered in w by h, for a card with nothing to show. The text wraps to a pane's text width, which is
-// centered in the pane.
+// emptyView returns the dim text centered in w by h, for a card with nothing to show.
 func emptyView(w, h int, text string, t theme.Theme) string {
-	return placed(w, h, render.Dim(render.Wrap(text, textWidth(w)), t))
+	return placed(w, h, render.Dim(text, t))
 }
 
-// placed returns styled text centered in w by h.
+// placed returns styled text centered in the text area of a pane w columns wide and h rows tall, the box every card centers an empty state
+// or a spinner in: from the text column to the last text column. The text wraps to that width, and each of its lines is centered on its
+// own. An odd blank column goes to the right of a line, and an odd blank row goes under the text. A pane too narrow for text stays blank.
 func placed(w, h int, text string) string {
-	return lipgloss.Place(w, max(h, 1), lipgloss.Center, lipgloss.Center, text)
+	if narrow(w) {
+		return blank(h)
+	}
+	tw := textWidth(w)
+	lines := strings.Split(lipgloss.Place(tw, max(h, 1), lipgloss.Center, lipgloss.Center, render.Wrap(text, tw)), "\n")
+	for i, line := range lines {
+		lines[i] = leadPad + line
+	}
+	return strings.Join(lines, "\n")
 }
 
-// footed returns the lines cut or padded to h rows with the foot on the last rows, or only cut to h rows when there is no foot.
-func footed(lines, foot []string, h int) string {
-	if len(foot) == 0 {
-		return strings.Join(lines[:min(len(lines), max(h, 0))], "\n")
+// footRows is the number of rows that a hub, and a list or a page standing alone, keeps along its bottom for its foot: a gap, then one
+// row of text.
+const footRows = space.Gap + 1
+
+// footBody returns the body's rows in a view h rows tall that keeps keep rows for its foot: the rows above the kept rows, and one at least.
+// A view too short for its kept rows and a body row comes out taller than h, and the window around it scrolls it, so the kept rows never
+// cover the body.
+func footBody(h, keep int) int { return max(h-keep, min(h, 1)) }
+
+// footOf returns the foot's rows in a view h rows tall that keeps keep rows for its foot: a gap and the text from the kept rows' top, with
+// the kept rows after the text blank, and only blank rows while there is no text. Text that is there for a moment, such as a question,
+// and needs more rows than the kept ones grows upward over the body's last rows, without laying the body out again. A foot without room
+// for its gap and its text beside the body's first row drops the gap, and a foot taller than that keeps every row, so the view comes out
+// taller than its rows and the window around it scrolls them.
+func footOf(said []string, h, keep int) []string {
+	foot := make([]string, 0, max(keep, space.Gap+len(said)))
+	if len(said) > 0 {
+		foot = append(append(foot, gaps()...), said...)
+		if len(foot) > max(h-1, keep) {
+			foot = foot[space.Gap:]
+		}
 	}
-	room := max(h-len(foot), 0)
-	body := lines[:min(len(lines), room)]
-	for len(body) < room {
-		body = append(body, "")
+	for len(foot) < keep {
+		foot = append(foot, "")
 	}
-	return strings.Join(append(body, foot...), "\n")
+	return foot
+}
+
+// footSight returns the body rows that a foot rows tall leaves in sight in a view h rows tall: the rows above the foot, and the body's first
+// row at least.
+func footSight(h, foot int) int { return max(h-foot, min(h, 1)) }
+
+// footed returns the body's lines over the foot in a view h rows tall, and the number of body rows that the foot leaves in sight. The body
+// was laid out for the rows above the keep rows kept for the foot. It is cut or padded to the rows in sight, so a foot that grows over its
+// last rows covers them without moving any row above. A body laid out for more rows than the view has keeps them all above the foot, and
+// so does the body's first row under a foot taller than the view: the view then comes out taller than h, and the window around it scrolls
+// it. A view without a foot has no kept rows and no text.
+func footed(lines, said []string, h, keep int) (string, int) {
+	h = max(h, 0)
+	foot := footOf(said, h, min(keep, h))
+	sight := footSight(h, len(foot))
+	if body := h - min(keep, h); len(lines) > body {
+		sight = len(lines)
+	}
+	out := make([]string, 0, h)
+	out = append(out, lines[:min(len(lines), sight)]...)
+	for len(out) < sight {
+		out = append(out, "")
+	}
+	return strings.Join(append(out, foot...), "\n"), sight
 }

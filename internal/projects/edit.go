@@ -75,7 +75,7 @@ func (p *Projects) Create(ctx context.Context, spec Spec) (Project, error) {
 	heads := branches(ctx, folders[0])
 	if slug != "" && heads[folded(slug)] {
 		return Project{}, fmt.Errorf("%s can't be this project's slug: its main folder %s is in a repository with a branch %s, so git "+
-			"could not create its task branches, which start with %s/. Choose another.", slug, fsx.Tilde(folders[0]), slug, slug)
+			"could not create its task branches, which start with %s/. Choose another.", slug, filepath.Clean(folders[0]), slug, slug)
 	}
 	board := strings.TrimSpace(spec.Board)
 	if board != "" {
@@ -136,10 +136,11 @@ func shape(projects []Project, made Project, folders []string, slug string, head
 	return made, nil
 }
 
-// Asks the spec's question of the main folder before a project is made: outside the lock of the projects, as an answer of the user's can
-// take minutes, once the project passes every check against the projects as they are now, so nothing they refuse is asked about. Once it
-// is answered each folder is read again, so what is made is what was asked about: a folder gone or led elsewhere by a link since is
-// refused. What changed among the projects meanwhile is checked again under the lock as the project is made
+// allowed asks the spec's question about the main folder before a project is created. It asks outside the projects lock, because the user
+// can take minutes to answer, and only after the project passes every check against the current projects, so nothing refused is asked
+// about. After the answer, each folder is read again so the created project matches what was asked: a folder that disappeared or now
+// leads elsewhere through a link is refused. Changes to the projects in the meantime are checked again under the lock while the project
+// is created.
 func (p *Projects) allowed(made Project, folders []string, slug string, heads map[string]bool,
 	allow func(main string) error) error {
 	projects, err := p.load()
@@ -158,8 +159,8 @@ func (p *Projects) allowed(made Project, folders []string, slug string, heads ma
 		case err != nil:
 			return err
 		case key(again) != key(folder):
-			return fmt.Errorf("The folder %s now resolves to %s, which is a different folder, so no project was created.", fsx.Tilde(folder),
-				fsx.Tilde(again))
+			return fmt.Errorf("The folder %s now resolves to %s, which is a different folder, so no project was created.", filepath.Clean(folder),
+				filepath.Clean(again))
 		}
 	}
 	return nil
@@ -178,8 +179,8 @@ func (p *Projects) board(text string) (string, error) {
 	return "", noBoard(text, known, err)
 }
 
-// Why the folder can't join the project: a folder of a project already, the project itself among them, or one lying inside or holding a
-// folder of the project. nil when it can
+// admit returns why the folder can't join the project: it already belongs to a project, this project included, or it lies inside or
+// contains one of the project's folders. It is nil when the folder can join.
 func admit(projects []Project, project Project, folder string) error {
 	for _, other := range projects {
 		for _, kept := range other.Folders {
@@ -193,10 +194,10 @@ func admit(projects []Project, project Project, folder string) error {
 		case key(kept.Path) == key(folder):
 			return &Taken{Folder: kept.Path, Project: project}
 		case holds(kept.Path, folder):
-			return fmt.Errorf("The folder %s lies inside %s, a folder of %s already.", fsx.Tilde(folder), fsx.Tilde(kept.Path), project.Title())
+			return fmt.Errorf("The folder %s is inside %s, which already belongs to %s.", filepath.Clean(folder), filepath.Clean(kept.Path), project.Title())
 		case holds(folder, kept.Path):
-			return fmt.Errorf("The folder %s contains %s, which already belongs to %s. Remove that folder first.", fsx.Tilde(folder),
-				fsx.Tilde(kept.Path), project.Title())
+			return fmt.Errorf("The folder %s contains %s, which already belongs to %s. Remove that folder first.", filepath.Clean(folder),
+				filepath.Clean(kept.Path), project.Title())
 		}
 	}
 	return nil
@@ -288,7 +289,8 @@ func (p *Projects) AddFolder(ctx context.Context, id, path, label string, main b
 	return changed, nil
 }
 
-// Takes the folder out of the project of the id, the folder itself left as it is. The next folder becomes the main one when it was
+// RemoveFolder removes the folder from the project with the id, and leaves the folder itself unchanged. When it was the main folder, the
+// next folder becomes the main one.
 func (p *Projects) RemoveFolder(ctx context.Context, id, path string) (Project, error) {
 	var was, changed Project
 	if _, err := p.change(ctx, func(projects []Project) ([]Project, error) {
@@ -303,8 +305,8 @@ func (p *Projects) RemoveFolder(ctx context.Context, id, path string) (Project, 
 		}
 		folders := projects[at].Folders
 		if len(folders) == 1 {
-			return nil, fmt.Errorf("%s is the only folder of %s, and a project keeps at least one. Archive the project instead.",
-				fsx.Tilde(folders[place].Path), projects[at].Title())
+			return nil, fmt.Errorf("%s is the only folder in %s, and a project needs at least one folder. Archive the project instead.",
+				filepath.Clean(folders[place].Path), projects[at].Title())
 		}
 		projects[at].Folders = slices.Delete(folders, place, place+1)
 		changed = projects[at]
@@ -368,8 +370,8 @@ func (p *Projects) Label(ctx context.Context, id, path, label string) (Project, 
 	return changed, nil
 }
 
-// Place of the folder the text names among the project's: the folder as this computer resolves it, otherwise as it is written, so a folder
-// gone from the disk can still be named
+// matched returns the index of the text's folder among the project's folders: the folder as this computer resolves it, otherwise as
+// written, so a folder missing from the disk can still be given.
 func matched(project Project, text string) (int, error) {
 	text = strings.TrimSpace(text)
 	if text == "" {
@@ -387,13 +389,13 @@ func matched(project Project, text string) (int, error) {
 	}
 	shown := make([]string, 0, len(project.Folders))
 	for _, folder := range project.Folders {
-		shown = append(shown, fsx.Tilde(folder.Path))
+		shown = append(shown, filepath.Clean(folder.Path))
 	}
 	said := written
 	if filepath.IsAbs(written) {
-		said = fsx.Tilde(written)
+		said = filepath.Clean(written)
 	}
-	return -1, fmt.Errorf("%s is not a folder of %s. Its folders are %s.", said, project.Title(), strs.And(shown))
+	return -1, fmt.Errorf("%s is not a folder in %s. Its folders are %s.", said, project.Title(), strs.And(shown))
 }
 
 // What archiving or restoring a project did: the project as kept, the boards that were bound to it, and the profiles that worked in it

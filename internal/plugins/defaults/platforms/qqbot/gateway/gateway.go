@@ -32,7 +32,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Most a message holds
+// messageLimit is the most characters icebath puts in one QQ message. The host splits a longer reply into several messages.
 const messageLimit = 4000
 
 // Longest one call to QQ may take

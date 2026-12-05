@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"hash/maphash"
 	"math"
+	"os"
 	"strconv"
 	"strings"
 	"sync"
@@ -13,6 +14,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 
 	agentconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/config"
@@ -21,6 +23,7 @@ import (
 	agentv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/agent/v1"
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/nickheyer/icebath/v2/pkg/tui"
 	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
 	"github.com/nickheyer/icebath/v2/pkg/ui/render"
 	"github.com/nickheyer/icebath/v2/pkg/ui/space"
@@ -128,11 +131,17 @@ type markdownLines struct {
 	used  int
 }
 
-// Markdown of the texts as drawn at one width and look
+// markdownAt has the texts' markdown as drawn for one pane width and look.
 type markdownAt struct {
 	width int
 	look  theme.ID
-	lines map[string]*markdownLines
+	lines map[markdownOf]*markdownLines
+}
+
+// markdownOf is a text's markdown key: the text, and its wrap width, which is narrower for a nested text.
+type markdownOf struct {
+	text  string
+	width int
 }
 
 // Takes the markdown drawn at the width and look of the key, kept from when they were last in use, in place of that of the width and look
@@ -152,10 +161,10 @@ func (c *chat) rewrap(key paintKey) {
 // Whether parts of the transcript are still to be laid out, over the frames to come
 func (c *chat) laying() bool { return len(c.painted.starts) < len(c.painted.parts) }
 
-// Rows of the transcript at the width: the parts drawn before as they were, those whose rows changed drawn again and laid out from the
-// first of them on, then the live tail of the reply as it streams. The parts are laid out a share of a frame at a time: a painting that
-// started over shows what the window showed before meanwhile, or that the session opens when that was nothing, and one that grew shows the
-// parts laid out so far
+// paint returns the transcript's rows at the width: the parts drawn before unchanged, the parts with changed rows drawn again and laid out
+// from the first changed part on, then the live tail of the streaming reply. It lays the parts out a share of a frame at a time. A painting
+// that started over shows the window's earlier rows until then, or the opening line when there were none, and a painting that grew shows
+// the parts laid out so far.
 func (c *chat) paint(w int) []row {
 	p, t := &c.painted, &c.log
 	look := c.kit.Env.Theme
@@ -245,9 +254,9 @@ func (c *chat) paint(w int) []row {
 	p.fresh = false
 	if p.collect {
 		p.collect = false
-		for text, kept := range c.rendered {
+		for of, kept := range c.rendered {
 			if kept.used != c.markGen {
-				delete(c.rendered, text)
+				delete(c.rendered, of)
 			}
 		}
 	}
@@ -350,8 +359,9 @@ func placed(places []int, index, at int) []int {
 	return places
 }
 
-// Lays the rows out again from the part at the place given on, each part drawn again only when its rows were not kept. It stops once it
-// spent its share of the frame, the next drawing going on from there
+// layout lays the rows out again from the part at the place given, each part drawn again only when its rows were not kept, and each part
+// space.Gap rows apart from the part before it at every density but the dense one, and at every density where a box's edge meets the
+// part before. It stops once it spent its share of the frame, and the next drawing continues from there.
 func (c *chat) layout(from, w int) {
 	p := &c.painted
 	from = min(from, len(p.starts), len(p.parts))
@@ -370,8 +380,8 @@ func (c *chat) layout(from, w int) {
 		}
 		starts = append(starts, len(rows))
 		if drawn := c.draw(pt, w); len(drawn) > 0 {
-			if len(rows) > 0 && c.spaced() {
-				rows = append(rows, row{})
+			if len(rows) > 0 && (c.spaced() || rows[len(rows)-1].edge || drawn[0].edge) {
+				rows = append(rows, make([]row, space.Gap)...)
 			}
 			if c.turn(pt) {
 				turns = append(turns, len(rows))
@@ -391,7 +401,7 @@ func (c *chat) turn(pt part) bool {
 	return message.GetRole() == sessionsv1.Role_ROLE_USER && message.GetDisplay() != "hidden"
 }
 
-// Rows of a part, those kept when it was drawn already
+// draw returns a part's rows, the kept rows when the part was drawn already.
 func (c *chat) draw(pt part, w int) []row {
 	p, t := &c.painted, &c.log
 	d := &drawer{c: c, w: w, look: c.kit.Env.Theme, part: &pt}
@@ -412,7 +422,7 @@ func (c *chat) draw(pt part, w int) []row {
 		}
 		if run.liner.Shown != nil {
 			d.gap()
-			d.presented(run.id, run.liner.Shown(run.ran, d.body(), d.look, p.stop))
+			d.presented(run.id, run.liner.Shown(run.ran, d.inner(), d.look, p.stop))
 		}
 		p.runs[run] = drawing{rows: d.rows, drawn: true, version: run.version}
 	default:
@@ -430,12 +440,13 @@ func (c *chat) draw(pt part, w int) []row {
 	return d.rows
 }
 
-// Rows of the live tail after the settled rows: the reasoning and the reply as they stream, the subagents running, the working line, and
-// what the window waits on that it started itself, each beside its spinner
+// tail lays out the live tail after the settled rows: the streaming reasoning and reply, the running subagents, the working line, and each
+// wait the window started itself beside its spinner. The streaming reply, the subagents, the working line and each wait are separate parts,
+// so each gets the gap between parts above it, and the reply gets the gap between blocks under its reasoning.
 func (c *chat) tail(w int) {
 	p, t := &c.painted, &c.log
 	look := c.kit.Env.Theme
-	d := &drawer{c: c, w: w, look: look, rows: p.rows[:p.settled]}
+	d := &drawer{c: c, w: w, look: look, rows: p.rows[:p.settled], opening: true}
 	c.dueAt = time.Time{}
 	if t.reasoning.Len() > 0 {
 		d.thinking("live:thinking", func() []string { return c.paced(&c.liveThought, &c.thought, t.reasoning.String(), d.body(), look) })
@@ -446,16 +457,19 @@ func (c *chat) tail(w int) {
 	// The subagents and the activity show unless their parts are hidden (display.go)
 	if c.fold(agentconfig.PartSubagents) != toggle.FoldHidden {
 		if spawned := c.spawnRows(w); len(spawned) > 0 {
+			d.opening = true
 			d.gap()
 			d.rows = append(d.rows, spawned...)
 		}
 	}
 	working := c.fold(agentconfig.PartActivity) != toggle.FoldHidden
 	if working && t.busy && t.text.Len() == 0 && t.reasoning.Len() == 0 && len(t.approvals) == 0 && t.questions == nil {
+		d.opening = true
 		d.gap()
 		d.text("", "Working...", d.dim)
 	}
 	for _, e := range c.errands {
+		d.opening = true
 		d.gap()
 		d.adds(spinning(e.text, e.since, w, look))
 	}
@@ -504,19 +518,27 @@ func (c *chat) paced(p *pacing, s *render.Stream, text string, w int, look theme
 	return p.lines
 }
 
-// Draws the rows of one part, or of the live tail after the rows before it, each block of them apart from the one before by a blank row.
-// Every block puts its mark in the mark column and its text at space.Lead
+// drawer lays out one part's rows, or the live tail's rows after the rows before it. Every block is space.Gap rows apart from the block
+// before it, puts its mark in its mark column and its text space.Lead past that. A fold's body is drawn one nest step of space.Lead in from
+// its head, so its mark or bar sits under the start of the head's text, and space.Gap rows under the head.
 type drawer struct {
 	c    *chat
 	w    int
 	look theme.Theme
 	rows []row
-	// Part the rows are of, whose folds they own. nil for the live tail
+	// part is the part that owns the rows and their folds. It is nil when the drawer lays out the live tail.
 	part *part
+	// depth is the number of nest steps the block being drawn sits in.
+	depth int
+	// opening is true while the next block starts a part of its own in the live tail, so it is spaced from the rows before it as parts are.
+	opening bool
 }
 
 // indent is the run of blanks that sets a row's text at space.Lead, past the mark column.
 var indent = strings.Repeat(" ", space.Lead)
+
+// apart is the run of blanks between a title and its details on one row, the gap between two cells in a row.
+var apart = strings.Repeat(" ", render.ColumnGap)
 
 // markCell returns the mark followed by the blanks that bring the text after it to space.Lead, the blanks alone for no mark.
 func markCell(mark string) string {
@@ -524,9 +546,15 @@ func markCell(mark string) string {
 }
 
 // hanging lays the text out wrapped to the width past the head: the head before its first row and as many blanks before every other row,
-// each row painted on its own so its style holds when it wraps. A nil paint leaves the text as it is.
+// each row painted on its own so its style holds when it wraps. A nil paint leaves the text unchanged. A width that can't hold the head and
+// one column of text leaves the head out whole, and the text wraps from the row's first column, so the text never runs past the width. A
+// carriage return in the text is a blank, because a terminal would take it back to the row's first column, over the head.
 func hanging(head, text string, w int, paint func(string) string) []string {
 	width := ansi.StringWidth(head)
+	if w-width < 1 {
+		head, width = "", 0
+	}
+	text = strings.ReplaceAll(text, "\r", " ")
 	parts := strings.Split(render.Wrap(text, max(w-width, 1)), "\n")
 	pad := strings.Repeat(" ", width)
 	for i, part := range parts {
@@ -544,7 +572,13 @@ func hanging(head, text string, w int, paint func(string) string) []string {
 
 // atLead lays the text out at space.Lead wrapped to the width, the mark in the mark column of its first row.
 func atLead(mark, text string, w int, paint func(string) string) []string {
-	return hanging(markCell(mark), text, w, paint)
+	return atDepth(0, mark, text, w, paint)
+}
+
+// atDepth lays the text out depth nest steps of space.Lead in, wrapped to the width: the mark in that level's mark column on the first row,
+// where the level above starts its text, and the text space.Lead past the mark.
+func atDepth(depth int, mark, text string, w int, paint func(string) string) []string {
+	return hanging(strings.Repeat(" ", depth*space.Lead)+markCell(mark), text, w, paint)
 }
 
 // hangs reports whether a markdown row starts with a mark that belongs in the mark column: a symbol one cell wide and a space, as a
@@ -581,46 +615,113 @@ func indented(lines []string) []string {
 	return out
 }
 
-// Columns the text of a block takes at space.Lead
-func (d *drawer) body() int { return max(d.w-space.Lead, 1) }
+// pad returns the blanks that set a row at the current block's mark column.
+func (d *drawer) pad() string { return strings.Repeat(" ", d.depth*space.Lead) }
 
+// span returns the columns from the current block's mark column to the pane's last text column.
+func (d *drawer) span() int { return max(d.w-d.depth*space.Lead, 1) }
+
+// body returns the columns the text of the block being drawn takes from its text column. A narrow span, one without room for the mark
+// column and a column of text past space.Lead, gives the text the full span from the mark column, and the block's marks and bars are left
+// out whole.
+func (d *drawer) body() int {
+	if d.narrow() {
+		return d.span()
+	}
+	return d.span() - space.Lead
+}
+
+// narrow reports whether the block's span is too narrow for a column of text past space.Lead.
+func (d *drawer) narrow() bool { return d.span() <= space.Lead }
+
+// indented sets markdown rows at the block's text column, or leaves them at its mark column in a narrow span.
+func (d *drawer) indented(lines []string) []string {
+	if d.narrow() {
+		return lines
+	}
+	return indented(lines)
+}
+
+// nested draws a fold's body one nest step in from the fold's head.
+func (d *drawer) nested(draw func()) {
+	d.depth++
+	defer func() { d.depth-- }()
+	draw()
+}
+
+// gap puts space.Gap blank rows before a block that follows other rows: between blocks in a part at the comfortable density, before a
+// separate part in the live tail at every density but the dense one, and after a box's edge at every density.
 func (d *drawer) gap() {
-	if len(d.rows) > 0 && d.roomy() {
-		d.rows = append(d.rows, row{})
+	room := d.roomy()
+	if d.opening {
+		room, d.opening = d.c.spaced(), false
+	}
+	if len(d.rows) > 0 && (room || d.rows[len(d.rows)-1].edge) {
+		d.rows = append(d.rows, make([]row, space.Gap)...)
 	}
 }
 
+// edge puts space.Gap blank rows after the rows so far at every density, unless they end in that many blank rows already: the gap that
+// parts a box's edge from the text above it.
+func (d *drawer) edge() {
+	blank := 0
+	for k := len(d.rows) - 1; k >= 0 && blank < space.Gap && d.rows[k].text == "" && !d.rows[k].edge; k-- {
+		blank++
+	}
+	if len(d.rows) > 0 {
+		d.rows = append(d.rows, make([]row, space.Gap-blank)...)
+	}
+}
+
+// add adds a row of text, space.Gap rows under a box's edge when the row before is part of the box.
 func (d *drawer) add(text string) {
+	if text != "" && len(d.rows) > 0 && d.rows[len(d.rows)-1].edge {
+		d.rows = append(d.rows, make([]row, space.Gap)...)
+	}
 	d.rows = append(d.rows, row{text: text})
 }
 
-// Adds rows as they are laid out
+// adds adds rows as they are laid out.
 func (d *drawer) adds(rows []string) {
 	for _, text := range rows {
 		d.add(text)
 	}
 }
 
-// Adds the text at space.Lead wrapped to the width, the mark in the mark column of its first row, every row painted
-func (d *drawer) text(mark, text string, paint func(string) string) {
-	d.adds(atLead(mark, text, d.w, paint))
+// lay adds rows laid out from a mark column, set at the current block's mark column. A blank row stays blank.
+func (d *drawer) lay(rows []string) {
+	pad := d.pad()
+	for _, text := range rows {
+		if text != "" {
+			text = pad + text
+		}
+		d.add(text)
+	}
 }
 
-// Rows of a fold drawn open or folded, each of them toggling it from how it was drawn and drawing its part again
+// text adds the text at the block's text column wrapped to the pane, with the mark in the first row's mark column, and paints every row.
+func (d *drawer) text(mark, text string, paint func(string) string) {
+	d.lay(atLead(mark, text, d.span(), paint))
+}
+
+// fold adds a fold's rows, drawn open or folded and laid out from a mark column. Each row toggles the fold from its drawn state and draws
+// its part again.
 func (d *drawer) fold(rows []string, id string, open bool) {
 	p := &d.c.painted
 	if d.part != nil {
 		p.owner[id] = *d.part
 	}
 	p.opens[id] = open
+	pad := d.pad()
 	for _, text := range rows {
-		d.rows = append(d.rows, row{text: text, fold: id})
+		d.add(pad + text)
+		d.rows[len(d.rows)-1].fold = id
 	}
 }
 
-// Rows of a fold that says the text in dim beside its mark
+// foldText adds a fold that says the text in dim beside its mark.
 func (d *drawer) foldText(text, id string, open bool) {
-	d.fold(atLead(d.dim(d.mark(open)), text, d.w, d.dim), id, open)
+	d.fold(atLead(d.dim(d.mark(open)), text, d.span(), d.dim), id, open)
 }
 
 // Text in the dim color of the look
@@ -634,25 +735,33 @@ func (d *drawer) mark(open bool) string {
 	return d.look.Glyphs.Bullet
 }
 
-// Markdown rows at space.Lead, a block apart from the one before
+// prose adds markdown rows at the block's text column, a block apart from the one before.
 func (d *drawer) prose(lines []string) {
 	d.gap()
-	d.adds(indented(lines))
+	d.lay(d.indented(lines))
 }
 
-// Markdown rows of a message the user sent, its quote bar in the mark column, a block apart from the one before
+// quote adds the markdown rows for a user's message, its quote bar in the mark column, a block apart from the block before.
 func (d *drawer) quote(lines []string) {
 	d.gap()
-	d.adds(lines)
+	d.lay(lines)
 }
 
-// Lines of text under a bar in the mark column, wrapped to the width at space.Lead, in the bad color for a failure
+// block adds lines of text beside a bar in the mark column, wrapped at the block's text column, in the bad color for a failure. A tab
+// takes the columns up to its next stop. A narrow span leaves the bar out, so no text is ever drawn right beside it.
 func (d *drawer) block(lines []string, bad bool) {
 	look := d.look
-	bar := markCell(render.Dim(look.Glyphs.Bar, look))
+	bar := d.pad() + markCell(render.Dim(look.Glyphs.Bar, look))
+	if d.narrow() {
+		bar = d.pad()
+	}
 	for _, line := range lines {
-		line = strings.ReplaceAll(ansi.Strip(line), "\t", "    ")
-		for _, part := range strings.Split(ansi.Hardwrap(line, d.body(), true), "\n") {
+		// A program that drew over its line with carriage returns left the text after the last of them, which never reaches the bar
+		line = ansi.Strip(strings.TrimRight(line, "\r"))
+		if at := strings.LastIndex(line, "\r"); at >= 0 {
+			line = line[at+1:]
+		}
+		for _, part := range strings.Split(ansi.Hardwrap(render.Untab(line), d.body(), true), "\n") {
 			if bad {
 				part = render.Bad(part, look)
 			}
@@ -661,7 +770,7 @@ func (d *drawer) block(lines []string, bad bool) {
 	}
 }
 
-// Reasoning under a fold of its own, its lines read only while it shows them
+// thinking adds reasoning under its own fold, its body one nest step in, and reads its lines only while it shows them.
 func (d *drawer) thinking(id string, lines func() []string) {
 	c := d.c
 	if c.thinking == agentconfig.ThinkingHidden {
@@ -670,18 +779,27 @@ func (d *drawer) thinking(id string, lines func() []string) {
 	open := c.open(id, c.thinking == agentconfig.ThinkingOpen)
 	d.gap()
 	d.foldText("Reasoning", id, open)
-	switch {
-	case open && d.part != nil:
-		// Reasoning that ended shows its first lines unless Whole reasoning is on (display.go)
-		d.reasoned(id, indented(lines()))
-	case open:
-		d.adds(indented(lines()))
+	if !open {
+		return
 	}
+	d.nested(func() {
+		d.gap()
+		if d.part != nil {
+			// Reasoning that ended shows its first lines unless Whole reasoning is on (display.go)
+			d.reasoned(id, d.indented(lines()))
+			return
+		}
+		d.lay(d.indented(lines()))
+	})
 }
 
-// Result as its view shows it: the head, which folds the rows under it when there are some, each picture drawn before the row it names
+// presented adds a result in its view's form: the head, which folds the rows under it one nest step in when it has rows, each picture drawn
+// before its row. While folded, a view that keeps a preview shows its first rows under the head and a row counting the rest, which opens
+// the fold.
+// While open, a view with rows standing for a kept file shows every line in that file once it is read. The caller makes the shown rows for
+// the width that inner returns.
 func (d *drawer) presented(id string, shown *toolsapp.Shown) {
-	if len(shown.Rows) == 0 && len(shown.Pictures) == 0 {
+	if len(shown.Rows) == 0 && len(shown.Pictures) == 0 && len(shown.Kept) == 0 {
 		d.text("", shown.Head, nil)
 		return
 	}
@@ -690,24 +808,109 @@ func (d *drawer) presented(id string, shown *toolsapp.Shown) {
 	if !open && shown.Folded != "" {
 		head = shown.Folded
 	}
-	d.fold(atLead(d.dim(d.mark(open)), head, d.w, nil), id, open)
+	d.fold(atLead(d.dim(d.mark(open)), head, d.span(), nil), id, open)
 	if !open {
+		if keep := min(shown.Keep, len(shown.Rows)); keep > 0 && keep < len(shown.Rows) {
+			d.nested(func() {
+				d.gap()
+				for _, line := range shown.Rows[:keep] {
+					d.text("", line, nil)
+				}
+				d.foldText(strs.Count(len(shown.Rows)-keep, "more line"), id, false)
+			})
+		}
 		return
 	}
-	at := 0
-	for i, line := range shown.Rows {
-		for ; at < len(shown.Pictures) && shown.Pictures[at].At <= i; at++ {
+	rows := shown.Rows
+	if len(shown.Kept) > 0 {
+		rows = d.kept(id, shown)
+	}
+	d.nested(func() {
+		d.gap()
+		at := 0
+		for i, line := range rows {
+			for ; at < len(shown.Pictures) && shown.Pictures[at].At <= i; at++ {
+				d.picture(d.pictureOf(shown.Pictures[at]))
+			}
+			d.text("", line, nil)
+		}
+		for ; at < len(shown.Pictures); at++ {
 			d.picture(d.pictureOf(shown.Pictures[at]))
 		}
-		d.text("", line, nil)
-	}
-	for ; at < len(shown.Pictures); at++ {
-		d.picture(d.pictureOf(shown.Pictures[at]))
-	}
+	})
 }
 
-// Result as its text, its first lines and a fold for the rest of a long one
+// keptFile is a file that keeps a tool's full output, as far as the window read it: its lines once read, or why it could not be read.
+type keptFile struct {
+	lines   []string
+	err     error
+	reading bool
+}
+
+// kept returns a view's rows with each kept file's lines in place of the rows the file stands for, once the file is read. Until then the run is
+// unchanged, and a dim line under it says the file is being read: the reading starts off the UI loop and draws the fold's part again when
+// it ends. A file this window can't read keeps its run, with a dim line under it naming the file and the reason. Only views without kept
+// files have pictures, so the row numbers in their pictures stay right.
+func (d *drawer) kept(id string, shown *toolsapp.Shown) []string {
+	c := d.c
+	var rows []string
+	at := 0
+	for _, run := range shown.Kept {
+		from, to := min(max(run.From, at), len(shown.Rows)), min(max(run.To, run.From), len(shown.Rows))
+		rows = append(rows, shown.Rows[at:from]...)
+		at = max(to, from)
+		file, ok := c.keptFiles[run.Path]
+		if !ok {
+			file = &keptFile{reading: true}
+			if c.keptFiles == nil {
+				c.keptFiles = map[string]*keptFile{}
+			}
+			c.keptFiles[run.Path] = file
+			path := run.Path
+			go func() {
+				data, err := os.ReadFile(path)
+				var lines []string
+				if err == nil {
+					lines = toolsapp.Text(strings.ToValidUTF8(string(data), "�"))
+				}
+				c.kit.ApplyTo(c, func() tea.Cmd {
+					file.lines, file.err, file.reading = lines, err, false
+					c.restyle(id)
+					return nil
+				})
+			}()
+		}
+		switch {
+		case file.reading:
+			rows = append(append(rows, shown.Rows[from:at]...), d.dim("Reading the full text from "+run.Path+"..."))
+		case file.err != nil:
+			rows = append(append(rows, shown.Rows[from:at]...),
+				d.dim("This window could not read the full text in "+run.Path+". "+strs.Full(tui.Reason(file.err))))
+		default:
+			rows = append(rows, file.lines...)
+		}
+	}
+	return append(rows, shown.Rows[at:]...)
+}
+
+// inner returns the columns the rows that a view's head folds take, one nest step in from the block being drawn.
+func (d *drawer) inner() int { return max(d.body()-space.Lead, 1) }
+
+// result adds a result as its text: its first lines, and a fold for the rest of a long one right under them. A result saved to a file for
+// being too long shows in the saved-result view, and a result replaced by the repeat note for the model says it repeats the earlier result.
 func (d *drawer) result(id string, message *sessionsv1.Message) {
+	text := tools.Unwrapped(message.GetText())
+	switch {
+	case message.GetShown() == "" && !message.GetFailed():
+		if saved := toolsapp.Saved(toolsapp.Call{Result: text}, d.look); saved != nil {
+			d.presented(id, saved)
+			return
+		}
+		if tools.Repeat(text) {
+			d.text("", "The same as its result before", d.dim)
+			return
+		}
+	}
 	lines := strings.Split(strings.TrimRight(outcome(message), "\n"), "\n")
 	if len(lines) <= preview {
 		d.block(lines, message.GetFailed())
@@ -722,7 +925,7 @@ func (d *drawer) result(id string, message *sessionsv1.Message) {
 	d.foldText(fmt.Sprintf("%d more lines", len(lines)-preview), id, false)
 }
 
-// Rows of the entry: a notice, a message the user sent, a result no call took, or a reply with its reasoning and its calls
+// entry adds an entry's rows: a notice, a user's message, a result without a call, or a reply with its reasoning and its calls.
 func (d *drawer) entry(i int) {
 	c, t := d.c, &d.c.log
 	e := &t.entries[i]
@@ -737,7 +940,7 @@ func (d *drawer) entry(i int) {
 		if e.message.GetDisplay() != "hidden" {
 			// A message sent with long pastes folded shows as typed, a fold under it for each paste (pastes.go)
 			if !d.pasted(id, e.message) {
-				d.quote(c.markup("> "+strings.ReplaceAll(e.message.GetText(), "\n", "\n> "), d.w))
+				d.quote(c.markup("> "+strings.ReplaceAll(e.message.GetText(), "\n", "\n> "), d.span()))
 			}
 			d.attached(e.message)
 			d.images(e.message)
@@ -763,8 +966,9 @@ func (d *drawer) entry(i int) {
 	}
 }
 
-// Rows of a tool call: its title with what it was given, and under it its result as its view shows it, its text or the line of a call
-// still running
+// call adds a tool call's rows: its head with its title and arguments, and its body one nest step in under the head: the full arguments
+// while the call is unfolded, then its result in its view's form, its text or a running call's line, then the scanner's findings in the
+// result.
 func (d *drawer) call(e *entry, i, k int, call *sessionsv1.ToolCall) {
 	if !d.shows(e, k) {
 		return
@@ -791,40 +995,49 @@ func (d *drawer) call(e *entry, i, k int, call *sessionsv1.ToolCall) {
 		head = render.Bad(look.Glyphs.Fail, look) + " " + name
 	}
 	if summary != "" {
-		head += "  " + summary
+		head += apart + summary
 	}
 	d.gap()
+	open := false
 	if whole == nil {
 		d.text("", head, nil)
 	} else {
-		open := c.open(id+":call", c.expanded || c.verbose())
-		d.fold(atLead(d.dim(d.mark(open)), head, d.w, nil), id+":call", open)
+		open = c.open(id+":call", c.expanded || c.verbose())
+		d.fold(atLead(d.dim(d.mark(open)), head, d.span(), nil), id+":call", open)
+	}
+	d.nested(func() {
 		if open {
+			d.gap()
 			d.block(whole(d.body(), look), false)
 		}
-	}
-	switch {
-	case answer != nil && viewed && view.Result != nil:
-		// A view of the newest call alone still shows the failure of an older one, which no newer result holds
-		latest, ok := t.latest[newest{reply: e.reply, tool: call.GetName()}]
-		if !view.Latest || answer.GetFailed() || ok && latest == (callAt{entry: i, call: k}) {
-			if shown := view.Result(made, d.body(), look); shown != nil {
-				d.presented(id+":result", shown)
+		switch {
+		case answer != nil && viewed && view.Result != nil:
+			// A view for one call per tool also shows an older call's failure, because a later result does not repeat it
+			latest, ok := t.latest[newest{reply: e.reply, tool: call.GetName()}]
+			if !view.Latest || answer.GetFailed() || ok && latest == (callAt{entry: i, call: k}) {
+				if shown := view.Result(made, d.inner(), look); shown != nil {
+					d.gap()
+					d.presented(id+":result", shown)
+				}
 			}
+		case answer != nil:
+			d.gap()
+			d.result(id+":result", answer)
+		case t.running():
+			d.gap()
+			d.text("", running(t.progress[call.GetId()]), d.dim)
 		}
-	case answer != nil:
-		d.result(id+":result", answer)
-	case t.running():
-		d.text("", running(t.progress[call.GetId()]), d.dim)
-	}
-	// What the scanner of injected instructions found in the result, beside it (flagged.go)
-	d.flagged(answer)
+		// The injected-instruction scanner's findings go under the result (flagged.go)
+		d.flagged(answer)
+	})
 }
 
-// Lines of the markdown at the width, each text rendered once while the width and the look stay. A reply or its reasoning a stream drew as
-// it came is taken from that stream once it ended, which renders no more than what came after it drew last, rather than all of it again
+// markup returns the markdown's lines wrapped at w columns, each text rendered once for each width while the pane's width and the look stay
+// the same. A reply or its reasoning that a stream drew during its arrival is taken from that stream after it ended, which renders only the
+// text after its last drawing.
 func (c *chat) markup(text string, w int) []string {
-	if kept, ok := c.rendered[text]; ok {
+	of := markdownOf{text: text, width: w}
+	if kept, ok := c.rendered[of]; ok {
 		kept.used = c.markGen
 		return kept.lines
 	}
@@ -839,9 +1052,9 @@ func (c *chat) markup(text string, w int) []string {
 		lines = c.markdown.Lines(text, w, look)
 	}
 	if c.rendered == nil {
-		c.rendered = map[string]*markdownLines{}
+		c.rendered = map[markdownOf]*markdownLines{}
 	}
-	c.rendered[text] = &markdownLines{lines: lines, used: c.markGen}
+	c.rendered[of] = &markdownLines{lines: lines, used: c.markGen}
 	return lines
 }
 
@@ -983,7 +1196,7 @@ func arguments(raw, subject string) (string, func(width int, look theme.Theme) [
 	return first, whole
 }
 
-// Reads the arguments of a call for the line that sums them up, and whether there is more to them than that line
+// summed reads a call's arguments for the line that sums them up, and reports whether they have more than that line.
 func summed(raw, subject string) (string, bool) {
 	decoder := json.NewDecoder(strings.NewReader(raw))
 	if token, err := decoder.Token(); err != nil || token != json.Delim('{') {
@@ -1009,6 +1222,10 @@ func summed(raw, subject string) (string, bool) {
 			summary = text
 		}
 	}
-	first, rest, _ := strings.Cut(summary, "\n")
-	return first, fields > 1 || rest != ""
+	// A text of many lines shows its first line and a count of the rest, which the call's fold shows in full with every argument
+	first, rest, cut := strings.Cut(summary, "\n")
+	if cut {
+		first += " · " + strs.Count(strings.Count(rest, "\n")+1, "more line")
+	}
+	return first, fields > 1 || cut
 }

@@ -56,7 +56,8 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 		if task.From != "" {
 			job.Notes = append(job.Notes, "Brought by "+task.From+".")
 		}
-		// The speed the job asks its provider for, where it names one: normal, slow, fast or ultrafast, a model without the tier at normal
+		// The Speed row shows the tier the job requests from its provider: normal, slow, fast or ultrafast. A model without that tier runs
+		// at normal speed
 		if speed != "" {
 			job.Rows = append(job.Rows, status.Row{Label: "Speed", Value: strs.Capital(speed)})
 		}

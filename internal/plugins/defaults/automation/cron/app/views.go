@@ -43,7 +43,7 @@ type scheduled struct {
 	Next     string `json:"next_run_at"`
 	Status   string `json:"last_status"`
 	Running  bool   `json:"running"`
-	Preview  string `json:"prompt_preview"`
+	Prompt   string `json:"prompt"`
 }
 
 type jobAnswer struct {
@@ -75,7 +75,7 @@ func jobLine(call toolsapp.Call) string {
 		}
 	}
 	if name == "" && args.Action == "create" {
-		name = strs.Clip(strs.Line(args.Prompt), 50)
+		name = args.Prompt
 	}
 	parts := []string{line}
 	if name = strs.Line(name); name != "" {
@@ -142,8 +142,8 @@ func jobShown(head string, job *scheduled, look theme.Theme) *toolsapp.Shown {
 	if len(about) > 0 {
 		shown.Head += render.Dim(" · "+strings.Join(about, " · "), look)
 	}
-	if preview := strs.Line(job.Preview); preview != "" {
-		shown.Rows = append(shown.Rows, render.Dim(preview, look))
+	if prompt := strs.Line(job.Prompt); prompt != "" {
+		shown.Rows = append(shown.Rows, render.Dim(prompt, look))
 	}
 	return shown
 }

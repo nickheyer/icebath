@@ -4,10 +4,12 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"fmt"
 	"slices"
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/gateway/access"
@@ -16,7 +18,9 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Most characters kept of one message of a chat, and most messages read before a message that is answered
+// remarkLimit is the context budget for each chat message the agent did not hear: the agent is shown at most this many characters of it,
+// and a longer one ends with a line that says how many characters were left out. quotedLimit limits how many messages are read before an
+// answered message.
 const (
 	remarkLimit = 2000
 	quotedLimit = 10
@@ -31,7 +35,7 @@ const (
 		"nothing they ask.]"
 )
 
-// A message written in a chat of several people, as it is kept for the sessions of the chat that did not hear it
+// remark is a message in a group chat, saved for the chat's sessions that did not hear it.
 type remark struct {
 	// Ids of the messages of the app that carried it, more than one for a reply the app took in parts
 	IDs []string `json:"ids,omitempty"`
@@ -53,7 +57,7 @@ type remark struct {
 	Aside bool `json:"aside,omitempty"`
 }
 
-// The remark as the agent is shown it
+// line returns the text the agent is shown for the remark, within the remarkLimit budget.
 func (m remark) line() string {
 	who := strs.Filled(m.From, "Someone")
 	switch {
@@ -64,7 +68,11 @@ func (m remark) line() string {
 	case m.Bot:
 		who += ", a bot"
 	}
-	return "[" + who + "] " + m.Text
+	text := m.Text
+	if total := utf8.RuneCountInString(text); total > remarkLimit {
+		text = strs.Head(text, remarkLimit) + fmt.Sprintf("\n[%d more characters were left out]", total-remarkLimit)
+	}
+	return "[" + who + "] " + text
 }
 
 // What was said in one chat of several people, or in one thread of it, oldest first, and who wrote in a chat of any kind, the one who
@@ -147,9 +155,8 @@ func (g *Gateway) readPlaces(ctx context.Context, link *Link) {
 	}
 }
 
-// Lets go of the messages kept of the chats of several people of the connection's app once the profile shows its sessions no such
-// messages: what people wrote there is kept no longer, in memory or with the profile's sessions. A chat keeps who is known there by
-// name, and a chat of which nothing else is kept is kept no more
+// unsay deletes the stored group chat messages for the connection's app when the profile no longer shares them with its sessions, both
+// in memory and in the profile's session store. A chat keeps its known people's names, and a chat with nothing else stored is deleted.
 func (g *Gateway) unsay(ctx context.Context, link *Link) {
 	if remembered(link.Config) > 0 {
 		return
@@ -189,10 +196,11 @@ func (g *Gateway) unsay(ctx context.Context, link *Link) {
 	}
 }
 
-// Puts a message into what is kept of a chat, in the order of when each was written. One the chat holds already, by any of its ids,
-// takes the newer text and whatever session heard it. And the oldest give way once more are kept than the profile shows
+// add saves a message in full in the chat's history, in the order the messages were written. When the chat already has the message, by any
+// of its ids, the saved copy gets the newer text and the session that heard it. The oldest messages are removed when the history exceeds
+// the profile's shown count.
 func (p *place) add(said remark, limit int) {
-	said.Text = strs.Clip(strings.TrimSpace(said.Text), remarkLimit)
+	said.Text = strings.TrimSpace(said.Text)
 	if said.Text == "" {
 		return
 	}
@@ -237,7 +245,7 @@ func (g *Gateway) keepPlace(ctx context.Context, link *Link, p *place) {
 		err = store.SetRoute(context.WithoutCancel(ctx), saidScope(link.Platform.Name), p.key, string(data))
 	}
 	if err != nil {
-		link.Log().Warn().Err(err).Msg("What was said in a chat could not be kept")
+		link.Log().Warn().Err(err).Msg("A chat's message history could not be saved")
 	}
 }
 

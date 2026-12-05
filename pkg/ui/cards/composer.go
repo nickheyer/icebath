@@ -40,6 +40,21 @@ const minInputRows = 2
 // Rows the completion popup shows at most
 const popupRows = 8
 
+// popupLeast is the narrowest popup: one column of text and the blank after it inside the popup's surface.
+const popupLeast = 1 + litEdge
+
+// minInputWidth is the narrowest the input gets beside the send button. A composer without room for that width and the button leaves the
+// button out.
+const minInputWidth = 12
+
+// buttonGap is the number of blank columns between the input and the send button, the gap between two cells on a row. The button's own
+// blank at each side of its arrow is inside its filled box, so this gap belongs to neither.
+const buttonGap = render.ColumnGap
+
+// paneLine returns the columns from the mark column to the last text column in a pane w columns wide: the pane less the scrollbar's rail,
+// which stays clear whether or not the input or the popup shows a bar there, so nothing moves when a bar comes and goes.
+func paneLine(w int) int { return max(w-space.Rail, 1) }
+
 // One file attached to the next message
 type attachment struct {
 	Path  string
@@ -116,7 +131,8 @@ type composerSnap struct {
 	cursor int
 }
 
-// Multi line prompt with a history ring over the shared store, the app's completion candidates, attachments and a draft kept per session
+// Composer is a multi-line prompt with a history ring over the shared store, the app's completion candidates, attachments and a draft for
+// each session.
 type Composer struct {
 	ta      textarea.Model
 	focused bool
@@ -146,10 +162,33 @@ type Composer struct {
 	keys      *keys.Map
 	busy      bool
 	button    sendButton
-	cut       int
-	// Rows the input took in the last view
-	shown      int
-	width      int
+	// cut is the first of the text's rows that the input showed in the last view, the rows above it scrolled out of view. scroll is the
+	// first row to show, which the wheel and the input's scrollbar move, and which follows the caret whenever the text or the caret moved
+	// (revealed has what it last followed). inBar is the input's scrollbar as last drawn, inGrip its pointer state, and inSide the input's
+	// rows laid beside it.
+	cut      int
+	scroll   int
+	revealed revealKey
+	inBar    Scrollbar
+	inGrip   Grip
+	inSide   render.Scrolled
+	// selecting is true from a press on the input's text until its release, while the drag selects text
+	selecting bool
+	// popGrip is the pointer state on the scrollbar beside the popup's lines, and popTop is the completion popup's first visible line,
+	// which follows the highlighted candidate whenever the candidates or the highlight moved (popSeen has what it last followed).
+	popGrip Grip
+	popTop  int
+	popSeen popSeen
+	// shown is the number of rows the input took in the last view, and top the row it started at, under the hint line and its gap.
+	shown, top int
+	// width is the composer's last fitted width, and inputW the input's columns from the mark column at that width. bare is true while the
+	// input is too narrow for its prompt mark and goes without it.
+	width, inputW int
+	bare          bool
+	// popItems has the item that each popup row showed when Popup last returned: a candidate, or a stashed prompt, -1 for a heading or a
+	// description row, so a click on a row picks the row's item. popBar is the scrollbar beside the popup's lines at that time
+	popItems   []int
+	popBar     panelBar
 	undo, redo []composerSnap
 	// Number that changes whenever the draft is replaced as a whole rather than edited in place
 	revision int
@@ -171,8 +210,8 @@ type Composer struct {
 	Pasted string
 	// The program the clipboard image needs, or why no desktop clipboard is reachable, was said in full once, so it is said in short since
 	warned bool
-	// Takes a PDF dropped on the terminal, as /image takes one with the pages named: the app puts its pages in at the cursor, as images or
-	// as text for a model that takes no images. nil leaves a PDF a file Mention writes (pdf.go)
+	// Pages handles a PDF dropped on the terminal, like /image with named pages: the app inserts its pages at the cursor, as images, or as
+	// text for a model without image input. When Pages is nil, a PDF stays a file mention that Mention writes (pdf.go)
 	Pages func(path, pages string) tea.Cmd
 	// Text an empty prompt shows in place of the command and palette legend
 	Hint string
@@ -202,6 +241,11 @@ type Composer struct {
 	stash     Stash
 	stashPath string
 	stashRead int
+	// stashed is the stash panel's last drawing (stash.go), stashTop is its first visible draft line, and stashSeen is the stash revision
+	// and highlight that the visible lines last followed, so the highlighted draft scrolls into sight after it moved
+	stashed   stashShot
+	stashTop  int
+	stashSeen [2]int
 	// Setting values the kit holds by name, which the prompt reads its stash's return after a send and the folding of long pastes from; nil
 	// keeps the defaults
 	Settings func() map[string]string
@@ -214,6 +258,20 @@ type Composer struct {
 	typedAt time.Time
 	// note caches the hint rows above the prompt.
 	note noteShot
+}
+
+// revealKey has the input's state when its rows last followed the caret: the text, the caret and the visible rows. A change in any of
+// them brings the caret's row into sight again.
+type revealKey struct {
+	value     string
+	line, col int
+	rows      int
+}
+
+// popSeen is what the completion popup's lines last followed the highlight for: the candidates and the highlighted candidate.
+type popSeen struct {
+	comp *completion
+	idx  int
 }
 
 // Rows of the line above the prompt as last laid out, with the words, the width and the theme they were laid out for
@@ -229,10 +287,10 @@ type noteShot struct {
 // type in the window
 func (c *Composer) TypedAt() time.Time { return c.typedAt }
 
-// What the input was last fitted for: the width beside the send button, the theme its prompt mark is set in, its focus, the rows it keeps
-// while it holds less and the place of the cursor, whose rows fitting scrolls into view. The input wraps its text again on its own with
-// every change of the text but the deletion of a selection, which fits it again, so a frame that changed none of these leaves the wrapping
-// as it is
+// inputFit records the input's last fit: the width beside the send button, the theme for its prompt mark, its focus, its least rows, the
+// cursor place, which fitting scrolls into view, and whether the input goes without its mark. The input wraps its text again on its own
+// with every text change except a deleted selection, which fits it again, so a frame that changed none of these leaves the wrapping
+// unchanged.
 type inputFit struct {
 	ok        bool
 	iw        int
@@ -240,6 +298,7 @@ type inputFit struct {
 	focused   bool
 	minRows   int
 	line, col int
+	bare      bool
 }
 
 // What the send button is painted for: the theme, whether the session is out of reach, whether a reply runs, whether the prompt is empty
@@ -277,24 +336,30 @@ type inputKey struct {
 	themed                    uint64
 }
 
-// Rows of the input as last drawn, fitted to the width beside the send button, the rows scrolled off above them, and the cursor of the
-// input as it stood then, nil while it had none
+// inputShot is the input's rows as last drawn, fitted to the width beside the send button, with the text's row count, the rows scrolled
+// off above them, and the input's cursor at that drawing. The cursor is nil when the input has no cursor.
 type inputShot struct {
 	ok     bool
 	key    inputKey
 	rows   []string
+	total  int
 	cut    int
 	cursor *tea.Cursor
 }
 
-// Completion popup as last drawn, for the candidates offered, the one highlighted, the width and the theme
+// popupShot is the completion popup's last drawing, with its inputs: the offered candidates, the highlighted candidate, the size, the
+// theme, the first visible line and the pointer on its scrollbar, and the candidate on each row.
 type popupShot struct {
 	ok     bool
 	comp   *completion
 	idx    int
-	w      int
+	w, h   int
 	themed uint64
+	top    int
+	grip   Grip
 	rows   []string
+	items  []int
+	bar    panelBar
 }
 
 // File the draft of a session is kept in under dir
@@ -311,7 +376,9 @@ func NewComposer(t theme.Theme, km *keys.Map, dir string, base func() string) *C
 	ta.CharLimit = 0
 	ta.DynamicHeight = true
 	ta.MinHeight = minInputRows
-	ta.MaxHeight = maxInputRows
+	// The text area grows to all its rows, and the composer shows up to maxInputRows rows, which scroll beside the input's scrollbar and
+	// follow the caret, so every line can be reached
+	ta.MaxHeight = 0
 	ta.SetHeight(minInputRows)
 	ta.SetVirtualCursor(false)
 	c := &Composer{ta: ta, baseDir: base, keys: km, dir: dir, minRows: minInputRows}
@@ -459,12 +526,21 @@ func promptMark(t theme.Theme) string {
 	return t.Glyphs.Prompt + strings.Repeat(" ", max(space.Lead-ansi.StringWidth(t.Glyphs.Prompt), 1))
 }
 
-// Paints the input with the theme, the prompt mark on the first row only so a long prompt never reads as several
+// SetTheme paints the input with the theme.
 func (c *Composer) SetTheme(t theme.Theme) {
 	c.ta.SetStyles(editorStyles(t))
 	c.theme = t
 	c.themed++
-	mark := promptMark(t)
+	c.prompted()
+}
+
+// prompted sets the prompt mark on the input's first row and as many blanks on every row after it, so a long prompt never reads as several.
+// An input too narrow for the mark and one column of text past space.Lead goes without the mark, so its text keeps every column.
+func (c *Composer) prompted() {
+	mark := promptMark(c.theme)
+	if c.bare {
+		mark = ""
+	}
 	c.ta.Prompt = mark
 	width := ansi.StringWidth(mark)
 	c.ta.SetPromptFunc(width, func(info textarea.PromptInfo) string {
@@ -586,21 +662,47 @@ func (c *Composer) Cut(span Selection) tea.Cmd {
 	return c.persist()
 }
 
-// Reports whether a cell of the composer shows the text of the input, where a press places the cursor and a drag selects
+// Holds reports whether a composer cell showed the input or its scrollbar in the composer's last view. A press on the input places the
+// cursor and a drag selects text, and a press on the scrollbar pages the input's rows or grabs the thumb, which the drag moves. The input
+// spans its rows from the mark column to the column before the send button's gap.
 func (c *Composer) Holds(x, y int) bool {
-	right := c.width
-	if c.button.w > 0 {
-		right = c.button.x - 1
-	}
-	return x >= 0 && x < right && y >= c.button.y && y < c.button.y+c.shown
+	return c.search == nil && (x >= 0 && x < c.inputW && y >= c.top && y < c.top+c.shown || c.onInputBar(x, y))
 }
 
-// Cell of the text area at which the grapheme drawn on a cell of the composer starts. The text area places a cell rune by rune, which lands
-// inside an emoji joined from several or between a letter and its marks, so the row is walked grapheme by grapheme here
+// onInputBar reports whether a composer cell lies on the input's scrollbar rail while the input's rows scroll.
+func (c *Composer) onInputBar(x, y int) bool {
+	return c.inBar.Scrolls() && x >= c.width-space.Rail && x < c.width && y >= c.top && y < c.top+c.shown
+}
+
+// Hover lights the part of the input's scrollbar under the pointer at a composer cell, and reports whether the lit part changed. A cell
+// of -1, -1 means the pointer left the composer.
+func (c *Composer) Hover(x, y int) bool {
+	return c.inGrip.Hover(c.inputBar(), y-c.top, x >= 0 && c.search == nil && c.onInputBar(x, y))
+}
+
+// inputBar returns the input's scrollbar as last drawn, at the input's scroll now and lit where the pointer is on it.
+func (c *Composer) inputBar() Scrollbar {
+	b := c.inGrip.On(c.inBar)
+	b.Offset = min(max(c.scroll, 0), max(b.Total-b.Visible, 0))
+	return b
+}
+
+// Wheel scrolls the input's rows by step, down for a positive step, for a wheel turn at a composer cell over the input or its scrollbar
+// while the input has more rows of text than it shows, and reports whether it took the turn. The caret stays where it is.
+func (c *Composer) Wheel(x, y, step int) bool {
+	if !c.inBar.Scrolls() || !c.Holds(x, y) {
+		return false
+	}
+	c.scrollInput(c.scroll + step)
+	return true
+}
+
+// cell returns the text area cell where the grapheme drawn on a composer cell starts. The text area places a cell rune by rune, which lands
+// inside an emoji joined from several runes or between a letter and its marks, so the row is walked grapheme by grapheme.
 func (c *Composer) cell(x, y int) (int, int) {
-	y += c.cut - c.button.y
+	y += c.cut - c.top
 	gutter := ansi.StringWidth(c.ta.Prompt)
-	first, last := c.ta.PositionAt(gutter, y), c.ta.PositionAt(gutter+c.width, y)
+	first, last := c.ta.PositionAt(gutter, y), c.ta.PositionAt(c.inputW, y)
 	lines := strings.Split(c.ta.Value(), "\n")
 	if first.Row != last.Row || first.Row >= len(lines) {
 		return x, y
@@ -624,20 +726,49 @@ func (c *Composer) cell(x, y int) (int, int) {
 	return at, y
 }
 
-// Starts a selection at a cell of the composer, the cursor going to the grapheme drawn there
+// Press starts a selection at a composer cell and puts the cursor on the grapheme drawn there. A press on the input's scrollbar pages its
+// rows from a cap, and from the track grabs the thumb, which the drag then moves.
 func (c *Composer) Press(x, y int) {
+	if c.onInputBar(x, y) {
+		switch hit, top := c.inGrip.Press(c.inputBar(), y-c.top); hit {
+		case ScrollPageUp:
+			c.scrollInput(c.scroll - max(c.shown-1, 1))
+		case ScrollPageDown:
+			c.scrollInput(c.scroll + max(c.shown-1, 1))
+		case ScrollJump:
+			c.scrollInput(top)
+		}
+		return
+	}
+	c.selecting = true
 	x, y = c.cell(x, y)
 	c.ta.BeginSelection(x, y)
 }
 
-// Extends the selection a press started to a cell of the composer
+// Drag moves the input's scrollbar thumb that a press grabbed to a composer cell, wherever the cell is, and otherwise extends the selection
+// that a press started to that cell.
 func (c *Composer) Drag(x, y int) {
+	if top, held := c.inGrip.Drag(c.inputBar(), y-c.top, true); held {
+		c.scrollInput(top)
+		return
+	}
+	if !c.selecting {
+		return
+	}
 	x, y = c.cell(x, y)
 	c.ta.ExtendSelection(x, y)
 }
 
-// Ends the selection a press started, a press and release on one place leaving the cursor there with nothing selected
-func (c *Composer) Release() { c.ta.EndSelection() }
+// Release releases a scrollbar thumb that a press grabbed, beside the input or beside the popup, and otherwise ends the selection that a
+// press started. A press and release on one place leave the cursor there without a selection.
+func (c *Composer) Release() {
+	c.inGrip.Release()
+	c.popGrip.Release()
+	if c.selecting {
+		c.selecting = false
+		c.ta.EndSelection()
+	}
+}
 
 // Selects the whole prompt
 func (c *Composer) SelectAll() { c.ta.SelectAll() }
@@ -832,11 +963,21 @@ func (c *Composer) SetMinRows(n int) {
 	c.ta.MinHeight = n
 }
 
-// Rows the composer wants at the width it was last fitted to: the rows the line above the prompt wraps to, then the input, two rows at least
-// unless set lower, growing with the wrapped text only. The completion popup floats over the rows above the composer (see Popup) so opening,
-// narrowing or closing it never moves the layout
+// Height returns the rows the composer wants at the width it was last fitted to: the rows the hint line above the input wraps to and
+// space.Gap rows under them, then the input, two rows at least unless set lower, growing with the wrapped text only up to maxInputRows,
+// past which the input scrolls. The completion popup floats over the rows above the composer (see Popup), so opening, narrowing or closing
+// it never moves the layout.
 func (c *Composer) Height() int {
-	return max(c.ta.Height(), c.minRows) + len(c.noteRows(c.width))
+	return min(max(c.ta.Height(), c.minRows), maxInputRows) + c.above(len(c.noteRows(c.width)))
+}
+
+// above returns the rows over the input for a hint line that wraps to that many rows: the hint's rows and the gap under them, none without
+// a hint.
+func (c *Composer) above(notes int) int {
+	if notes == 0 {
+		return 0
+	}
+	return notes + space.Gap
 }
 
 // Reports whether the input is empty with nothing attached
@@ -1591,7 +1732,7 @@ func (c *Composer) placeholder(w int) string {
 	if c.focused {
 		prompt = t.Accent
 	}
-	return render.Fit(lipgloss.NewStyle().Foreground(prompt).Render(c.ta.Prompt), w, t)
+	return render.Fit(lipgloss.NewStyle().Foreground(prompt).Render(c.ta.Prompt), w)
 }
 
 // noted reports whether a state of the prompt has its line above the prompt: a hint a screen set, or messages put aside.
@@ -1606,8 +1747,9 @@ func (c *Composer) noteText() string {
 	return c.stashHint()
 }
 
-// noteRows returns the line above the prompt at the width, wrapped whole at space.Lead, laid out again only once its words, the width or the
-// theme changed. It is empty while no state has a line there, and one row before the composer was ever fitted to a width.
+// noteRows returns the hint line above the input at the width, wrapped whole from space.Lead to the pane's last text column, and laid out
+// again only once its words, the width or the theme changed. It is empty while no state has a hint, and one row before the composer was
+// ever fitted to a width.
 func (c *Composer) noteRows(w int) []string {
 	if !c.noted() {
 		return nil
@@ -1616,10 +1758,14 @@ func (c *Composer) noteRows(w int) []string {
 	if n := &c.note; n.ok && n.text == text && n.w == w && n.themed == c.themed {
 		return n.rows
 	}
-	lead := strings.Repeat(" ", space.Lead)
+	// A pane too narrow for a column of text past space.Lead sets the hint at its first column
+	lead, room := strings.Repeat(" ", space.Lead), paneLine(w)-space.Lead
+	if room < 1 {
+		lead, room = "", paneLine(w)
+	}
 	parts := []string{text}
 	if w > 0 {
-		parts = strings.Split(render.Wrap(text, max(w-space.Lead, 1)), "\n")
+		parts = strings.Split(render.Wrap(text, room), "\n")
 	}
 	rows := make([]string, len(parts))
 	for i, part := range parts {
@@ -1629,32 +1775,42 @@ func (c *Composer) noteRows(w int) []string {
 	return rows
 }
 
-// Fits the input beside the send button at width w, wrapping the text there so the height reads true
+// Fit fits the input beside the send button in a composer w columns wide, wrapping the text there so the height reads true.
 func (c *Composer) Fit(w int) int {
 	_, bw := c.sendLabel()
 	return c.fit(w, bw)
 }
 
-// Fits the input beside a send button bw cells wide at width w, the text wrapped again only once what it was fitted for changed
+// fit fits the input beside a send button bw cells wide in a composer w columns wide, and wraps the text again only once what it was fitted
+// for changed. The composer is a pane: the input starts at its mark column, and the send button ends at its last text column, short of the
+// scrollbar's rail, buttonGap columns past the input.
 func (c *Composer) fit(w, bw int) int {
 	c.width = w
-	iw := w
+	line := paneLine(w)
+	iw := line
 	c.button = sendButton{}
-	if w-bw-1 >= 12 {
-		iw = w - bw - 1
-		c.button = sendButton{x: iw + 1, w: bw}
+	if line-bw-buttonGap >= minInputWidth {
+		iw = line - bw - buttonGap
+		c.button = sendButton{x: iw + buttonGap, w: bw}
 	}
-	key := inputFit{ok: true, iw: iw, themed: c.themed, focused: c.ta.Focused(), minRows: c.minRows, line: c.ta.Line(), col: c.ta.Column()}
+	c.inputW = iw
+	bare := iw <= space.Lead
+	key := inputFit{ok: true, iw: iw, themed: c.themed, focused: c.ta.Focused(), minRows: c.minRows, line: c.ta.Line(), col: c.ta.Column(),
+		bare: bare}
 	if key != c.fitted {
+		if bare != c.bare {
+			c.bare = bare
+			c.prompted()
+		}
 		c.ta.SetWidth(iw)
 		c.fitted = key
 	}
 	return iw
 }
 
-// What the rows of the input are drawn for now
+// inputKey returns the input's state now, which its drawn rows follow.
 func (c *Composer) inputKey(w, h, iw int) inputKey {
-	key := inputKey{w: w, h: h, iw: iw, value: c.ta.Value(), line: c.ta.Line(), col: c.ta.Column(), scroll: c.ta.ScrollYOffset(),
+	key := inputKey{w: w, h: h, iw: iw, value: c.ta.Value(), line: c.ta.Line(), col: c.ta.Column(), scroll: c.scroll,
 		height: c.ta.Height(), focused: c.ta.Focused(), hint: c.Hint, themed: c.themed}
 	key.from, key.to, key.selected = c.ta.Selection()
 	if s := c.search; s != nil {
@@ -1663,47 +1819,73 @@ func (c *Composer) inputKey(w, h, iw int) inputKey {
 	return key
 }
 
-// The input beside the send button. The rows of the input are drawn again only once its text, caret, scroll, selection, focus, search,
-// size or theme changed, so a frame that only pulses the send button paints the button alone
+// View returns the composer h rows tall: the hint line and space.Gap rows under it, then the input beside the send button. An input with
+// more rows of text than it shows scrolls beside its scrollbar in the composer's rail. It draws the input's rows again only when its text,
+// caret, scroll, selection, focus, search, size or theme changed, so a frame that only pulses the send button paints only the button.
 func (c *Composer) View(w, h int) string {
 	rows := max(h, 1)
 	button, bw := c.sendLabel()
 	iw := c.fit(w, bw)
-	// A state's hint takes its own rows above the input, and the input keeps at least one row
+	// The hint takes its own rows above the input with a gap under them, and the input keeps at least one row
 	notes := c.noteRows(w)
-	top := min(len(notes), rows-1)
-	c.button.y, c.shown = top, rows-top
+	top := min(c.above(len(notes)), rows-1)
+	c.top, c.shown, c.button.y = top, rows-top, top
+	c.reveal(rows - top)
 	key := c.inputKey(w, h-top, iw)
 	if !c.drawn.ok || c.drawn.key != key {
-		c.drawn = inputShot{ok: true, key: key, rows: c.input(rows-top, iw)}
+		c.drawn = inputShot{ok: true, key: key}
+		c.drawn.rows, c.drawn.total = c.input(rows-top, iw)
 		c.drawn.cut = c.cut
 		// The cursor follows from what the rows were drawn for, so it is placed once with them and handed out again while they stand
 		c.drawn.cursor = c.ta.Cursor()
 	}
 	c.cut = c.drawn.cut
 	input := c.drawn.rows
-	parts := make([]string, 0, max(h, len(input)+top))
-	parts = append(parts, notes[:top]...)
+	parts := make([]string, top, max(h, len(input)+top))
+	copy(parts, notes)
 	parts = append(parts, input...)
 	if c.button.w > 0 && len(parts) > top {
-		parts[top] += " " + button
+		parts[top] += strings.Repeat(" ", buttonGap) + button
 	}
 	for len(parts) < h {
 		parts = append(parts, "")
 	}
-	return strings.Join(parts[:h], "\n")
+	parts = parts[:h]
+	c.inBar = c.inGrip.On(Scrollbar{Height: c.shown, Total: c.drawn.total, Offset: c.cut, Visible: c.shown})
+	if !c.inBar.Scrolls() {
+		c.inGrip.Drop()
+		return strings.Join(parts, "\n")
+	}
+	copy(parts[top:], c.inSide.Lay(c.inBar, parts[top:], w, c.theme))
+	return strings.Join(parts, "\n")
 }
 
-// Rows of the input fitted to iw, rows tall at most, the rows scrolled off above kept for the cursor
-func (c *Composer) input(rows, iw int) []string {
+// reveal brings the caret's row into the input's rows rows when the text, the caret or the rows changed since it last did, and keeps the
+// input's scroll within its rows of text. Between such changes the wheel and the scrollbar move the rows on their own.
+func (c *Composer) reveal(rows int) {
+	if key := (revealKey{value: c.ta.Value(), line: c.ta.Line(), col: c.ta.Column(), rows: rows}); key != c.revealed {
+		c.revealed = key
+		if cur := c.ta.Cursor(); cur != nil {
+			c.scroll = min(c.scroll, cur.Y)
+			c.scroll = max(c.scroll, cur.Y-rows+1)
+		}
+	}
+	c.scroll = min(max(c.scroll, 0), max(c.ta.Height()-rows, 0))
+}
+
+// scrollInput moves the input's rows to start at row top of the text, kept within the text's rows.
+func (c *Composer) scrollInput(top int) {
+	c.scroll = min(max(top, 0), max(c.ta.Height()-c.shown, 0))
+}
+
+// input returns the input's rows fitted to iw, up to rows rows starting at the scroll, with the text's row count. cut keeps the rows
+// scrolled off above for the cursor.
+func (c *Composer) input(rows, iw int) ([]string, int) {
 	input := strings.Split(c.ta.View(), "\n")
+	total := len(input)
 	c.cut = 0
 	if len(input) > rows {
-		cy := 0
-		if cur := c.ta.Cursor(); cur != nil {
-			cy = cur.Y
-		}
-		c.cut = min(max(cy-rows+1, 0), len(input)-rows)
+		c.cut = min(max(c.scroll, 0), len(input)-rows)
 		input = input[c.cut : c.cut+rows]
 	}
 	if c.ta.LineCount() == 1 && c.ta.LineInfo().Height <= 1 {
@@ -1718,9 +1900,9 @@ func (c *Composer) input(rows, iw int) []string {
 		input = append([]string{c.searchLine(iw)}, input...)[:len(input)]
 	}
 	for i := range input {
-		input[i] = render.Fit(input[i], iw, c.theme)
+		input[i] = render.Fit(input[i], iw)
 	}
-	return input
+	return input, total
 }
 
 // Sends when the click lands on the send button, or stops the running reply when nothing is typed, reporting whether it took the click
@@ -1735,35 +1917,263 @@ func (c *Composer) Click(x, y int) (tea.Cmd, bool) {
 	return c.submit(), true
 }
 
-// Completion rows the owner paints over the rows right above the composer, only those for the text typed now, nil when closed or unfocused
-func (c *Composer) Popup(w int) []string {
-	// The panel of the prompts put aside stands where the popup does while it is open
+// Popup returns the rows that the owner paints over the rows right above the composer, a gap above the composer's first row, in at most h
+// rows, which are the rows above the composer: only rows for the current text, nil when closed or unfocused. The stash panel replaces the
+// completion popup while the panel is open. Both fit the given rows, and their lines scroll beside the shared scrollbar when they run
+// past them.
+func (c *Composer) Popup(w, h int) []string {
+	c.popItems, c.popBar = nil, panelBar{}
+	// The popup is left out of a composer too narrow for a column of text and the blank after it inside the popup
+	if w < popupLeast || h <= 0 {
+		c.popGrip.Drop()
+		return nil
+	}
 	if c.stash.Opened() && c.focused {
-		return c.stashRows(w)
+		rows, items := c.stashRows(w, h)
+		c.popItems, c.popBar = items, c.stashed.bar
+		return rows
 	}
 	comp := c.live()
 	if comp == nil || !c.focused || len(comp.items) == 0 {
+		c.popGrip.Drop()
 		return nil
 	}
-	// The popup is drawn again only for other candidates, another highlight, width or theme
-	if p := &c.popped; p.ok && p.comp == comp && p.idx == comp.idx && p.w == w && p.themed == c.themed {
-		return slices.Clone(p.rows)
+	// The popup is drawn again only for other candidates, another highlight, size, theme or place of its lines, or another pointer on its
+	// scrollbar
+	if p := &c.popped; !p.ok || p.comp != comp || p.idx != comp.idx || p.w != w || p.h != h || p.themed != c.themed || p.top != c.popTop ||
+		p.grip != c.popGrip {
+		rows, items, bar := c.popup(comp, w, h)
+		c.popped = popupShot{ok: true, comp: comp, idx: comp.idx, w: w, h: h, themed: c.themed, top: c.popTop, grip: c.popGrip, rows: rows,
+			items: items, bar: bar}
 	}
-	rows := c.popup(comp, w)
-	c.popped = popupShot{ok: true, comp: comp, idx: comp.idx, w: w, themed: c.themed, rows: rows}
-	return slices.Clone(rows)
+	c.popItems, c.popBar = c.popped.items, c.popped.bar
+	return slices.Clone(c.popped.rows)
 }
 
-// Completion rows of the candidates at the width
-func (c *Composer) popup(comp *completion, w int) []string {
+// PopupClick takes a click at column x on a popup row, counted from the first row that Popup last returned. A click on a candidate puts the
+// candidate in, like the accept key, a click on a stashed prompt restores it, and a click on the scrollbar pages the lines from a cap or
+// grabs the thumb from the track, which the owner's drag then moves (PopupHeld, PopupDrag). It reports false when the row is past the
+// popup and true when the row is in it, so a click on a heading never reaches the transcript under the popup.
+func (c *Composer) PopupClick(x, row int) (tea.Cmd, bool) {
+	if row < 0 || row >= len(c.popItems) {
+		return nil, false
+	}
+	if b := c.popBar; b.shown && x >= b.x && row >= b.first && row < b.first+b.bar.Height {
+		c.barClick(row - b.first)
+		return nil, true
+	}
+	item := c.popItems[row]
+	if item < 0 {
+		return nil, true
+	}
+	if c.stash.Opened() {
+		c.stash.at = c.stash.clamp(item)
+		return c.Action("stash.restore"), true
+	}
+	comp := c.live()
+	if comp == nil || comp.info || item >= len(comp.items) {
+		return nil, true
+	}
+	comp.idx, comp.moved = item, true
+	return c.Action("complete.accept"), true
+}
+
+// barClick takes a click on row y on the popup's scrollbar: a cap pages the stash panel's lines, or moves the completion highlight a page,
+// and the track grabs the thumb, which the drag then moves (PopupDrag): on the thumb the lines stay, and beside it the thumb's middle jumps
+// to the pressed place.
+func (c *Composer) barClick(y int) {
+	b := c.popBar
+	hit, top := c.popGrip.Press(c.popupBar(), y)
+	page := max(b.bar.Visible-1, 1)
+	if c.stash.Opened() {
+		switch hit {
+		case ScrollPageUp:
+			c.stashTop -= page
+		case ScrollPageDown:
+			c.stashTop += page
+		case ScrollJump:
+			c.stashTop = top
+		}
+		return
+	}
+	comp := c.live()
+	if comp == nil || comp.info || len(comp.items) == 0 {
+		return
+	}
+	switch hit {
+	case ScrollPageUp:
+		comp.idx = max(comp.idx-page, 0)
+	case ScrollPageDown:
+		comp.idx = min(comp.idx+page, len(comp.items)-1)
+	case ScrollJump:
+		c.popupTo(comp, top)
+		return
+	}
+	comp.moved = true
+}
+
+// popupBar returns the scrollbar beside the popup's lines as last drawn, at the lines' place now and lit where the pointer is on it.
+func (c *Composer) popupBar() Scrollbar {
+	b := c.popGrip.On(c.popBar.bar)
+	at := c.popTop
+	if c.stash.Opened() {
+		at = c.stashTop
+	}
+	b.Offset = min(max(at, 0), max(b.Total-b.Visible, 0))
+	return b
+}
+
+// popupTo shows the completion popup's lines from line top on. When the highlighted candidate left the visible lines, the highlight moves
+// onto the first candidate that starts among them.
+func (c *Composer) popupTo(comp *completion, top int) {
+	b := c.popBar
+	c.popTop = min(max(top, 0), max(len(b.lines)-b.bar.Visible, 0))
+	end := min(c.popTop+b.bar.Visible, len(b.lines))
+	first, last := slices.Index(b.lines, comp.idx), -1
+	for i := first; i >= 0 && i < len(b.lines) && b.lines[i] == comp.idx; i++ {
+		last = i
+	}
+	if first < c.popTop || last >= end {
+		for at := c.popTop; at < end; at++ {
+			if item := b.lines[at]; item >= 0 && (at == 0 || b.lines[at-1] != item) {
+				comp.idx = item
+				break
+			}
+		}
+		comp.moved = true
+	}
+	c.popSeen = popSeen{comp: comp, idx: comp.idx}
+}
+
+// PopupHeld reports whether the popup's scrollbar thumb is held through a drag, which its owner then passes on with PopupDrag.
+func (c *Composer) PopupHeld() bool { return c.popGrip.Holding() }
+
+// PopupDrag moves the popup's scrollbar thumb, held through a drag, to row, counted from the first row that Popup last returned, wherever
+// the pointer is. pressed is false when the pointer moved with no button down, and then the thumb is released. It reports whether the
+// thumb is held.
+func (c *Composer) PopupDrag(row int, pressed bool) bool {
+	top, held := c.popGrip.Drag(c.popupBar(), row-c.popBar.first, pressed)
+	if !held {
+		return false
+	}
+	if c.stash.Opened() {
+		c.stashTop = top
+		return true
+	}
+	if comp := c.live(); comp != nil && !comp.info && len(comp.items) > 0 {
+		c.popupTo(comp, top)
+	}
+	return true
+}
+
+// PopupHover lights the part of the popup's scrollbar under the pointer at column x on row, counted from the first row that Popup last
+// returned, and reports whether the lit part changed. A row of -1 means the pointer left the popup.
+func (c *Composer) PopupHover(x, row int) bool {
+	b := c.popBar
+	on := b.shown && row >= 0 && x >= b.x && row >= b.first && row < b.first+b.bar.Height
+	return c.popGrip.Hover(c.popupBar(), row-b.first, on)
+}
+
+// PopupWheel takes a wheel step over the popup, down for a positive step: it scrolls the stash panel's lines one line, and moves the
+// completion highlight one candidate. It reports false while no popup shows, and true while a popup shows, so the step never scrolls the
+// transcript under the popup.
+func (c *Composer) PopupWheel(step int) (tea.Cmd, bool) {
+	down := step > 0
+	switch {
+	case len(c.popItems) == 0:
+		return nil, false
+	case c.stash.Opened():
+		c.stashTop += step
+		return nil, true
+	case !c.Completing():
+		return nil, true
+	case down:
+		return c.Action("complete.next"), true
+	}
+	return c.Action("complete.prev"), true
+}
+
+// panelLine is a line in a surface panel's body: its styled text, which ends at the panel's text column, its plain text, the item it shows
+// (-1 for a line without an item), and whether it is lit, which paints its plain text on the highlight across the panel.
+type panelLine struct {
+	text, plain string
+	item        int
+	lit         bool
+}
+
+// panelBar is the scrollbar beside a surface panel's body as last laid out: whether it shows, its first column, its first row on the
+// panel, the scrollbar itself, and every body line's item (-1 for a line without an item).
+type panelBar struct {
+	shown    bool
+	x, first int
+	bar      Scrollbar
+	lines    []int
+}
+
+// panel lays a surface panel out w columns wide in at most h rows: the head rows, the body's lines from line top on in the rows that the
+// head, the foot and the panel's edges leave, most rows at most, beside the shared scrollbar in the panel's last column while the body runs
+// past them, then the foot rows, set off from the window's rows (panelled). The head and foot rows come padded to the panel's width. It
+// returns the rows, each row's item, the first body line shown, kept within the body, and the scrollbar beside the body.
+func (c *Composer) panel(head []string, body []panelLine, foot []string, w, h, most, top int) ([]string, []int, int, panelBar) {
+	t := c.theme
+	base := lipgloss.NewStyle().Foreground(t.Text).Background(t.Surface)
+	lit := lipgloss.NewStyle().Foreground(t.Bg).Background(t.Ice).Bold(true)
+	edges := space.Gap + 2*space.InsetY
+	rows := min(len(body), max(most, 1), max(h-edges-len(head)-len(foot), 1))
+	top = min(max(top, 0), max(len(body)-rows, 0))
+	// The lines and a lit line's light end before the rail, and the rail's columns stay the surface's whether or not the bar shows
+	width := paneLine(w)
+	var bar panelBar
+	if len(body) > rows {
+		bar = panelBar{shown: true, x: width, first: space.Gap + space.InsetY + len(head),
+			bar: c.popGrip.On(Scrollbar{Height: rows, Total: len(body), Offset: top, Visible: rows}), lines: make([]int, len(body))}
+		for i, l := range body {
+			bar.lines[i] = l.item
+		}
+	}
+	var col []string
+	if bar.shown {
+		col = bar.bar.Column(t)
+	}
+	surface := lipgloss.NewStyle().Background(t.Surface)
+	rail := base.Render(strings.Repeat(" ", max(w-width, 0)))
+	out := slices.Clone(head)
+	items := make([]int, len(head), len(head)+rows+len(foot))
+	for i := range items {
+		items[i] = -1
+	}
+	for k, l := range body[top : top+rows] {
+		row := l.text + base.Render(strings.Repeat(" ", max(width-ansi.StringWidth(l.text), 0)))
+		if l.lit {
+			row = lit.Render(render.Fit(l.plain, width))
+		}
+		if bar.shown {
+			row += base.Render(strings.Repeat(" ", max(w-width-render.BarWidth, 0))) + render.Paint(surface, col[k])
+		} else {
+			row += rail
+		}
+		out, items = append(out, row), append(items, l.item)
+	}
+	for range foot {
+		items = append(items, -1)
+	}
+	rowsOut, itemsOut := c.panelled(append(out, foot...), items, w)
+	return rowsOut, itemsOut, top, bar
+}
+
+// popup returns the candidates' completion rows in a popup w columns wide and at most h rows tall, the candidate that each row shows, -1
+// for any other row, and the scrollbar beside the candidates. The rows span the popup on its surface, their text runs between the blanks
+// that panelText leaves inside it, and panelled sets the popup off from the window's rows. Every name shows whole: a name wider than the
+// text wraps over more lines, and a description shows whole beside its name or, when any description does not fit beside its name, under
+// the candidates for the highlighted candidate only.
+func (c *Composer) popup(comp *completion, w, h int) ([]string, []int, panelBar) {
 	t := c.theme
 	base := lipgloss.NewStyle().Foreground(t.Text).Background(t.Surface)
 	dim := lipgloss.NewStyle().Foreground(t.TextDim).Background(t.Surface)
-	lit := lipgloss.NewStyle().Foreground(t.Bg).Background(t.Ice).Bold(true)
-	// The names take the width of the longest of them all, so their column stays where it is as the rows scroll. A description is whole or
-	// gone: when one of them does not fit beside its name, every row leaves its own out and the one of the highlighted row is said under
-	// the rows
-	names, whole := 0, true
+	lead, text := panelText(w)
+	room := max(text-len(lead), 1)
+	// The names take the longest name's width, so their column stays still as the rows scroll
+	names := 0
 	for _, item := range comp.items {
 		names = max(names, ansi.StringWidth(ansi.Strip(item)))
 	}
@@ -1773,81 +2183,129 @@ func (c *Composer) popup(comp *completion, w int) []string {
 		}
 		return ""
 	}
+	whole := names <= room
 	for i := range comp.items {
-		if desc := said(i); desc != "" && space.Lead+names+2+ansi.StringWidth(desc) > w {
+		if desc := said(i); desc != "" && names+render.ColumnGap+ansi.StringWidth(desc) > room {
 			whole = false
 		}
 	}
-	lead := strings.Repeat(" ", space.Lead)
-	// Lines of the popup: the candidates, with a heading over each run of one group once there is more than one group
-	type line struct {
-		item int
-		head string
-	}
+	// The popup has each candidate's lines, and a group heading over each group's first candidate once the candidates come in more than one
+	// group
 	headed := slices.ContainsFunc(comp.groups, func(group string) bool { return group != comp.groups[0] })
-	var lines []line
-	at := 0
+	var body []panelLine
+	at, end := 0, 0
 	for i := range comp.items {
 		if headed && (i == 0 || comp.groups[i] != comp.groups[i-1]) {
-			lines = append(lines, line{item: -1, head: comp.groups[i]})
+			for _, part := range strings.Split(render.Wrap(lang.Upper(comp.groups[i]), room), "\n") {
+				body = append(body, panelLine{text: dim.Bold(true).Render(lead + part), plain: lead + part, item: -1})
+			}
+		}
+		lit := i == comp.idx && !comp.info
+		if i == comp.idx {
+			at = len(body)
+		}
+		name := ansi.Strip(comp.items[i])
+		parts := []string{name}
+		if ansi.StringWidth(name) > room {
+			parts = strings.Split(render.Wrap(name, room), "\n")
+		}
+		for k, part := range parts {
+			plain, styled := lead+part, base.Render(lead+part)
+			if meta := said(i); k == 0 && meta != "" && whole {
+				gap := strings.Repeat(" ", names-ansi.StringWidth(part)+render.ColumnGap)
+				plain, styled = plain+gap+meta, styled+base.Render(gap)+dim.Render(meta)
+			}
+			body = append(body, panelLine{text: styled, plain: plain, item: i, lit: lit})
 		}
 		if i == comp.idx {
-			at = len(lines)
-		}
-		lines = append(lines, line{item: i})
-	}
-	// The window keeps the highlighted row in view, and the heading over it while it leads its group
-	from := 0
-	if at >= popupRows {
-		from = at - popupRows + 1
-	}
-	if at > 0 && lines[at-1].head != "" && at-1 < from {
-		from = at - 1
-	}
-	var rows []string
-	for _, l := range lines[from:min(from+popupRows, len(lines))] {
-		if l.item < 0 {
-			rows = append(rows, dim.Bold(true).Render(render.Fit(lead+lang.Upper(l.head), w, t)))
-			continue
-		}
-		name, desc := lead+ansi.Strip(comp.items[l.item]), ""
-		if text := said(l.item); text != "" && whole {
-			name, desc = lead+render.Fit(ansi.Strip(comp.items[l.item]), names, t)+"  ", text
-		}
-		row := render.Fit(name+desc, w, t)
-		if l.item == comp.idx && !comp.info {
-			rows = append(rows, lit.Render(row))
-			continue
-		}
-		cut := min(ansi.StringWidth(name), ansi.StringWidth(row))
-		rows = append(rows, base.Render(ansi.Truncate(row, cut, ""))+dim.Render(ansi.TruncateLeft(row, cut, "")))
-	}
-	if whole {
-		return rows
-	}
-	// As many lines as the longest description wraps to, so the popup keeps its height as the highlight moves
-	wrapped := func(text string) []string { return strings.Split(render.Wrap(text, max(w-space.Lead, 1)), "\n") }
-	under := 0
-	for i := range comp.items {
-		if desc := said(i); desc != "" {
-			under = max(under, len(wrapped(desc)))
+			end = len(body) - 1
 		}
 	}
-	var now []string
-	if desc := said(comp.idx); desc != "" && !comp.info {
-		now = wrapped(desc)
-	}
-	for i := range under {
-		text := ""
-		if i < len(now) {
-			text = now[i]
+	var foot []string
+	if !whole {
+		// As many lines as the longest description wraps to, so the popup keeps its height as the highlight moves, a block apart from the rows
+		wrapped := func(desc string) []string { return strings.Split(render.Wrap(desc, room), "\n") }
+		under := 0
+		for i := range comp.items {
+			if desc := said(i); desc != "" {
+				under = max(under, len(wrapped(desc)))
+			}
 		}
-		rows = append(rows, dim.Render(render.Fit(lead+text, w, t)))
+		var now []string
+		if desc := said(comp.idx); desc != "" && !comp.info {
+			now = wrapped(desc)
+		}
+		if under > 0 {
+			for range space.Gap {
+				foot = append(foot, base.Render(strings.Repeat(" ", w)))
+			}
+		}
+		for i := range under {
+			line := ""
+			if i < len(now) {
+				line = now[i]
+			}
+			foot = append(foot, dim.Render(render.Fit(lead+line, w)))
+		}
 	}
-	return rows
+	// Other candidates show from their first line. A highlight that moved, or other candidates, bring every line of the highlighted
+	// candidate into view, or its first lines when it is taller than the visible lines, and the heading over it while it leads its group.
+	// Any other drawing keeps the lines where the scrollbar left them
+	rows := min(len(body), popupRows, max(h-space.Gap-2*space.InsetY-len(foot), 1))
+	top := c.popTop
+	if seen := (popSeen{comp: comp, idx: comp.idx}); seen != c.popSeen {
+		if seen.comp != c.popSeen.comp {
+			top = 0
+		}
+		c.popSeen = seen
+		if end >= top+rows {
+			top = end - rows + 1
+		}
+		if at < top {
+			top = at
+		}
+		if at > 0 && body[at-1].item < 0 && at-1 < top && end-(at-1) < rows {
+			top = at - 1
+		}
+	}
+	out, items, top, bar := c.panel(nil, body, foot, w, h, popupRows, top)
+	c.popTop = top
+	return out, items, bar
 }
 
-// Paints the completion popup over the last rows of the lines above the composer, leaving the layout where it was
+// panelText returns the blanks that set a surface panel's text at its text column, and the text's end column: space.Lead, and the pane's
+// last text column, so the surface stays blank over the rail's columns at the right, where the panel's scrollbar shows. A panel too narrow
+// for one column of text past space.Lead sets its text at its first column.
+func panelText(w int) (string, int) {
+	text := min(paneLine(w), w-1)
+	if text <= space.Lead {
+		return "", max(text, 1)
+	}
+	return strings.Repeat(" ", space.Lead), text
+}
+
+// panelled returns a surface panel's rows, such as the completion popup rows, with space.InsetY surface rows above and under them, so no
+// text meets the panel's top or bottom edge, and space.Gap blank rows above everything, which part the panel from the window rows under
+// it. Each added row's item is -1.
+func (c *Composer) panelled(rows []string, items []int, w int) ([]string, []int) {
+	fill := lipgloss.NewStyle().Background(c.theme.Surface).Render(strings.Repeat(" ", w))
+	out := make([]string, 0, len(rows)+space.Gap+2*space.InsetY)
+	shows := make([]int, 0, cap(out))
+	for range space.Gap {
+		out, shows = append(out, ""), append(shows, -1)
+	}
+	for range space.InsetY {
+		out, shows = append(out, fill), append(shows, -1)
+	}
+	out, shows = append(out, rows...), append(shows, items...)
+	for range space.InsetY {
+		out, shows = append(out, fill), append(shows, -1)
+	}
+	return out, shows
+}
+
+// OverlayPopup paints the completion popup over the last rows above the composer and leaves the layout unchanged. Popup fits the popup into
+// those rows, so a popup taller than them, which would lose its first rows here, never comes.
 func OverlayPopup(above []string, popup []string) []string {
 	if len(popup) == 0 || len(above) == 0 {
 		return above
@@ -1857,15 +2315,14 @@ func OverlayPopup(above []string, popup []string) []string {
 	return above
 }
 
-// Cursor inside the input area, on the search line while a search runs
+// Cursor returns the cursor inside the input, or on the search line while a search runs. The input starts under the hint line and its gap.
 func (c *Composer) Cursor() *tea.Cursor {
 	if !c.focused {
 		return nil
 	}
-	// The input starts below the state's line, which button.y counts
 	if c.search != nil {
-		_, caret := c.search.query.Line(max(c.width-c.searchLabelWidth(), 1))
-		return tea.NewCursor(c.searchLabelWidth()+caret, c.button.y)
+		_, caret := c.search.query.Line(max(c.inputW-c.searchLabelWidth(c.inputW), 1))
+		return tea.NewCursor(min(c.searchLabelWidth(c.inputW)+caret, max(c.inputW-1, 0)), c.top)
 	}
 	var cur *tea.Cursor
 	if s := &c.drawn; s.ok && c.inputKey(s.key.w, s.key.h, s.key.iw) == s.key {
@@ -1877,7 +2334,11 @@ func (c *Composer) Cursor() *tea.Cursor {
 	} else if cur = c.ta.Cursor(); cur == nil {
 		return nil
 	}
-	cur.Y += c.button.y - c.cut
+	cur.Y += c.top - c.cut
+	// A caret on a row scrolled out of sight does not show the cursor
+	if cur.Y < c.top || cur.Y >= c.top+c.shown {
+		return nil
+	}
 	return cur
 }
 
@@ -1899,7 +2360,7 @@ func (c *Composer) Status() string {
 	}
 	// Images a label of the prompt attaches as it is sent, by name
 	if names := c.labelled(); len(names) > 0 {
-		parts = append(parts, lang.N(len(names), "%s attached", "%s attached", said.ListMore(3, names...)))
+		parts = append(parts, lang.N(len(names), "%s attached", "%s attached", said.List(names...)))
 	}
 	if folded := c.foldStatus(); folded != "" {
 		parts = append(parts, folded)
@@ -1935,7 +2396,7 @@ type historySearch struct {
 	// Whether only the prompts of the bound session are searched
 	mine bool
 	// Text of each ring entry in lower case, folded the first time the search looks at it, and whether it was, so a key typed into the
-	// query or a frame drawn while it runs folds no entry again
+	// query or a frame drawn while the search runs does not fold any entry again
 	folded []string
 	known  []bool
 }
@@ -2057,17 +2518,21 @@ func (c *Composer) keepMatch() tea.Cmd {
 	return nil
 }
 
-// searchHead returns what leads the search line: the search mark in the mark column, then at space.Lead the label and a blank before the
-// query.
-func (c *Composer) searchHead() string {
+// searchHead returns what leads the search line in w columns: the search mark in the mark column, then at space.Lead the label and a blank
+// before the query. A line too narrow for the whole label beside the narrowest query leaves the label out.
+func (c *Composer) searchHead(w int) string {
 	glyph := c.theme.Glyphs.Search
 	accent := lipgloss.NewStyle().Foreground(c.theme.Accent)
-	return accent.Render(glyph) + strings.Repeat(" ", max(space.Lead-ansi.StringWidth(glyph), 1)) + accent.Render(c.searchLabel()+" ")
+	head := accent.Render(glyph) + strings.Repeat(" ", max(space.Lead-ansi.StringWidth(glyph), 1))
+	if label := c.searchLabel() + " "; ansi.StringWidth(head)+ansi.StringWidth(label)+textLeast <= w {
+		head += accent.Render(label)
+	}
+	return head
 }
 
-// Columns the head of the search line takes before the query
-func (c *Composer) searchLabelWidth() int {
-	return ansi.StringWidth(c.searchHead())
+// searchLabelWidth returns the columns that the head of the search line takes before the query in w columns.
+func (c *Composer) searchLabelWidth(w int) int {
+	return ansi.StringWidth(c.searchHead(w))
 }
 
 // Label of the search line, its scope and whether the entry in view matches the query
@@ -2084,6 +2549,6 @@ func (c *Composer) searchLabel() string {
 
 // Line the composer shows while a search runs, the head and the query
 func (c *Composer) searchLine(w int) string {
-	query, _ := c.search.query.Line(max(w-c.searchLabelWidth(), 1))
-	return render.Fit(c.searchHead()+query, w, c.theme)
+	query, _ := c.search.query.Line(max(w-c.searchLabelWidth(w), 1))
+	return render.Fit(c.searchHead(w)+query, w)
 }

@@ -129,7 +129,8 @@ func writeSdist(out, version, source string, built install.Build) (string, error
 		if header.Typeflag == tar.TypeXGlobalHeader {
 			continue
 		}
-		// The member below the top folder of the source archive when it has one, which the folder of the sdist replaces
+		// rest is the member path below the source archive's top folder, if the archive has a top folder. The sdist folder replaces that top
+		// folder
 		rest := strings.TrimPrefix(path.Clean(header.Name), "./")
 		if top != "" {
 			rest = strings.TrimPrefix(rest, top+"/")
@@ -171,8 +172,8 @@ func writeSdist(out, version, source string, built install.Build) (string, error
 	return target, f.Close()
 }
 
-// Folder every member of the source archive is under, as git archive writes one with a prefix. Empty for an archive of the tree's files at
-// its root
+// topFolder returns the folder that contains every source archive member, which git archive writes with a prefix. It is empty for an
+// archive with the tree's files at its root
 func topFolder(source string) (string, error) {
 	in, err := os.Open(source)
 	if err != nil {

@@ -10,7 +10,8 @@ import (
 // Longest the copy of a parent's snapshot for a session that starts in its environment may take
 const seedTimeout = 10 * time.Second
 
-// Environment that keeps a snapshot of exports for each session whose commands run in it, and starts one from another's
+// seeder is an environment that keeps an export snapshot for each session that runs commands in it, and seeds a session's snapshot from
+// another session's snapshot
 type seeder interface {
 	Seed(ctx context.Context, session, parent string)
 }

@@ -205,7 +205,7 @@ func (g *Gateway) voice(ctx context.Context, link *Link, r *route, from Person, 
 	// Said is what the chat is told, and on that replies are read aloud from now on
 	said, on := "", false
 	if link.Platform.Soundless {
-		g.tell(ctx, link, r, link.Platform.Title+" plays no recordings, so replies come as text alone here.")
+		g.tell(ctx, link, r, link.Platform.Title+" can't play recordings, so replies are sent as text only.")
 		return nil
 	}
 	switch word := strings.ToLower(strings.TrimSpace(argument)); word {
@@ -427,8 +427,8 @@ func (h hearing) line(who, path string) string {
 	return "[" + sent + "]"
 }
 
-// What a user said aloud in a room, as the text of their message: the words of the recording the connection handed on, with the
-// recording itself let go. Nothing comes of silence, of what could not be heard, or of the same words heard twice in a row
+// overheard returns what a user said aloud in a room as their message's text: the transcript of the recording the connection passed on,
+// with the recording itself removed. Silence, inaudible speech and the same words twice in a row give nothing.
 func (g *Gateway) overheard(ctx context.Context, link *Link, message Message) (Message, bool) {
 	defer func() {
 		for _, file := range message.Files {
@@ -448,7 +448,7 @@ func (g *Gateway) overheard(ctx context.Context, link *Link, message Message) (M
 		}
 		text, err := speech.Transcribe(ctx, link.Config, file.Path, true)
 		if err != nil {
-			link.Log().Debug().Str("chat", message.Chat.ID).Err(err).Msg("What was said in a room could not be turned into text")
+			link.Log().Debug().Str("chat", message.Chat.ID).Err(err).Msg("A room recording could not be transcribed")
 			continue
 		}
 		if text = strings.TrimSpace(text); text != "" {
@@ -463,9 +463,9 @@ func (g *Gateway) overheard(ctx context.Context, link *Link, message Message) (M
 	said.Text, said.Files = text, nil
 	if link.Config.GetBool(speechconfig.EchoTranscripts) {
 		// A name that would call everyone in the server calls nobody when it is only what was heard
-		shown := strings.NewReplacer("@everyone", "@​everyone", "@here", "@​here").Replace(strs.Clip(text, 2000))
+		shown := strings.NewReplacer("@everyone", "@​everyone", "@here", "@​here").Replace(text)
 		if _, err := g.post(ctx, link, message.Chat, "🎙️ **"+strs.Filled(message.From.Name, "Someone")+":** "+shown, "", true); err != nil {
-			link.Log().Debug().Str("chat", message.Chat.ID).Err(err).Msg("What was said in a room could not be written in the chat")
+			link.Log().Debug().Str("chat", message.Chat.ID).Err(err).Msg("A room transcript could not be posted in the chat")
 		}
 	}
 	return said, true

@@ -14,8 +14,8 @@ var authors = map[string]string{room.KindMessage: room.ActorUser, room.KindReply
 	room.KindRenaming: room.ActorSystem, room.KindDisbanding: room.ActorSystem, room.KindClaim: room.ActorSystem,
 	room.KindLoss: room.ActorSystem}
 
-// Refusal of a room whose members no discussion can be held among: two to six, each addressed by a handle of its own whatever its case,
-// and none by a handle that addresses everyone
+// seats refuses a room that can't hold a discussion. A room needs two to six members, each with a unique handle regardless of case, and
+// no handle may address everyone
 func seats(found room.Room) error {
 	if n := len(found.Members); n < MinMembers || n > MaxMembers {
 		return broken("The room seats %d members, and a discussion is held among %d to %d.", n, MinMembers, MaxMembers)
@@ -71,7 +71,7 @@ func threadOf(event room.Event) (string, bool) {
 func placed(found room.Room, at room.Coordinates) (turn, error) {
 	member, ok := found.Member(at.Member)
 	if !ok {
-		return turn{}, broken("The log holds a reply of %s, whom the room does not seat.", at.Member)
+		return turn{}, broken("The log has a reply from %s, who is not seated in the room.", at.Member)
 	}
 	parsed, ok := parseTurn(at.Turn)
 	switch {
@@ -84,9 +84,9 @@ func placed(found room.Room, at room.Coordinates) (turn, error) {
 	return parsed, nil
 }
 
-// Refusal of events no decision can be made from: each of the room, after the one before it, under an id of its own, written as the
-// room's writers write its kind, and well formed as the policy writes it. A reply that settled with a reply of its own turn, and no
-// reply told twice how it ended
+// follow refuses an event log that can't support a decision. Each event must come from the room, follow the previous event, have a
+// unique id, come from the writer for its kind, and be well formed by the policy. A settled reply must match its own turn, and no reply
+// may report its outcome twice
 func follow(found room.Room, events []room.Event) error {
 	written := map[string]room.Event{}
 	outcomes := map[string]room.Event{}

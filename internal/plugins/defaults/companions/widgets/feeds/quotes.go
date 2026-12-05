@@ -21,13 +21,14 @@ type Source struct {
 	// What it covers and what it asks of a person, as the option of Ticker sources says it
 	About string
 	Terms Terms
-	// Where a user gets a key, for a source that needs one. Empty for one that needs none
+	// KeyAt is the address where a user gets a key, for a source that needs a key. It is empty when the source does not need a key
 	KeyAt  string
 	Budget Budget
 	// The symbol as the source spells it, false for one it does not cover
 	Spell func(symbol string) (string, bool)
-	// Question for the price of the symbol as spelled, with the key where it needs one, and for the prices of the day where another
-	// question holds them, nil where the first answer does or the free plan gives none
+	// Price and Series build the request for the symbol's price as spelled, with the key when the source needs a key, and the request
+	// for the day's prices when a second request returns them. Series is nil when the first answer has the day's prices or the free plan
+	// does not include them
 	Price, Series func(spelled, key string) Ask
 	// Least time the prices of the day are kept before they are asked again, as the source asks
 	SeriesEvery time.Duration
@@ -184,7 +185,7 @@ func cnbcSpelling(symbol string) (string, bool) {
 func gave(source, symbol string, keyed bool, answer Answer) error {
 	switch {
 	case answer.Status == http.StatusNotFound:
-		return Unknown{source + " has no prices of " + symbol + "."}
+		return Unknown{source + " has no prices for " + symbol + "."}
 	case keyed && answer.Status == http.StatusUnauthorized:
 		return wrongKey(source)
 	}
@@ -240,7 +241,7 @@ func readYahoo(symbol string, price Answer, _ *Answer) (Quote, error) {
 	}
 	if err := gave("Yahoo Finance", symbol, false, price); err != nil {
 		if _, unknown := err.(Unknown); unknown && json.Unmarshal(price.Body, &chart) == nil && chart.Chart.Error != nil {
-			return Quote{}, Unknown{"Yahoo Finance has no prices of " + symbol + ": " +
+			return Quote{}, Unknown{"Yahoo Finance has no prices for " + symbol + ": " +
 				strings.TrimSuffix(either(chart.Chart.Error.Description, chart.Chart.Error.Code), ".") + "."}
 		}
 		return Quote{}, err
@@ -249,11 +250,11 @@ func readYahoo(symbol string, price Answer, _ *Answer) (Quote, error) {
 		return Quote{}, unreadable("Yahoo Finance", err)
 	}
 	if failure := chart.Chart.Error; failure != nil {
-		return Quote{}, Unknown{"Yahoo Finance has no prices of " + symbol + ": " +
+		return Quote{}, Unknown{"Yahoo Finance has no prices for " + symbol + ": " +
 			strings.TrimSuffix(either(failure.Description, failure.Code), ".") + "."}
 	}
 	if len(chart.Chart.Result) == 0 {
-		return Quote{}, Unknown{"Yahoo Finance has no prices of " + symbol + "."}
+		return Quote{}, Unknown{"Yahoo Finance has no prices for " + symbol + "."}
 	}
 	result := chart.Chart.Result[0]
 	q := Quote{Symbol: symbol, Currency: result.Meta.Currency, Price: result.Meta.RegularMarketPrice, Previous: result.Meta.ChartPreviousClose}
@@ -293,7 +294,7 @@ func readCNBC(symbol string, price Answer, series *Answer) (Quote, error) {
 	}
 	found := quote.FormattedQuoteResult.FormattedQuote
 	if len(found) == 0 || found[0].Code != 0 || found[0].Last == "" {
-		return Quote{}, Unknown{"CNBC has no prices of " + symbol + "."}
+		return Quote{}, Unknown{"CNBC has no prices for " + symbol + "."}
 	}
 	last, err := figure(found[0].Last)
 	if err != nil {
@@ -447,7 +448,7 @@ func readFinnhub(symbol string, price Answer, _ *Answer) (Quote, error) {
 		return Quote{}, unreadable("Finnhub", err)
 	}
 	if quote.Current == 0 && quote.At == 0 {
-		return Quote{}, Unknown{"Finnhub has no prices of " + symbol + "."}
+		return Quote{}, Unknown{"Finnhub has no prices for " + symbol + "."}
 	}
 	return Quote{Symbol: symbol, Currency: "USD", Price: quote.Current, Previous: quote.Previous}, nil
 }
@@ -476,12 +477,12 @@ func readAlpha(symbol string, price Answer, _ *Answer) (Quote, error) {
 	case strings.Contains(strings.ToLower(quote.Error), "apikey"):
 		return Quote{}, wrongKey("Alpha Vantage")
 	case quote.Error != "":
-		return Quote{}, Unknown{"Alpha Vantage has no prices of " + symbol + "."}
+		return Quote{}, Unknown{"Alpha Vantage has no prices for " + symbol + "."}
 	case quote.Information != "" || quote.Note != "":
 		return Quote{}, Refused{"Alpha Vantage gave no price of " + symbol + ": " + strings.TrimSuffix(either(quote.Information, quote.Note),
 			".") + "."}
 	case quote.Quote.Price == "":
-		return Quote{}, Unknown{"Alpha Vantage has no prices of " + symbol + "."}
+		return Quote{}, Unknown{"Alpha Vantage has no prices for " + symbol + "."}
 	}
 	last, err := figure(quote.Quote.Price)
 	if err != nil {

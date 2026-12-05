@@ -12,10 +12,10 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
 )
 
-// Monday the first of these cases starts on, at noon in no zone
+// monday is the first case's Monday, at noon in UTC.
 var monday = time.Date(2026, 11, 2, 12, 0, 0, 0, time.UTC)
 
-// Moments of the series on the days after the first Monday, one each
+// on returns one moment in the series on each given day after the first Monday.
 func on(series int, days ...int) []Moment {
 	var out []Moment
 	for _, day := range days {
@@ -24,7 +24,7 @@ func on(series int, days ...int) []Moment {
 	return out
 }
 
-// Text of a row as the terminal shows it, and the cells it takes
+// shown returns a row's text, which the terminal shows, and its width in cells.
 func shown(row []ChartRun) (string, int) {
 	var b strings.Builder
 	for _, run := range row {
@@ -33,7 +33,7 @@ func shown(row []ChartRun) (string, int) {
 	return b.String(), ansi.StringWidth(b.String())
 }
 
-// Cells of the bars of each series in a row
+// barsOf returns the bar cells per series in a row.
 func barsOf(row []ChartRun) map[int]int {
 	out := map[int]int{}
 	for _, run := range row {
@@ -55,7 +55,7 @@ func TestTheStretchesOfATimeline(t *testing.T) {
 	}
 	first := stretches[0]
 	if first.Label != "2 Nov" || first.Total() != 2 || len(first.Moments) != 3 || !slices.Equal(first.Counts, []int{2, 0}) {
-		t.Fatalf("first day %+v: a moment of no series counts nowhere and stays among its moments", first)
+		t.Fatalf("first day %+v: a moment without a series counts nowhere and stays among the moments", first)
 	}
 	last := stretches[3]
 	if !slices.Equal(stretches[2].Counts, []int{1, 1}) || last.Label != "11 Nov" || !last.End.Equal(last.Start.AddDate(0, 0, 1)) {
@@ -97,13 +97,16 @@ func TestTheRowsOfAChartAtEveryWidth(t *testing.T) {
 	if len(stretches) != 4 || stretches[2].Total() != 5 {
 		t.Fatalf("stretches %+v", stretches)
 	}
+	const inset = 2
+	side := strings.Repeat(" ", inset)
 	for _, width := range []int{40, 72, 120} {
-		rows := Timeline(stretches, width, marks)
+		rows := Timeline(stretches, width, inset, marks)
 		if len(rows) != len(stretches)+1 {
 			t.Fatalf("width %d: %d rows for %d stretches and the trail", width, len(rows), len(stretches))
 		}
-		// Labels of five cells, the axis, the spaces, counts of three cells and the widest note with its two spaces
-		barW := width - 5 - 1 - 4 - 3 - 8
+		// The labels take five cells, the axis takes the inset on each side, then come a column gap, three cells of counts, and the widest
+		// note after its column gap
+		barW := width - 5 - (inset + 1 + inset) - ColumnGap - 3 - (ColumnGap + 6)
 		for i, row := range rows[:len(stretches)] {
 			text, cells := shown(row)
 			if cells > width {
@@ -121,7 +124,7 @@ func TestTheRowsOfAChartAtEveryWidth(t *testing.T) {
 		}
 		newest, _ := shown(rows[len(stretches)-1])
 		busiest, _ := shown(rows[2])
-		if !strings.HasSuffix(newest, "◀ now") || !strings.HasSuffix(busiest, "☄ peak") || !strings.HasPrefix(busiest, "6 Nov │ ") {
+		if !strings.HasSuffix(newest, "◀ now") || !strings.HasSuffix(busiest, "☄ peak") || !strings.HasPrefix(busiest, "6 Nov"+side+"│"+side) {
 			t.Fatalf("width %d: newest %q, busiest %q", width, newest, busiest)
 		}
 		trailRow, cells := shown(rows[len(stretches)])
@@ -132,13 +135,13 @@ func TestTheRowsOfAChartAtEveryWidth(t *testing.T) {
 			t.Fatalf("width %d: recency from %v to %v", width, rows[0][0].Recency, rows[len(stretches)-1][0].Recency)
 		}
 	}
-	narrow := Timeline(stretches, 24, marks)
+	narrow := Timeline(stretches, 24, inset, marks)
 	for _, row := range narrow {
 		if text, _ := shown(row); strings.Contains(text, "now") || strings.Contains(text, "peak") {
 			t.Fatalf("a narrow chart keeps its notes: %q", text)
 		}
 	}
-	if Timeline(nil, 80, marks) != nil {
+	if Timeline(nil, 80, inset, marks) != nil {
 		t.Fatal("a chart of nothing has rows")
 	}
 }

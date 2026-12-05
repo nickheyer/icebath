@@ -178,17 +178,23 @@ func (p *page) programPage(k kind, name string) tea.Cmd {
 		Detail: func(i int) []string {
 			switch row := rows[i]; {
 			case row.use:
-				return []string{"Have " + name + " do the work of " + strings.ToLower(k.title) + " from now on."}
+				return []string{"Use " + name + " for " + strings.ToLower(k.title) + "."}
 			case row.field != nil:
 				return fieldDetail(row.field)
 			case row.setting != nil:
-				return p.options.Detail(row.setting, view.Cut(i, 2))
+				return p.options.Detail(row.setting)
 			case row.rename:
 				return []string{"Give the command another name."}
 			}
 			return []string{"Take the command out of icebath."}
 		},
-		Empty: func() string { return tui.Waiting(p.loaded, p.err, "The command "+name+" is no longer there.") },
+		Facts: func(i int) []render.Fact {
+			if field := rows[i].field; field != nil {
+				return []render.Fact{{Label: "Allowed", Value: field.GetBounds()}}
+			}
+			return p.options.Facts(rows[i].setting)
+		},
+		Empty: func() string { return tui.Waiting(p.loaded, p.err, "There is no command "+name+".") },
 		Hints: func(_ *cards.List, i int) []wm.Hint {
 			if i < 0 || i >= len(rows) {
 				return nil
@@ -261,9 +267,6 @@ func fieldDetail(field *configv1.Setting) []string {
 	lines := []string{field.GetDescription()}
 	if help := field.GetHelp(); help != "" {
 		lines = append(lines, help)
-	}
-	if bounds := field.GetBounds(); bounds != "" {
-		lines = append(lines, bounds)
 	}
 	return lines
 }
@@ -430,7 +433,7 @@ func (p *page) namesList(k kind, name string, field *configv1.Setting) tea.Cmd {
 		Columns: []render.Column{{Flex: 1}},
 		// The very rows while the value of the field reads as before, so the list compares nothing
 		Rows:  held,
-		Empty: func() string { return "No " + noun + "s yet. " + p.kit.Env.Keys.Reach("hub.add") + " adds one." },
+		Empty: func() string { return "No " + noun + "s yet." },
 		Free:  map[string]bool{"hub.add": true},
 		Hints: func(_ *cards.List, i int) []wm.Hint {
 			if i < 0 {

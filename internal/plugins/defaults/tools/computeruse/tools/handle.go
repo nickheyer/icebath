@@ -67,7 +67,7 @@ var (
 	keyAliases = map[string]string{"command": "cmd", "control": "ctrl", "alt": "option", "⌘": "cmd", "⌥": "option", "windows": "win", "super": "win",
 		"meta": "win"}
 	keySplit = regexp.MustCompile(`\s*[+\-]\s*`)
-	// Shell patterns no text typed may hold
+	// blockedTyped lists shell patterns that typed text must not contain
 	blockedTyped = []string{`curl\s+[^|]*\|\s*bash`, `curl\s+[^|]*\|\s*sh`, `wget\s+[^|]*\|\s*bash`, `\bsudo\s+rm\s+-[rf]`, `\brm\s+-rf\s+/\s*$`,
 		`:\s*\(\)\s*\{\s*:\|:\s*&\s*\}`}
 	blockedTypedRe = func() []*regexp.Regexp {
@@ -205,7 +205,7 @@ func summarize(action string, args map[string]any) string {
 	case "scroll":
 		return "Scroll " + strings.Trim(show(arg(args, "direction", "down")), "'") + " by " + strings.Trim(show(arg(args, "amount", 3.0)), "'") + fg
 	case "type":
-		return "Type “" + strs.Fit(text(args, "text", ""), 61, "...") + "”" + fg
+		return "Type “" + text(args, "text", "") + "”" + fg
 	case "key":
 		return "Press " + show(arg(args, "keys", "")) + fg
 	case "focus_app":
@@ -273,7 +273,7 @@ func (r *registrant) handle(ctx context.Context, tc *tools.Call) string {
 		return taken(action, err)
 	}
 	desktop.Ready(ctx, cfg)
-	// Input on the agent's own screen steals no focus of the user's, so it is delivered in the foreground unless the call says otherwise
+	// Input on the agent's own screen does not take focus from the user, so it is delivered in the foreground unless the call says otherwise
 	if s, ok := actions[action]; ok && s.input && args["delivery_mode"] == nil && r.onScreen(ctx, cfg) {
 		args["delivery_mode"] = "foreground"
 	}

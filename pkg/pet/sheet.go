@@ -97,8 +97,8 @@ func (s *Sheet) row(row int) []*image.NRGBA {
 	return frames
 }
 
-// Frames of Look: the sixteen ways the pet looks in the order of Directions, then the neutral frame facing front when the sheet has one;
-// none for a sheet of the first layout or one with a blank cell among the sixteen
+// Looks returns the Look frames: one for each of the pet's sixteen look directions, in direction order, then the neutral front-facing
+// frame when the sheet has that frame. It returns nil when the sheet uses the first layout or has a blank cell among the sixteen.
 func (s *Sheet) Looks() []*image.NRGBA {
 	if !s.looking() {
 		return nil

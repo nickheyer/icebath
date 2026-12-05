@@ -22,8 +22,8 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// How long the hook folders of a profile as last read are used before their files are looked at again, so a folder dropped in or changed
-// is taken up within it and a firing of every piece of a reply costs no look at the disk
+// rescan is how long a profile's hook folders are cached before their files are read again, so an added or changed folder is picked up
+// within this time, and firing hooks for each reply piece does not read the disk
 const rescan = 2 * time.Second
 
 // Where a hook folder comes from

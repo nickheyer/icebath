@@ -62,6 +62,9 @@ type widgetCard struct {
 	// Count that moves each time what it shows changed, and what was drawn of it: its lines, its box and its view
 	version          uint64
 	lines, box, text drawing
+	// scroll scrolls a modal widget's lines beside its scrollbar while they run past its window, and boxScroll an ambient widget's lines
+	// beside the scrollbar inside its box
+	scroll, boxScroll toolsapp.Scroller
 }
 
 // What was drawn of a widget: at what size, in what look and of which version of what it shows
@@ -71,9 +74,11 @@ type drawing struct {
 	look       theme.ID
 	version    uint64
 	lines      []string
-	text       string
-	// inset is the number of columns between the box border and its lines.
+	// inset is the number of columns between the box border and its lines. top is the first visible line, and lit is the scrollbar part lit
+	// under the pointer when the box was drawn.
 	inset int
+	top   int
+	lit   render.ScrollPart
 }
 
 // Whether the drawing was made at the size, in the look and of the version
@@ -107,14 +112,9 @@ func (c *widgetCard) Status() string {
 	return cmp.Or(printable(c.spec.GetHelp()), hint)
 }
 
-// Size of the window of a modal widget: its own width or seven tenths of the screen, six tenths of the screen tall
+// MinSize opens a modal widget's window like a hub: its own width or the hub width, centered on a large screen and covering a small one.
 func (c *widgetCard) MinSize() (int, int) {
-	w, h := c.shelf.kit.WM.Size()
-	width := int(c.spec.GetWidth())
-	if width <= 0 {
-		width = w * 7 / 10
-	}
-	return min(width, max(w-8, 20)), max(h*6/10, 8)
+	return cards.DialogSize(c.shelf.kit.WM.Size, max(int(c.spec.GetWidth()), 0), 0)
 }
 
 // Whether the widget takes the keys pressed over it: it says it does and its last call did not fail
@@ -159,10 +159,17 @@ func (c *widgetCard) redraw() {
 	}
 }
 
-// Shows why the widget's last call failed in its place, the keys pressed meanwhile let go of
-func (c *widgetCard) fail(reason string) {
-	c.failed, c.pending = strs.Line(reason), nil
+// fail keeps the reason that the widget's last call failed and drops the keys pressed in the meantime. The widget keeps showing what
+// it drew last, and a toast says why the call failed, once for each new reason.
+func (c *widgetCard) fail(reason string) tea.Cmd {
+	line := strs.Line(reason)
+	again := line == c.failed
+	c.failed, c.pending = line, nil
 	c.redraw()
+	if again {
+		return nil
+	}
+	return wm.Notify(c.Title()+": "+line, wm.Error)
 }
 
 // Has the extension render the widget at a size it was not asked for yet, once for each size, the size kept while it opens for its first
@@ -196,8 +203,7 @@ func (c *widgetCard) render() tea.Cmd {
 			c.landed = sent
 			defer c.rearm()
 			if err != nil {
-				c.fail(tui.Reason(err))
-				return nil
+				return c.fail(tui.Reason(err))
 			}
 			view := response.GetView()
 			if c.drawn && c.failed == "" && proto.Equal(view, c.view) {
@@ -273,9 +279,9 @@ func (c *widgetCard) rearm() {
 	}
 }
 
-// Refreshes a widget on its interval off the UI loop until the run is ended: its tick when it answers one, then its lines at the size. A
-// refresh that changed nothing it holds or shows, or failed as it shows already, goes no further. Any other goes to the UI loop, which ends
-// the run and starts the next from what the widget holds then
+// refreshes updates a widget on its interval, off the UI loop, until the run ends: first a tick when the widget ticks, then its lines at the
+// current size. A refresh that did not change the widget's state or view, or that failed with the error already shown, waits for the next
+// interval. Any other refresh goes to the UI loop, which ends the run and starts the next run from the widget's new state
 func refreshes(ctx context.Context, c *widgetCard, from outset) {
 	timer := time.NewTimer(from.every)
 	defer timer.Stop()
@@ -320,9 +326,9 @@ func (got answer) news(from outset) bool {
 	return from.failed != "" || !proto.Equal(got.view, from.view)
 }
 
-// Takes what a refresh came to, unless its run was ended meanwhile: the state it answered, then the lines it rendered while the widget is
-// still the size they were asked at, otherwise its lines asked for again at the size it is now. A tick that failed shows why and stops the
-// refreshing until the widgets are read again. Any other refresh starts the next run from what the widget holds now
+// refreshed takes a refresh's result, unless its run ended in the meantime: the state it answered, then the lines it rendered while the
+// widget's size is still their requested size, otherwise the lines requested again at the current size. A failed tick raises a toast
+// and stops the refreshing until the widgets are read again. Any other refresh starts the next run from the widget's current state.
 func (c *widgetCard) refreshed(ctx context.Context, from outset, got answer) tea.Cmd {
 	switch {
 	case ctx.Err() != nil || c.closed:
@@ -330,8 +336,7 @@ func (c *widgetCard) refreshed(ctx context.Context, from outset, got answer) tea
 	case got.ticked != nil:
 		c.pause()
 		c.ticking = false
-		c.fail(tui.Reason(got.ticked))
-		return nil
+		return c.fail(tui.Reason(got.ticked))
 	case !got.open:
 		return c.close()
 	}
@@ -340,7 +345,7 @@ func (c *widgetCard) refreshed(ctx context.Context, from outset, got answer) tea
 	var cmd tea.Cmd
 	switch {
 	case got.failed != nil:
-		c.fail(tui.Reason(got.failed))
+		cmd = c.fail(tui.Reason(got.failed))
 	case got.rendered && from.cols == c.askC && from.rows == c.askR:
 		// Newer than every render that was sent before it, which leaves them out when they land after it
 		c.sent++
@@ -368,9 +373,9 @@ func (c *widgetCard) change(call func(ctx context.Context, state []byte) (*proto
 			case c.closed:
 				return nil
 			case err != nil:
-				c.fail(tui.Reason(err))
+				cmd := c.fail(tui.Reason(err))
 				c.rearm()
-				return nil
+				return cmd
 			case !next.GetOpen():
 				return c.close()
 			}
@@ -444,6 +449,21 @@ func (c *widgetCard) gone() tea.Cmd {
 
 func (c *widgetCard) Update(msg tea.Msg) (wm.Card, tea.Cmd) {
 	switch msg := msg.(type) {
+	case tea.MouseWheelMsg:
+		switch msg.Button {
+		case tea.MouseWheelUp:
+			c.scroll.Scroll(-1)
+		case tea.MouseWheelDown:
+			c.scroll.Scroll(1)
+		}
+	case tea.MouseClickMsg:
+		if msg.Button == tea.MouseLeft {
+			c.scroll.Press(msg.X, msg.Y)
+		}
+	case tea.MouseMotionMsg:
+		c.scroll.Drag(msg.Y, msg.Button != tea.MouseNone)
+	case tea.MouseReleaseMsg:
+		c.scroll.Release()
 	case wm.ClosedMsg:
 		c.forget()
 	case wm.FocusMsg:
@@ -460,8 +480,8 @@ func (c *widgetCard) Update(msg tea.Msg) (wm.Card, tea.Cmd) {
 	return c, nil
 }
 
-// A key pressed over the widget: the interrupt key always closes it, the close keys close one that takes no keys, and every other key goes
-// to one that takes them
+// pressKey handles a key pressed over the widget. The interrupt key always closes it. For a widget without input, the close keys close it
+// and the moving keys scroll its lines. A widget with input gets every other key.
 func (c *widgetCard) pressKey(press tea.KeyPressMsg) tea.Cmd {
 	bound := c.shelf.kit.Env.Keys.Lookup([]string{keys.Palette, keys.Panel}, press)
 	closes := slices.Contains(bound, "palette.close") || slices.Contains(bound, "panel.close")
@@ -469,10 +489,28 @@ func (c *widgetCard) pressKey(press tea.KeyPressMsg) tea.Cmd {
 	case slices.Contains(bound, "interrupt"), !c.takes() && closes:
 		return c.close()
 	case !c.takes():
+		for _, id := range bound {
+			switch id {
+			case "palette.up":
+				c.scroll.Scroll(-1)
+			case "palette.down":
+				c.scroll.Scroll(1)
+			case "palette.page.up":
+				c.scroll.Scroll(-c.scroll.Page())
+			case "palette.page.down":
+				c.scroll.Scroll(c.scroll.Page())
+			}
+		}
 		return nil
 	}
 	return c.press(keyOf(press))
 }
+
+// Grabs reports whether a press on the cell grabs the thumb on the scrollbar beside the widget's lines, so the drag moves the thumb.
+func (c *widgetCard) Grabs(x, y int) bool { return c.scroll.Grabs(x, y) }
+
+// Hover lights the part of the scrollbar beside the widget's lines under the pointer, and reports whether that changed.
+func (c *widgetCard) Hover(x, y int) bool { return c.scroll.Hover(x, y) }
 
 // Key as widgets read it: the text it typed, and its name such as esc, enter or up without its modifiers
 func keyOf(press tea.KeyPressMsg) *protocolv1.Key {
@@ -483,23 +521,33 @@ func keyOf(press tea.KeyPressMsg) *protocolv1.Key {
 		Shift: key.Mod.Contains(tea.ModShift)}
 }
 
-// View sets the widget's lines at space.Lead, like the text in every other window, and the extension lays them out in the columns after
-// space.Lead.
+// View sets the widget's lines at space.Lead and ends them space.Rail columns before the right edge, like the text in every other pane,
+// and the extension lays them out in the columns between. Lines that run past the window scroll beside the scrollbar in the rail. A window
+// too narrow for a column there gives the lines its full width, and they scroll by the wheel and the keys alone.
 func (c *widgetCard) View(width, height int) string {
 	t := c.shelf.kit.Env.Theme
-	cols := max(width-space.Lead, 1)
+	cols, at := width-space.Lead-space.Rail, lead
+	railed := cols >= 1
+	if !railed {
+		cols, at = max(width, 1), ""
+	}
 	c.fit(cols, height)
 	if c.waiting() {
-		return lead + c.spinner(t)
+		c.scroll.Hide()
+		return cards.LoadingView(width, height, c.opened, t)
 	}
 	if !c.text.of(width, height, t.ID(), c.seen()) {
 		lines := slices.Clone(c.linesAt(cols, height, t))
 		for i, line := range lines {
-			lines[i] = lead + line
+			lines[i] = at + line
 		}
-		c.text = drawing{set: true, cols: width, rows: height, look: t.ID(), version: c.seen(), text: strings.Join(lines, "\n")}
+		c.text = drawing{set: true, cols: width, rows: height, look: t.ID(), version: c.seen(), lines: lines}
 	}
-	return c.text.text
+	if !railed {
+		return strings.Join(c.scroll.Bare(c.text.lines, 0, 0, width, height), "\n")
+	}
+	km := c.shelf.kit.Env.Keys
+	return strings.Join(c.scroll.Lay(c.text.lines, 0, 0, width, height, km.First("palette.page.up"), km.First("palette.page.down"), nil, t), "\n")
 }
 
 // lead is the run of blanks that sets a widget's lines at space.Lead.
@@ -508,35 +556,29 @@ var lead = strings.Repeat(" ", space.Lead)
 // Line breaks and tabs of the text of a span, each made a space so the span stays on its line
 var flat = strings.NewReplacer("\r\n", " ", "\n", " ", "\r", " ", "\t", " ")
 
-// Lines of the widget at most the size, each span in the style of its role and each picture drawn by the kit in the rows it needs from
-// its line on, or why its last call failed, kept until what it shows, the size or the look changes, or a picture it draws came ready
+// linesAt returns every line of the widget at the width, each span styled for its role and each picture drawn by the kit in the rows it
+// needs, at most rows rows, starting at its line. Lines past rows scroll into view beside the widget's scrollbar. After a failed call the
+// widget shows its last lines, because a toast says why the call failed. The lines are kept until the widget's content, the size or the
+// look changes, or a picture it draws is ready.
 func (c *widgetCard) linesAt(cols, rows int, t theme.Theme) []string {
 	g := c.shelf.kit.Env.Graphics
 	if c.lines.of(cols, rows, t.ID(), c.seen()) {
 		return c.lines.lines
 	}
 	var out []string
-	if c.failed != "" {
-		out = cards.WrapStyled(c.Title()+": "+c.failed, cols, t.Alarm)
-		out = out[:min(len(out), rows)]
-	} else {
-		for _, line := range c.view.GetLines() {
-			if len(out) >= rows {
-				break
+	for _, line := range c.view.GetLines() {
+		if picture := line.GetPicture(); len(picture) > 0 {
+			if g != nil && !t.Plain {
+				drawn, _ := g.Picture(picture).Rows(cols, rows, t.Surface)
+				out = append(out, drawn...)
 			}
-			if picture := line.GetPicture(); len(picture) > 0 {
-				if g != nil && !t.Plain {
-					drawn, _ := g.Picture(picture).Rows(cols, rows-len(out), t.Surface)
-					out = append(out, drawn...)
-				}
-				continue
-			}
-			var b strings.Builder
-			for _, span := range line.GetSpans() {
-				b.WriteString(c.shelf.spanStyles.of(span, t).Render(flat.Replace(ansi.Strip(span.GetText()))))
-			}
-			out = append(out, render.Truncate(b.String(), cols, t))
+			continue
 		}
+		var b strings.Builder
+		for _, span := range line.GetSpans() {
+			b.WriteString(c.shelf.spanStyles.of(span, t).Render(flat.Replace(ansi.Strip(span.GetText()))))
+		}
+		out = append(out, strings.Split(render.Wrap(b.String(), cols), "\n")...)
 	}
 	c.lines = drawing{set: true, cols: cols, rows: rows, look: t.ID(), version: c.seen(), lines: out}
 	return out
@@ -545,48 +587,88 @@ func (c *widgetCard) linesAt(cols, rows int, t theme.Theme) []string {
 // Count that moves each time what the widget shows changed, the pictures the kit laid out for it coming ready among that
 func (c *widgetCard) seen() uint64 { return c.version + c.shelf.kit.Env.Graphics.Laid() }
 
-// Framed box of an ambient widget at most the columns and rows, its command in the top edge and a spinner in it while it loads, its lines
-// set off from the border by the inset every frame keeps: space.InsetX columns, space.CompactInsetX on a narrow terminal, and space.InsetY
-// rows, which a box too short to show a line otherwise goes without. None for one that shows nothing, or where there is no room for one
+// boxAt returns an ambient widget's framed box, at most cols columns wide and rows rows tall, with its command in the top edge and a spinner
+// in it while it loads. Its lines sit the current frame inset from each side and space.InsetY rows from the top and bottom edges, and end
+// space.Rail columns short of the right inset, where the box's scrollbar shows while the lines run past the box. It returns nil when the
+// widget shows nothing, or when the box with its inset and one line does not fit, so the box is left out whole rather than drawn without its
+// inset.
 func (c *widgetCard) boxAt(cols, rows int, t theme.Theme) []string {
 	width := int(c.spec.GetWidth())
 	if width <= 0 {
 		width = ambientWidth
 	}
 	width = min(width, cols-2)
-	mx, my := space.InsetX, space.InsetY
-	if screen, _ := c.shelf.kit.WM.Size(); screen <= space.CompactCols {
-		mx = space.CompactInsetX
-	}
-	if rows-2-2*my < 1 {
-		my = 0
-	}
+	mx, my := c.shelf.kit.Env.InsetX(), space.InsetY
 	inner, across := rows-2-2*my, width-2-2*mx
 	if width < narrowest || inner < 1 || across < 1 {
+		c.boxScroll.Hide()
 		return nil
 	}
-	c.fit(across, inner)
-	if c.box.of(width, inner, t.ID(), c.seen()) && c.box.inset == mx {
-		return c.box.lines
+	text, railed := across-space.Rail, true
+	if text < 1 {
+		text, railed = across, false
+	}
+	c.fit(text, inner)
+	if b := c.box; b.of(width, inner, t.ID(), c.seen()) && b.inset == mx && b.top == c.boxScroll.Top() && b.lit == c.boxScroll.Bar().Lit() {
+		return b.lines
 	}
 	lines := []string{c.spinner(t)}
 	if !c.loading() {
-		lines = c.linesAt(across, inner, t)
+		lines = c.linesAt(text, inner, t)
 	}
 	var out []string
 	if len(lines) > 0 {
-		height := len(lines) + 2 + 2*my
+		shown := min(len(lines), inner)
+		var laid []string
+		if railed {
+			laid = c.boxScroll.Lay(lines, 1+mx, 1+my, across, shown, "", "", nil, t)
+		} else {
+			laid = c.boxScroll.Bare(lines, 1+mx, 1+my, across, shown)
+		}
+		height := shown + 2 + 2*my
 		buf := uv.NewBuffer(width, height)
 		paint := cards.NewPainter(buf, t)
 		paint.Panel(0, 0, width, height, c.Title(), 1)
-		paint.Lines(1+mx, 1+my, across, len(lines), lines)
+		paint.Lines(1+mx, 1+my, across, shown, laid)
 		out = make([]string, height)
 		for y := range out {
 			out[y] = buf.Line(y).Render()
 		}
+	} else {
+		c.boxScroll.Hide()
 	}
-	c.box = drawing{set: true, cols: width, rows: inner, look: t.ID(), version: c.seen(), lines: out, inset: mx}
+	c.box = drawing{set: true, cols: width, rows: inner, look: t.ID(), version: c.seen(), lines: out, inset: mx, top: c.boxScroll.Top(),
+		lit: c.boxScroll.Bar().Lit()}
 	return out
+}
+
+// boxPointer handles a mouse message at a cell in an ambient widget's box, counted from the box's first cell. A wheel turn scrolls the box's
+// lines by a row, a press on a cap pages, a press on the track grabs the thumb, and a drag moves the grabbed thumb until the button comes up.
+// It reports whether the box changed, and only then has it drawn again.
+func (c *widgetCard) boxPointer(x, y int, msg tea.MouseMsg) bool {
+	top, lit := c.boxScroll.Top(), c.boxScroll.Bar().Lit()
+	switch msg := msg.(type) {
+	case tea.MouseWheelMsg:
+		switch msg.Button {
+		case tea.MouseWheelUp:
+			c.boxScroll.Scroll(-1)
+		case tea.MouseWheelDown:
+			c.boxScroll.Scroll(1)
+		}
+	case tea.MouseClickMsg:
+		if msg.Button == tea.MouseLeft {
+			c.boxScroll.Press(x, y)
+		}
+	case tea.MouseMotionMsg:
+		c.boxScroll.Drag(y, msg.Button != tea.MouseNone)
+	case tea.MouseReleaseMsg:
+		c.boxScroll.Release()
+	}
+	if c.boxScroll.Top() == top && c.boxScroll.Bar().Lit() == lit {
+		return false
+	}
+	c.shelf.changed()
+	return true
 }
 
 // Styles of the spans of widgets in one look, each made the first time a span of its kind is drawn

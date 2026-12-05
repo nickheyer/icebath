@@ -350,28 +350,6 @@ func (h Hearing) Ready() bool {
 	return h.Recording == nil && h.Recognition == nil
 }
 
-// The one thing to do as the second line of the page of Voice says it, naming the row of that page that does it. Empty while voice can hear
-// you
-func (h Hearing) Line() string {
-	switch {
-	case h.Recording != nil:
-		return strings.TrimSpace("Voice can't hear you yet: " + h.Recording.Cause + ". " + h.Recording.Fix)
-	case h.Recognition != nil:
-		return strings.TrimSpace("Voice can't hear you yet: " + h.Recognition.GetCause() + ". " + Fix(h.Recognition, "Speech to text"))
-	}
-	return ""
-}
-
-// What keeps replies from being read aloud and the one thing to do, as the page of Voice says it, from what the server says of its voice;
-// empty while replies can be read aloud. Whether voice can hear you has no part in it
-func SpeakingLine(reply *speechv1.VoiceReply) string {
-	h := reply.GetSpeaking().GetHindrance()
-	if h == nil {
-		return ""
-	}
-	return strings.TrimSpace("Replies can't be read aloud yet: " + h.GetCause() + ". " + Fix(h, "Text to speech"))
-}
-
 // What fixes a hindrance, said as the row of the page that does it: the page of the service, the row of the part of Voice it is about
 func Fix(h *speechv1.Hindrance, row string) string {
 	switch h.GetLack() {

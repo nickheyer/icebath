@@ -9,8 +9,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/charmbracelet/x/ansi"
-
 	sessionsearchtools "github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/sessionsearch/tools"
 	sessionsapp "github.com/nickheyer/icebath/v2/internal/sessions/app"
 	toolsapp "github.com/nickheyer/icebath/v2/internal/tools/app"
@@ -93,7 +91,7 @@ func line(call toolsapp.Call) string {
 	return text
 }
 
-func result(call toolsapp.Call, _ int, look theme.Theme) *toolsapp.Shown {
+func result(call toolsapp.Call, width int, look theme.Theme) *toolsapp.Shown {
 	var r answer
 	if !call.Decode(&r) {
 		return nil
@@ -104,7 +102,7 @@ func result(call toolsapp.Call, _ int, look theme.Theme) *toolsapp.Shown {
 	case "browse":
 		return browsed(r, look)
 	case "read", "scroll":
-		return transcript(r, look)
+		return transcript(r, width, look)
 	}
 	return nil
 }
@@ -146,7 +144,7 @@ func discovered(r answer, look theme.Theme) *toolsapp.Shown {
 	for _, f := range found {
 		rows = append(rows, titled(f.Title, "")+render.Dim(" · "+started(f.When), look))
 		if f.Matched != "session_title" && strs.Line(f.Snippet) != "" {
-			rows = append(rows, "  "+sessionsapp.Snippet(f.Snippet, look))
+			rows = append(rows, render.Nested(1, sessionsapp.Snippet(f.Snippet, look)))
 		}
 	}
 	return &toolsapp.Shown{Head: render.Dim(strs.Count(len(found), "session")+" found", look), Rows: rows, Open: len(rows) <= listOpen}
@@ -176,7 +174,7 @@ func browsed(r answer, look theme.Theme) *toolsapp.Shown {
 }
 
 // The messages of a session read, one line each under who wrote it, the one read around marked, folded under how many there are
-func transcript(r answer, look theme.Theme) *toolsapp.Shown {
+func transcript(r answer, width int, look theme.Theme) *toolsapp.Shown {
 	head := strs.Count(cmp.Or(r.Count, len(r.Messages)), "message")
 	if r.Mode == "scroll" {
 		head = strs.Count(len(r.Messages), "message") + " around one"
@@ -193,26 +191,21 @@ func transcript(r answer, look theme.Theme) *toolsapp.Shown {
 	if r.Cut && r.Count > len(r.Messages) {
 		gap = sessionsearchtools.ReadHead
 	}
-	// Who wrote each message takes the width of the widest writer and a column of space, so every message starts on one column
-	label := func(m message) string { return cmp.Or(roles[m.Role], strs.Capital(m.Role)) }
-	widest := 0
-	for _, m := range r.Messages {
-		widest = max(widest, ansi.StringWidth(label(m)))
-	}
+	// Each message is a kit fact under its writer, so every message starts on one column like every labeled value
+	var said []render.Fact
 	for i, m := range r.Messages {
 		if i == gap {
-			shown.Rows = append(shown.Rows, render.Dim(strs.Count(r.Count-len(r.Messages), "more message")+" between", look))
+			said = append(said, render.Fact{Value: render.Dim(strs.Count(r.Count-len(r.Messages), "more message")+" between", look)})
 		}
-		who := label(m) + strings.Repeat(" ", widest-ansi.StringWidth(label(m))+1)
 		text := strs.Line(m.Content)
 		if text == "" && len(m.Calls) > 0 {
 			text = render.Dim("Used "+strs.Count(len(m.Calls), "tool"), look)
 		}
-		row := render.Dim(who, look) + text
 		if m.Anchor {
-			row = render.Warm(who, look) + text
+			text = render.Warm(text, look)
 		}
-		shown.Rows = append(shown.Rows, row)
+		said = append(said, render.Fact{Label: cmp.Or(roles[m.Role], strs.Capital(m.Role)), Value: text})
 	}
+	shown.Rows = append(shown.Rows, render.Facts(said, width, look)...)
 	return shown
 }

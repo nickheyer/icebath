@@ -83,7 +83,7 @@ func (c checks) signatures(_ context.Context, cfg *config.Config) ([]doctor.Find
 			continue
 		}
 		if hook.Unsigned {
-			out = append(out, doctor.Finding{Status: doctor.Warn, Text: "The webhook " + hook.Name + " takes events no signature proves",
+			out = append(out, doctor.Finding{Status: doctor.Warn, Text: "The webhook " + hook.Name + " accepts unsigned events",
 				Key: "unsigned:" + hook.Name, Fix: "Turn on signature checks in /webhooks and give its secret to the posting service. Until then, any " +
 					"program on this computer can post to it."})
 			continue
@@ -143,7 +143,7 @@ func (c checks) listener(ctx context.Context, cfg *config.Config) ([]doctor.Find
 		if hook.Disabled {
 			continue
 		}
-		// A webhook whose events come another way, such as from Microsoft Graph, needs no listener: the doctor of that way checks it
+		// A webhook with another event source, such as Microsoft Graph, does not need the listener, and that source's doctor check covers it
 		if hook.Kind == "" {
 			active++
 		}

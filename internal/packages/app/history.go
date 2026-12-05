@@ -67,7 +67,7 @@ func (p *page) history() tea.Cmd {
 			return made
 		},
 		Empty: func() string {
-			return tui.Waiting(loaded, failure, "Nothing has been installed, checked or updated yet.")
+			return tui.Waiting(loaded, failure, "No runs yet.")
 		},
 		Hints: func(_ *cards.List, i int) []wm.Hint {
 			if i < 0 || i >= len(runs) {
@@ -79,13 +79,16 @@ func (p *page) history() tea.Cmd {
 			"hub.use": func(_ *cards.List, i int) tea.Cmd { return p.run(runs[i]) },
 		},
 	})
-	p.hub.Busy("Reading the past runs...")
+	note := p.hub.Busy("Reading the past runs...")
 	read := tui.Async(func() func() tea.Cmd {
 		reply, err := p.service.History(p.kit.Env.Ctx, &packagesv1.HistoryRequest{Profile: p.profile})
 		return func() tea.Cmd {
-			p.hub.Quiet()
+			p.hub.Over(note)
 			loaded, failure, runs, made = true, err, reply.GetRuns(), nil
 			view.Refresh()
+			if err != nil {
+				return p.hub.Fail(tui.Reason(err))
+			}
 			return nil
 		}
 	})
@@ -102,7 +105,7 @@ func (p *page) run(run *packagesv1.Run) tea.Cmd {
 		Context: cards.HubContext,
 		Primary: "hub.use",
 		Intro: func() []string {
-			lines := []string{render.Heading(kinds[run.GetKind()]+" of "+strs.Lower(about(run))+", "+render.When(run.GetStarted().AsTime())+".", t)}
+			var lines []string
 			for _, warning := range run.GetWarnings() {
 				lines = append(lines, render.Warm(warning, t))
 			}
@@ -110,6 +113,9 @@ func (p *page) run(run *packagesv1.Run) tea.Cmd {
 				lines = append(lines, render.Bad(refusal, t))
 			}
 			return lines
+		},
+		IntroFacts: func() []render.Fact {
+			return []render.Fact{{Label: "Programs", Value: strs.Capital(about(run))}, {Label: "Started", Value: render.When(run.GetStarted().AsTime())}}
 		},
 		Columns: []render.Column{{}, {}, {Flex: 1}},
 		Rows: func() [][]string {
@@ -123,18 +129,11 @@ func (p *page) run(run *packagesv1.Run) tea.Cmd {
 			}
 			return cells
 		},
-		Detail: func(i int) []string {
-			step := steps[i]
-			lines := []string{strs.Full(step.GetDetail())}
-			if at := render.On(step.GetAt().AsTime()); at != "" {
-				lines = append(lines, render.Dim("It happened "+at+".", t))
-			}
-			if step.GetLog() != "" {
-				lines = append(lines, render.Dim("Its whole output is in "+step.GetLog()+".", t))
-			}
-			return lines
+		Detail: func(i int) []string { return []string{strs.Full(steps[i].GetDetail())} },
+		Facts: func(i int) []render.Fact {
+			return []render.Fact{{Label: "Time", Value: render.When(steps[i].GetAt().AsTime())}, {Label: "Log", Value: steps[i].GetLog()}}
 		},
-		Empty: func() string { return "It did nothing to any program." },
+		Empty: func() string { return "No steps yet." },
 		Hints: func(_ *cards.List, i int) []wm.Hint {
 			if i < 0 || i >= len(steps) || steps[i].GetLog() == "" {
 				return []wm.Hint{}
@@ -156,7 +155,6 @@ func (p *page) run(run *packagesv1.Run) tea.Cmd {
 // Page of the whole output of what failed, read from its log as it opens with a spinner, wrapped once for each width it is read at, with a
 // key that copies where the log is kept
 func (p *page) log(name, path string) tea.Cmd {
-	t := p.kit.Env.Theme
 	var lines, fitted []string
 	width := 0
 	view := cards.NewPage(p.kit.Env, cards.PageSpec{
@@ -168,7 +166,7 @@ func (p *page) log(name, path string) tea.Cmd {
 			if w != width || fitted == nil {
 				width, fitted = w, nil
 				for _, line := range lines {
-					fitted = append(fitted, strings.Split(render.Wrap(line, w), "\n")...)
+					fitted = append(fitted, strings.Split(render.Wrap(render.Untab(line), w), "\n")...)
 				}
 			}
 			return fitted
@@ -180,15 +178,15 @@ func (p *page) log(name, path string) tea.Cmd {
 			},
 		},
 	})
-	p.hub.Busy("Reading the log...")
+	note := p.hub.Busy("Reading the log...")
 	read := tui.Async(func() func() tea.Cmd {
 		reply, err := p.service.Log(p.kit.Env.Ctx, &packagesv1.LogRequest{Profile: p.profile, Path: path})
 		return func() tea.Cmd {
-			p.hub.Quiet()
+			p.hub.Over(note)
 			fitted = nil
 			if err != nil {
-				lines = []string{render.Bad("The log could not be read. "+strs.Full(tui.Reason(err)), t)}
-				return nil
+				// The page stays empty, because the toast says why the log could not be read
+				return p.hub.Fail("The log could not be read: " + strings.TrimSuffix(tui.Reason(err), ".") + ".")
 			}
 			lines = strings.Split(strings.TrimRight(strings.ReplaceAll(reply.GetText(), "\r\n", "\n"), "\n"), "\n")
 			return nil

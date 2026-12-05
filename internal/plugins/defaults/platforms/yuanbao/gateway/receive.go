@@ -39,9 +39,6 @@ const (
 	linked  = 1007
 )
 
-// Most of a shared page's preview and of one passed-on message that is shown
-const previewLimit = 1000
-
 // What Yuanbao tells the bot of a message someone took back, in a group and in a chat with one person
 var recalls = map[string]bool{"Group.CallbackAfterRecallMsg": true, "C2C.CallbackAfterMsgWithDraw": true}
 
@@ -265,14 +262,14 @@ func (b *bot) custom(c content, self string) (said string, named bool, files []g
 		if len(lines) == 0 {
 			return strs.Filled(held.Text, "[chat record]"), false, nil
 		}
-		return "[The user passed on these messages of another chat]\n" + strings.Join(lines, "\n"), false, files
+		return "[The user forwarded these messages from another chat]\n" + strings.Join(lines, "\n"), false, files
 	case shared:
 		lines := []string{"[share_card: " + held.Title + "]"}
 		if held.Link != "" {
 			lines[0] = "[share_card: " + held.Title + " | " + held.Link + "]"
 		}
 		if preview := strs.Filled(held.Card, held.Wechat); preview != "" {
-			lines = append(lines, "Preview: "+strs.Clip(preview, previewLimit))
+			lines = append(lines, "Preview: "+preview)
 		}
 		if held.Link != "" {
 			lines = append(lines, "[visit link for full content]")
@@ -339,7 +336,7 @@ func passedOn(more map[string]string) (lines []string, files []gateway.File) {
 			if body == "" {
 				body = one.Plain
 			}
-			lines = append(lines, strs.Filled(one.Sender, "Someone")+": "+strs.Clip(body, previewLimit))
+			lines = append(lines, strs.Filled(one.Sender, "Someone")+": "+body)
 		}
 		return lines, files
 	}

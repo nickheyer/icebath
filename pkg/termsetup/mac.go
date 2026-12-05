@@ -74,7 +74,7 @@ func itermPlan(t Terminal, sys System) Plan {
 		}
 	}
 	if len(clash) > 0 {
-		plan.Refused = "Your own key mappings of " + strings.Join(clash, " and ") + " in iTerm2 are kept, so icebath changed nothing."
+		plan.Refused = "Your own " + strings.Join(clash, " and ") + " key mappings in iTerm2 are kept, so icebath changed nothing."
 		return plan
 	}
 	if len(plan.Missing) == 0 {

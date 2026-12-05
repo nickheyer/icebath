@@ -32,5 +32,5 @@ func openBlob(path string) (*os.File, error) {
 	return os.NewFile(uintptr(handle), path), nil
 }
 
-// Windows writes a move through with the file it moves, so a folder needs no flush of its own
+// syncFolder does nothing on Windows, because Windows writes a move through with the moved file, so a folder does not need its own flush
 func syncFolder(string) {}

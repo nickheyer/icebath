@@ -94,7 +94,7 @@ func accountNamed(instance provider.Instance, text string) (string, error) {
 	case 1:
 		return found[0], nil
 	case 0:
-		return "", fmt.Errorf("%s has no account named %s. Add one in /providers.", instance.Label(), text)
+		return "", fmt.Errorf("%s has no account named %s. Add the account in /providers.", instance.Label(), text)
 	}
 	return "", fmt.Errorf("%s has %d accounts named %s. Rename one in /providers, or use %s.", instance.Label(), len(found), text,
 		strings.Join(found, " or "))

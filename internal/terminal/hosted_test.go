@@ -75,6 +75,6 @@ func TestPathsOfASandboxAndOfThisComputer(t *testing.T) {
 		}
 	}
 	if got := Unmounted("/workspace/a.png", "", "/workspace"); got != "" {
-		t.Errorf("a sandbox that shares no folder gave %q", got)
+		t.Errorf("a sandbox without a shared folder gave %q", got)
 	}
 }

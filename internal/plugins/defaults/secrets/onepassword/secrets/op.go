@@ -184,7 +184,7 @@ func read(ctx context.Context, op, reference, shown, account, token string, env 
 		return "", err
 	}
 	if out.Code != 0 {
-		if text := strs.Head(Scrub(out.Stderr), 200); text != "" {
+		if text := Scrub(out.Stderr); text != "" {
 			return "", fmt.Errorf("1Password could not read %s: %s", shown, strs.Sentence(text))
 		}
 		return "", fmt.Errorf("op stopped with exit code %d while reading %s.", out.Code, shown)
@@ -351,7 +351,7 @@ func Accounts(ctx context.Context, op string, env map[string]string) ([]Account,
 		return nil, err
 	}
 	if out.Code != 0 {
-		return nil, fmt.Errorf("op could not list its accounts: %s", strs.Sentence(strs.Head(Scrub(out.Stderr), 200)))
+		return nil, fmt.Errorf("op could not list its accounts: %s", strs.Sentence(Scrub(out.Stderr)))
 	}
 	var listed []struct {
 		URL   string `json:"url"`
@@ -383,7 +383,7 @@ func Whoami(ctx context.Context, op, account, token string, env map[string]strin
 	if err != nil || out.Code != 0 {
 		return "", false
 	}
-	who := strs.Head(strings.ReplaceAll(strings.TrimSpace(out.Stdout), "\n", " "), 120)
+	who := strings.ReplaceAll(strings.TrimSpace(out.Stdout), "\n", " ")
 	if who == "" {
 		return "an unnamed account", true
 	}

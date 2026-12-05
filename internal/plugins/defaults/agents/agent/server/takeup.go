@@ -16,7 +16,7 @@ func (d Driver) TakeUp(ctx context.Context, _ *config.Config, cut runs.Cut) runs
 	if cut.Stopping || cut.Record.Origin == "" {
 		return runs.Taking{Way: runs.TakeFail, Why: why}
 	}
-	text := "“" + strs.Clip(cut.Record.Title, 120) + "” was cut off because icebath exited first, so it did not finish."
+	text := "“" + cut.Record.Title + "” was cut off because icebath exited first, so it did not finish."
 	if cut.Record.Session != "" {
 		text += " Its session " + cut.Record.Session + " has its progress."
 	}

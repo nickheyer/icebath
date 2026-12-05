@@ -17,7 +17,8 @@ func Register(registry *uninstall.Registry) {
 	registry.Register(left{})
 }
 
-// The snapshots of the sandboxes of each profile kept on Vercel, which outlive the profile's folder: each goes with the data of its profile
+// Leftovers returns each profile's sandbox snapshots stored on Vercel, which outlive the profile folder. Each is deleted with its profile's
+// data.
 func (left) Leftovers(_ context.Context, cfg *config.Config) []uninstall.Leftover {
 	names, err := profile.Names(cfg)
 	if err != nil {
@@ -29,8 +30,8 @@ func (left) Leftovers(_ context.Context, cfg *config.Config) []uninstall.Leftove
 		kept := vercelterminal.Snapshots(of)
 		for _, task := range slices.Sorted(maps.Keys(kept)) {
 			id := kept[task]
-			out = append(out, uninstall.Leftover{Title: "Vercel snapshot of a sandbox", Where: task + ", " + id, Part: uninstall.Data,
-				Profile: name, Remove: func(ctx context.Context) error { return vercelterminal.DeleteSnapshot(ctx, of, id) }})
+			out = append(out, uninstall.Leftover{Title: "Vercel sandbox snapshot", Where: id, Part: uninstall.Data, Profile: name,
+				Remove: func(ctx context.Context) error { return vercelterminal.DeleteSnapshot(ctx, of, id) }})
 		}
 	}
 	return out

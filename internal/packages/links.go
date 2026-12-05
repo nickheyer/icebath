@@ -251,7 +251,7 @@ func (h *Packages) Upkeep(ctx context.Context) []string {
 			continue
 		}
 		if err := h.unlink(l, kept); err != nil {
-			problems = append(problems, "The link of "+l.Name+" in "+l.Folder+" could not be removed: "+err.Error())
+			problems = append(problems, "The "+l.Name+" link in "+l.Folder+" could not be removed: "+err.Error())
 			made = append(made, l)
 		}
 	}

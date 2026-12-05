@@ -39,7 +39,7 @@ type Options struct {
 	Restricted bool     `protobuf:"varint,7,opt,name=restricted,proto3" json:"restricted,omitempty"`
 	// Most model calls of a row, zero for the profile's own limit
 	MaxTurns int32 `protobuf:"varint,8,opt,name=max_turns,json=maxTurns,proto3" json:"max_turns,omitempty"`
-	// Provider and model the rows run on, and how hard the model thinks; the profile's own when empty
+	// Provider and model the rows run on, and how hard the model thinks. The profile's own when empty
 	Provider string `protobuf:"bytes,9,opt,name=provider,proto3" json:"provider,omitempty"`
 	Model    string `protobuf:"bytes,10,opt,name=model,proto3" json:"model,omitempty"`
 	Effort   string `protobuf:"bytes,11,opt,name=effort,proto3" json:"effort,omitempty"`
@@ -57,7 +57,7 @@ type Options struct {
 	RequireReasoning bool `protobuf:"varint,17,opt,name=require_reasoning,json=requireReasoning,proto3" json:"require_reasoning,omitempty"`
 	// The trajectories are compressed to the token budget once the batch ends
 	Compress bool `protobuf:"varint,18,opt,name=compress,proto3" json:"compress,omitempty"`
-	// How fast the provider serves the rows: normal, slow, fast or ultrafast; empty for Speed of the batch settings
+	// How fast the provider serves the rows: normal, slow, fast or ultrafast. Empty for Speed of the batch settings
 	Speed string `protobuf:"bytes,19,opt,name=speed,proto3" json:"speed,omitempty"`
 	// Folders its rows change without asking, besides each row's folder
 	Writable      []string `protobuf:"bytes,20,rep,name=writable,proto3" json:"writable,omitempty"`
@@ -867,7 +867,7 @@ type Distribution struct {
 	Name        string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
 	Description string                 `protobuf:"bytes,2,opt,name=description,proto3" json:"description,omitempty"`
 	Chances     []*Chance              `protobuf:"bytes,3,rep,name=chances,proto3" json:"chances,omitempty"`
-	// One of the person's own rather than built in
+	// One of the user's own rather than built in
 	Own           bool `protobuf:"varint,4,opt,name=own,proto3" json:"own,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1337,7 +1337,7 @@ func (x *RowsResponse) GetTotal() int32 {
 type StartRequest struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	// What the batch runs; what it leaves empty the settings give
+	// What the batch runs. What it leaves empty the settings give
 	Options       *Options `protobuf:"bytes,2,opt,name=options,proto3" json:"options,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1433,7 +1433,7 @@ func (x *BatchResponse) GetBatch() *Batch {
 
 type ChangeResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// What a person is told of it
+	// What a user is told of it
 	Message       string `protobuf:"bytes,1,opt,name=message,proto3" json:"message,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

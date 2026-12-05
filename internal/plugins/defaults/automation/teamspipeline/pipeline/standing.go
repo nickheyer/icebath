@@ -88,7 +88,7 @@ func (p *Pipeline) problems(cfg *config.Config, s Standing) []string {
 	}
 	refusals, _ := p.Graph().Refusals(cfg, feature+":")
 	for _, refusal := range refusals {
-		out = append(out, "Microsoft refused the subscription of "+refusal.Resource+": "+refusal.Problem)
+		out = append(out, "Microsoft refused the subscription for "+refusal.Resource+": "+refusal.Problem)
 	}
 	if s.Deliver != "" && p.host != nil {
 		if err := p.host.Check(cfg, s.Deliver); err != nil {
@@ -108,9 +108,9 @@ func (p *Pipeline) warnings(_ *config.Config, s Standing) []string {
 	live := 0
 	for _, sub := range s.Subscriptions {
 		if sub.Missed() {
-			out = append(out, "Microsoft could not deliver some notifications of "+sub.Resource+" around "+
-				sub.MissedAt.Local().Format(time.DateTime)+", so a meeting of then may have no summary. /teams-pipeline ask summarizes one "+
-				"by its id or join address.")
+			out = append(out, "Microsoft could not deliver some notifications for "+sub.Resource+" around "+
+				sub.MissedAt.Local().Format(time.DateTime)+", so a meeting from that time may have no summary. /teams-pipeline ask summarizes "+
+				"a meeting by its id or join address.")
 		}
 		switch {
 		case sub.Status == msgraph.Missing || sub.Status == msgraph.Removed:

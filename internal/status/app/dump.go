@@ -21,11 +21,9 @@ const dumpContext = "system.summary"
 type dump struct {
 	page *page
 	view *cards.Page
-	// The summary as last read, whether it shows the ends of keys, and the reading going on
-	text    string
-	keys    bool
-	reading bool
-	err     error
+	// The summary as last read, and whether it shows the ends of keys
+	text string
+	keys bool
 }
 
 // Opens the page of the setup summary over the report and reads the summary, the ends of its keys shown when asked
@@ -41,7 +39,7 @@ func (p *page) summary(keys bool) tea.Cmd {
 				if d.text == "" {
 					return nil
 				}
-				return tea.Batch(clip.Copy(d.text), p.hub.Done("Copied the setup summary. Paste it where you ask for help."))
+				return tea.Batch(clip.Copy(d.text), p.hub.Done("Copied the setup summary."))
 			},
 			"system.keys": func(*cards.Page) tea.Cmd {
 				d.keys = !d.keys
@@ -62,37 +60,32 @@ func (p *page) summary(keys bool) tea.Cmd {
 // Reads the summary as the page asks for it now
 func (d *dump) read() tea.Cmd {
 	p := d.page
-	d.reading = true
 	p.hub.Busy("Writing the setup summary...")
 	keys := d.keys
 	return tui.AsyncTo(p.hub, func() func() tea.Cmd {
 		response, err := p.service.Dump(p.kit.Env.Ctx, &statusv1.DumpRequest{Profile: p.profile, Keys: keys})
 		return func() tea.Cmd {
-			d.reading = false
 			p.hub.Quiet()
 			if err != nil {
-				d.err = err
+				// The page keeps what it showed, and the toast says why the summary could not be written
 				return p.hub.Fail(tui.Reason(err))
 			}
-			d.text, d.err = response.GetText(), nil
+			d.text = response.GetText()
 			return nil
 		}
 	})
 }
 
-// Lines of the page: what the summary is for and whether it shows keys, then the summary itself as it is copied
+// lines returns the page's lines: the summary's purpose and whether it shows keys, then the summary itself, identical to the copied text.
 func (d *dump) lines(w int) []string {
 	t := d.page.kit.Env.Theme
 	said := "Copy this and paste it where you ask for help. Keys and passwords only show as set, and anything else that looks like a secret is masked."
 	if d.keys {
 		said = "Keys show by their first and last four characters here, so share this only with someone you trust."
 	}
-	lines := strings.Split(render.Wrap(render.Dim(said, t), max(w, 1)), "\n")
-	switch {
-	case d.text == "" && d.reading:
+	lines := []string{render.Dim(said, t)}
+	if d.text == "" {
 		return lines
-	case d.err != nil:
-		return append(lines, "", render.Bad(tui.Reason(d.err), t))
 	}
-	return append(append(lines, ""), strings.Split(strings.TrimRight(d.text, "\n"), "\n")...)
+	return render.Blocks(lines, strings.Split(render.Untab(strings.TrimRight(d.text, "\n")), "\n"))
 }

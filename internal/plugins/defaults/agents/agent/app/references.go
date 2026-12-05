@@ -72,15 +72,22 @@ func (c *chat) mention() tea.Cmd {
 	})
 }
 
-// Rows under a message the user sent of what its @ references attached: those that attached on one line with the tokens each took, then
-// each that attached nothing with why
+// attached adds a block under a user's message with the files its @ references attached: those that attached, on one line with the tokens
+// each took, then each that attached nothing, with the reason.
 func (d *drawer) attached(message *sessionsv1.Message) {
 	var took []string
+	failed := false
 	for _, one := range message.GetAttachments() {
 		if one.GetFailure() == "" {
 			took = append(took, one.GetReference()+" "+strs.Count(int(one.GetTokens()), "token"))
+		} else {
+			failed = true
 		}
 	}
+	if len(took) == 0 && !failed {
+		return
+	}
+	d.gap()
 	if len(took) > 0 {
 		d.text("", "Attached "+strings.Join(took, " · "), d.dim)
 	}

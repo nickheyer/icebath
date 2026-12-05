@@ -36,9 +36,9 @@ type Finding struct {
 	About string `protobuf:"bytes,6,opt,name=about,proto3" json:"about,omitempty"`
 	// What to do about it
 	Fix string `protobuf:"bytes,7,opt,name=fix,proto3" json:"fix,omitempty"`
-	// What a repair does, empty when only the person can put it right
+	// What a repair does, empty when only the user can put it right
 	Repairs string `protobuf:"bytes,8,opt,name=repairs,proto3" json:"repairs,omitempty"`
-	// The person chose to keep it: listed, and counting for nothing
+	// The user chose to keep it: listed, and counting for nothing
 	Dismissed bool `protobuf:"varint,9,opt,name=dismissed,proto3" json:"dismissed,omitempty"`
 	// Its check looks at this computer or at what every profile shares
 	Global        bool `protobuf:"varint,10,opt,name=global,proto3" json:"global,omitempty"`

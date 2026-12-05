@@ -3,7 +3,7 @@
 "Asking the example plugin for its greeting...": "正在向示例插件请求问候语..."
 "The example plugin did not answer. %s": "示例插件没有回应。%s"
 "Greeting": "问候语"
-"Shows how a plugin adds settings of its own": "展示插件如何添加自己的设置"
+"Settings template for plugin authors": "面向插件作者的设置模板"
 "The text the example plugin shows.": "示例插件显示的文本。"
 "Show the example plugin's greeting": "显示示例插件的问候语"
 "Print the example plugin's greeting": "打印示例插件的问候语"

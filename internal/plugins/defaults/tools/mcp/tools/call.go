@@ -22,8 +22,6 @@ const (
 	breakerCooldown  = 60 * time.Second
 	// Longest a call waits for a server reconnecting, and for a stdio child started again
 	recoveryWait = 15 * time.Second
-	// Characters of the arguments an approval shows
-	argumentsShown = 1200
 )
 
 // The stdio child was gone when the call was sent, or went while it ran
@@ -498,7 +496,8 @@ func mask(v any) any {
 	return v
 }
 
-// Arguments an approval shows: in the order the model wrote them, credentials masked, hidden characters made visible, cut to fit
+// arguments returns every argument an approval shows: in the order the model wrote them, credentials masked, hidden characters made
+// visible. The user approves what they read, so none of it is cut.
 func arguments(args map[string]any, raw string) string {
 	order := mcp.Keys(json.RawMessage(raw))
 	keys := make([]string, 0, len(args))
@@ -524,7 +523,7 @@ func arguments(args map[string]any, raw string) string {
 		b.WriteString("\n")
 	}
 	b.WriteString("}")
-	return strs.Fit(mcp.Redact(tools.Visible(b.String())), argumentsShown, "\n... [arguments truncated]")
+	return mcp.Redact(tools.Visible(b.String()))
 }
 
 func index(list []string, x string) int {

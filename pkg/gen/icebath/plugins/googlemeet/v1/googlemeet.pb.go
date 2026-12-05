@@ -235,7 +235,7 @@ type JoinRequest struct {
 	Mode string `protobuf:"bytes,4,opt,name=mode,proto3" json:"mode,omitempty"`
 	// Name the bot joins under, the setting when empty
 	Name string `protobuf:"bytes,5,opt,name=name,proto3" json:"name,omitempty"`
-	// Longest the bot stays, such as 30m; none for no limit, the setting when empty
+	// Longest the bot stays, such as 30m. None for no limit, the setting when empty
 	Duration string `protobuf:"bytes,6,opt,name=duration,proto3" json:"duration,omitempty"`
 	// The window of the bot's browser shows, and a summary is made, the settings when unset
 	Headed  *bool `protobuf:"varint,7,opt,name=headed,proto3,oneof" json:"headed,omitempty"`
@@ -414,7 +414,7 @@ type TranscriptRequest struct {
 	Node    string                 `protobuf:"bytes,2,opt,name=node,proto3" json:"node,omitempty"`
 	// Call to read, the current or last one when empty
 	Id string `protobuf:"bytes,3,opt,name=id,proto3" json:"id,omitempty"`
-	// Only the last lines, this many; every line when zero
+	// Only the last lines, this many. Every line when zero
 	Last          int32 `protobuf:"varint,4,opt,name=last,proto3" json:"last,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -895,7 +895,7 @@ type Standing struct {
 	Launches bool `protobuf:"varint,5,opt,name=launches,proto3" json:"launches,omitempty"`
 	// What keeps this computer from giving the bot a virtual microphone, empty when nothing does
 	DeviceMissing string `protobuf:"bytes,6,opt,name=device_missing,json=deviceMissing,proto3" json:"device_missing,omitempty"`
-	// Words for the person when nothing of this computer drives calls now, empty when something does
+	// Words for the user when nothing of this computer drives calls now, empty when something does
 	Unserved string `protobuf:"bytes,7,opt,name=unserved,proto3" json:"unserved,omitempty"`
 	// This icebath drives the profile's call now
 	Driving  bool        `protobuf:"varint,8,opt,name=driving,proto3" json:"driving,omitempty"`

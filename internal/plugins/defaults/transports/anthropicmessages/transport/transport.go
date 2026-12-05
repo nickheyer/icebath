@@ -169,8 +169,8 @@ func (c *client) recover(p *prepared, err error, fn provider.StreamFunc) (bool, 
 	if slow, ok := errors.AsType[*slowError](err); ok {
 		if p.deployed {
 			transport.Say(fn, provider.EventStatus, fmt.Sprintf("⚠ The fast deployment %v did not take the request (HTTP %d), so it goes to the "+
-				"usual deployment of %s at standard speed. Trying again.", p.body["model"], slow.failure.StatusCode, p.model))
-			log.Warn().Err(slow.failure).Msgf("Fast mode: the fast deployment of %s refused the request; the usual one takes it", p.model)
+				"regular %s deployment at standard speed. Trying again.", p.body["model"], slow.failure.StatusCode, p.model))
+			log.Warn().Err(slow.failure).Msgf("Fast mode: the fast %s deployment refused the request, so the regular deployment is used", p.model)
 			return true, false
 		}
 		transport.Say(fn, provider.EventStatus, fmt.Sprintf("⚠ Your Anthropic organization can't use fast mode with %s, so this session uses "+

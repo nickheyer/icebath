@@ -33,7 +33,8 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Most a message holds before Signal turns it into a file
+// messageLimit is Signal's 2,000 character limit for a message's text, past which Signal sends the text as a file. The host splits a
+// longer reply into several messages.
 const messageLimit = 2000
 
 // Longest a call of signal-cli may take, and how much longer a send may take for each file it carries

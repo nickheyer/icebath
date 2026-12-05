@@ -66,7 +66,7 @@ func opusNote(data []byte) (seconds float64, wave []byte, ok bool) {
 			}
 			body += int(lace)
 		}
-		// A page that ends no packet says so with a position of all ones
+		// A page without a packet end sets its granule position to all ones
 		if granule != math.MaxUint64 {
 			last = granule
 		}

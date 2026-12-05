@@ -32,7 +32,6 @@ var (
 const (
 	pageSize      = 20
 	maxPageSize   = 100
-	describeChars = 240
 	searchTimeout = 20 * time.Second
 )
 
@@ -81,7 +80,7 @@ func row(voice map[string]any) map[string]any {
 		out["category"] = voice["category"]
 	}
 	if speech.Held(voice["description"]) {
-		out["description"] = strs.Fit(strs.Line(speech.Text(voice["description"])), describeChars, "...")
+		out["description"] = strs.Line(speech.Text(voice["description"]))
 	}
 	if rate, ok := voice["rate"]; ok && rate != nil {
 		if f, isNumber := rate.(float64); !isNumber || f != 1 {
@@ -156,7 +155,7 @@ func next(source string, body map[string]any, cursor string) any {
 func find(ctx context.Context, job *speech.Job, query map[string]any) (map[string]any, error) {
 	apiKey := key(job)
 	if apiKey == "" {
-		return nil, errors.New(config.KeyEnv + " not set. Get one at " + config.Link)
+		return nil, errors.New(config.KeyEnv + " is not set. Get an API key at " + config.Link)
 	}
 	arg := func(name string) string {
 		if !speech.Held(query[name]) {
@@ -204,7 +203,7 @@ func find(ctx context.Context, job *speech.Job, query map[string]any) (map[strin
 	}
 	if response.StatusCode != http.StatusOK {
 		log.Warn().Msgf("ElevenLabs %s returned HTTP %d", path, response.StatusCode)
-		return nil, fmt.Errorf("ElevenLabs voice search failed (HTTP %d): %s", response.StatusCode, speech.Prefix(string(raw), 300))
+		return nil, fmt.Errorf("ElevenLabs voice search failed (HTTP %d): %s", response.StatusCode, speech.Readable(string(raw)))
 	}
 	var body map[string]any
 	if json.Unmarshal(raw, &body) != nil {

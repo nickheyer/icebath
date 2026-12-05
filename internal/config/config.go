@@ -242,7 +242,7 @@ func Groups() []GroupInfo {
 	return []GroupInfo{
 		{GroupModels, "Models"},
 		{GroupSafety, "Safety"},
-		{GroupAbilities, "What the agent can do"},
+		{GroupAbilities, "Abilities"},
 		{GroupMedia, "Images and video"},
 		{GroupVoice, "Voice"},
 		{GroupSessions, "Sessions"},
@@ -926,8 +926,8 @@ func (c *Config) Backend() (string, error) {
 	}
 }
 
-// Variables no secret store may supply: while the profile's settings come from Remote Config, the one choosing it and those that decide which
-// bearer goes to which plane
+// ProtectedEnv returns the variables that a secret store must not supply while the profile's settings come from Remote Config: the variable
+// that chooses Remote Config, and the variables that decide which bearer goes to which plane.
 func (c *Config) ProtectedEnv() []string {
 	if !c.remote() {
 		return nil
@@ -1354,8 +1354,8 @@ func (c *Config) snapshot() *Registry {
 }
 
 // Registry as it is now with its fixed sections indexed, indexed once for every registry of the same registrants: what a reading finds its
-// keys in. Indexed when a reading first asks after a section was registered, so that registering many while settings are read costs no
-// index for each
+// keys in. Indexed when a reading first asks after a section was registered, so that registering many sections while settings are read
+// does not cost an index per section.
 func (c *Config) indexedSnapshot() *Registry {
 	r := c.snapshot()
 	if r.fixed != nil {
@@ -1548,11 +1548,11 @@ func (r *reading) overlay(value, pin any) any {
 	return overlay(r.canon(value), r.canon(pin), r.at())
 }
 
-// A value as it is read once the references in its text stand for the variables they name, ${NAME} and ${env:NAME} as Get replaces
-// them, in text, lists and tables alike: for whoever checks a value before it is kept, which is kept as it is written, references and
-// all, and so has to be judged by what it comes to when it is read
+// Expanded returns the value with every ${NAME} and ${env:NAME} reference in its text replaced by its variable, the way Get replaces
+// them, in text, lists and tables alike. A value is saved with its references unexpanded, so code that checks a value before saving it
+// judges the expanded value.
 func (c *Config) Expanded(value any) any {
-	return c.expand(value, c.LookupEnv, func() string { return fsx.Tilde(c.EnvPath()) })
+	return c.expand(value, c.LookupEnv, func() string { return filepath.Clean(c.EnvPath()) })
 }
 
 // Get returns the key's value in force, with Follows resolved by Followed.
@@ -1694,9 +1694,9 @@ func (c *Config) Written(key string) any {
 	return c.get(key, c.standing(), false)
 }
 
-// Value of the key as Get reads it, the references in its text read as the variables they name when expand says so and kept as written
-// else, the whole value of a table setting read once for the reading that keeps what it read, none for nil. A value kept is handed out as a
-// copy, so what is done to one answer changes no other
+// get returns the key's value the way Get reads it, with references in its text replaced by their variables when expand is set, and left
+// unexpanded otherwise. A table setting's whole value is read once per reading that saves what it read, and kept is nil when nothing is
+// saved. A saved value is returned as a copy, so changing one answer does not change another.
 func (c *Config) get(key string, kept *keeps, expand bool) any {
 	look := c.lookup()
 	_, setting, known := look.setting(key)
@@ -1745,7 +1745,7 @@ func (c *Config) get(key string, kept *keeps, expand bool) any {
 		if value := c.stored(read.path); value != nil {
 			if !known {
 				if expand {
-					value = c.expand(value, c.LookupEnv, func() string { return fsx.Tilde(c.EnvPath()) })
+					value = c.expand(value, c.LookupEnv, func() string { return filepath.Clean(c.EnvPath()) })
 				}
 				return value
 			}
@@ -1762,7 +1762,7 @@ func (c *Config) get(key string, kept *keeps, expand bool) any {
 						value = c.danglingDropped(setting, items)
 					}
 				}
-				value = c.expand(value, c.LookupEnv, func() string { return fsx.Tilde(c.EnvPath()) })
+				value = c.expand(value, c.LookupEnv, func() string { return filepath.Clean(c.EnvPath()) })
 			}
 			// Every kind passes through the one rule. Read as written, a text that holds a reference is kept as the reference
 			if taken, ok := setting.taken(value, !expand); ok {

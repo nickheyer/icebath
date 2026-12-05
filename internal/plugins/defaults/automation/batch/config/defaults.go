@@ -32,7 +32,7 @@ func Register(cfg *config.Config, distributions func(values *config.Config) []co
 				Default: time.Duration(0), Unit: time.Minute, Empty: true},
 			{Key: Retries, Title: "Retries", About: "Retry limit per failed row.",
 				Help: "Remaining failed rows retry when you resume the batch.", Default: 0, Counts: "retries", Least: config.Num(0)},
-			{Key: Reasoning, Title: "Reasoning required", About: "Exclude rows whose replies contain no reasoning.",
+			{Key: Reasoning, Title: "Reasoning required", About: "Exclude rows without reasoning in their replies.",
 				Help:    "Keeps samples without reasoning out of exported training data.",
 				Default: true},
 			{Key: Compress, Title: "Compress on completion", About: "Compress completed batch trajectories to the token budget.",
@@ -41,7 +41,7 @@ func Register(cfg *config.Config, distributions func(values *config.Config) []co
 				Default: "batches", Path: &config.Path{Kind: config.PathFolder, InProfile: true}, Advanced: true},
 			{Key: Distributions, Title: "Custom distributions", About: "Custom toolset distributions alongside the built-in options.",
 				Default: map[string]any{}, Empty: true, Advanced: true, Entry: &config.Entry{Noun: "distribution", Fields: []config.Setting{
-					{Key: About, Title: "Description", About: "What the distribution is for.", Default: ""},
+					{Key: About, Title: "Description", About: "Shown in the distribution list and the toolset picker.", Default: ""},
 					{Key: Chances, Title: "Toolsets", About: "Each toolset or tool as name:percent, separated by commas.",
 						Default: "", Need: true},
 				}}},

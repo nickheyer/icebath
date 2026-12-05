@@ -200,13 +200,13 @@ func (a *Agent) keepTrajectory(ctx context.Context, r *run, settings *config.Con
 	}
 }
 
-// Why a turn that failed ended, in the words on_session_end tells it: a model request that got no answer however often it was sent,
-// otherwise a failure of the turn's own work after the turn's last model call, its first 80 characters
+// failedExit returns why a failed turn ended, in on_session_end's words: a model request that never got an answer however often it was
+// sent, otherwise the turn's full error after its last model call.
 func failedExit(err error, calls int) string {
 	if _, ok := errors.AsType[*provider.APIError](err); ok {
 		return "all_retries_exhausted_no_response"
 	}
-	return "local_processing_error(" + strs.Head(fmt.Sprintf("Error during local message processing after API call #%d: %s", calls, err), 80) + ")"
+	return "local_processing_error(" + fmt.Sprintf("Error during local message processing after API call #%d: %s", calls, err) + ")"
 }
 
 // Ids and route of one model request of the turn, as the request hooks name it, its address as the settings write it

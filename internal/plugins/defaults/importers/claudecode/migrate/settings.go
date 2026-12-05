@@ -63,7 +63,7 @@ func (r *reading) memory() {
 		}
 	}
 	if len(projects) > 0 {
-		r.note("The CLAUDE.md of " + strings.Join(projects, ", ") + " stays in its project: the agent reads it when it works there.")
+		r.note("CLAUDE.md files stay in their projects, where the agent reads them: " + strings.Join(projects, ", ") + ".")
 	}
 }
 
@@ -75,8 +75,8 @@ func (r *reading) env() map[string]string {
 	return migrate.Strings(r.settings["env"])
 }
 
-// Tells which provider its model goes through: Bedrock or Vertex when its settings turn them on, an endpoint of its own when they give
-// one, otherwise Anthropic
+// provider returns the provider for Claude Code's model: Bedrock or Vertex when its settings turn them on, its own endpoint when the
+// settings set a base URL, otherwise Anthropic.
 func (r *reading) provider() string {
 	env := r.env()
 	switch {
@@ -192,8 +192,8 @@ func handled(name string) bool {
 // Variables only Claude Code reads, by how their names start
 var own = []string{"CLAUDE_", "ANTHROPIC_", "DISABLE_", "ENABLE_", "MCP_", "BASH_", "MAX_", "OTEL_", "USE_BUILTIN_RIPGREP", "VERTEX_REGION_"}
 
-// An account of Claude that uses the sign-in Claude Code keeps, when it keeps one on this computer: its credentials file, or the account
-// its state names on macOS, where the keychain holds the sign-in
+// signIn adds a Claude account that uses Claude Code's saved sign-in, when this computer has that sign-in: Claude Code's credentials
+// file, or on macOS the account in Claude Code's state file, with the sign-in in the keychain.
 func (r *reading) signIn() {
 	credentials := filepath.Join(r.root, ".credentials.json")
 	from := ""
@@ -427,10 +427,10 @@ func (r *reading) hooks(holder map[string]any, from, option string, plugin *inst
 				text := migrate.Text(hook["command"])
 				switch {
 				case !known:
-					r.left("A hook of " + event + ", an event icebath has no hook of: " + text + ".")
+					r.left("The " + event + " hook has no matching icebath event: " + text + ".")
 					continue
 				case kind != "" && kind != "command":
-					r.left("A hook of " + event + " that asks the model rather than running a command, which hooks here do not.")
+					r.left("The " + event + " hook asks the model instead of running a command, and icebath hooks only run commands.")
 					continue
 				case text == "":
 					continue
@@ -443,9 +443,9 @@ func (r *reading) hooks(holder map[string]any, from, option string, plugin *inst
 					value.Timeout = int(seconds)
 				}
 				key := "hook/" + point + "/" + short(migrate.Digest(value))
-				name := "Hook of " + event
+				name := event + " hook"
 				if plugin != nil {
-					key, name = "hook/"+migrate.Slug(plugin.name, "plugin")+"/"+point+"/"+short(migrate.Digest(value)), name+" of the plugin "+
+					key, name = "hook/"+migrate.Slug(plugin.name, "plugin")+"/"+point+"/"+short(migrate.Digest(value)), name+" from the plugin "+
 						plugin.name
 				}
 				r.add(migrate.Thing{Key: key, Title: name, From: from + "." + event, Option: option, Value: value,

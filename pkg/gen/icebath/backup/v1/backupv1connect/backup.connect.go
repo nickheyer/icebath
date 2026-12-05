@@ -163,7 +163,7 @@ type BackupServiceClient interface {
 	PruneSnapshots(context.Context, *v1.PruneSnapshotsRequest) (*v1.PruneSnapshotsResponse, error)
 	// What a full backup would hold now, by what the features call each part, with its size
 	Contents(context.Context, *v1.ContentsRequest) (*v1.ContentsResponse, error)
-	// Checks every database the features keep; asked to mend, restores each damaged one from the newest snapshot holding a good copy
+	// Checks every database the features keep. Asked to mend, restores each damaged one from the newest snapshot holding a good copy
 	Check(context.Context, *v1.CheckRequest) (BackupServiceCheckClientStream, error)
 }
 
@@ -277,7 +277,7 @@ type BackupServiceHandler interface {
 	PruneSnapshots(context.Context, *v1.PruneSnapshotsRequest) (*v1.PruneSnapshotsResponse, error)
 	// What a full backup would hold now, by what the features call each part, with its size
 	Contents(context.Context, *v1.ContentsRequest) (*v1.ContentsResponse, error)
-	// Checks every database the features keep; asked to mend, restores each damaged one from the newest snapshot holding a good copy
+	// Checks every database the features keep. Asked to mend, restores each damaged one from the newest snapshot holding a good copy
 	Check(context.Context, *v1.CheckRequest, BackupServiceCheckServerStream) error
 }
 

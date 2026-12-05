@@ -455,7 +455,7 @@ func share(cfg *config.Config, key string) float64 {
 func expand(ctx context.Context, ask Ask, prefix Prefix, ref Reference) (block string, err error) {
 	defer func() {
 		if recovered := recover(); recovered != nil {
-			block, err = "", fmt.Errorf("What brings @%s failed while it read the reference: %v", ref.Kind, recovered)
+			block, err = "", fmt.Errorf("The @%s prefix failed while reading the reference: %v", ref.Kind, recovered)
 		}
 	}()
 	if prefix.Expand == nil {

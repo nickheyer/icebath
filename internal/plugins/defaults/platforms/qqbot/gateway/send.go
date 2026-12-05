@@ -19,6 +19,7 @@ import (
 	"sync"
 	"time"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/nickheyer/icebath/v2/internal/gateway"
 	"github.com/nickheyer/icebath/v2/internal/gateway/markup"
@@ -124,7 +125,7 @@ func (b *bot) post(ctx context.Context, chat gateway.Chat, body map[string]any, 
 	b.mu.Lock()
 	answered := strs.Filled(reply, b.last[chat.ID])
 	b.mu.Unlock()
-	// The chats of a guild number their messages no such way
+	// Guild channels and direct messages do not use msg_seq numbering
 	if files != "" {
 		body["msg_seq"] = b.next()
 	}
@@ -197,25 +198,35 @@ func (b *bot) say(ctx context.Context, chat gateway.Chat, out gateway.Outgoing) 
 		if _, refused := errors.AsType[*gateway.Refusal](err); !refused {
 			return id, err
 		}
-		// A bot QQ grants no Markdown writes plain text from here on
 		b.mu.Lock()
 		b.markdown = false
 		b.mu.Unlock()
 		b.link.Log().Info().Err(err).Msg("QQ refused the bot's Markdown, so its replies are sent as plain text")
 	}
-	text := markup.Render(out.Text, markup.Plain)
-	if named != "" {
-		text = strings.TrimSpace(text + "\n\n" + named)
+	plain := func(text, reply string) map[string]any {
+		body := map[string]any{"content": text}
+		if files != "" {
+			body["msg_type"] = asText
+			// Plain text refers to the message it answers, which Markdown can't do
+			if reply != "" {
+				body["message_reference"] = map[string]string{"message_id": reply}
+			}
+		}
+		return body
 	}
-	body := map[string]any{"content": text}
-	if files != "" {
-		body["msg_type"] = asText
-		// Plain text names the message it answers, where Markdown has no way to
-		if out.Reply != "" {
-			body["message_reference"] = map[string]string{"message_id": out.Reply}
+	text, reply := markup.Render(out.Text, markup.Plain), out.Reply
+	if named != "" {
+		// The line of choices is sent separately when it would take the text past messageLimit
+		if joined := strings.TrimSpace(text + "\n\n" + named); utf8.RuneCountInString(joined) <= messageLimit || strings.TrimSpace(text) == "" {
+			text = joined
+		} else {
+			if _, err := b.post(ctx, chat, plain(text, reply), reply); err != nil {
+				return "", err
+			}
+			text, reply = named, ""
 		}
 	}
-	return b.post(ctx, chat, body, out.Reply)
+	return b.post(ctx, chat, plain(text, reply), reply)
 }
 
 // Posts the message: its text with its choices, then each file by its kind

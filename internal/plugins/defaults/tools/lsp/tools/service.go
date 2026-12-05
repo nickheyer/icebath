@@ -77,8 +77,8 @@ func newService(m *Manager, cfg *config.Config, s settings) *service {
 			"your sessions work in are trusted.")
 	}
 	if s.excludeInvalid {
-		m.logf(zerolog.WarnLevel, "Skipped in /lsp must be a list of folder patterns, such as ~/big-monorepo or /srv/*/vendor. Until it is, LSP "+
-			"checks no workspace.")
+		m.logf(zerolog.WarnLevel, "Skipped in /lsp must be a list of folder patterns, such as ~/big-monorepo or /srv/*/vendor. Until it is fixed, "+
+			"LSP does not check any workspace.")
 	}
 	return sv
 }

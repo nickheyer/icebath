@@ -24,8 +24,9 @@ const (
 	group   = "Other agents"
 )
 
-// How many agents are asked at the same time when a task goes to several, how many messages of a talk are read back at most and unless
-// the call says, and the most characters of one message read back
+// workers is how many agents are asked at the same time when a task goes to several. historyMost and historyOf are how many conversation
+// messages a2a_history reads back at most and by default. shownOf is the model's context budget, in characters, for one message read
+// back: a longer message is cut and ends with the " ...[truncated]" marker.
 const (
 	workers     = 6
 	historyMost = 200
@@ -143,7 +144,7 @@ func discover(ctx context.Context, call *tools.Call) string {
 		"URL: " + a2a.Endpoint(peer.Shown(), card), "Protocol: " + protocol,
 		fmt.Sprintf("Streaming: %t  Push: %t  Auth required: %s", can["streaming"] == true, can["pushNotifications"] == true, secured),
 		fmt.Sprintf("Skills (%d):", len(skills))}
-	for _, each := range skills[:min(len(skills), 20)] {
+	for _, each := range skills {
 		skill, _ := each.(map[string]any)
 		lines = append(lines, fmt.Sprintf("  - %s: %s", shown(skill, "name", shown(skill, "id", "?")), shown(skill, "description", "")))
 	}
@@ -219,7 +220,7 @@ func (r registrant) list(_ context.Context, call *tools.Call) string {
 	}
 	if kept := a2a.Conversations(cfg); len(kept) > 0 {
 		lines = append(lines, "", fmt.Sprintf("Persisted conversations (%d), recall with a2a_history:", len(kept)))
-		for _, each := range kept[:min(len(kept), 25)] {
+		for _, each := range kept {
 			lines = append(lines, "  - "+each)
 		}
 	}

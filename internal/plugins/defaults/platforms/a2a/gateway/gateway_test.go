@@ -98,7 +98,7 @@ func answer(t *testing.T, a *agent, heard *gatewaytest.Heard, interim, final str
 func TestA2A(t *testing.T) {
 	a, heard, address := served(t, map[string]any{a2aconfig.AgentName: "Ice", a2aconfig.MaxTurns: 3, a2aconfig.Toolsets: []string{"web"}})
 
-	// The card says what the agent is and that this computer needs no token
+	// The card describes the agent and shows that this computer does not need a token
 	response, err := http.Get(address + "/.well-known/agent-card.json")
 	if err != nil {
 		t.Fatal(err)

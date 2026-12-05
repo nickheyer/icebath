@@ -66,7 +66,7 @@ func explain(store *memory.Store, target string, result memory.Result) Reply {
 	reply := Reply{"success": false}
 	switch result.Problem {
 	case memory.Unreadable:
-		message = file + " is there but could not be read, so nothing was written: writing it now could lose what it holds. Try again in a " +
+		message = file + " is there but could not be read, so nothing was written: writing it now could lose its contents. Try again in a " +
 			"moment."
 	case memory.Invalid:
 		message = op + invalid(result)
@@ -75,7 +75,7 @@ func explain(store *memory.Store, target string, result memory.Result) Reply {
 			"so it was not saved."
 	case memory.Full:
 		over := result.Used - result.Limit
-		message = fmt.Sprintf("That would put %s at %s of %s characters. In one call, remove or shorten stale entries of current_entries to free "+
+		message = fmt.Sprintf("That would put %s at %s out of %s characters. In one call, remove or shorten stale entries of current_entries to free "+
 			"at least %s characters and make the new change. The limit is checked on what the whole batch makes.", file,
 			strs.Thousands(result.Used), strs.Thousands(result.Limit), strs.Thousands(over))
 		reply["current_entries"] = result.Entries
@@ -90,18 +90,18 @@ func explain(store *memory.Store, target string, result memory.Result) Reply {
 			reply["current_entries"] = result.Entries
 		}
 	case memory.Ambiguous:
-		message = op + "'" + result.Old + "' is in several entries. Give more of the text, so it names one."
+		message = op + "'" + result.Old + "' is in several entries. Give more of the text, so it matches one."
 		reply["matches"] = result.Matches
 	case memory.Repeated:
 		message = fmt.Sprintf("%s'%s' is %d times in the entry, and a patch changes one span. Give more of the text around it.", op, result.Old,
 			result.Count)
 	case memory.Unchanged:
-		message = op + "the patch leaves the entry as it was."
+		message = op + "the patch does not change the entry."
 	case memory.Stale:
 		message = op + "the entry it was picked against changed since. Look at current_entries and try again."
 		reply["current_entries"] = result.Entries
 	case memory.Emptying:
-		message = "That batch would remove every entry of " + file + ". Keep at least one by merging entries that overlap. To delete the last " +
+		message = "That batch would remove every entry in " + file + ". Keep at least one by merging entries that overlap. To delete the last " +
 			"entry on purpose, remove it alone."
 	}
 	reply["error"] = message + " Nothing was written."
@@ -112,8 +112,8 @@ func explain(store *memory.Store, target string, result memory.Result) Reply {
 // What the user is shown of a change of the store in place of the reply to the model, under the line naming the store: each change it
 // made, or why it made none
 func told(result memory.Result) string {
-	quote := func(text string, n int) string {
-		return "“" + strs.Clip(strs.Line(text), n) + "”"
+	quote := func(text string) string {
+		return "“" + strs.Line(text) + "”"
 	}
 	if !result.OK() {
 		var why string
@@ -127,26 +127,26 @@ func told(result memory.Result) string {
 		case memory.Emptying:
 			why = "it would empty the file."
 		case memory.Stale:
-			why = "the entry it changes is no longer as it was."
+			why = "the entry it changes was changed since."
 		case memory.Invalid:
 			why = "the change was incomplete."
 		default:
 			why = "the entry it changes was not found as written."
 		}
-		return "Not saved, as " + why
+		return "Not saved because " + why
 	}
 	if result.Duplicate {
 		return "Already there."
 	}
 	var lines []string
 	for _, added := range result.Added {
-		lines = append(lines, "Added "+quote(added, 200))
+		lines = append(lines, "Added "+quote(added))
 	}
 	for _, patch := range result.Patches {
-		lines = append(lines, quote(patch.Before, 100)+" is now "+quote(patch.After, 200))
+		lines = append(lines, quote(patch.Before)+" is now "+quote(patch.After))
 	}
 	for _, removed := range result.Removed {
-		lines = append(lines, "Removed "+quote(removed, 100))
+		lines = append(lines, "Removed "+quote(removed))
 	}
 	if len(lines) == 0 {
 		return "Saved."

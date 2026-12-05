@@ -23,7 +23,8 @@ const (
 
 var severities = map[int]string{1: "ERROR", 2: "WARN", 3: "INFO", 4: "HINT"}
 
-// Field of a server made safe to show the model: on one line, without what doesn't print, capped and escaped
+// sanitize returns a server's field made safe to show the model: on one line, without unprintable characters, capped to the limit with
+// "..." as a budget for a file's diagnostics in the model's context, and escaped.
 func sanitize(s string, limit int) string {
 	s = strings.NewReplacer("\r", " ", "\n", " ").Replace(s)
 	s = strings.Map(func(r rune) rune {
@@ -32,7 +33,7 @@ func sanitize(s string, limit int) string {
 		}
 		return -1
 	}, s)
-	s = strs.Head(strings.TrimSpace(s), limit)
+	s = strs.Clip(strings.TrimSpace(s), limit)
 	return strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;").Replace(s)
 }
 

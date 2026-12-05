@@ -226,7 +226,7 @@ func save(cfg *config.Config, record Record) error {
 	return fsx.Write(path, data, 0o600)
 }
 
-// Changes the record of the profile under its lock, whichever process changes it, and keeps it once change returned no error
+// change edits the profile's record under its cross-process lock, and saves the record when change returns nil
 func (c *Cleanup) change(ctx context.Context, cfg *config.Config, change func(record *Record) error) error {
 	release, err := fsx.Lock(ctx, filepath.Join(Dir(cfg), lock), held)
 	if err != nil {

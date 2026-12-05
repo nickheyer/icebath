@@ -14,7 +14,6 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/server"
 	runnerv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/runner/v1"
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/runner/v1/runnerv1connect"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 type service struct {
@@ -49,11 +48,11 @@ func (s *service) List(ctx context.Context, request *runnerv1.ListRequest) (*run
 	return response, nil
 }
 
-// The run as the app shows it, the start of its reply on one line
+// run returns the run for the app, with its whole reply.
 func run(record runner.Record, titles map[string]string) *runnerv1.Run {
 	out := &runnerv1.Run{Id: record.ID, Source: record.Source, SourceTitle: titles[record.Source], Title: record.Title,
 		Session: record.Session, State: record.State, Started: timestamppb.New(record.Started), Failure: record.Reply.Failure,
-		Reply: strs.Clip(strs.Line(record.Reply.Text), 400), Deliver: record.Deliver,
+		Reply: record.Reply.Text, Deliver: record.Deliver,
 		Elsewhere: record.PID != 0 && record.PID != os.Getpid(), Attempt: int32(max(record.Attempt, 1))}
 	if !record.Ended.IsZero() {
 		out.Ended = timestamppb.New(record.Ended)

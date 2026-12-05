@@ -67,11 +67,11 @@ var (
 
 // SetupServiceClient is a client for the icebath.setup.v1.SetupService service.
 type SetupServiceClient interface {
-	// Every step the features offer with what was found of it, and what the person did of the first run
+	// Every step the features offer with what was found of it, and what the user did of the first run
 	Plan(context.Context, *v1.PlanRequest) (*v1.PlanResponse, error)
-	// Records what the person did of the first run, and gives the steps and the progress as they stand after it
+	// Records what the user did of the first run, and gives the steps and the progress as they stand after it
 	Mark(context.Context, *v1.MarkRequest) (*v1.PlanResponse, error)
-	// Tries a step that proves itself, such as the model of new sessions asked for one word, once the person asked
+	// Tries a step that proves itself, such as the model of new sessions asked for one word, once the user asked
 	Prove(context.Context, *v1.ProveRequest) (*v1.ProveResponse, error)
 	// What the blank slate turns off, and turns it off when asked
 	Blank(context.Context, *v1.BlankRequest) (*v1.BlankResponse, error)
@@ -85,11 +85,11 @@ func NewSetupServiceClient(client *connect.Client) SetupServiceClient {
 
 // SetupServiceHandler is an implementation of the icebath.setup.v1.SetupService service.
 type SetupServiceHandler interface {
-	// Every step the features offer with what was found of it, and what the person did of the first run
+	// Every step the features offer with what was found of it, and what the user did of the first run
 	Plan(context.Context, *v1.PlanRequest) (*v1.PlanResponse, error)
-	// Records what the person did of the first run, and gives the steps and the progress as they stand after it
+	// Records what the user did of the first run, and gives the steps and the progress as they stand after it
 	Mark(context.Context, *v1.MarkRequest) (*v1.PlanResponse, error)
-	// Tries a step that proves itself, such as the model of new sessions asked for one word, once the person asked
+	// Tries a step that proves itself, such as the model of new sessions asked for one word, once the user asked
 	Prove(context.Context, *v1.ProveRequest) (*v1.ProveResponse, error)
 	// What the blank slate turns off, and turns it off when asked
 	Blank(context.Context, *v1.BlankRequest) (*v1.BlankResponse, error)

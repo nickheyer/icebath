@@ -503,7 +503,8 @@ func (h *Header) LazyBytes() int64 {
 	return total
 }
 
-// Bytes of one sequence's recurrent state across the blocks that keep one, 0 for a model with no state space layers
+// RecurrentStateBytes returns the bytes of one sequence's recurrent state across the blocks with recurrent state. It returns 0 when the
+// model has no state space layers.
 func (h *Header) RecurrentStateBytes() int64 {
 	inner, state := whole(h.arch("ssm.inner_size")), whole(h.arch("ssm.state_size"))
 	if len(h.Recurrent) == 0 || inner == 0 || state == 0 {

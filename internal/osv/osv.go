@@ -23,7 +23,6 @@ import (
 	osvconfig "github.com/nickheyer/icebath/v2/internal/osv/config"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	"github.com/nickheyer/icebath/v2/pkg/httpx"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // Ecosystems of the launchers the check knows, by command name
@@ -185,8 +184,8 @@ func store(path, key string, value answer, now float64) {
 	}
 }
 
-// Message refusing a package of the ecosystem, npm or PyPI, written as a launcher or installer writes it, when OSV lists malware
-// advisories for it. Empty when it is clean or could not be checked, the check never standing in the way of a package it cannot reach
+// Check returns the message that refuses an npm or PyPI package when OSV lists malware advisories for it, for a launcher or installer to
+// print. It is empty when the package is clean or could not be checked, so an unreachable check never blocks a package.
 func Check(ctx context.Context, cfg *config.Config, ecosystem, token string) string {
 	name, version := Parse(ecosystem, token)
 	if name == "" {
@@ -209,17 +208,16 @@ func Check(ctx context.Context, cfg *config.Config, ecosystem, token string) str
 	}
 	var result *string
 	if len(advisories) > 0 {
-		top := advisories[:min(3, len(advisories))]
-		ids, summaries := make([]string, len(top)), make([]string, len(top))
-		for i, a := range top {
+		ids, summaries := make([]string, len(advisories)), make([]string, len(advisories))
+		for i, a := range advisories {
 			ids[i] = a.ID
 			summary := a.Summary
 			if summary == "" {
 				summary = a.ID
 			}
-			summaries[i] = strings.TrimRight(strings.TrimSpace(strs.Head(summary, 100)), ".;")
+			summaries[i] = strings.TrimRight(strings.TrimSpace(summary), ".;")
 		}
-		message := fmt.Sprintf("The %s package %s has known malware advisories, %s, so it was blocked. What they say: %s.", ecosystem, name,
+		message := fmt.Sprintf("The %s package %s has known malware advisories, %s, so it was blocked. Advisory summaries: %s.", ecosystem, name,
 			strings.Join(ids, ", "), strings.Join(summaries, ". "))
 		result = &message
 	}

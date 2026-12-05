@@ -186,7 +186,7 @@ func (m *Manager) late(owner, abs string, res *result, cancelled bool, err error
 		m.notes.restore(owner, abs, res.carry)
 		return
 	}
-	text := note(abs, res.diags, "LSP diagnostics introduced by your earlier edit of "+abs+" (the language server answered after that tool result "+
+	text := note(abs, res.diags, "LSP diagnostics introduced by your earlier edit to "+abs+" (the language server answered after that tool result "+
 		"returned):\n")
 	if text != "" {
 		m.notes.post(owner, abs, text, res.before)

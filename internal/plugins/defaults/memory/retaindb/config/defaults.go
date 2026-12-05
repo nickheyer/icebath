@@ -13,7 +13,7 @@ func Register(cfg *config.Config) {
 		About:  "Hosted memory with semantic search and file storage",
 		Order:  20,
 		Settings: []config.Setting{
-			{Key: APIKey, Title: "API key", About: "Your RetainDB API key.", Help: "Get one at retaindb.com.", Default: "",
+			{Key: APIKey, Title: "API key", About: "Your RetainDB API key.", Help: "Get a key at retaindb.com.", Default: "",
 				Env: []string{"RETAINDB_API_KEY"}, Secret: true},
 			{Key: Project, Title: "Project", About: "Project for stored memories.",
 				Help: "Leave empty to use icebath- followed by the profile name.", Default: "", Empty: true, Env: []string{"RETAINDB_PROJECT"}},

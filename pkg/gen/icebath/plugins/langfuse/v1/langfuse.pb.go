@@ -70,7 +70,7 @@ func (x *ProfileRequest) GetProfile() string {
 // How the traces of one profile stand
 type Standing struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// The person turned sending on, and traces are sent, else why not
+	// The user turned sending on, and traces are sent, otherwise why not
 	Enabled bool   `protobuf:"varint,1,opt,name=enabled,proto3" json:"enabled,omitempty"`
 	On      bool   `protobuf:"varint,2,opt,name=on,proto3" json:"on,omitempty"`
 	Off     string `protobuf:"bytes,3,opt,name=off,proto3" json:"off,omitempty"`
@@ -88,12 +88,12 @@ type Standing struct {
 	Carried string `protobuf:"bytes,11,opt,name=carried,proto3" json:"carried,omitempty"`
 	// Share of the messages answered that is traced, from 0 to 1
 	SampleRate float64 `protobuf:"fixed64,12,opt,name=sample_rate,json=sampleRate,proto3" json:"sample_rate,omitempty"`
-	// Traces of chat apps name the person who wrote, and images go up to Langfuse's media
+	// Traces of chat apps name the user who wrote, and images go up to Langfuse's media
 	EndUser     bool   `protobuf:"varint,13,opt,name=end_user,json=endUser,proto3" json:"end_user,omitempty"`
 	Media       bool   `protobuf:"varint,14,opt,name=media,proto3" json:"media,omitempty"`
 	Environment string `protobuf:"bytes,15,opt,name=environment,proto3" json:"environment,omitempty"`
 	Release     string `protobuf:"bytes,16,opt,name=release,proto3" json:"release,omitempty"`
-	// Since this icebath started: observations Langfuse took, refused and those dropped unsent; requests that failed; media that went up
+	// Since this icebath started: observations Langfuse took, refused and those dropped unsent. Requests that failed. Media that went up
 	// and that did not
 	Sent           int64 `protobuf:"varint,17,opt,name=sent,proto3" json:"sent,omitempty"`
 	Refused        int64 `protobuf:"varint,18,opt,name=refused,proto3" json:"refused,omitempty"`
@@ -525,7 +525,7 @@ func (x *ChangeResponse) GetStanding() *Standing {
 
 type TestResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Langfuse took the test trace, else why not
+	// Langfuse took the test trace, otherwise why not
 	Ok      bool   `protobuf:"varint,1,opt,name=ok,proto3" json:"ok,omitempty"`
 	Message string `protobuf:"bytes,2,opt,name=message,proto3" json:"message,omitempty"`
 	// How long it took

@@ -1,6 +1,7 @@
 package app
 
 import (
+	"fmt"
 	"strconv"
 	"strings"
 	"time"
@@ -16,12 +17,8 @@ import (
 )
 
 const (
-	// Most elements of a capture listed before the rest is counted
-	listedRows = 30
 	// Most rows a result shows open before it folds
 	openRows = 12
-	// Longest text typed or set the line shows of it
-	typedChars = 60
 	// Longest wait the driver takes, in seconds
 	longestWait = 30
 )
@@ -76,9 +73,9 @@ func at(args map[string]any, element, point string) string {
 	return " at " + where
 }
 
-// Text typed or set, on one line and cut short
+// quoted returns text typed or set, whole on one line, in quotes.
 func quoted(value any) string {
-	return "“" + strs.Clip(plain(word(value)), typedChars) + "”"
+	return "“" + strs.Line(plain(word(value))) + "”"
 }
 
 // What the call does on the screen: the action and what it acts on
@@ -161,7 +158,7 @@ func (d desk) result(call toolsapp.Call, width int, look theme.Theme) *toolsapp.
 	}
 	switch action {
 	case "list_apps":
-		return apps(r.Apps, look)
+		return apps(r.Apps, width, look)
 	case "list_windows":
 		return windows(r, look)
 	}
@@ -172,7 +169,7 @@ func (d desk) result(call toolsapp.Call, width int, look theme.Theme) *toolsapp.
 		if action != "capture" {
 			shown.Rows = append(shown.Rows, screenHead(screen, look))
 		}
-		shown.Rows = append(shown.Rows, screenRows(screen, look)...)
+		shown.Rows = append(shown.Rows, screenRows(screen, width, look)...)
 	}
 	switch {
 	case action == "capture" || captured && r.OK == nil:
@@ -214,36 +211,38 @@ func screenHead(s cutools.Screen, look theme.Theme) string {
 	return strings.Join(parts, render.Dim(" · ", look))
 }
 
-// The elements of a capture by the numbers an action names them with, the rest counted
-func screenRows(s cutools.Screen, look theme.Theme) []string {
-	listed := s.Elements[:min(len(s.Elements), listedRows)]
-	rows := make([]string, 0, len(listed)+1)
-	for _, c := range listed {
-		rows = append(rows, render.Dim("#"+strconv.Itoa(c.Index)+" "+plain(c.Role), look)+" "+plain(c.Label))
+// screenRows returns every captured element as a kit table at the width, each with the number an action uses for it. When the capture gave
+// fewer elements than the screen has, one plain line says how many it gave.
+func screenRows(s cutools.Screen, width int, look theme.Theme) []string {
+	cells := make([][]string, len(s.Elements))
+	for i, c := range s.Elements {
+		cells[i] = []string{render.Dim("#"+strconv.Itoa(c.Index), look), render.Dim(plain(c.Role), look), plain(c.Label)}
 	}
-	if more := max(s.Total, len(s.Elements)) - len(listed); more > 0 {
-		rows = append(rows, render.Dim(strs.Count(more, "more element"), look))
+	var rows []string
+	if len(cells) > 0 {
+		rows = strings.Split(render.Table([]render.Column{{Right: true}, {}, {Flex: 1}}, cells, width, look), "\n")
+	}
+	if s.Total > len(s.Elements) {
+		rows = append(rows, render.Dim(fmt.Sprintf("The capture gave %d of the screen's %s.", len(s.Elements), strs.Count(s.Total, "element")), look))
 	}
 	return rows
 }
 
-// The apps running, each by its name
-func apps(items []any, look theme.Theme) *toolsapp.Shown {
+// apps returns the running apps as a kit table at the width, each by its name and bundle id.
+func apps(items []any, width int, look theme.Theme) *toolsapp.Shown {
 	shown := &toolsapp.Shown{Head: render.Dim("No apps", look)}
+	var cells [][]string
 	for _, item := range items {
 		switch v := item.(type) {
 		case string:
-			shown.Rows = append(shown.Rows, plain(v))
+			cells = append(cells, []string{plain(v), ""})
 		case map[string]any:
-			row := plain(strs.Filled(word(v["name"]), word(v["app_name"])))
-			if bundle := plain(word(v["bundle_id"])); bundle != "" {
-				row += render.Dim("  "+bundle, look)
-			}
-			shown.Rows = append(shown.Rows, row)
+			cells = append(cells, []string{plain(strs.Filled(word(v["name"]), word(v["app_name"]))), render.Dim(plain(word(v["bundle_id"])), look)})
 		}
 	}
-	if len(shown.Rows) > 0 {
-		shown.Head = render.Dim(strs.Count(len(shown.Rows), "app"), look)
+	if len(cells) > 0 {
+		shown.Head = render.Dim(strs.Count(len(cells), "app"), look)
+		shown.Rows = strings.Split(render.Table([]render.Column{{}, {Flex: 1}}, cells, width, look), "\n")
 	}
 	shown.Open = len(shown.Rows) <= openRows
 	return shown

@@ -147,8 +147,8 @@ func (g *Guest) aside(_ context.Context, cfg *config.Config, frame *protocolv1.F
 	return nil, false, nil
 }
 
-// Counts a request of trust the guest's code asked against the word that grants it, and refuses one a trial run or an extension of a
-// project may not make: a trial asks icebath for nothing, and an extension of a project is granted no request of trust
+// requesting counts a trusted request from the guest's code against its grant word, and refuses requests that a trial run or a project
+// extension is not allowed to make: a trial run can't make any requests, and a project extension is never granted trusted requests
 func (g *Guest) requesting(answer Answer) error {
 	if answer.Grant != "" {
 		g.host.use(g, "request:"+answer.Grant)

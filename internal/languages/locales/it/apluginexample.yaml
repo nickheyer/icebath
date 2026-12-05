@@ -3,7 +3,7 @@
 "Asking the example plugin for its greeting...": "Si chiede il saluto al plugin di esempio..."
 "The example plugin did not answer. %s": "Il plugin di esempio non ha risposto. %s"
 "Greeting": "Saluto"
-"Shows how a plugin adds settings of its own": "Mostra come un plugin aggiunge impostazioni proprie"
+"Settings template for plugin authors": "Modello di impostazioni per autori di plugin"
 "The text the example plugin shows.": "Il testo che mostra il plugin di esempio."
 "Show the example plugin's greeting": "Mostra il saluto del plugin di esempio"
 "Print the example plugin's greeting": "Stampa il saluto del plugin di esempio"

@@ -5,6 +5,7 @@ package app
 
 import (
 	"fmt"
+	"path/filepath"
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
@@ -13,7 +14,6 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/app"
 	migrateconfig "github.com/nickheyer/icebath/v2/internal/migrate/config"
 	"github.com/nickheyer/icebath/v2/internal/profile"
-	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	migratev1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/migrate/v1"
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/migrate/v1/migratev1connect"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
@@ -37,16 +37,14 @@ var migrateKeys = []keys.Action{
 	{ID: "migrate.undo", Context: migrateContext, Label: "undo", Doc: "Undo the program's newest import", Default: []string{"u"}},
 	{ID: "migrate.clean", Context: migrateContext, Label: "set aside", Doc: "Rename the program's folder so it is not imported again",
 		Default: []string{"c"}},
-	{ID: "migrate.prompt", Context: migrateContext, Label: "copy prompt", Doc: "Copy the message that asks the program for its export",
-		Default: []string{"y"}},
+	{ID: "migrate.prompt", Context: migrateContext, Label: "copy prompt", Doc: "Copy the message that asks the program for its export"},
 	{ID: "migrate.take", Context: migrateContext, Label: "take", Doc: "Include or exclude the selected item", Default: []string{"space"}},
 	{ID: "migrate.settle", Context: migrateContext, Label: "settle", Doc: "Choose how to resolve this conflict", Default: []string{"s"}},
 	{ID: "migrate.part", Context: migrateContext, Label: "part", Doc: "Include or exclude this section",
 		Default: []string{"o"}},
 	{ID: "migrate.keys", Context: migrateContext, Label: "keys", Doc: "Bring the keys, tokens and passwords too, or leave them",
 		Default: []string{"k"}},
-	{ID: "migrate.into", Context: migrateContext, Label: "into", Doc: "Bring it into a profile made for it, or into this one",
-		Default: []string{"n"}},
+	{ID: "migrate.into", Context: migrateContext, Label: "into", Doc: "Bring it into a profile made for it, or into this one"},
 	{ID: "migrate.value", Context: migrateContext, Label: "value", Doc: "Enter a configuration value",
 		Default: []string{"v"}},
 	{ID: "migrate.run", Context: migrateContext, Label: "import", Doc: "Import the selected items", Default: []string{"i"}},
@@ -113,7 +111,7 @@ func (p *programs) open(opening string) tea.Cmd {
 		Context: cards.HubContext,
 		Shared:  []string{migrateContext},
 		Primary: "hub.use",
-		Columns: []render.Column{{Max: 16}, {Flex: 1}, {Max: 40}},
+		Columns: []render.Column{{}, {Flex: 1, Rank: -1}, {}},
 		Rows:    p.cells,
 		Group: func(i int) string {
 			if i < 0 || i >= len(p.rows) {
@@ -130,11 +128,13 @@ func (p *programs) open(opening string) tea.Cmd {
 			}
 			return p.detail(p.rows[i])
 		},
-		Intro: func() []string {
-			return []string{"Bring in what another agent program kept: its settings, keys, memory, skills, MCP servers and more. " +
-				"Each thing goes through the part of icebath that keeps it, and you see the plan first."}
+		Facts: func(i int) []render.Fact {
+			if i < 0 || i >= len(p.rows) {
+				return nil
+			}
+			return p.facts(p.rows[i])
 		},
-		Empty: func() string { return tui.Waiting(p.loaded, p.err, "icebath brings in no program in this build.") },
+		Empty: func() string { return tui.Waiting(p.loaded, p.err, "No programs to import yet.") },
 		Free:  map[string]bool{"hub.refresh": true},
 		Hints: func(_ *cards.List, i int) []wm.Hint {
 			if i < 0 || i >= len(p.rows) {
@@ -178,7 +178,7 @@ func (p *programs) on(act func(r place) tea.Cmd) func(*cards.List, int) tea.Cmd 
 	}
 }
 
-// Reads the programs, then how each import stands against its source, which reads every source again and comes after
+// load reads the programs, then each import's status against its source, which reads every source again and comes after.
 func (p *programs) load() tea.Cmd {
 	return tui.AsyncTo(p.hub, func() func() tea.Cmd {
 		listed, err := p.service.Sources(p.kit.Env.Ctx, &migratev1.SourcesRequest{Profile: p.profile})
@@ -198,7 +198,7 @@ func (p *programs) load() tea.Cmd {
 						return tea.Batch(p.plan(r, ""), p.look())
 					}
 				}
-				return tea.Batch(p.hub.Fail("icebath brings in no program named "+name+"."), p.look())
+				return tea.Batch(p.hub.Fail("There is no program "+name+" to import."), p.look())
 			}
 			return p.look()
 		}
@@ -256,15 +256,15 @@ func (p *programs) cells() [][]string {
 	return cells
 }
 
-// Where a place is, as a user reads it
+// shownPath returns a place's full path.
 func shownPath(at *migratev1.Place) string {
 	if at.GetPath() == "" {
 		return at.GetLabel()
 	}
-	return fsx.Tilde(at.GetPath())
+	return filepath.Clean(at.GetPath())
 }
 
-// What the profile brought in of a place, in its color
+// state returns what the profile imported from a place, in its color.
 func (p *programs) state(r place) string {
 	t := p.kit.Env.Theme
 	last := r.place.GetLast()
@@ -281,41 +281,50 @@ func (p *programs) state(r place) string {
 	return render.Good(said, t)
 }
 
-// Lines under the rows about the row in hand
+// detail returns the lines under the rows about the selected program: what it is, how to export a program that keeps its setup in its own
+// account, and whether its last import was cut short.
 func (p *programs) detail(r place) []string {
 	t := p.kit.Env.Theme
-	lines := []string{r.source.GetTitle() + ": " + r.source.GetAbout() + "."}
-	if r.place == nil {
-		if r.source.GetPasted() {
-			lines = append(lines, "It keeps its setup in its own account, so it writes an export itself. Copy the message that asks it for one "+
-				"with "+p.kit.Env.Keys.Display("migrate.prompt")+", send it, then paste its reply here or save it in Downloads.")
-		}
-		return lines
-	}
-	lines = append(lines, render.Dim(r.place.GetLabel()+": "+shownPath(r.place), t))
-	if last := r.place.GetLast(); last != nil {
-		lines = append(lines, fmt.Sprintf("Brought in %s: %s, %s left, %s.", last.GetAt().AsTime().Local().Format("2006-01-02 15:04"),
-			strs.Count(int(last.GetLanded()), "thing"), strs.Number(float64(last.GetLeft())), strs.Number(float64(last.GetFailed()))+" failed"))
-		if last.GetState() == "running" {
-			lines = append(lines, render.Bad("The import was cut short. "+p.kit.Env.Keys.Display("migrate.again")+" finishes it, "+
-				p.kit.Env.Keys.Display("migrate.undo")+" takes back what came.", t))
-		}
-		if standing := p.standings[last.GetId()]; standing != nil {
-			switch {
-			case standing.GetGone() != "":
-				lines = append(lines, render.Dim(standing.GetGone(), t))
-			case standing.GetChanged()+standing.GetFresh()+standing.GetEdited() > 0:
-				lines = append(lines, render.Warm(fmt.Sprintf("Since then: %d changed there, %d new there, %d changed here too.",
-					standing.GetChanged(), standing.GetFresh(), standing.GetEdited()), t))
-			default:
-				lines = append(lines, render.Dim("Nothing changed there since.", t))
-			}
-		}
-		if snapshot := last.GetSnapshot(); snapshot != "" {
-			lines = append(lines, render.Dim("Snapshot taken before it: "+snapshot+".", t))
-		}
+	lines := []string{strs.Full(r.source.GetAbout())}
+	switch last := r.place.GetLast(); {
+	case r.place == nil && r.source.GetPasted():
+		lines = append(lines, "It keeps its setup in its own account, so it writes an export itself. Copy the prompt, send it, then paste "+
+			"its reply here or save it in Downloads.")
+	case last != nil && last.GetState() == "running":
+		lines = append(lines, render.Bad("The import was cut short. Run it again to finish it, or undo it.", t))
 	}
 	return lines
+}
+
+// facts returns a found program's labeled values: its place, its last import with the counts of things that came, stayed and failed, the
+// changes since, and the snapshot taken before it.
+func (p *programs) facts(r place) []render.Fact {
+	t := p.kit.Env.Theme
+	if r.place == nil {
+		return nil
+	}
+	facts := []render.Fact{{Label: r.place.GetLabel(), Value: shownPath(r.place)}}
+	last := r.place.GetLast()
+	if last == nil {
+		return facts
+	}
+	since := ""
+	if standing := p.standings[last.GetId()]; standing != nil {
+		switch {
+		case standing.GetGone() != "":
+			since = render.Dim(standing.GetGone(), t)
+		case standing.GetChanged()+standing.GetFresh()+standing.GetEdited() > 0:
+			since = render.Warm(fmt.Sprintf("%d changed there, %d new there, %d changed here too", standing.GetChanged(), standing.GetFresh(),
+				standing.GetEdited()), t)
+		default:
+			since = "No changes"
+		}
+	}
+	return append(facts, render.Fact{Label: "Imported", Value: last.GetAt().AsTime().Local().Format("2006-01-02 15:04")},
+		render.Fact{Label: "Came", Value: strs.Count(int(last.GetLanded()), "thing")},
+		render.Fact{Label: "Stayed", Value: strs.Number(float64(last.GetLeft()))},
+		render.Fact{Label: "Failed", Value: strs.Number(float64(last.GetFailed()))},
+		render.Fact{Label: "Since then", Value: since}, render.Fact{Label: "Snapshot", Value: last.GetSnapshot()})
 }
 
 // Buttons of a row: what can be done with it
@@ -340,7 +349,7 @@ func (p *programs) hints(r place) []wm.Hint {
 func (p *programs) plan(r place, text string) tea.Cmd {
 	if r.place == nil && text == "" {
 		if r.source.GetPasted() {
-			return p.hub.Say("Paste the export of "+r.source.GetTitle()+" while this row is selected, or save it in Downloads.", cards.NoteInfo)
+			return p.hub.Say("Paste the "+r.source.GetTitle()+" export while this row is selected, or save it in Downloads.", cards.NoteInfo)
 		}
 		return p.hub.Say(r.source.GetTitle()+" was not found on this computer.", cards.NoteInfo)
 	}
@@ -391,7 +400,7 @@ func (p *programs) undo(r place) tea.Cmd {
 	return nil
 }
 
-// Puts the program's folder aside once the user saw where it goes and what it holds
+// clean moves the program's folder away after the user saw its destination and contents.
 func (p *programs) clean(r place) tea.Cmd {
 	if r.place == nil || !r.source.GetCleans() {
 		return p.hub.Say("icebath does not touch the "+r.source.GetTitle()+" folder.", cards.NoteInfo)
@@ -401,9 +410,9 @@ func (p *programs) clean(r place) tea.Cmd {
 	return tui.Call(p.hub, func() (*migratev1.CleanResponse, error) {
 		return p.service.Clean(p.kit.Env.Ctx, request)
 	}, func(dry *migratev1.CleanResponse) tea.Cmd {
-		question := "Rename " + fsx.Tilde(r.place.GetPath()) + " to " + fsx.Tilde(dry.GetTo()) + "?"
+		question := "Rename " + filepath.Clean(r.place.GetPath()) + " to " + filepath.Clean(dry.GetTo()) + "?"
 		if held := dry.GetHeld(); len(held) > 0 {
-			question = "It holds " + strs.AndMore(held, 3) + ". " + question
+			question = "It holds " + strs.And(held) + ". " + question
 		}
 		p.list.Confirm(cards.Question{Text: question, Verb: "Rename"}, func() tea.Cmd {
 			request.Dry = false
@@ -413,7 +422,8 @@ func (p *programs) clean(r place) tea.Cmd {
 	})
 }
 
-// Renames the program's folder as the cleanup asks. One the program running refused asks whether to rename it anyway
+// rename renames the program's folder the way the cleanup asks. When a running program blocked the rename, it asks whether to rename the
+// folder anyway.
 func (p *programs) rename(r place, request *migratev1.CleanRequest) tea.Cmd {
 	p.hub.Busy("Renaming the folder...")
 	return tui.Async(func() func() tea.Cmd {
@@ -430,7 +440,7 @@ func (p *programs) rename(r place, request *migratev1.CleanRequest) tea.Cmd {
 			case err != nil:
 				return p.hub.Fail(tui.Reason(err))
 			}
-			return tea.Batch(p.hub.Done("Renamed it to "+fsx.Tilde(done.GetTo())+". Rename it back to use "+r.source.GetTitle()+" again."),
+			return tea.Batch(p.hub.Done("Renamed it to "+filepath.Clean(done.GetTo())+". Rename it back to use "+r.source.GetTitle()+" again."),
 				p.load())
 		}
 	})
@@ -439,7 +449,7 @@ func (p *programs) rename(r place, request *migratev1.CleanRequest) tea.Cmd {
 // Copies the message that asks the program for its export
 func (p *programs) prompt(r place) tea.Cmd {
 	if r.source.GetPrompt() == "" {
-		return p.hub.Say(r.source.GetTitle()+" needs no export. icebath reads its files directly.", cards.NoteInfo)
+		return p.hub.Say(r.source.GetTitle()+" does not need an export. icebath reads its files directly.", cards.NoteInfo)
 	}
 	return tea.Batch(clip.Copy(r.source.GetPrompt()), p.hub.Done("Copied the message. Send it to each "+r.source.GetTitle()+
 		", then paste its reply here."))

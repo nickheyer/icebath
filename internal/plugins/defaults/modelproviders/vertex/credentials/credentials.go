@@ -201,7 +201,7 @@ func (s *source) remember(key string, err error) {
 }
 
 // Why the provider takes no credential from the sign-in of Application Default Credentials it leaves out, by its label and the sign-in
-const leftOut = "%s leaves out the Google sign-in of %s. Turn it on again in /providers, or add a service account key there."
+const leftOut = "%s ignores the Google sign-in from %s. Turn it on again in /providers, or add a service account key there."
 
 // Whether the provider leaves out the sign-in Application Default Credentials found outside its variables, gcloud's or the Compute Engine
 // machine's
@@ -300,9 +300,9 @@ func (s *source) mint(ctx context.Context, g *google, key string) error {
 	return nil
 }
 
-// Finds, once, what only one of Google's services or gcloud tells before the credential can be used for the project named: whether this is
-// the Compute Engine machine, and the project when nothing on this computer names one. A failure is remembered as minting's is. The caller
-// holds the credential
+// find looks up, once, the facts that only Google's services or gcloud provide before the credential can be used for the named project:
+// whether this is a Compute Engine machine, and the project when it is not set on this computer. A failure is remembered like a minting
+// failure. The caller must lock g.mu
 func (s *source) find(ctx context.Context, g *google, key, project string) error {
 	if g.probe != nil && !g.probed {
 		g.probed, g.absent = true, !g.probe(ctx)
@@ -409,8 +409,8 @@ func serviceAccountKey(p *credentials.Prompter) (credentials.Signed, error) {
 	}
 	var key serviceKey
 	if json.Unmarshal(raw, &key) != nil || key.Type != "service_account" || key.ClientEmail == "" || key.PrivateKey == "" {
-		return credentials.Signed{}, fmt.Errorf("%s is not a Google service account key, which holds \"type\": \"service_account\", client_email "+
-			"and private_key. Make one in the Google Cloud console under IAM & Admin › Service accounts › Keys.", keyPath)
+		return credentials.Signed{}, fmt.Errorf("%s is not a Google service account key, which has \"type\": \"service_account\", client_email "+
+			"and private_key. Create a key in the Google Cloud console under IAM & Admin › Service accounts › Keys.", keyPath)
 	}
 	p.Say("✓ Saved the service account %s of the project %s as this account's key.", key.ClientEmail, key.ProjectID)
 	return credentials.Signed{Fields: map[string]any{vertexconfig.CredentialsPath: keyPath}, Identity: key.ClientEmail}, nil
@@ -447,7 +447,7 @@ func (s *source) Why(account credentials.Account) (string, bool) {
 		return "The first request finds the Google Cloud project of these credentials. Set its Project in /providers to name it now.", true
 	case project == "":
 		return fmt.Sprintf("No Google Cloud project is known for Vertex AI. Set its Project in /providers, or %s, or use credentials that "+
-			"name one.", vertexconfig.ProjectEnv), true
+			"include a project.", vertexconfig.ProjectEnv), true
 	}
 	return "", false
 }

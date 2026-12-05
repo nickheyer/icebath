@@ -106,7 +106,7 @@ func (module) Start(_ context.Context, spec extensions.Spec) (extensions.Process
 	}
 	for _, name := range exports {
 		if _, ok := compiled.ExportedFunctions()[name]; !ok {
-			return fail(fmt.Errorf("its module %s exports no %s. Build it from Go that imports the extensionsdk with GOOS=wasip1 GOARCH=wasm "+
+			return fail(fmt.Errorf("its module %s does not export %s. Build it from Go that imports the extensionsdk with GOOS=wasip1 GOARCH=wasm "+
 				"go build -buildmode=c-shared", spec.Entry[0], name))
 		}
 	}

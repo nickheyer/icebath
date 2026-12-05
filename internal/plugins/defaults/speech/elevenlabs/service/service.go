@@ -154,7 +154,7 @@ func voice(job *speech.Job, request string) string {
 // Opus at 48 kHz for an .ogg path, otherwise MP3 at 44.1 kHz
 func synthesize(ctx context.Context, job *speech.Job, request speech.Request) (string, error) {
 	if key(job) == "" {
-		return "", speech.Misconfigured(config.KeyEnv + " not set. Get one at " + config.Link)
+		return "", speech.Misconfigured(config.KeyEnv + " is not set. Get an API key at " + config.Link)
 	}
 	format := "mp3_44100_128"
 	if strings.HasSuffix(request.Path, ".ogg") {

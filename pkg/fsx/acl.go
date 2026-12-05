@@ -106,7 +106,7 @@ func Plan(root, real string, seen []Seen) Repair {
 			skip(e.Path, "it is a link, a junction or another reparse point, which the repair never grants through")
 			continue
 		case !e.Dir && e.Names > 1:
-			skip(e.Path, "it is a file of "+strconv.Itoa(e.Names)+" names, whose others may be outside "+root)
+			skip(e.Path, "it is a file with "+strconv.Itoa(e.Names)+" hard links, and the others may be outside "+root)
 			continue
 		case e.Final != "" && real != "" && !samePath(e.Final, filepath.Join(real, rel)):
 			skip(e.Path, "the system places it at "+e.Final+", outside "+root)

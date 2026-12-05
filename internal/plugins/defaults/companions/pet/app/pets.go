@@ -19,7 +19,6 @@ import (
 	configv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/config/v1"
 	petv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/pet/v1"
 	"github.com/nickheyer/icebath/v2/pkg/pet"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
 	"github.com/nickheyer/icebath/v2/pkg/tui"
 	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
 	"github.com/nickheyer/icebath/v2/pkg/ui/gfx"
@@ -27,26 +26,27 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// Most bytes of a file of a pet the window hands the server
+// fileMost is the size limit for a pet file that the window sends to the server.
 const fileMost = 32 << 20
 
-// The Pets screen of one window: the installed pets, and rows that install, add and hatch more
+// pets is one window's Pets screen: the installed pets, and rows that install and hatch more. listed is the server's last list, loaded is
+// set once it answered and err has its failure, and rows and cells are made from the list. asked counts the reads asked for and heard is
+// the newest one taken, so a read that answers after a later one is dropped.
 type pets struct {
-	c    *companion
-	kit  *tui.Kit
-	hub  *cards.Hub
-	list *cards.List
-	// What the server listed last, whether it answered and how it failed, and the rows made of it with the count of their changes
-	listed *petv1.ListResponse
-	loaded bool
-	err    error
-	rows   []petRow
-	cells  [][]string
-	// Count of the reads asked and the newest one taken, so a read that answers after a later one is dropped
+	c            *companion
+	kit          *tui.Kit
+	hub          *cards.Hub
+	list         *cards.List
+	listed       *petv1.ListResponse
+	loaded       bool
+	err          error
+	rows         []petRow
+	cells        [][]string
 	asked, heard int
 }
 
-// Row of the Pets screen: an installed pet, or one that installs from the index, installs from an address or a file, or hatches a pet
+// petRow is one Pets screen row: an installed pet, or a row that installs from the index, installs from an address or a file, or
+// hatches a pet.
 type petRow struct {
 	pet     *petv1.Pet
 	index   bool
@@ -54,7 +54,7 @@ type petRow struct {
 	hatch   bool
 }
 
-// Opens the Pets screen, then runs then once the pets are read
+// open opens the Pets screen and runs then once the pets are read.
 func (p *pets) open(then func() tea.Cmd) tea.Cmd {
 	t := p.kit.Env.Theme
 	p.list = cards.NewList(p.kit.Env, cards.ListSpec{
@@ -64,7 +64,7 @@ func (p *pets) open(then func() tea.Cmd) tea.Cmd {
 		Context: cards.HubContext,
 		Shared:  []string{petsContext},
 		Primary: "hub.use",
-		Intro:   p.intro,
+		Status:  p.status,
 		Columns: []render.Column{{}, {}, {}},
 		Rows:    func() [][]string { return p.cells },
 		Group: func(i int) string {
@@ -104,7 +104,7 @@ func (p *pets) open(then func() tea.Cmd) tea.Cmd {
 	return tea.Batch(cmd, p.load(then))
 }
 
-// Runs the action with the pet of the row, nothing for a row of no pet
+// withPet returns an action that runs do with the row's pet, and does nothing on a row without a pet.
 func (p *pets) withPet(do func(it *petv1.Pet) tea.Cmd) func(*cards.List, int) tea.Cmd {
 	return func(_ *cards.List, i int) tea.Cmd {
 		if i < 0 || i >= len(p.rows) || p.rows[i].pet == nil {
@@ -114,29 +114,22 @@ func (p *pets) withPet(do func(it *petv1.Pet) tea.Cmd) func(*cards.List, int) te
 	}
 }
 
-// Lines above the rows: whether a pet shows, and how this terminal draws it
-func (p *pets) intro() []string {
-	t := p.kit.Env.Theme
-	if p.listed == nil {
-		return nil
-	}
-	c := p.c
-	var lines []string
+// status returns the frame's trailer: the pet beside the windows and how this terminal draws it, or that the pet is hidden.
+func (p *pets) status() string {
 	switch {
-	case len(p.listed.GetPets()) == 0:
-		lines = append(lines, render.Dim("No pet is installed yet. Install one from the index, or hatch one of your own.", t))
+	case p.listed == nil || len(p.listed.GetPets()) == 0:
+		return ""
 	case !p.listed.GetShown():
-		lines = append(lines, render.Dim("The pet is put away. Show one to have it beside the windows.", t))
-	default:
-		lines = append(lines, "Beside the windows: "+render.Heading(titleOf(p.listed, p.listed.GetChosen()), t)+render.Dim(" · drawn with "+c.drawnWords(), t))
+		return "Hidden"
 	}
-	for _, broken := range p.listed.GetBroken() {
-		lines = append(lines, render.Warm(broken.GetName()+" can't be used: "+strs.Full(broken.GetWhy()), t))
+	way := p.c.kit.Env.Graphics.Pick(p.c.set.way)
+	if way.Off {
+		return titleOf(p.listed, p.listed.GetChosen()) + " · rendering off"
 	}
-	return lines
+	return titleOf(p.listed, p.listed.GetChosen()) + " · " + way.Protocol.Words()
 }
 
-// Title of the installed pet of the name, the name itself when none is
+// titleOf returns the title of the installed pet with the name, and the name itself when no such pet is installed.
 func titleOf(listed *petv1.ListResponse, name string) string {
 	for _, it := range listed.GetPets() {
 		if it.GetName() == name {
@@ -146,13 +139,15 @@ func titleOf(listed *petv1.ListResponse, name string) string {
 	return name
 }
 
-// Reads the pets again, then runs then. A read that answers after one asked later is dropped
+// load reads the pets again, then runs then. A read that answers after a later read was asked is dropped, and a failed read raises its
+// reason once as a toast.
 func (p *pets) load(then func() tea.Cmd) tea.Cmd {
 	p.asked++
 	at := p.asked
 	return tui.Async(func() func() tea.Cmd {
 		listed, err := p.c.service.List(p.kit.Env.Ctx, &petv1.ListRequest{})
 		return func() tea.Cmd {
+			var cmds []tea.Cmd
 			if at > p.heard {
 				p.heard = at
 				p.hub.Quiet()
@@ -162,16 +157,19 @@ func (p *pets) load(then func() tea.Cmd) tea.Cmd {
 				}
 				p.order()
 				p.list.Refresh()
+				if err != nil {
+					cmds = append(cmds, p.hub.Fail(tui.Reason(err)))
+				}
 			}
 			if then != nil {
-				return then()
+				cmds = append(cmds, then())
 			}
-			return nil
+			return tea.Batch(cmds...)
 		}
 	})
 }
 
-// Rows once the pets are read, and their cells: each pet, the one shown marked, then the rows that bring more pets
+// order makes the rows and their cells once the pets are read: each pet with the shown one marked, then the rows that add more pets.
 func (p *pets) order() {
 	t := p.kit.Env.Theme
 	p.rows, p.cells = nil, nil
@@ -195,12 +193,12 @@ func (p *pets) order() {
 	}
 	opens := render.Dim(t.Glyphs.Forward, t)
 	p.rows = append(p.rows, petRow{index: true}, petRow{address: true}, petRow{hatch: true})
-	p.cells = append(p.cells, []string{"Install from the index", opens, render.Dim("The pets of petdex.dev", t)},
+	p.cells = append(p.cells, []string{"Install from the index", opens, render.Dim("Pets from petdex.dev", t)},
 		[]string{"Install from an address or a file", opens, render.Dim("A zip, a pet.json or a sheet", t)},
-		[]string{"Hatch a new pet", opens, render.Dim("Drawn from what you describe", t)})
+		[]string{"Hatch a new pet", opens, render.Dim("Drawn from your description", t)})
 }
 
-// Lines under the list for a pet: what it is, where it came from, its rows and frames
+// detail returns the lines under the list for a pet: its description, its source, its rows and frames, and whether it looks around.
 func (p *pets) detail(it *petv1.Pet) []string {
 	t := p.kit.Env.Theme
 	lines := []string{render.Heading(it.GetTitle(), t)}
@@ -209,13 +207,13 @@ func (p *pets) detail(it *petv1.Pet) []string {
 	}
 	switch {
 	case it.GetHatched():
-		lines = append(lines, render.Dim("Hatched with /hatch, kept in your backups.", t))
+		lines = append(lines, render.Dim("Hatched with /hatch. Included in backups.", t))
 	case it.GetDownloaded() && it.GetEntry() != "":
-		lines = append(lines, render.Dim("From the index, as "+it.GetEntry()+". Fetched again after a restore.", t))
+		lines = append(lines, render.Dim("Installed from the index as "+it.GetEntry()+". Downloaded again after a restore.", t))
 	case it.GetDownloaded():
 		lines = append(lines, render.Dim("Downloaded from "+it.GetFrom()+".", t))
 	default:
-		lines = append(lines, render.Dim("Your own, kept in your backups.", t))
+		lines = append(lines, render.Dim("Added from your files. Included in backups.", t))
 	}
 	var rows []string
 	for _, row := range it.GetRows() {
@@ -226,16 +224,16 @@ func (p *pets) detail(it *petv1.Pet) []string {
 	}
 	switch {
 	case !it.GetLooks():
-		lines = append(lines, render.Dim("Keeps to its own moves: its sheet holds no ways to look around.", t))
+		lines = append(lines, render.Dim("Does not look around: its sheet has no looking poses.", t))
 	case !p.c.set.look:
-		lines = append(lines, render.Dim("Can look around, which is turned off in the settings.", t))
+		lines = append(lines, render.Dim("Follow activity is turned off in the settings.", t))
 	default:
-		lines = append(lines, render.Dim("Looks around: toward the pointer and what happens in the window.", t))
+		lines = append(lines, render.Dim("Looks toward the pointer and the window's activity.", t))
 	}
 	return lines
 }
 
-// Buttons of the row in hand
+// hints returns the buttons for the highlighted row.
 func (p *pets) hints(i int) []wm.Hint {
 	if i < 0 || i >= len(p.rows) {
 		return []wm.Hint{{Action: "hub.add", Label: "install"}, {Action: "pets.hatch"}}
@@ -247,7 +245,7 @@ func (p *pets) hints(i int) []wm.Hint {
 		{Action: "hub.remove", Label: "remove"}}
 }
 
-// Runs the row: shows its pet, or opens what brings more pets
+// use runs the row: it shows the row's pet, or opens the screen for more pets.
 func (p *pets) use(row petRow) tea.Cmd {
 	switch {
 	case row.pet != nil:
@@ -256,23 +254,23 @@ func (p *pets) use(row petRow) tea.Cmd {
 		return p.index()
 	case row.address:
 		return p.kit.Ask(p.hub, "Install a pet", cards.Field{ID: "from", Label: "Address or file",
-			Help: "A zip of a pet, its pet.json with the sheet beside it, or a sheet of frames."},
+			Help: "A pet zip, a pet.json beside its sheet, or a sheet."},
 			"Install", func(from string) tea.Cmd { return p.install(from) })
 	}
 	return p.kit.Open(hatchScreen, "")
 }
 
-// Shows the pet of the name beside the windows, installing it from the index first when it is not installed
+// choose shows the pet with the name beside the windows, installing it from the index first when it is not installed.
 func (p *pets) choose(name string) tea.Cmd {
-	p.hub.Busy("Bringing out " + name + "...")
+	p.hub.Busy("Showing " + name + "...")
 	return tui.Call(p.hub, func() (*petv1.PetResponse, error) {
 		return p.c.service.Choose(p.kit.Env.Ctx, &petv1.NameRequest{Name: name})
 	}, func(chosen *petv1.PetResponse) tea.Cmd {
-		return tea.Batch(p.hub.Done(chosen.GetPet().GetTitle()+" is out."), p.c.chose(p.kit, chosen.GetPet().GetName()), p.load(nil))
+		return tea.Batch(p.hub.Done("Showing "+chosen.GetPet().GetTitle()+"."), p.c.chose(p.kit, chosen.GetPet().GetName()), p.load(nil))
 	})
 }
 
-// Installs a pet from an address, a file of this computer or the index by its name, and shows it
+// install installs a pet from an address, a file on this computer or the index by its name, and shows it.
 func (p *pets) install(from string) tea.Cmd {
 	request, err := installRequest(from)
 	if err != nil {
@@ -283,13 +281,13 @@ func (p *pets) install(from string) tea.Cmd {
 	return tui.Call(p.hub, func() (*petv1.PetResponse, error) {
 		return p.c.service.Install(p.kit.Env.Ctx, request)
 	}, func(installed *petv1.PetResponse) tea.Cmd {
-		return tea.Batch(p.hub.Done(installed.GetPet().GetTitle()+" is installed and out."), p.c.chose(p.kit, installed.GetPet().GetName()),
+		return tea.Batch(p.hub.Done("Installed and showed "+installed.GetPet().GetTitle()+"."), p.c.chose(p.kit, installed.GetPet().GetName()),
 			p.load(nil))
 	})
 }
 
-// What installs the pet the words name: an address to download, a file of this computer read here and handed over, otherwise the name of a
-// pet of the index
+// installRequest returns the install request for the given pet: an address to download, a local file read here and sent, otherwise an index
+// pet's name.
 func installRequest(from string) (*petv1.InstallRequest, error) {
 	from = strings.TrimSpace(from)
 	lower := strings.ToLower(from)
@@ -301,7 +299,7 @@ func installRequest(from string) (*petv1.InstallRequest, error) {
 	switch {
 	case err == nil && info.Mode().IsRegular():
 		if info.Size() > fileMost {
-			return nil, errors.New("The file is larger than a pet is.")
+			return nil, fmt.Errorf("The file is over the %d MB limit for pets.", fileMost>>20)
 		}
 		data, err := os.ReadFile(path)
 		if err != nil {
@@ -309,7 +307,7 @@ func installRequest(from string) (*petv1.InstallRequest, error) {
 		}
 		return &petv1.InstallRequest{Data: data, File: filepath.Base(path)}, nil
 	case err == nil:
-		return nil, errors.New("That is a folder. Name the zip of a pet, its sheet, or an address.")
+		return nil, errors.New("That is a folder. Give a pet zip, a sheet, or an address.")
 	case strings.ContainsAny(from, `/\`) && !errors.Is(err, fs.ErrNotExist):
 		return nil, fmt.Errorf("The file could not be read: %v.", err)
 	case strings.ContainsAny(from, `/\`):
@@ -318,9 +316,9 @@ func installRequest(from string) (*petv1.InstallRequest, error) {
 	return &petv1.InstallRequest{Entry: from}, nil
 }
 
-// The pets of the index to pick one from, those installed marked, the one picked installed and shown
+// index opens the index pets to pick from, with the installed pets marked, and installs and shows the picked pet.
 func (p *pets) index() tea.Cmd {
-	p.hub.Busy("Reading the index of pets...")
+	p.hub.Busy("Reading the pet index...")
 	return tui.Call(p.hub, func() (*petv1.IndexResponse, error) {
 		return p.c.service.Index(p.kit.Env.Ctx, &petv1.IndexRequest{})
 	}, func(index *petv1.IndexResponse) tea.Cmd {
@@ -340,7 +338,7 @@ func (p *pets) index() tea.Cmd {
 		})
 		choices := make([]tui.Choice, 0, len(entries))
 		for _, e := range entries {
-			group, detail := "More of petdex", e.GetKind()
+			group, detail := "More from petdex", e.GetKind()
 			switch {
 			case e.GetInstalled():
 				group = "Installed"
@@ -353,16 +351,16 @@ func (p *pets) index() tea.Cmd {
 			choices = append(choices, tui.Choice{ID: e.GetName(), Title: e.GetTitle(), Detail: detail, Group: group})
 		}
 		if len(choices) == 0 {
-			return p.hub.Fail("The index lists no pets.")
+			return p.hub.Fail("The index does not list any pets.")
 		}
-		intro := []string{"Pets of " + index.GetIndex() + ". The one you pick is installed and shown beside the windows."}
+		intro := []string{"The pet you pick is installed and shown."}
 		return p.kit.PickFrom(p.hub, "Install a pet", intro, "Install", choices, "", func(choice tui.Choice) tea.Cmd {
 			return p.choose(choice.ID)
 		})
 	})
 }
 
-// Asks a new title for the pet and gives it that, and the name of that title when no other pet has it
+// rename asks for a new title and gives it to the pet, with the name made from that title when no other pet has that name.
 func (p *pets) rename(it *petv1.Pet) tea.Cmd {
 	return p.kit.Ask(p.hub, "Rename "+it.GetTitle(), cards.Field{ID: "title", Label: "Title", Value: it.GetTitle(), Select: true},
 		"Rename", func(title string) tea.Cmd {
@@ -379,11 +377,11 @@ func (p *pets) rename(it *petv1.Pet) tea.Cmd {
 		})
 }
 
-// Removes the pet once the user says so
+// remove removes the pet after the user confirms.
 func (p *pets) remove(it *petv1.Pet) tea.Cmd {
-	what := "It can be installed again from where it came from."
+	what := "It can be installed again from its source."
 	if !it.GetDownloaded() {
-		what = "This custom pet will be permanently deleted unless you have a backup."
+		what = "It is deleted permanently unless a backup has it."
 	}
 	p.list.Confirm(cards.Question{Text: "Remove " + it.GetTitle() + "? " + what, Verb: "Remove", Deletes: true}, func() tea.Cmd {
 		p.hub.Busy("Removing...")
@@ -400,7 +398,7 @@ func (p *pets) remove(it *petv1.Pet) tea.Cmd {
 	return p.hub.PopTo(p.list)
 }
 
-// Saves the pet as a zip to a file of this computer: the one given, otherwise one asked for, in the folder of the window by default
+// export saves the pet as a zip to a file on this computer: the file given, otherwise one asked for, in the window's folder by default.
 func (p *pets) export(it *petv1.Pet, to string) tea.Cmd {
 	if to == "" {
 		suggested := filepath.Join(p.kit.Env.WorkDir(), it.GetName()+".zip")
@@ -415,8 +413,8 @@ func (p *pets) export(it *petv1.Pet, to string) tea.Cmd {
 	})
 }
 
-// Writes the zip of the pet to a file of this computer, a folder or a path ending in a separator taking the name of the zip: the file
-// written
+// exportPet writes the pet's zip to a file on this computer and returns the file written. A folder, or a path ending in a separator,
+// gets the zip's own file name.
 func exportPet(kit *tui.Kit, c *companion, name, to string) (string, error) {
 	zipped, err := c.service.Export(kit.Env.Ctx, &petv1.NameRequest{Name: name})
 	if err != nil {
@@ -435,9 +433,10 @@ func exportPet(kit *tui.Kit, c *companion, name, to string) (string, error) {
 	return path, nil
 }
 
-// Runs /pet with the words after it: none opens the Pets screen; show, off and toggle put the pet out or away. List installs from the
-// index. Install from an address, a file or the index. Size and draw set how it is drawn; rename, remove, export and info act on a pet,
-// the one shown when none is named. Preview watches one. Any other word is the name of a pet to show
+// words runs /pet with its arguments. Without arguments it opens the Pets screen. Show, off and toggle show or hide the pet, list installs
+// from the index, and install installs from an address, a file or the index. Size and draw change how the pet is drawn. Rename, remove,
+// export and info act on the pet named first, and on the shown pet when none is named, and preview watches one. Any other argument is
+// the name of a pet to show.
 func (c *companion) words(kit *tui.Kit, argument string) tea.Cmd {
 	page := &pets{c: c, kit: kit}
 	word, rest, _ := strings.Cut(argument, " ")
@@ -464,9 +463,9 @@ func (c *companion) words(kit *tui.Kit, argument string) tea.Cmd {
 		}
 		return page.open(func() tea.Cmd { return page.choose(rest) })
 	case "size", "scale":
-		return c.save(kit, petconfig.Size, rest, "Size: "+rest+".")
+		return c.save(kit, petconfig.Size, rest, "Set the pet's size to "+rest+".")
 	case "draw", "drawing", "mode":
-		return c.save(kit, petconfig.Drawing, strconv.Quote(strings.ToLower(rest)), "Drawn with: "+rest+".")
+		return c.save(kit, petconfig.Drawing, strconv.Quote(strings.ToLower(rest)), "Set the pet's rendering to "+rest+".")
 	case "rename":
 		return page.open(func() tea.Cmd { return page.named(rest, true, page.rename) })
 	case "remove", "uninstall":
@@ -487,7 +486,8 @@ func (c *companion) words(kit *tui.Kit, argument string) tea.Cmd {
 	return page.open(func() tea.Cmd { return page.choose(argument) })
 }
 
-// Runs the action on the pet the words start with the name of, otherwise, where the words may be more than a name, on the pet shown
+// named runs the action on the installed pet named by the first argument. When no pet has that name and the arguments may be more than a
+// name, it runs the action on the shown pet.
 func (p *pets) named(words string, more bool, do func(it *petv1.Pet) tea.Cmd) tea.Cmd {
 	name, _, _ := strings.Cut(words, " ")
 	if it := p.find(name); it != nil {
@@ -502,7 +502,7 @@ func (p *pets) named(words string, more bool, do func(it *petv1.Pet) tea.Cmd) te
 	return p.hub.Fail("No pet is installed.")
 }
 
-// The installed pet of the name, nil for none
+// find returns the installed pet with the name. It returns nil when no such pet is installed.
 func (p *pets) find(name string) *petv1.Pet {
 	if name == "" || p.listed == nil {
 		return nil
@@ -515,7 +515,7 @@ func (p *pets) find(name string) *petv1.Pet {
 	return nil
 }
 
-// Puts the pet out or away, saying so in a toast
+// show shows or hides the pet, and reports it in a toast.
 func (c *companion) show(kit *tui.Kit, shown bool) tea.Cmd {
 	return tui.Async(func() func() tea.Cmd {
 		response, err := c.service.Show(kit.Env.Ctx, &petv1.ShowRequest{Shown: shown})
@@ -524,19 +524,19 @@ func (c *companion) show(kit *tui.Kit, shown bool) tea.Cmd {
 				return kit.WM.Toast(tui.Reason(err), wm.Warn, wm.DefaultToastTTL)
 			}
 			if !shown {
-				return tea.Batch(kit.WM.Toast("The pet is put away.", wm.Info, wm.DefaultToastTTL), kit.Changed(petconfig.Enabled, "false"))
+				return tea.Batch(kit.WM.Toast("The pet is hidden.", wm.Info, wm.DefaultToastTTL), kit.Changed(petconfig.Enabled, "false"))
 			}
-			return tea.Batch(kit.WM.Toast("The pet is out.", wm.Info, wm.DefaultToastTTL), c.chose(kit, response.GetName()))
+			return tea.Batch(kit.WM.Toast("The pet is shown.", wm.Info, wm.DefaultToastTTL), c.chose(kit, response.GetName()))
 		}
 	})
 }
 
-// Has the window follow a pet the server now shows for the profile
+// chose has this terminal follow the pet that the server now shows for the profile, at once, without waiting for the settings watch.
 func (c *companion) chose(kit *tui.Kit, name string) tea.Cmd {
 	return tea.Batch(kit.Changed(petconfig.Chosen, strconv.Quote(name)), kit.Changed(petconfig.Enabled, "true"))
 }
 
-// Saves a setting of the pet, the value as YAML, and says so in a toast
+// save saves one of the pet's settings, the value as YAML, and reports the change in a toast.
 func (c *companion) save(kit *tui.Kit, key, value, said string) tea.Cmd {
 	if strings.TrimSpace(value) == "" || value == `""` {
 		return kit.Open(Screen, "")
@@ -556,27 +556,27 @@ func (c *companion) save(kit *tui.Kit, key, value, said string) tea.Cmd {
 	})
 }
 
-// Panel of the pet shown: what it is, its sheet and how this window draws it
+// info opens the shown pet's page: its name and sheet, its size and state, whether it looks around, and how this terminal draws it. The
+// sheet's frames were counted off the UI loop as it was read.
 func (c *companion) info(kit *tui.Kit) tea.Cmd {
-	if c.sheet == nil || !c.set.on {
-		return kit.WM.Toast("No pet is out. /pet show brings one out.", wm.Info, wm.DefaultToastTTL)
+	if c.sheet == nil || c.off() {
+		return kit.WM.Toast("No pet is shown. Show a pet with /pet show.", wm.Info, wm.DefaultToastTTL)
 	}
 	t := kit.Env.Theme
 	cols, rows := c.sheet.Size()
-	counts := c.sheet.Counts()
 	var frames []string
-	for _, row := range c.sheet.Layout() {
-		frames = append(frames, fmt.Sprintf("%s %d", row, counts[row]))
+	for _, row := range c.rows {
+		frames = append(frames, fmt.Sprintf("%s %d", row, c.counts[row]))
 	}
 	lines := []string{
 		render.Heading(c.title, t),
 		"Name: " + c.name,
-		fmt.Sprintf("Sheet: %d by %d frames of %dx%d", cols, rows, pet.FrameW, pet.FrameH),
+		fmt.Sprintf("Sheet: %d by %d frames of %dx%d pixels", cols, rows, pet.FrameW, pet.FrameH),
 		"Frames: " + strings.Join(frames, " · "),
-		fmt.Sprintf("Size: %s", strconv.FormatFloat(c.set.scale, 'g', 4, 64)),
-		"Shown now: " + string(c.state),
-		"Looks around: " + c.lookWords(),
-		"Drawn with: " + c.drawnWords(),
+		"Size: " + strconv.FormatFloat(c.set.scale, 'g', 4, 64),
+		"State: " + stageWords[c.state],
+		"Follow activity: " + c.lookWords(),
+		"Rendering: " + c.wayWords(c.set.way),
 		"Terminal: " + kit.Env.Graphics.Describe(),
 	}
 	page := cards.NewPage(kit.Env, cards.PageSpec{Title: "Pet", Key: Screen + ".info", Lines: func(int) []string { return lines }})
@@ -584,14 +584,27 @@ func (c *companion) info(kit *tui.Kit) tea.Cmd {
 	return cmd
 }
 
-// How the pet is drawn here, in words, with why when not as the setting asks
-func (c *companion) drawnWords() string {
-	way := c.proto.Words()
-	switch c.set.way {
-	case petconfig.DrawKitty, petconfig.DrawITerm, petconfig.DrawSixel:
-		if c.proto == gfx.None {
-			way += ", as this terminal is not found to draw " + c.set.way
-		}
+// modeWords has the protocol modes that the Rendering setting can force, with the setting's option titles.
+var modeWords = map[string]string{petconfig.DrawKitty: "kitty graphics", petconfig.DrawITerm: "iTerm2 images", petconfig.DrawSixel: "sixel"}
+
+// fallback returns why this terminal draws the pet in text blocks when the mode forces a protocol the terminal does not support, and ""
+// otherwise.
+func (c *companion) fallback(mode string) string {
+	asked, forced := modeWords[mode]
+	if !forced || c.kit.Env.Graphics.Pick(mode).Protocol != gfx.None {
+		return ""
 	}
-	return way
+	return "this terminal does not support " + asked
+}
+
+// wayWords returns how this terminal draws pictures in the mode, with the reason when it falls back to text blocks.
+func (c *companion) wayWords(mode string) string {
+	pick := c.kit.Env.Graphics.Pick(mode)
+	if pick.Off {
+		return "off"
+	}
+	if why := c.fallback(mode); why != "" {
+		return pick.Protocol.Words() + " because " + why
+	}
+	return pick.Protocol.Words()
 }

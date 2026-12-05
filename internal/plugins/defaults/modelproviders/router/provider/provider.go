@@ -16,7 +16,7 @@ func (specs) Specs() []provider.Spec {
 	return []provider.Spec{{
 		Name:               routerconfig.Name,
 		DisplayName:        routerconfig.Title,
-		Description:        "Picks the cheapest model good enough for each request, with an API key",
+		Description:        "Picks the cheapest capable model for each request",
 		SignupURL:          "https://app.router.com/keys",
 		BaseURL:            base,
 		BaseURLEnv:         routerconfig.BaseURLEnv,

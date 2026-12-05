@@ -101,7 +101,7 @@ func (p *Pending) Look() error {
 	return p.queue.Look(time.Now())
 }
 
-// One line of what the write does, as the queue keeps it and a list of the writes waiting says it
+// Summary returns one line saying what the write does, with the whole entry, for the queue and the list of waiting writes.
 func (s Staged) Summary() string { return summary(s) }
 
 func summary(write Staged) string {
@@ -109,11 +109,11 @@ func summary(write Staged) string {
 		before, after := write.Ops[0].Change()
 		switch {
 		case before == "":
-			return "Add to " + Title(write.Target) + ": " + strs.Clip(strs.Line(after), 80)
+			return "Add to " + Title(write.Target) + ": " + strs.Line(after)
 		case after == "":
-			return "Remove from " + Title(write.Target) + ": " + strs.Clip(strs.Line(before), 80)
+			return "Remove from " + Title(write.Target) + ": " + strs.Line(before)
 		}
-		return "Change in " + Title(write.Target) + ": " + strs.Clip(strs.Line(before), 80)
+		return "Change in " + Title(write.Target) + ": " + strs.Line(before)
 	}
 	return strs.Count(len(write.Ops), "change") + " to " + Title(write.Target)
 }

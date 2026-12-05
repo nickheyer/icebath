@@ -265,7 +265,7 @@ var (
 
 // McpServiceClient is a client for the icebath.plugins.mcp.v1.McpService service.
 type McpServiceClient interface {
-	// Servers of the profile with how each stands; nothing connects for it
+	// Servers of the profile with how each stands. Nothing connects for it
 	List(context.Context, *v1.ListRequest) (*v1.ListResponse, error)
 	// Entries of the catalog, with those the profile installed marked and the values each still lacks
 	Catalog(context.Context, *v1.CatalogRequest) (*v1.CatalogResponse, error)
@@ -296,7 +296,7 @@ type McpServiceClient interface {
 	CancelLogin(context.Context, *v1.CancelLoginRequest) (*v1.CancelLoginResponse, error)
 	// Stops every server of the profile and connects them again
 	Reload(context.Context, *v1.ReloadRequest) (*v1.ReloadResponse, error)
-	// Connection operations of a session, every session for none, as they change; the profile's servers start connecting
+	// Connection operations of a session, every session for none, as they change. The profile's servers start connecting
 	Watch(context.Context, *v1.WatchRequest) (McpServiceWatchClientStream, error)
 	// Answer of a connection card
 	Respond(context.Context, *v1.RespondRequest) (*v1.RespondResponse, error)
@@ -364,7 +364,7 @@ func (s McpServiceWatchClientStream) Close() error {
 
 // McpServiceHandler is an implementation of the icebath.plugins.mcp.v1.McpService service.
 type McpServiceHandler interface {
-	// Servers of the profile with how each stands; nothing connects for it
+	// Servers of the profile with how each stands. Nothing connects for it
 	List(context.Context, *v1.ListRequest) (*v1.ListResponse, error)
 	// Entries of the catalog, with those the profile installed marked and the values each still lacks
 	Catalog(context.Context, *v1.CatalogRequest) (*v1.CatalogResponse, error)
@@ -395,7 +395,7 @@ type McpServiceHandler interface {
 	CancelLogin(context.Context, *v1.CancelLoginRequest) (*v1.CancelLoginResponse, error)
 	// Stops every server of the profile and connects them again
 	Reload(context.Context, *v1.ReloadRequest) (*v1.ReloadResponse, error)
-	// Connection operations of a session, every session for none, as they change; the profile's servers start connecting
+	// Connection operations of a session, every session for none, as they change. The profile's servers start connecting
 	Watch(context.Context, *v1.WatchRequest, McpServiceWatchServerStream) error
 	// Answer of a connection card
 	Respond(context.Context, *v1.RespondRequest) (*v1.RespondResponse, error)

@@ -31,7 +31,8 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Most characters of what a line printed that are kept with the session, its end
+// longest is the character limit for the end of a line's output that the session keeps in its shell output file, which every session
+// window reads back whole. A longer output is marked Cut, and the window says in one plain line that icebath kept only its end
 const longest = 8000
 
 // Longest the output of a line that ended is read on, for what is left in the pipe, before a process it left running is no longer waited on
@@ -56,8 +57,8 @@ func (s *service) Mount(services *connect.Server) {
 	linesv1connect.RegisterLineServiceHandler(services, s)
 }
 
-// Settings and folder of the window: the profile asked for, otherwise the terminal's, with the folder of its session when it has one, which
-// must be of that profile, otherwise the folder given
+// chat returns the window's settings and folder: the requested profile, otherwise the terminal's profile, and the session's folder
+// when the request gives a session, which must belong to that profile, otherwise the requested folder
 func (s *service) chat(ctx context.Context, request *linesv1.RunRequest) (*config.Config, string, error) {
 	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
 	if err != nil {

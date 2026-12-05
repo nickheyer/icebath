@@ -99,7 +99,7 @@ func (t *Tokenizers) start(cfg *config.Config, s Source) bool {
 		}
 		// Files not on this computer wait for the wall as On battery says of downloads, counts estimating meanwhile. Those kept load at
 		// once
-		what := "The tokenizer of " + s.Name()
+		what := "The tokenizer for " + s.Name()
 		held := power.Held(cfg, power.Downloads, what)
 		if _, err := t.finish(ctx, key, done, cfg, s, held); !held || !errors.Is(err, errNotKept) {
 			power.Release(power.Downloads, what)
@@ -307,10 +307,10 @@ func (t *Tokenizers) encoding(ctx context.Context, cfg *config.Config, s Source,
 			return nil, errNotKept
 		}
 		if !fetchAllowed(ctx, cfg) {
-			return nil, unfetched(cfg, "The vocabulary of "+spec.Name)
+			return nil, unfetched(cfg, "The "+spec.Name+" vocabulary")
 		}
 		if _, err := t.packages.Download(netEnv(cfg), missing).Run(ctx, nil); err != nil {
-			return nil, fmt.Errorf("The vocabulary of %s could not be downloaded: %w", spec.Name, err)
+			return nil, fmt.Errorf("The %s vocabulary could not be downloaded: %w", spec.Name, err)
 		}
 		files := map[string]keptFile{}
 		for i, f := range spec.Files {
@@ -383,7 +383,7 @@ func (t *Tokenizers) hub(ctx context.Context, cfg *config.Config, repo, revision
 		return "", errNotKept
 	}
 	if !fetchAllowed(ctx, cfg) {
-		return "", unfetched(cfg, "The tokenizer of "+repo)
+		return "", unfetched(cfg, "The tokenizer for "+repo)
 	}
 	fetched, err := t.fetchHub(ctx, cfg, repo, revision, folder, kept, whole)
 	if err != nil && whole {
@@ -439,7 +439,7 @@ func (t *Tokenizers) fetchHub(ctx context.Context, cfg *config.Config, repo, rev
 		return "", fmt.Errorf("%s has no supported tokenizer file. Supported files are %s.", name, tokenize.Formats)
 	}
 	if _, err := t.packages.Download(netEnv(cfg), sources).Run(ctx, nil); err != nil {
-		return "", fmt.Errorf("The tokenizer of %s could not be downloaded: %w", name, err)
+		return "", fmt.Errorf("The tokenizer for %s could not be downloaded: %w", name, err)
 	}
 	// Files an older commit had and this one has not would be read with the new ones
 	for _, file := range tokenize.Files {

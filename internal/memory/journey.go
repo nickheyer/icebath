@@ -8,6 +8,7 @@ import (
 	"errors"
 	"io"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -15,7 +16,6 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/skills"
-	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
@@ -74,7 +74,8 @@ func tokens(text string) map[string]bool {
 	return out
 }
 
-// The journey of the profile: the skills with a sign of learning, the agent's own or used, and every entry of the notes
+// Journey returns the profile's journey: the skills that show learning, the agent's own skills or used skills, and every notes entry in
+// full.
 func (m *Memory) Journey(cfg *config.Config) Journey {
 	scope := m.skills.Scope(cfg, "")
 	usage, _ := scope.Usage()
@@ -114,7 +115,7 @@ func (m *Memory) Journey(cfg *config.Config) Journey {
 			if !stamped {
 				when = file.modified
 			}
-			node := Node{ID: target + ":" + fingerprint(entry), Kind: NodeMemory, Name: strs.Clip(FirstLine(entry), 80), Detail: entry,
+			node := Node{ID: target + ":" + fingerprint(entry), Kind: NodeMemory, Name: strs.Line(entry), Detail: entry,
 				Category: target, When: when, Path: path}
 			clear(shared)
 			for word := range tokens(entry) {
@@ -168,12 +169,6 @@ func learned(record *skills.Record, path string) time.Time {
 	return time.Time{}
 }
 
-// First line of the text, trimmed
-func FirstLine(text string) string {
-	line, _, _ := strings.Cut(strings.TrimSpace(text), "\n")
-	return line
-}
-
 // Short digest of an entry that names it however the file around it changes
 func fingerprint(entry string) string {
 	sum := sha256.Sum256([]byte(entry))
@@ -214,7 +209,7 @@ func (m *Memory) skillOf(cfg *config.Config, id string) (string, string, error) 
 // Most bytes of a SKILL.md the journey reads: the most characters a skill may hold, each in its longest encoding
 const maxSkill = skills.MaxContent * utf8.UTFMax
 
-// The whole text of a node: the entry of the notes, or the SKILL.md of the skill. Whether it is a skill
+// NodeText returns a node's whole text, the notes entry or the skill's SKILL.md, and whether the node is a skill.
 func (m *Memory) NodeText(cfg *config.Config, id string) (string, bool, error) {
 	if strings.HasPrefix(id, NodeSkill+":") {
 		name, path, err := m.skillOf(cfg, id)
@@ -231,7 +226,7 @@ func (m *Memory) NodeText(cfg *config.Config, id string) (string, bool, error) {
 			return "", true, err
 		}
 		if len(data) > maxSkill {
-			return "", true, errors.New(name + " is over the skill size limit, so it is not shown here. Open " + fsx.Tilde(path) +
+			return "", true, errors.New(name + " is over the skill size limit, so it is not shown here. Open " + filepath.Clean(path) +
 				" in an editor instead.")
 		}
 		return string(data), true, nil

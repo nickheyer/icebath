@@ -119,7 +119,7 @@ func TestHealthTellsAStrangerAWordAndTheHolderOfThePasswordAll(t *testing.T) {
 	// Asked with another method, the routes say which they take
 	for _, path := range []string{HealthPath, LivePath} {
 		if answer := probed(handler, http.MethodPost, path, ""); answer.Code != http.StatusMethodNotAllowed || answer.Header().Get("Allow") != "GET, HEAD" {
-			t.Fatalf("a POST of %s was answered %d with %v", path, answer.Code, answer.Header())
+			t.Fatalf("a POST to %s was answered %d with %v", path, answer.Code, answer.Header())
 		}
 	}
 

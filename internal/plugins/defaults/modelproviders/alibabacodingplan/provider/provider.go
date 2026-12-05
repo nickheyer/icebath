@@ -32,7 +32,7 @@ func (specs) Specs() []provider.Spec {
 		Name:               alibabacodingplanconfig.CNName,
 		Shape:              shape,
 		DisplayName:        alibabacodingplanconfig.CNTitle,
-		Description:        "Coding Plan models, with your plan's key, served from mainland China",
+		Description:        "Coding Plan models, with your plan's key",
 		SignupURL:          "https://help.aliyun.com/zh/model-studio/",
 		BaseURL:            alibabacodingplanconfig.CNBaseURL,
 		BaseURLEnv:         alibabacodingplanconfig.CodingPlanCNBaseURLEnv,

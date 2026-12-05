@@ -27,39 +27,37 @@ func whoAsked(name string) string {
 	return "The agent"
 }
 
-// Lines of what a held write would change, at the width: the operations of a batch as headings, what each adds and takes out in color
-func heldLines(w *skillsv1.Waiting, width int, t theme.Theme) []string {
+// heldLines returns a held write's detail: who asked and why, then each operation in a batch as a block under its heading. Added and
+// removed lines are colored, and tabs are expanded. The detail pane wraps them to its width.
+func heldLines(w *skillsv1.Waiting, t theme.Theme) []string {
 	where := ""
 	if w.GetSource() != "" {
 		where = " in " + w.GetSource()
 	}
-	said := []string{render.Heading(w.GetSummary(), t),
+	head := []string{render.Heading(w.GetSummary(), t),
 		render.Dim(whoAsked(w.GetOrigin())+" asked"+where+", "+render.Relative(w.GetCreated().AsTime())+". "+w.GetReason(), t)}
 	if w.GetRevised() {
-		said = append(said, render.Warm("You changed it since.", t))
+		head = append(head, render.Warm("You changed it since.", t))
 	}
-	said = append(said, "")
+	blocks, part := [][]string{head}, []string(nil)
 	for _, line := range strings.Split(strings.TrimRight(w.GetDiff(), "\n"), "\n") {
+		line = render.Untab(line)
 		switch {
 		case strings.HasPrefix(line, "Operation "):
-			said = append(said, "", render.Heading(line, t))
+			blocks, part = append(blocks, part), []string{render.Heading(line, t)}
 		case strings.HasPrefix(line, "+++"), strings.HasPrefix(line, "---"):
-			said = append(said, render.Dim(line, t))
+			part = append(part, render.Dim(line, t))
 		case strings.HasPrefix(line, "@@"):
-			said = append(said, render.Dim(hunkStart(line), t))
+			part = append(part, render.Dim(hunkStart(line), t))
 		case strings.HasPrefix(line, "+"):
-			said = append(said, render.Good(line, t))
+			part = append(part, render.Good(line, t))
 		case strings.HasPrefix(line, "-"):
-			said = append(said, render.Bad(line, t))
+			part = append(part, render.Bad(line, t))
 		default:
-			said = append(said, line)
+			part = append(part, line)
 		}
 	}
-	var lines []string
-	for _, line := range said {
-		lines = append(lines, strings.Split(render.Wrap(line, width), "\n")...)
-	}
-	return lines
+	return render.Blocks(append(blocks, part)...)
 }
 
 // The writes of skills held for approval because nobody could give it where they were made: each read with what it would change, approved
@@ -67,7 +65,7 @@ func heldLines(w *skillsv1.Waiting, width int, t theme.Theme) []string {
 func (s *screen) heldPage() tea.Cmd {
 	t := s.kit.Env.Theme
 	var held []*skillsv1.Waiting
-	var approval, loaded bool
+	var loaded bool
 	var failed error
 	var list *cards.List
 	var load func() tea.Cmd
@@ -77,9 +75,10 @@ func (s *screen) heldPage() tea.Cmd {
 			response, err := s.service.Waiting(s.kit.Env.Ctx, request)
 			return func() tea.Cmd {
 				loaded, failed = true, err
-				if err == nil {
-					held, approval = response.GetWrites(), response.GetApproval()
+				if err != nil {
+					return s.hub.Fail(tui.Reason(err))
 				}
+				held = response.GetWrites()
 				return nil
 			}
 		})
@@ -126,15 +125,7 @@ func (s *screen) heldPage() tea.Cmd {
 		Key:     Screen + ":" + heldArg,
 		Context: cards.HubContext,
 		Primary: "hub.use",
-		Intro: func() []string {
-			lines := []string{"Changes to skills made where nobody could approve them, such as in a scheduled job or a review. Each waits " +
-				"here until you approve, change or refuse it."}
-			if loaded && failed == nil && !approval {
-				lines = append(lines, render.Dim("Changes are made without asking now (Approval is off). Those held before wait for you.", t))
-			}
-			return lines
-		},
-		Columns: []render.Column{{}, {Max: 30}, {Flex: 1}},
+		Columns: []render.Column{{}, {}, {Flex: 1}},
 		Rows: func() [][]string {
 			rows := make([][]string, len(held))
 			for i, w := range held {
@@ -146,10 +137,10 @@ func (s *screen) heldPage() tea.Cmd {
 			if i < 0 || i >= len(held) {
 				return nil
 			}
-			return heldLines(held[i], 100, s.kit.Env.Theme)
+			return heldLines(held[i], s.kit.Env.Theme)
 		},
 		Empty: func() string {
-			return tui.Waiting(loaded, failed, "No change to skills waits for your approval.")
+			return tui.Waiting(loaded, failed, "No changes waiting yet.")
 		},
 		Free: map[string]bool{"hub.refresh": true},
 		Hints: func(_ *cards.List, i int) []wm.Hint {
@@ -168,7 +159,7 @@ func (s *screen) heldPage() tea.Cmd {
 			"hub.edit": func(_ *cards.List, i int) tea.Cmd { return change(held[i]) },
 			"hub.remove": func(l *cards.List, i int) tea.Cmd {
 				w := held[i]
-				l.Confirm(cards.Question{Text: "Refuse " + w.GetSummary() + "? Nothing of it is written.", Verb: "Refuse", Deletes: true},
+				l.Confirm(cards.Question{Text: "Refuse " + w.GetSummary() + "? None of the change is written.", Verb: "Refuse", Deletes: true},
 					func() tea.Cmd { return answer(w, false) })
 				return nil
 			},

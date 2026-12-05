@@ -112,8 +112,8 @@ func (b *bot) inThread(ctx context.Context, thread string) string {
 	return ""
 }
 
-// Posts one message of the kind into the chat: as an answer to the message named, into the thread of the chat where it has one, and
-// otherwise as a message of its own
+// say posts a message with the given kind and content into the chat: as a reply to the given message, in the chat's thread when the chat
+// has a thread, and otherwise as a standalone message.
 func (b *bot) say(ctx context.Context, chat gateway.Chat, kind, content, reply string) (string, error) {
 	var sent struct {
 		ID string `json:"message_id"`

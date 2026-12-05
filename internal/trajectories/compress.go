@@ -191,7 +191,7 @@ func (c *compressor) region(traj []any) (int, int, error) {
 	return start, end, nil
 }
 
-// Whether a boundary at i splits no call of the agent from its results: no turn of results starts there
+// clean reports whether a boundary at i keeps each agent call with its results, which is true when the turn at i is not a tool result turn
 func clean(traj []any, i int) bool {
 	if i >= len(traj) {
 		return true
@@ -255,7 +255,7 @@ func (c *compressor) prompt(content string) string {
 	return fmt.Sprintf(`Summarize the following agent conversation turns concisely. This summary will replace these turns in the conversation history.
 
 Write the summary from a neutral perspective describing what the assistant did and learned. Include:
-1. What actions the assistant took (tool calls, searches, file operations)
+1. Actions taken by the assistant (tool calls, searches, file operations)
 2. Key information or results obtained
 3. Any important decisions or findings
 4. Relevant data, file names, values, or outputs

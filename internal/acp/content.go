@@ -23,7 +23,8 @@ import (
 )
 
 const (
-	// Most bytes read of a file a prompt attaches, a longer text file being cut there and a longer picture left out
+	// attachedLimit is the model's context budget for a file a prompt attaches, in bytes: a longer text file is cut there with a line
+	// saying how much was kept, and a longer picture is left out with a line saying so.
 	attachedLimit = 512 << 10
 	// Longest a picture a prompt names by its address is waited for
 	remoteWait = 20 * time.Second

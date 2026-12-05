@@ -209,7 +209,7 @@ type ProfileServiceClient interface {
 	// Counts the terminal that asks as on its profile for as long as the stream is open, so no other terminal deletes that profile without
 	// saying so, and tells the terminal when its profile was renamed or deleted. A terminal that ends, however it ends, stops counting
 	Attend(context.Context, *v1.AttendRequest) (ProfileServiceAttendClientStream, error)
-	// Checks that the terminal that asks can be on the profile and says how it stands; the terminal names it from its next request on.
+	// Checks that the terminal that asks can be on the profile and says how it stands. The terminal names it from its next request on.
 	// Nothing else of the server changes
 	Switch(context.Context, *v1.SwitchRequest) (*v1.SwitchResponse, error)
 	// Makes a profile the one a new terminal opens with
@@ -269,7 +269,7 @@ type ProfileServiceHandler interface {
 	// Counts the terminal that asks as on its profile for as long as the stream is open, so no other terminal deletes that profile without
 	// saying so, and tells the terminal when its profile was renamed or deleted. A terminal that ends, however it ends, stops counting
 	Attend(context.Context, *v1.AttendRequest, ProfileServiceAttendServerStream) error
-	// Checks that the terminal that asks can be on the profile and says how it stands; the terminal names it from its next request on.
+	// Checks that the terminal that asks can be on the profile and says how it stands. The terminal names it from its next request on.
 	// Nothing else of the server changes
 	Switch(context.Context, *v1.SwitchRequest) (*v1.SwitchResponse, error)
 	// Makes a profile the one a new terminal opens with

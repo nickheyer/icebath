@@ -47,7 +47,7 @@ func (r *Relay) Chat(ctx context.Context, name string, make bool) (*sessionsv1.S
 		if found, again := r.titled(ctx, store, name); again == nil && found != nil {
 			return found, nil
 		}
-		return nil, fmt.Errorf("The Bot Session of %s could not be made: %s", name, strs.Sentence(err.Error()))
+		return nil, fmt.Errorf("The Bot Session for %s could not be created: %s", name, strs.Sentence(err.Error()))
 	}
 	return r.marked(ctx, store, made)
 }

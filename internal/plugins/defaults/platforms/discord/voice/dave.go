@@ -13,8 +13,8 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/speech/native"
 )
 
-// What libdave calls sound and its codec, the answer that says a call went well, the transition that needs no go ahead, and how long
-// before the end of a window of unencrypted frames the window closes
+// libdave's values for audio media and the Opus codec, its success result, the transition id that does not need a ready signal, and
+// the time an unencrypted frame window closes before its end
 const (
 	daveAudio      = 0
 	daveOpus       = 1
@@ -462,7 +462,7 @@ func (s *daveSession) Decrypt(user string, frame []byte) ([]byte, error) {
 	defer s.mu.Unlock()
 	decryptor, ok := s.decryptors[user]
 	if !ok {
-		return nil, fmt.Errorf("nothing decrypts the frames of %s yet", user)
+		return nil, fmt.Errorf("no decryptor exists yet for user %s", user)
 	}
 	out := make([]byte, max(s.api.decryptorSize(decryptor, daveAudio, uintptr(len(frame))), uintptr(len(frame))))
 	var written uintptr
@@ -476,6 +476,6 @@ func (s *daveSession) Decrypt(user string, frame []byte) ([]byte, error) {
 		return nil, errUnencrypted
 	}
 	reason := map[int32]string{1: "the decryption failed", 2: "the keys are not there yet", 3: "the frame is out of order",
-		4: "nothing decrypts for them yet"}[code]
+		4: "no decryptor exists for them yet"}[code]
 	return nil, fmt.Errorf("libdave could not decrypt a frame: %s", cmp.Or(reason, strconv.Itoa(int(code))))
 }

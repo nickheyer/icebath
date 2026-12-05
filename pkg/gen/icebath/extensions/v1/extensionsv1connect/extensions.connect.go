@@ -324,7 +324,7 @@ type ExtensionServiceClient interface {
 	Update(context.Context, *v1.UpdateRequest) (*v1.Review, error)
 	// Installs what a review fetched
 	Install(context.Context, *v1.InstallRequest) (*v1.InstallResponse, error)
-	// Lets go of a review the person turned down
+	// Lets go of a review the user turned down
 	Cancel(context.Context, *v1.CancelRequest) (*v1.CancelResponse, error)
 	// Turns an extension on or off for the profile
 	Turn(context.Context, *v1.TurnRequest) (*v1.TurnResponse, error)
@@ -354,9 +354,9 @@ type ExtensionServiceClient interface {
 	// Reads a pack from a file of the server's computer or an https address and fetches what it names at its pins, saying what installing it
 	// does part by part before anything is installed
 	ShowPack(context.Context, *v1.ShowPackRequest) (*v1.PackReview, error)
-	// Installs a pack the person agreed to, each part by the rules of its own install
+	// Installs a pack the user agreed to, each part by the rules of its own install
 	InstallPack(context.Context, *v1.InstallPackRequest) (*v1.InstallPackResponse, error)
-	// Lets go of a pack the person turned down, with what its parts fetched
+	// Lets go of a pack the user turned down, with what its parts fetched
 	CancelPack(context.Context, *v1.CancelPackRequest) (*v1.CancelPackResponse, error)
 	// A pack of the profile's extensions at their pins, the settings of each that differ from their defaults and the skills of the hub
 	ExportPack(context.Context, *v1.ExportPackRequest) (*v1.ExportPackResponse, error)
@@ -365,17 +365,17 @@ type ExtensionServiceClient interface {
 	// Forgets a pack the profile installed, and removes what only it brought when asked
 	RemovePack(context.Context, *v1.RemovePackRequest) (*v1.RemovePackResponse, error)
 	// Checks an extension's folder or a pack's file of the server's computer against everything an install refuses or warns of, a trial run
-	// of an extension's code among it, for the person writing it
+	// of an extension's code among it, for the user writing it
 	Validate(context.Context, *v1.ValidateRequest) (*v1.ValidateResponse, error)
-	// The extensions of the project a folder is in, as a session working there finds them, and what the person said of those of every project
+	// The extensions of the project a folder is in, as a session working there finds them, and what the user said of those of every project
 	Projects(context.Context, *v1.ProjectsRequest) (*v1.ProjectsResponse, error)
-	// Allows an extension of a project, or keeps it off, for its files as they are now, after the person read what it may do
+	// Allows an extension of a project, or keeps it off, for its files as they are now, after the user read what it may do
 	AllowProject(context.Context, *v1.ProjectExtensionRequest) (*v1.ProjectExtensionResponse, error)
-	// Turns an extension of a project the person allowed on or off
+	// Turns an extension of a project the user allowed on or off
 	TurnProject(context.Context, *v1.TurnProjectRequest) (*v1.ProjectExtensionResponse, error)
-	// Forgets what the person said of an extension of a project, so a session working there asks again
+	// Forgets what the user said of an extension of a project, so a session working there asks again
 	ForgetProject(context.Context, *v1.ProjectExtensionRequest) (*v1.ProjectExtensionResponse, error)
-	// Sets a setting of an extension of a project, which is kept with what the person said of it
+	// Sets a setting of an extension of a project, which is kept with what the user said of it
 	SetProjectSetting(context.Context, *v1.SetProjectSettingRequest) (*v1.ProjectExtensionResponse, error)
 }
 
@@ -418,7 +418,7 @@ type ExtensionServiceHandler interface {
 	Update(context.Context, *v1.UpdateRequest) (*v1.Review, error)
 	// Installs what a review fetched
 	Install(context.Context, *v1.InstallRequest) (*v1.InstallResponse, error)
-	// Lets go of a review the person turned down
+	// Lets go of a review the user turned down
 	Cancel(context.Context, *v1.CancelRequest) (*v1.CancelResponse, error)
 	// Turns an extension on or off for the profile
 	Turn(context.Context, *v1.TurnRequest) (*v1.TurnResponse, error)
@@ -448,9 +448,9 @@ type ExtensionServiceHandler interface {
 	// Reads a pack from a file of the server's computer or an https address and fetches what it names at its pins, saying what installing it
 	// does part by part before anything is installed
 	ShowPack(context.Context, *v1.ShowPackRequest) (*v1.PackReview, error)
-	// Installs a pack the person agreed to, each part by the rules of its own install
+	// Installs a pack the user agreed to, each part by the rules of its own install
 	InstallPack(context.Context, *v1.InstallPackRequest) (*v1.InstallPackResponse, error)
-	// Lets go of a pack the person turned down, with what its parts fetched
+	// Lets go of a pack the user turned down, with what its parts fetched
 	CancelPack(context.Context, *v1.CancelPackRequest) (*v1.CancelPackResponse, error)
 	// A pack of the profile's extensions at their pins, the settings of each that differ from their defaults and the skills of the hub
 	ExportPack(context.Context, *v1.ExportPackRequest) (*v1.ExportPackResponse, error)
@@ -459,17 +459,17 @@ type ExtensionServiceHandler interface {
 	// Forgets a pack the profile installed, and removes what only it brought when asked
 	RemovePack(context.Context, *v1.RemovePackRequest) (*v1.RemovePackResponse, error)
 	// Checks an extension's folder or a pack's file of the server's computer against everything an install refuses or warns of, a trial run
-	// of an extension's code among it, for the person writing it
+	// of an extension's code among it, for the user writing it
 	Validate(context.Context, *v1.ValidateRequest) (*v1.ValidateResponse, error)
-	// The extensions of the project a folder is in, as a session working there finds them, and what the person said of those of every project
+	// The extensions of the project a folder is in, as a session working there finds them, and what the user said of those of every project
 	Projects(context.Context, *v1.ProjectsRequest) (*v1.ProjectsResponse, error)
-	// Allows an extension of a project, or keeps it off, for its files as they are now, after the person read what it may do
+	// Allows an extension of a project, or keeps it off, for its files as they are now, after the user read what it may do
 	AllowProject(context.Context, *v1.ProjectExtensionRequest) (*v1.ProjectExtensionResponse, error)
-	// Turns an extension of a project the person allowed on or off
+	// Turns an extension of a project the user allowed on or off
 	TurnProject(context.Context, *v1.TurnProjectRequest) (*v1.ProjectExtensionResponse, error)
-	// Forgets what the person said of an extension of a project, so a session working there asks again
+	// Forgets what the user said of an extension of a project, so a session working there asks again
 	ForgetProject(context.Context, *v1.ProjectExtensionRequest) (*v1.ProjectExtensionResponse, error)
-	// Sets a setting of an extension of a project, which is kept with what the person said of it
+	// Sets a setting of an extension of a project, which is kept with what the user said of it
 	SetProjectSetting(context.Context, *v1.SetProjectSettingRequest) (*v1.ProjectExtensionResponse, error)
 }
 

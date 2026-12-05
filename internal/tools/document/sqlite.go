@@ -15,13 +15,13 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
+// sqlitePreviewRows, sqliteMaxTables and sqliteCellChars keep a database's description within its budget in the model's context: the rows
+// previewed per table, the tables described before the rest are counted, and a preview cell's characters, a cut cell ending in "...". The
+// model queries the database itself for the rest
 const (
-	// Rows shown of each table
 	sqlitePreviewRows = 5
-	// Tables described before the rest are summed up
-	sqliteMaxTables = 200
-	// Characters of a preview cell
-	sqliteCellChars = 80
+	sqliteMaxTables   = 200
+	sqliteCellChars   = 80
 )
 
 // Overview of a SQLite database: its tables with their schema, row count and first rows, then its indexes, views and triggers

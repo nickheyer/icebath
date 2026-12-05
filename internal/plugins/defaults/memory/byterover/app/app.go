@@ -12,11 +12,8 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
 )
 
-const (
-	// Lines of an answer that show without being unfolded, and the most shown before the rest is counted
-	answerOpen = 12
-	answerRows = 80
-)
+// answerOpen is the number of lines of an answer that show without being unfolded.
+const answerOpen = 12
 
 func Register(registry *toolsapp.Registry) {
 	registry.Register(views{})
@@ -52,7 +49,7 @@ func found(call toolsapp.Call, _ int, look theme.Theme) *toolsapp.Shown {
 	if cut {
 		head += " · cut short"
 	}
-	return &toolsapp.Shown{Head: render.Dim(head, look), Rows: toolsapp.Clip(rows, answerRows, look), Open: len(rows) <= answerOpen}
+	return &toolsapp.Shown{Head: render.Dim(head, look), Rows: rows, Open: len(rows) <= answerOpen}
 }
 
 func saved(_ toolsapp.Call, _ int, look theme.Theme) *toolsapp.Shown {

@@ -2,7 +2,7 @@ package uninstall
 
 import (
 	"context"
-	"fmt"
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -19,24 +19,23 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/uninstall"
 	uninstallconfig "github.com/nickheyer/icebath/v2/internal/uninstall/config"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Pause between looks at whether the processes asked to end are gone
+// look is the pause between checks of whether the processes asked to end have exited.
 const look = 200 * time.Millisecond
 
-// Characters of a file read when looking for what says it is icebath's
+// head is how many bytes of a file are read to find the text that marks it as an icebath file.
 const head = 16384
 
 type left struct {
 	terminal *terminal.Terminal
 	mu       sync.Mutex
-	// This process in the record of the icebath processes, through which an uninstall asks the others to end. nil until main.go hands it
-	// over, the others then ended without being asked
+	// presence is this process's entry in the icebath process registry, through which an uninstall asks the other processes to end. It is
+	// nil until main.go sets it, and then the other processes are ended without being asked.
 	presence *install.Presence
 }
 
-// The ending of the other terminals and servers an uninstall takes, which asks them through the presence of this process
+// Others ends the other terminals and servers an uninstall removes, asking them through this process's registry entry.
 type Others struct {
 	left *left
 }
@@ -47,17 +46,17 @@ func Register(host *uninstall.Uninstall, tm *terminal.Terminal) Others {
 	return Others{left: l}
 }
 
-// Hands over this process's place in the record of the icebath processes, through which an uninstall asks the other terminals and servers
-// to finish what is under way and end
+// Presence sets this process's entry in the icebath process registry, through which an uninstall asks the other terminals and servers to
+// finish their work and exit.
 func (o Others) Presence(p *install.Presence) {
 	o.left.mu.Lock()
 	defer o.left.mu.Unlock()
 	o.left.presence = p
 }
 
-// What installing and running this icebath put on the computer: the other terminals and servers the uninstall ends, the program and the
-// folder an installer made for it, the commands on the PATH that run it, the lines of shell startup files and the Windows environment that
-// put it there, the Apps and Features entry, its shell completions and what macOS keeps for it
+// Leftovers returns what installing and running this icebath created: the other terminals and servers the uninstall ends, the program and
+// its install folder, the commands on PATH, the shell startup lines, the Windows environment entries, the Apps and Features entry, the
+// shell completions, the macOS Library entries and the process registry folder.
 func (l *left) Leftovers(ctx context.Context, cfg *config.Config) []uninstall.Leftover {
 	in := install.Current()
 	out := l.processes(ctx, cfg)
@@ -71,8 +70,9 @@ func (l *left) Leftovers(ctx context.Context, cfg *config.Config) []uninstall.Le
 	return out
 }
 
-// The folder the icebath processes of this user record themselves and their asks in, which goes with the program unless an icebath of
-// another install that the uninstall does not end still runs. This process and the window that asked take theirs out as they close
+// records returns the folder where this user's icebath processes register themselves and their requests. It is removed with the program
+// unless an icebath from another installation still runs and the uninstall does not end it. This process and the window that asked remove
+// their own entries when they close, so the folder is removed once more after they have closed.
 func records(ctx context.Context, cfg *config.Config) []uninstall.Leftover {
 	dir := filepath.Join(install.Cache(), "processes")
 	if !fsx.Lexists(dir) {
@@ -86,32 +86,41 @@ func records(ctx context.Context, cfg *config.Config) []uninstall.Leftover {
 	for _, p := range all {
 		ended := scope.Takes(uninstall.Data, "") && slices.ContainsFunc(ofFolder, func(q install.Process) bool { return q.PID == p.PID })
 		if p.Install != own && p.PID != os.Getpid() && !spared(p, asker) && !ended {
-			return []uninstall.Leftover{{Title: "icebath process registry", Where: dir, Part: uninstall.Program,
-				Kept: "An icebath from another installation on this computer is still running and uses it."}}
+			return []uninstall.Leftover{{Title: "Process registry folder", Where: dir, Part: uninstall.Program,
+				Kept: "Another icebath installation is still running and uses it."}}
 		}
 	}
-	return []uninstall.Leftover{{Title: "icebath process registry", Where: dir, Part: uninstall.Program, Paths: []string{dir}}}
+	return []uninstall.Leftover{{Title: "Process registry folder", Where: dir, Part: uninstall.Program, Paths: []string{dir}, Again: true}}
 }
 
-// How to install icebath again, and to have a terminal forget it, once an uninstall took a program icebath removes itself
+// Told returns how to install icebath again and how to refresh the shell, after an uninstall removed a program icebath installed itself.
 func (*left) Told(scope uninstall.Scope) []string {
 	if !scope.Takes(uninstall.Program, "") || !install.Current().Owned() {
 		return nil
 	}
-	fresh := "Open a new terminal, or run exec $SHELL in this one, so the shell no longer looks for icebath."
+	fresh := "Open a new terminal or run exec $SHELL to refresh your shell's PATH."
 	if runtime.GOOS == "windows" {
-		fresh = "Open a new terminal, which reads the user PATH and variables without icebath."
+		fresh = "Open a new terminal to load the updated PATH."
 	}
 	return []string{"To install icebath again, run " + install.Installer() + ".", fresh}
 }
 
-// Whether the process is the window that asked, which the uninstall spares
+// spared reports whether the process is the window that asked, which the uninstall spares.
 func spared(p install.Process, asker uninstall.Asker) bool {
 	return asker.Pid > 0 && p.PID == asker.Pid && (asker.Start == 0 || p.Start == asker.Start)
 }
 
-// The other icebath processes of this user the uninstall ends, as one leftover: those of this program when the program goes, and those of
-// this settings folder when every profile's data goes, this process and the window that asked spared. None outside an uninstall
+// ending ends a group of icebath processes together, the first time any of their items is stopped, so every process gets the same
+// request and the same wait.
+type ending struct {
+	once sync.Once
+	// stuck holds the process ids still running after the group was ended.
+	stuck map[int]bool
+}
+
+// processes returns one item for each of this user's other icebath processes that the uninstall ends: this program's processes when the
+// program is removed, and this settings folder's processes when every profile's data is removed. This process and the window that
+// asked are spared. It returns nothing outside an uninstall.
 func (l *left) processes(ctx context.Context, cfg *config.Config) []uninstall.Leftover {
 	scope := uninstall.ScopeOf(ctx)
 	asker := uninstall.AskerOf(ctx)
@@ -119,7 +128,7 @@ func (l *left) processes(ctx context.Context, cfg *config.Config) []uninstall.Le
 	ofProgram := install.OfInstall(all, install.ID())
 	ofFolder := install.OfSettings(all, cfg.Dir())
 	var going []install.Process
-	var part uninstall.Part
+	parts := map[int]uninstall.Part{}
 	for _, p := range all {
 		if p.PID == os.Getpid() || spared(p, asker) {
 			continue
@@ -132,42 +141,32 @@ func (l *left) processes(ctx context.Context, cfg *config.Config) []uninstall.Le
 			of |= uninstall.Data
 		}
 		if of != 0 && scope.Takes(of, "") {
-			going, part = append(going, p), part|of
+			going, parts[p.PID] = append(going, p), of
 		}
 	}
-	if len(going) == 0 {
-		return nil
-	}
-	return []uninstall.Leftover{{Title: "Other icebath terminals and servers", Where: described(going), Part: part, Runs: true,
-		Remove: func(ctx context.Context) error { return l.end(ctx, cfg, going) }}}
-}
-
-// The processes as a user reads them: how many terminals and servers, and their process numbers
-func described(processes []install.Process) string {
-	servers, terminals := 0, 0
-	pids := make([]string, len(processes))
-	for i, p := range processes {
+	group := &ending{}
+	var out []uninstall.Leftover
+	for _, p := range going {
+		title := "icebath terminal"
 		if p.Purpose == install.Server {
-			servers++
-		} else {
-			terminals++
+			title = "icebath server"
 		}
-		pids[i] = strconv.Itoa(p.PID)
+		out = append(out, uninstall.Leftover{Title: title, Where: strconv.Itoa(p.PID), Part: parts[p.PID], Runs: true,
+			Remove: func(ctx context.Context) error {
+				group.once.Do(func() { group.stuck = l.end(ctx, cfg, going) })
+				if group.stuck[p.PID] {
+					return errors.New("It was still running after the Shutdown timeout.")
+				}
+				return nil
+			}})
 	}
-	var kinds []string
-	if terminals > 0 {
-		kinds = append(kinds, strs.Count(terminals, "terminal"))
-	}
-	if servers > 0 {
-		kinds = append(kinds, strs.Count(servers, "server"))
-	}
-	return strs.And(kinds) + ", " + strs.Count(len(pids), "process") + " " + strings.Join(pids, ", ")
+	return out
 }
 
-// Asks the processes, by their pid and every other process spared, to finish what is under way and end within the closing wait, tells them
-// the uninstall went ahead, waits as long again for them to be gone, and ends with their trees those still there, as it ends them all when
-// this process is in no record to ask from
-func (l *left) end(ctx context.Context, cfg *config.Config, processes []install.Process) error {
+// end asks the processes to finish their work and exit within the Shutdown timeout, sparing every other process, then tells them the
+// uninstall went ahead and waits as long again for them to exit. It ends the processes still running with their child processes, and
+// ends all of them that way when this process has no registry entry to ask from. It returns the processes that were still running.
+func (l *left) end(ctx context.Context, cfg *config.Config, processes []install.Process) map[int]bool {
 	wait := cfg.GetDuration(uninstallconfig.StopWait)
 	wants := map[int]install.Want{}
 	for _, p := range processes {
@@ -188,31 +187,27 @@ func (l *left) end(ctx context.Context, cfg *config.Config, processes []install.
 			}
 		}
 	}
-	var stuck []string
+	stuck := map[int]bool{}
 	for _, p := range processes {
 		if !p.Live() {
 			continue
 		}
 		l.terminal.Terminate(cfg, p.PID, p.Start, true)
 		if p.Live() {
-			stuck = append(stuck, strconv.Itoa(p.PID))
+			stuck[p.PID] = true
 		}
 	}
-	if len(stuck) > 0 {
-		return fmt.Errorf("%s %s did not end.", strs.Count(len(stuck), "process"), strings.Join(stuck, ", "))
-	}
-	return nil
+	return stuck
 }
 
-// The program and the folder an installer made for it, or why it stays: a package manager, an image or a source checkout keeps it, and
-// a folder that holds the settings folder keeps all but the program and its stamp
+// program returns the program and the folder an installer created for it, or why the program stays: a package manager, a container
+// image or a source checkout owns it. When the install folder contains the settings folder, only the program and its stamp are removed.
 func program(cfg *config.Config, in install.Install) []uninstall.Leftover {
 	if in.Program == "" {
-		return []uninstall.Leftover{{Title: "The icebath program", Part: uninstall.Program,
-			Kept: "The icebath program's location can't be determined, so remove it yourself."}}
+		return []uninstall.Leftover{{Title: "icebath program", Part: uninstall.Program, Kept: "The program's location could not be determined."}}
 	}
 	if !in.Owned() {
-		return []uninstall.Leftover{{Title: "The icebath program", Where: in.Program, Part: uninstall.Program, Kept: in.Removal()}}
+		return []uninstall.Leftover{{Title: "icebath program", Where: in.Program, Part: uninstall.Program, Kept: in.Removal()}}
 	}
 	home, _ := os.UserHomeDir()
 	if in.Tree == "" || filepath.Dir(in.Tree) == in.Tree || in.Tree == home || fsx.Within(cfg.Dir(), in.Tree) {
@@ -220,12 +215,12 @@ func program(cfg *config.Config, in install.Install) []uninstall.Leftover {
 		if in.Tree != "" {
 			paths = append(paths, filepath.Join(in.Tree, install.StampName))
 		}
-		return []uninstall.Leftover{{Title: "The icebath program", Where: in.Program, Part: uninstall.Program, Paths: paths}}
+		return []uninstall.Leftover{{Title: "icebath program", Where: in.Program, Part: uninstall.Program, Paths: paths}}
 	}
 	return []uninstall.Leftover{{Title: "icebath install folder", Where: in.Tree, Part: uninstall.Program, Paths: []string{in.Tree}}}
 }
 
-// Names a command that runs icebath goes by in a folder of the PATH
+// commandNames returns the possible file names of an icebath command in a PATH folder.
 func commandNames() []string {
 	if runtime.GOOS == "windows" {
 		return []string{"icebath.exe", "icebath.cmd", "icebath.bat", "icebath.ps1", "icebath"}
@@ -233,8 +228,8 @@ func commandNames() []string {
 	return []string{"icebath"}
 }
 
-// Whether the file runs this icebath: a link that leads to its program, or a small script that names its program or the folder it was
-// installed in
+// runs reports whether the file runs this icebath: a link to its program, or a small script that mentions its program or its install
+// folder.
 func runs(path string, in install.Install) bool {
 	if fsx.Resolved(path) == in.Program {
 		return true
@@ -265,14 +260,14 @@ func runs(path string, in install.Install) bool {
 	return false
 }
 
-// Whether an installer of icebath put the commands of this install on the computer: one icebath owns, or a source checkout whose program
-// setup-icebath published, which stays while what made it a command goes
+// published reports whether an icebath installer put this install's commands on the computer: an install icebath owns, or a source
+// checkout that setup-icebath published. The checkout stays, while the commands that point at it are removed.
 func published(in install.Install) bool {
 	return in.Program != "" && (in.Owned() || in.Method == install.Checkout)
 }
 
-// Commands that run this icebath: those the installer recorded, and every link or script by the name of icebath in a folder of the PATH
-// that leads to this program, the program itself left to its own leftover
+// launchers returns the commands that run this icebath: those the installer recorded, and every link or script named icebath in a PATH
+// folder that runs this program. The program itself is a separate item.
 func launchers(in install.Install) []uninstall.Leftover {
 	if !published(in) {
 		return nil
@@ -295,14 +290,14 @@ func launchers(in install.Install) []uninstall.Leftover {
 		}
 		seen[path] = true
 		if slices.Contains(in.Stamp.Launchers, path) || runs(path, in) {
-			out = append(out, uninstall.Leftover{Title: "Command that runs icebath", Where: path, Part: uninstall.Program, Paths: []string{path}})
+			out = append(out, uninstall.Leftover{Title: "icebath command", Where: path, Part: uninstall.Program, Paths: []string{path}})
 		}
 	}
 	return out
 }
 
-// Lines icebath added to shell startup files, each under its marker: in the files the installer recorded and in every startup file of
-// the home
+// shellLines returns the lines icebath added to shell startup files, each under its marker, in the files the installer recorded and in
+// every startup file in the home folder.
 func shellLines(in install.Install) []uninstall.Leftover {
 	home, err := os.UserHomeDir()
 	if err != nil {
@@ -320,14 +315,14 @@ func shellLines(in install.Install) []uninstall.Leftover {
 		if len(marked) == 0 {
 			continue
 		}
-		// The file the install script made in /etc/profile.d for an install for everyone goes whole once only its lines are in it
+		// The install script creates this file in /etc/profile.d for an install for every user, so it is removed when only icebath's lines
+		// are in it.
 		if rc == install.ProfileScript && install.OnlyMarked(rc) {
-			out = append(out, uninstall.Leftover{Title: "Startup script that puts icebath on PATH", Where: rc, Part: uninstall.Program,
-				Paths: []string{rc}})
+			out = append(out, uninstall.Leftover{Title: "Shell startup script", Where: rc, Part: uninstall.Program, Paths: []string{rc}})
 			continue
 		}
-		out = append(out, uninstall.Leftover{Title: strs.Capital(strs.Count(len(marked), "line")) + " icebath added", Where: rc,
-			Part: uninstall.Program, Remove: func(context.Context) error {
+		out = append(out, uninstall.Leftover{Title: "Shell startup lines", Where: rc, Part: uninstall.Program,
+			Remove: func(context.Context) error {
 				_, err := install.StripShellLines(rc)
 				return err
 			}})
@@ -335,8 +330,9 @@ func shellLines(in install.Install) []uninstall.Leftover {
 	return out
 }
 
-// Whether every file of the folder is one an uninstall of the program removes, so taking the folder off PATH takes nothing else off it:
-// the program with what an update set beside it, the stamp, commands that run the program and the shell commands of the profiles
+// holdsOnlyIcebath reports whether a program uninstall removes every file in the folder, so taking the folder off PATH
+// takes nothing else off it: the program and the copies an update put beside it, the stamp, commands that run the program, and the
+// profile shell commands.
 func holdsOnlyIcebath(dir string, in install.Install) bool {
 	entries, err := os.ReadDir(dir)
 	if err != nil || len(entries) == 0 {
@@ -362,9 +358,10 @@ func holdsOnlyIcebath(dir string, in install.Install) bool {
 	return true
 }
 
-// What the installer set in the Windows environment of the user: PATH entries it recorded, that lead into the folder it made, or that
-// hold nothing but what the uninstall removes (as PATH setup adds for a program no installer placed), user variables it set,
-// ICEBATH_HOME where it names the settings folder, which goes with every profile's data, and the Apps and Features entry
+// environment returns what the installer set in the user's Windows environment: user PATH entries it recorded, entries inside its install
+// folder, and entries for a folder that contains only what the uninstall removes, which PATH setup adds for a program no installer
+// placed. It also returns the user variables the installer set, ICEBATH_HOME when it points at the settings folder, which is removed with
+// every profile's data, and the Apps and Features entry.
 func environment(cfg *config.Config, in install.Install) []uninstall.Leftover {
 	if runtime.GOOS != "windows" {
 		return nil
@@ -376,7 +373,7 @@ func environment(cfg *config.Config, in install.Install) []uninstall.Leftover {
 				(in.Tree == "" || !fsx.Within(entry, in.Tree)) && !holdsOnlyIcebath(entry, in) {
 				continue
 			}
-			out = append(out, uninstall.Leftover{Title: "Folder on the user PATH", Where: entry, Part: uninstall.Program,
+			out = append(out, uninstall.Leftover{Title: "PATH entry", Where: entry, Part: uninstall.Program,
 				Remove: func(context.Context) error {
 					_, err := install.RemoveUserPath([]string{entry})
 					return err
@@ -388,7 +385,7 @@ func environment(cfg *config.Config, in install.Install) []uninstall.Leftover {
 			}
 		}
 		if in.Stamp.Apps != "" && install.Apps(in.Stamp.Apps) {
-			out = append(out, uninstall.Leftover{Title: "Entry in Apps and Features", Where: in.Stamp.Apps, Part: uninstall.Program,
+			out = append(out, uninstall.Leftover{Title: "Apps and Features entry", Where: in.Stamp.Apps, Part: uninstall.Program,
 				Remove: func(context.Context) error {
 					_, err := install.RemoveApps(in.Stamp.Apps)
 					return err
@@ -402,20 +399,20 @@ func environment(cfg *config.Config, in install.Install) []uninstall.Leftover {
 	return out
 }
 
-// The user variable of the name, which goes with the part
+// variable returns the named user variable as an item with the given part.
 func variable(name string, part uninstall.Part) uninstall.Leftover {
-	return uninstall.Leftover{Title: "User variable", Where: name, Part: part, Remove: func(context.Context) error {
+	return uninstall.Leftover{Title: "Environment variable", Where: name, Part: part, Remove: func(context.Context) error {
 		_, err := install.RemoveUserVar(name)
 		return err
 	}}
 }
 
-// Words a completion script of icebath carries, of bash, zsh, fish and PowerShell as the command line writes them
+// completionMarks are the texts that mark an icebath completion script for bash, zsh, fish and PowerShell.
 var completionMarks = []string{"__start_icebath", "#compdef icebath", "complete -c icebath", "Register-ArgumentCompleter -CommandName 'icebath'",
 	"Register-ArgumentCompleter -Native -CommandName 'icebath'"}
 
-// Shell completions of icebath: those the installer recorded, and those in the places of the user's shells and, for a program icebath
-// installed itself, of the computer's, that are completion scripts of icebath
+// completions returns icebath's shell completion scripts: those the installer recorded, and the icebath completion scripts in the user's
+// shell completion folders and, for a program icebath installed itself, in the system completion folders.
 func completions(in install.Install) []uninstall.Leftover {
 	home, err := os.UserHomeDir()
 	if err != nil {
@@ -446,13 +443,13 @@ func completions(in install.Install) []uninstall.Leftover {
 		}
 		seen[path] = true
 		if slices.Contains(in.Stamp.Completions, path) || completion(path) {
-			out = append(out, uninstall.Leftover{Title: "Shell completion of icebath", Where: path, Part: uninstall.Program, Paths: []string{path}})
+			out = append(out, uninstall.Leftover{Title: "Shell completion", Where: path, Part: uninstall.Program, Paths: []string{path}})
 		}
 	}
 	return out
 }
 
-// Whether the file is a completion script of icebath
+// completion reports whether the file is an icebath completion script.
 func completion(path string) bool {
 	f, err := os.Open(path)
 	if err != nil {
@@ -465,8 +462,8 @@ func completion(path string) bool {
 	return slices.ContainsFunc(completionMarks, func(mark string) bool { return strings.Contains(text, mark) })
 }
 
-// What macOS keeps for icebath in the user's Library apart from the folders icebath names itself, its settings folder and its cache
-// folder: logs, web storage, saved window state and caches named for it
+// library returns the entries macOS created for icebath in the user's Library: logs, web storage, saved window state, preferences and
+// caches named for icebath. The settings folder and icebath's own cache folder are separate items.
 func library() []uninstall.Leftover {
 	if runtime.GOOS != "darwin" {
 		return nil
@@ -488,8 +485,7 @@ func library() []uninstall.Leftover {
 				continue
 			}
 			path := filepath.Join(dir, name)
-			out = append(out, uninstall.Leftover{Title: "What macOS keeps for icebath", Where: path, Part: uninstall.Program,
-				Paths: []string{path}})
+			out = append(out, uninstall.Leftover{Title: "macOS Library entry", Where: path, Part: uninstall.Program, Paths: []string{path}})
 		}
 	}
 	return out

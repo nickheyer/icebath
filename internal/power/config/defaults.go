@@ -7,7 +7,7 @@ func Register(cfg *config.Config) {
 		Key:    Key,
 		Global: true,
 		Title:  "On battery",
-		About:  "Pause background work on battery power",
+		About:  "Pause background work",
 		Group:  config.GroupApp,
 		Order:  66,
 		Settings: []config.Setting{

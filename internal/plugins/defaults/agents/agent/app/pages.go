@@ -25,7 +25,10 @@ type pageRow struct {
 	group  string
 	cells  []string
 	detail []string
-	hints  []wm.Hint
+	// facts returns the row's labeled values for the detail pane, given whether the list cut the row's value cell. It is nil when the row
+	// has no facts.
+	facts func() []render.Fact
+	hints []wm.Hint
 	// Words a search reads besides the cells
 	words  string
 	use    func(l *cards.List) tea.Cmd
@@ -37,9 +40,12 @@ type pageRow struct {
 // A page of rows, made again each time the list reads them, or for a page that counts what they are made of only once that moved
 type pageSpec struct {
 	title, key string
-	intro      func() []string
-	rows       func() []pageRow
-	empty      func() string
+	// intro returns the lines above the rows, which keep their count for the page's life. status returns the frame's trailer for state that
+	// changes, so a change does not move any row. Each is nil when the page does not use it.
+	intro  func() []string
+	status func() string
+	rows   func() []pageRow
+	empty  func() string
 	// What alt+n adds from any row, nil for a page that adds nothing
 	add func() tea.Cmd
 	// Reads what the page shows again, nil for a page that reads nothing
@@ -94,7 +100,8 @@ func pageList(kit *tui.Kit, spec pageSpec) *cards.List {
 		}
 	}
 	free := map[string]bool{"hub.add": spec.add != nil, "hub.refresh": spec.refresh != nil}
-	list := cards.NewList(kit.Env, cards.ListSpec{
+	var list *cards.List
+	list = cards.NewList(kit.Env, cards.ListSpec{
 		Title:   spec.title,
 		Glyph:   kit.Env.Theme.Glyphs.Settings,
 		Key:     spec.key,
@@ -102,6 +109,7 @@ func pageList(kit *tui.Kit, spec pageSpec) *cards.List {
 		Primary: "hub.use",
 		Pick:    true,
 		Intro:   intro,
+		Status:  spec.status,
 		Columns: configapp.Columns,
 		Rows: func() [][]string {
 			if spec.made != nil && !rowsKept.stale(made()) {
@@ -117,8 +125,14 @@ func pageList(kit *tui.Kit, spec pageSpec) *cards.List {
 		Group:  func(i int) string { return shown[i].group },
 		Words:  func(i int) string { return shown[i].words },
 		Detail: func(i int) []string { return shown[i].detail },
-		Empty:  spec.empty,
-		Free:   free,
+		Facts: func(i int) []render.Fact {
+			if facts := shown[i].facts; facts != nil {
+				return facts()
+			}
+			return nil
+		},
+		Empty: spec.empty,
+		Free:  free,
 		Hints: func(_ *cards.List, i int) []wm.Hint {
 			if i < 0 || i >= len(shown) {
 				if spec.add != nil {
@@ -202,7 +216,8 @@ func readsOf(options *configapp.Rows) uint64 {
 
 // Row of a setting as Settings draws and changes it, under the heading
 func optionRow(options *configapp.Rows, setting *configv1.Setting, group string) pageRow {
-	return pageRow{group: group, cells: options.Cells(setting), detail: options.Detail(setting, false), hints: options.Hints(setting),
+	return pageRow{group: group, cells: options.Cells(setting), detail: options.Detail(setting), hints: options.Hints(setting),
+		facts: func() []render.Fact { return options.Facts(setting) },
 		words: setting.GetDescription() + " " + setting.GetKey(),
 		use:   func(*cards.List) tea.Cmd { return options.Change(setting) },
 		remove: func(l *cards.List) tea.Cmd {

@@ -17,7 +17,7 @@ func Register(cfg *config.Config) {
 		Key:    Key,
 		Parent: toolsconfig.Key,
 		Title:  "MCP servers",
-		About:  "Servers that give the agent more tools",
+		About:  "Extra tools for the agent",
 		Area:   true,
 		Group:  config.GroupAbilities,
 		Order:  12,

@@ -85,8 +85,8 @@ func (f *Failure) Retryable() bool {
 		f.Status == http.StatusTooManyRequests || f.Status >= 500
 }
 
-// Makes the call to the server at the base address and decodes its JSON answer into out, which nil leaves unread. A redirect is not
-// followed, as the credentials of the call are for the address given alone
+// Exchange calls the server at the base address and decodes its JSON answer into out, which nil leaves unread. A redirect is not followed,
+// because the call's credentials are only for the given address.
 func Exchange(ctx context.Context, base string, call Call, out any) error {
 	name := strs.Filled(call.Name, base)
 	timeout := call.Timeout
@@ -159,13 +159,12 @@ func Exchange(ctx context.Context, base string, call Call, out any) error {
 		return nil
 	}
 	if err := json.Unmarshal(raw, out); err != nil {
-		return &Failure{Name: name, Sent: true, Err: fmt.Errorf("its answer was not JSON in the requested shape: %s",
-			strs.Clip(strs.Line(string(raw)), 120))}
+		return &Failure{Name: name, Sent: true, Err: fmt.Errorf("its answer was not JSON in the requested shape: %s", strs.Line(string(raw)))}
 	}
 	return nil
 }
 
-// The failure of an answer that refused the request, with the code and the words its body gives
+// refusal returns the failure for an answer that refused the request, with its body's code and whole message.
 func refusal(name string, answer *http.Response, raw []byte) *Failure {
 	failure := &Failure{Name: name, Status: answer.StatusCode, Sent: true}
 	if answer.StatusCode >= 300 && answer.StatusCode < 400 {
@@ -183,7 +182,7 @@ func refusal(name string, answer *http.Response, raw []byte) *Failure {
 			failure.Code, _ = body["code"].(string)
 		}
 	} else if text := strings.TrimSpace(string(raw)); text != "" && !strings.HasPrefix(text, "<") {
-		failure.Message = strs.Clip(strs.Line(text), 200)
+		failure.Message = strs.Line(text)
 	}
 	return failure
 }

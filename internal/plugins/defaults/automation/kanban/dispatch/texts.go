@@ -3,14 +3,13 @@ package dispatch
 import (
 	"fmt"
 	"strings"
-	"unicode/utf8"
 
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/kanban/board"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Who the dispatcher is on the board: the actor of what it changes and the author of what it writes, whose comments no worker is steered
-// with
+// dispatcher is the dispatcher's name on the board: the actor for its changes and the author for its comments. Its comments are never
+// used to steer a worker
 const dispatcher = "dispatcher"
 
 // Author of the splits the dispatcher starts on its own
@@ -51,7 +50,7 @@ func resumeText(id string) string {
 
 // Text a turn that goes on in place after the model failed is sent: the attempt of the most, and why the turn before failed
 func recoveryText(id, failure string, attempt, most int) string {
-	words := recoveryWords(failure, 300)
+	words := recoveryWords(failure)
 	if words == "" {
 		words = "provider stream failure"
 	}
@@ -68,13 +67,9 @@ func recoveryText(id, failure string, attempt, most int) string {
 		"is done, or `kanban_block(reason=...)` if you are blocked.]"
 }
 
-// Words of a failure as a recovery tells them: on one line, at most limit characters, the last of them an ellipsis when it was cut
-func recoveryWords(text string, limit int) string {
-	text = strings.ReplaceAll(strings.TrimSpace(text), "\n", " ")
-	if utf8.RuneCountInString(text) > limit {
-		return strs.Head(text, limit-3) + "..."
-	}
-	return text
+// recoveryWords gives a failure's full text on one line, for a recovery prompt.
+func recoveryWords(text string) string {
+	return strings.ReplaceAll(strings.TrimSpace(text), "\n", " ")
 }
 
 // Lines logged as a worker goes on in place, and as it no longer may
@@ -105,7 +100,7 @@ func notesText(comments []board.Comment) string {
 
 // Text a goal-mode worker is sent after a turn the judge found not done yet
 func continueText(reason string) string {
-	return "[Continuing toward this kanban task: judge says it is not done yet]\nReason: " + clipped(reason, 400) + "\n\nTake the next " +
+	return "[Continuing toward this kanban task: judge says it is not done yet]\nReason: " + reason + "\n\nTake the next " +
 		"concrete step toward completing the task. When the work is genuinely finished, call kanban_complete with a summary. If it is a " +
 		"code change that needs same-card review before counting as done, call kanban_request_review with a summary instead. If you are " +
 		"blocked and need human input, call kanban_block with a reason. Do not stop without calling one of them."
@@ -113,7 +108,7 @@ func continueText(reason string) string {
 
 // Text a goal-mode worker is sent once after a turn the judge found done, though the task is still open
 func finalizeText(reason string) string {
-	return "[The work looks complete, but the task is still open]\nReason: " + clipped(reason, 400) + "\n\nIf the task is genuinely " +
+	return "[The work looks complete, but the task is still open]\nReason: " + reason + "\n\nIf the task is genuinely " +
 		"done, call kanban_complete now with a short summary of what you did. If it is a code change awaiting same-card review, call " +
 		"kanban_request_review with that summary instead. If something still blocks completion, call kanban_block with the reason instead."
 }
@@ -131,15 +126,7 @@ func unfinishedText(reason string) string {
 // Why a goal-mode task is blocked when its worker took every turn it may take
 func exhaustedText(used, most int, reason string) string {
 	return fmt.Sprintf("Goal-mode worker exhausted its turn budget (%d/%d) without completing the task. Last judge verdict: %s", used, most,
-		clipped(reason, 300))
-}
-
-// The text, at most limit characters with a note that it was cut when it was longer
-func clipped(text string, limit int) string {
-	if text == "" || utf8.RuneCountInString(text) <= limit {
-		return text
-	}
-	return strs.Head(text, limit) + "... [truncated]"
+		reason)
 }
 
 // Words of a run that ended clean with no handoff
@@ -150,11 +137,8 @@ const violationWords = "worker exited cleanly (rc=0) without kanban_complete, ka
 	"A run without a terminal kanban call counts as failed no " +
 	"matter what it did."
 
-// Most characters of the end of the worker's last reply a crash keeps
-const outputLength = 400
-
-// The end of the worker's last reply as a crash keeps it: on one line, its last characters
-func lastWords(reply string) string { return strs.Tail(strs.Line(reply), outputLength) }
+// lastWords gives the worker's last reply in full on one line, for a crash record.
+func lastWords(reply string) string { return strs.Line(reply) }
 
 // The words a crash is settled with, the end of the worker's last reply after them in quotes when it left one
 func withOutput(words, output string) string {

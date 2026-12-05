@@ -865,10 +865,10 @@ func (t *tx) expire(ctx context.Context, limit int) (int, []string, bool, error)
 	return removed, gone, len(due) == limit, nil
 }
 
-// Removes the files of the ids that are past their time as the write stands, and the blobs no file lists any more: how many files went,
-// and the ids of those blobs, whose bytes go once the write is in. The statement that removes a file tests its time itself, so a file
-// kept for good, as Append keeps the files of the event it writes, is never removed, whatever was read of it before. The count of the
-// files of each blob left is set from the files that list it
+// drop removes the files with the given ids that are expired in this write, and the unreferenced blobs. It returns the removed file count
+// and those blob ids, and the blobs' bytes are deleted after the write commits. The removing statement checks the expiry itself, so a
+// permanently stored file, such as a file stored by Append with its event, is never removed, regardless of earlier reads. Each remaining
+// blob's file count is reset from the files that list it
 func (t *tx) drop(ctx context.Context, ids []string) (int, []string, error) {
 	if len(ids) == 0 {
 		return 0, nil, nil
@@ -941,8 +941,8 @@ func (s *Store) Sweep(ctx context.Context) (int, error) {
 			break
 		}
 	}
-	// Bytes no file lists, which a write that left the count of the files of a blob wrong leaves behind, go too, and every count is set
-	// again from the files that list the blob
+	// Unreferenced blobs, left behind by a write that miscounted a blob's files, are removed too, and every blob's file count is reset from
+	// the files that list it
 	var unlisted []string
 	err := s.write(ctx, func(t *tx) error {
 		var err error

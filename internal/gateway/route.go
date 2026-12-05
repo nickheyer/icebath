@@ -171,8 +171,7 @@ func (g *Gateway) peer(r *route) *sessionsv1.Peer {
 	return peer
 }
 
-// Makes a session for the chat, in the folder sessions of its profile start in when nothing names one, titled after the app and whoever the
-// chat is with
+// open creates a session for the chat in the profile's default session folder, titled after the app and the chat's other party.
 func (g *Gateway) open(ctx context.Context, cfg *config.Config, store sessions.Store, r *route) error {
 	dir, err := g.sessions.Folder(cfg)
 	if err != nil {
@@ -180,9 +179,9 @@ func (g *Gateway) open(ctx context.Context, cfg *config.Config, store sessions.S
 	}
 	title := ""
 	if platform, ok := g.Platform(cfg, r.Platform); ok {
-		with := strs.Head(strs.Line(cmp.Or(r.Chat.Title, r.User.Name, r.Chat.ID)), 60)
+		with := strs.Line(cmp.Or(r.Chat.Title, r.User.Name, r.Chat.ID))
 		// A topic with a name is told apart from the other topics of its chat by it
-		if topic := strs.Head(strs.Line(r.Chat.Topic), 40); topic != "" {
+		if topic := strs.Line(r.Chat.Topic); topic != "" {
 			with += " · " + topic
 		}
 		if title, err = store.NextTitle(ctx, r.Profile, platform.Title+": "+with); err != nil {

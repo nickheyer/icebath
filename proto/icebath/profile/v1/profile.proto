@@ -114,7 +114,8 @@ message CreateRequest {
   bool no_skills = 7;
   string description = 8;
   string soul = 9;
-  // Takes no keys, sign-ins or model: from the terminal's profile for a fresh one, from the source for a copy
+  // no_credentials skips copying keys, sign-ins and the model: from the terminal's profile for a new profile, or from the source for a
+  // copy.
   bool no_credentials = 10;
   string model = 11;
   string provider = 12;

@@ -49,7 +49,7 @@ var (
 
 // LineServiceClient is a client for the icebath.plugins.lines.v1.LineService service.
 type LineServiceClient interface {
-	// Runs the line, each piece of output told as it comes and how it ended last; ending the call stops it
+	// Runs the line, each piece of output told as it comes and how it ended last. Ending the call stops it
 	Run(context.Context, *v1.RunRequest) (LineServiceRunClientStream, error)
 	// Lines run in the session, oldest first
 	List(context.Context, *v1.ListRequest) (*v1.ListResponse, error)
@@ -83,7 +83,7 @@ func (s LineServiceRunClientStream) Close() error {
 
 // LineServiceHandler is an implementation of the icebath.plugins.lines.v1.LineService service.
 type LineServiceHandler interface {
-	// Runs the line, each piece of output told as it comes and how it ended last; ending the call stops it
+	// Runs the line, each piece of output told as it comes and how it ended last. Ending the call stops it
 	Run(context.Context, *v1.RunRequest, LineServiceRunServerStream) error
 	// Lines run in the session, oldest first
 	List(context.Context, *v1.ListRequest) (*v1.ListResponse, error)

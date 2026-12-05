@@ -9,21 +9,27 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// How long the pointer stays worth a look after it last moved
+// pointerFor is how long the pointer stays worth a look after it last moved.
 const pointerFor = 4 * time.Second
 
-// Whether the pet is at rest in the mood and may look at something: idle, waiting on the user, or reviewing. The other moods keep their
-// own moves
+// lookable reports whether the mood lets the pet look at something: idle, waiting on the user, or reviewing. The other moods keep their
+// own moves.
 func lookable(state pet.State) bool {
 	return state == pet.Idle || state == pet.Waiting || state == pet.Review
 }
 
-// Frame of Look the head shows this beat, -1 for the moves of the mood: while the pet may look and its sheet holds the ways it looks, a
-// step toward what is worth a look, through Rest to the frame facing front when that lies over the pet itself. Once nothing is, a step
-// back toward Rest and then the moves of the mood again. A mood with moves of its own ends a look at once, and a sheet of the first layout
-// never looks
+// canLook reports whether the pet may turn its head in the mood: looking around is on, the mood allows it, and the sheet has the looking
+// poses.
+func (c *companion) canLook(state pet.State) bool {
+	return c.set.look && lookable(state) && c.ways >= pet.Directions
+}
+
+// turn returns the Look frame that the head shows this beat, and -1 for the mood's moves. While the pet may look, the head turns one step
+// toward what is worth a look, through Rest to the frame facing front when that lies over the pet itself. Once nothing is worth a look,
+// the head turns one step back toward Rest and then the mood's moves resume. A mood with its own moves ends a look at once, and a sheet
+// without looking poses never looks.
 func (c *companion) turn(state pet.State, a tui.Activity, doing bool) int {
-	if !c.set.look || !lookable(state) || c.ways < pet.Directions {
+	if !c.canLook(state) {
 		c.head = -1
 		return c.head
 	}
@@ -51,15 +57,16 @@ func (c *companion) turn(state pet.State, a tui.Activity, doing bool) int {
 	return c.head
 }
 
-// Direction from the pet toward what is worth a look now, pet.Front for what lies over the pet itself, false for nothing or a pet not
-// drawn: the pointer while it moved lately, otherwise the approval or the question that waits, otherwise a toast that shows, otherwise
-// where the session does what it does, as the window says
+// lookAt returns the direction from the pet toward the current point of interest, pet.Front for a point over the pet itself, and false for
+// nothing or a hidden pet: the pointer while it moved recently, otherwise the waiting approval or question, otherwise a visible toast,
+// otherwise the session's activity spot in the window.
 func (c *companion) lookAt(a tui.Activity, doing bool) (int, bool) {
 	l := c.shown
 	if !c.seat.ok || !c.inset.shown || l == nil {
 		return 0, false
 	}
-	box := wm.Box{X: c.seat.x + c.inset.x, Y: c.seat.y + c.inset.y, W: l.cols + 4, H: l.rows + 2}
+	// The box is the pet's frame inside its padding and its border
+	box := wm.Box{X: c.seat.x + c.inset.x, Y: c.seat.y + c.inset.y, W: l.cols + 2*(1+boxPadX), H: l.rows + 2*(1+boxPadY)}
 	m := c.kit.WM
 	x, y, moved, pointed := m.Pointer()
 	toasts, toasted := m.ToastRegion()
@@ -83,18 +90,18 @@ func (c *companion) lookAt(a tui.Activity, doing bool) (int, bool) {
 	if cw <= 0 || ch <= 0 {
 		cw, ch = 1, 2
 	}
-	// Twice the cells, so the middle of the box and of the cell looked at stay whole
+	// The cells are doubled, so the box's middle and the target cell's middle stay whole numbers
 	dx, dy := (2*at.X+1)-(2*box.X+box.W), (2*at.Y+1)-(2*box.Y+box.H)
 	return pet.Direction(float64(dx*cw), float64(dy*ch)), true
 }
 
-// Whether the pet shown can look around, in words, as the Pets screen and /pet info say it
+// lookWords returns whether the shown pet looks around, for /pet info.
 func (c *companion) lookWords() string {
 	switch {
 	case c.ways < pet.Directions:
-		return "no: its sheet holds no ways to look"
+		return "off because its sheet has no looking poses"
 	case !c.set.look:
-		return "no: turned off in the settings"
+		return "off"
 	}
-	return "toward the pointer and what happens in the window"
+	return "on"
 }

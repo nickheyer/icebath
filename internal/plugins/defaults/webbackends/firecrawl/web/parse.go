@@ -69,7 +69,7 @@ func parse(ctx context.Context, cfg *config.Config, data []byte, filename string
 	}
 	markdown, _ := reply.Data.Markdown.(string)
 	if markdown == "" {
-		return "", errors.New("Firecrawl Parse returned no Markdown")
+		return "", errors.New("Firecrawl Parse did not return any Markdown")
 	}
 	if !strings.HasSuffix(markdown, "\n") {
 		markdown += "\n"

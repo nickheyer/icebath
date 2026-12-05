@@ -21,9 +21,6 @@ const (
 	prepareFailed = "prepare_failed"
 )
 
-// Most characters of the notice that the members could not be given their replies: one line of the log a user reads at a glance
-const maxNotice = 400
-
 // What the log is told of a task that ended or was put off, from store.TaskEvents(task): the reply when it posted one, then the outcome;
 // a reply to a discussion a newer message replaced is told as cancelled, unless the log holds the reply already. Every draft Reserve,
 // none fenced
@@ -169,10 +166,10 @@ func Continue(found room.Room, pause room.Pause) (room.Draft, error) {
 		Payload: room.Continuation{Discussion: pause.Discussion, Thread: pause.Thread, Grant: grant}}, nil
 }
 
-// member.unavailable that tells the room its members could not be given their replies, id prepare-stalled:<latest>, the why on one line
-// and within what a notice holds. Written from the reserve, so it lands in a room that is full
+// Outage returns the member.unavailable event that tells the room its members could not be given their replies, id
+// prepare-stalled:<latest>, the full why on one line. It is written from the reserve, so it lands in a room that is full.
 func Outage(found room.Room, latest int64, why string) room.Draft {
-	why = strs.Fit(strs.Line(why), maxNotice, "...")
+	why = strs.Line(why)
 	if why == "" {
 		why = "The members could not be given their replies."
 	}

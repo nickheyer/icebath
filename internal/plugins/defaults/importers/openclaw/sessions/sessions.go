@@ -28,7 +28,7 @@ func Register(registry *sessions.Registry) {
 	registry.Register(registrant{})
 }
 
-// Keeps no sessions of its own, only imports those of OpenClaw
+// Stores returns nil because the importer does not store any sessions. It only imports OpenClaw sessions
 func (registrant) Stores() map[string]sessions.Store { return nil }
 
 func (registrant) Importers() []sessions.Importer {

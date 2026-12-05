@@ -15,14 +15,14 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
 )
 
-// A thing that happened, as a timeline draws it: when, the series it counts in, and the index its owner knows it by
+// Moment is an event that a timeline draws: its time, its series, and its index in the owner's list.
 type Moment struct {
 	At     time.Time
 	Series int
 	Index  int
 }
 
-// How long each stretch of a timeline is
+// Grain is the length of each stretch in a timeline.
 type Grain int
 
 const (
@@ -32,7 +32,7 @@ const (
 	Yearly
 )
 
-// First moment of the stretch of the grain the time is in, a week starting on its Monday
+// start returns the first moment in the grain's stretch around the time. A week starts on its Monday.
 func (g Grain) start(at time.Time) time.Time {
 	year, month, day := at.Date()
 	switch g {
@@ -46,7 +46,7 @@ func (g Grain) start(at time.Time) time.Time {
 	return time.Date(year, month, day, 0, 0, 0, 0, at.Location())
 }
 
-// First moment of the stretch after the one starting then
+// next returns the first moment in the stretch after the stretch that starts at start.
 func (g Grain) next(start time.Time) time.Time {
 	switch g {
 	case Weekly:
@@ -59,8 +59,8 @@ func (g Grain) next(start time.Time) time.Time {
 	return start.AddDate(0, 0, 1)
 }
 
-// Label of the stretch starting then, in the window's language: 24 Nov for a day or the week from it, Nov 2026 for a month, 2026 for a
-// year
+// label returns the label for the stretch that starts at start, in the window's language: 24 Nov for a day or the week from that day,
+// Nov 2026 for a month, and 2026 for a year.
 func (g Grain) label(start time.Time) string {
 	said := lang.Window()
 	switch g {
@@ -72,17 +72,17 @@ func (g Grain) label(start time.Time) string {
 	return said.DayMonth(start)
 }
 
-// A stretch of a timeline and what happened in it
+// Stretch is a stretch in a timeline, with the moments in it.
 type Stretch struct {
-	// Its first moment, and the first of the stretch after it
+	// Start is its first moment, and End is the next stretch's first moment
 	Start, End time.Time
 	Label      string
-	// Moments of each series in it, and the moments themselves, oldest first
+	// Counts has each series' moment count in the stretch, and Moments has the moments, oldest first
 	Counts  []int
 	Moments []Moment
 }
 
-// Moments the stretch holds of every series
+// Total returns the stretch's moment count over every series.
 func (s Stretch) Total() int {
 	n := 0
 	for _, count := range s.Counts {
@@ -91,14 +91,15 @@ func (s Stretch) Total() int {
 	return n
 }
 
-// Days a timeline of days holds whatever the rows asked for, so a month of days is never put in weeks
+// dailyRows is the number of days that a timeline keeps in days regardless of the rows asked for, so a month of days never turns into
+// weeks.
 const dailyRows = 32
 
-// Recency of the oldest stretch, just off none, so it is still drawn
+// ChartLeadIn is the oldest stretch's recency, just above zero, so the stretch is still drawn.
 const ChartLeadIn = 0.06
 
-// The stretches the moments fall in, oldest first, at the finest grain whose stretches fit the rows, a month of days whatever the rows:
-// stretches holding nothing are left out, and so are moments of no time
+// Stretches returns the stretches around the moments, oldest first, at the finest grain with stretches that fit the rows, and in days for
+// a month of days regardless of the rows. Empty stretches are left out, and so are moments without a time.
 func Stretches(moments []Moment, series, rows int, location *time.Location) ([]Stretch, Grain) {
 	if location == nil {
 		location = time.Local
@@ -113,7 +114,7 @@ func Stretches(moments []Moment, series, rows int, location *time.Location) ([]S
 	return stretched(dated, series, Yearly, location), Yearly
 }
 
-// Stretches of the grain holding the moments, which are sorted already
+// stretched returns the grain's stretches around the moments, which come sorted.
 func stretched(moments []Moment, series int, grain Grain, location *time.Location) []Stretch {
 	var out []Stretch
 	for _, m := range moments {
@@ -130,45 +131,46 @@ func stretched(moments []Moment, series int, grain Grain, location *time.Locatio
 	return out
 }
 
-// What a run of a row of a chart draws
+// ChartPart is what a run in a chart row draws.
 type ChartPart int
 
 const (
-	// Label of a stretch
+	// PartLabel is a stretch's label
 	PartLabel ChartPart = iota
-	// The axis between the labels and the bars
+	// PartAxis is the axis between the labels and the bars
 	PartAxis
-	// Bar of one series
+	// PartBar is one series' bar
 	PartBar
-	// Count of one series, or the plus between two
+	// PartCount is one series' count, or the plus between two counts
 	PartCount
-	// Now beside the newest stretch, peak beside the busiest
+	// PartNote is now beside the newest stretch, or peak beside the busiest stretch
 	PartNote
-	// Trail of what happened in all, under the bars
+	// PartTrail is the running total's trail under the bars
 	PartTrail
-	// Cells left blank
+	// PartGap is blank cells
 	PartGap
 )
 
-// One run of cells of a row of a chart
+// ChartRun is one run of cells in a chart row.
 type ChartRun struct {
 	Text string
 	Part ChartPart
-	// Series it draws or counts, -1 for none
+	// Series is the series that the run draws or counts, and -1 when it has no series
 	Series int
-	// How recent its stretch is, from ChartLeadIn for the oldest to 1 for the newest, which a painter fades older stretches by
+	// Recency is the stretch's recency, from ChartLeadIn for the oldest stretch to 1 for the newest stretch. A painter fades older
+	// stretches by it
 	Recency float64
 }
 
-// Marks a chart is drawn with
+// ChartGlyphs has a chart's marks.
 type ChartGlyphs struct {
-	// Cell of a bar, the axis, and a dot and a star of the trail
+	// Fill is a bar's cell, Axis is the axis, and Dot and Star are the trail's marks
 	Fill, Axis, Dot, Star string
-	// Notes beside the newest stretch and the busiest
+	// Now and Peak are the notes beside the newest stretch and the busiest stretch
 	Now, Peak string
 }
 
-// Marks of a chart in the theme: its bar fill and separator, with ASCII marks where the theme draws in ASCII alone
+// ChartGlyphsOf returns a chart's marks in the theme: its bar fill and separator, with ASCII marks when the theme draws only in ASCII.
 func ChartGlyphsOf(t theme.Theme) ChartGlyphs {
 	fill, axis := cmp.Or(t.Glyphs.Fill, "="), cmp.Or(t.Glyphs.Sep, "|")
 	if strings.IndexFunc(fill+axis, func(r rune) bool { return r > 0x7f }) < 0 {
@@ -177,29 +179,62 @@ func ChartGlyphsOf(t theme.Theme) ChartGlyphs {
 	return ChartGlyphs{Fill: fill, Axis: axis, Dot: "·", Star: "✦", Now: "◀ " + lang.T("now"), Peak: "☄ " + lang.T("peak")}
 }
 
-// Rows of a chart of the stretches at the width, one a stretch and under them the trail of what happened in all: each the label of its
-// stretch, the axis, a bar of each series as long as its share of the busiest stretch and never none for a series the stretch holds, the
-// count of each series it holds, now beside the newest stretch and peak beside the busiest. A width too small for notes leaves them out
-func Timeline(stretches []Stretch, width int, glyphs ChartGlyphs) [][]ChartRun {
+// barLeast is the narrowest bar column that a chart keeps its notes and its counts beside.
+const barLeast = 4
+
+// Timeline returns a chart's rows for the stretches at the width: one row per stretch, then the running total's trail. Each row has the
+// stretch's label, the axis, a bar per series as long as its share of the busiest stretch, at least one cell for every series in the
+// stretch, the count per series, now beside the newest stretch and peak beside the busiest stretch. The axis is a vertical line, so inset
+// blank columns sit on each side of it: the inset that a frame keeps inside its border. The bars, the counts and the notes are ColumnGap
+// apart, like a table's columns. Every row fits the width, and a width too small for all of it gives way in this order, never by giving up
+// a blank: the notes leave first, then the counts while the bars stay at least barLeast wide, then the axis and the bars leave with the
+// trail and the labels keep their counts beside them, then the counts leave too, and a width too small for the labels leaves the rows
+// empty.
+func Timeline(stretches []Stretch, width, inset int, glyphs ChartGlyphs) [][]ChartRun {
 	if len(stretches) == 0 {
 		return nil
 	}
-	labelW, countW, most := 0, 0, 0
+	labelW, countW, most, present := 0, 0, 0, 1
 	counts := make([][]ChartRun, len(stretches))
 	for i, s := range stretches {
 		labelW, most = max(labelW, ansi.StringWidth(s.Label)), max(most, s.Total())
 		counts[i] = countRuns(s)
 		countW = max(countW, runsWidth(counts[i]))
+		shown := 0
+		for _, n := range s.Counts {
+			if n > 0 {
+				shown++
+			}
+		}
+		present = max(present, shown)
 	}
 	most = max(most, 1)
-	axisW := ansi.StringWidth(glyphs.Axis)
-	noteW := 2 + max(ansi.StringWidth(glyphs.Now), ansi.StringWidth(glyphs.Peak))
-	barW := width - labelW - axisW - 2 - 2 - countW - noteW
-	if barW < 4 {
+	inset = max(inset, 0)
+	side := strings.Repeat(" ", inset)
+	axisW := inset + ansi.StringWidth(glyphs.Axis) + inset
+	countsW := ColumnGap + countW
+	noteW := ColumnGap + max(ansi.StringWidth(glyphs.Now), ansi.StringWidth(glyphs.Peak))
+	// The bars need a cell for each series in a stretch, and at least barLeast cells beside the counts and the notes
+	barNeed := max(present, barLeast)
+	barW := width - labelW - axisW - countsW - noteW
+	if barW < barNeed {
 		noteW = 0
-		barW = width - labelW - axisW - 2 - 2 - countW
+		barW = width - labelW - axisW - countsW
 	}
-	barW = max(barW, 1)
+	if barW < barNeed {
+		countsW = 0
+		barW = width - labelW - axisW
+	}
+	bars := barW >= present
+	if !bars {
+		countsW = ColumnGap + countW
+		if labelW+countsW > width {
+			countsW = 0
+		}
+	}
+	if labelW > width {
+		return make([][]ChartRun, len(stretches))
+	}
 	first, last := stretches[0].Start, stretches[len(stretches)-1].Start
 	rows := make([][]ChartRun, 0, len(stretches)+1)
 	for i, s := range stretches {
@@ -207,42 +242,53 @@ func Timeline(stretches []Stretch, width int, glyphs ChartGlyphs) [][]ChartRun {
 		if last.After(first) {
 			recency = ChartLeadIn + (1-ChartLeadIn)*s.Start.Sub(first).Seconds()/last.Sub(first).Seconds()
 		}
-		row := []ChartRun{{Text: pad(s.Label, labelW) + " ", Part: PartLabel, Series: -1, Recency: recency},
-			{Text: glyphs.Axis + " ", Part: PartAxis, Series: -1, Recency: recency}}
-		drawn := 0
-		if total := s.Total(); total > 0 {
-			length := max(1, int(math.RoundToEven(float64(total)/float64(most)*float64(barW))))
-			for series, cells := range split(s.Counts, total, length) {
-				if cells > 0 {
-					row = append(row, ChartRun{Text: strings.Repeat(glyphs.Fill, cells), Part: PartBar, Series: series, Recency: recency})
-					drawn += cells
+		row := []ChartRun{{Text: pad(s.Label, labelW), Part: PartLabel, Series: -1, Recency: recency}}
+		if bars {
+			row = append(row, ChartRun{Text: side, Part: PartGap, Series: -1, Recency: recency},
+				ChartRun{Text: glyphs.Axis + side, Part: PartAxis, Series: -1, Recency: recency})
+			drawn := 0
+			if total := s.Total(); total > 0 {
+				length := max(1, int(math.RoundToEven(float64(total)/float64(most)*float64(barW))))
+				for series, cells := range split(s.Counts, total, length) {
+					if cells > 0 {
+						row = append(row, ChartRun{Text: strings.Repeat(glyphs.Fill, cells), Part: PartBar, Series: series, Recency: recency})
+						drawn += cells
+					}
 				}
 			}
+			if countsW > 0 {
+				row = append(row, ChartRun{Text: strings.Repeat(" ", max(barW-drawn, 0)), Part: PartGap, Series: -1, Recency: recency})
+			}
 		}
-		row = append(row, ChartRun{Text: strings.Repeat(" ", max(barW-drawn, 0)+2), Part: PartGap, Series: -1, Recency: recency})
-		for _, run := range counts[i] {
-			run.Recency = recency
-			row = append(row, run)
+		if countsW > 0 {
+			row = append(row, ChartRun{Text: strings.Repeat(" ", ColumnGap), Part: PartGap, Series: -1, Recency: recency})
+			for _, run := range counts[i] {
+				run.Recency = recency
+				row = append(row, run)
+			}
 		}
 		note := ""
 		switch {
-		case noteW == 0:
+		case noteW == 0 || countsW == 0 || !bars:
 		case i == len(stretches)-1:
 			note = glyphs.Now
 		case s.Total() == most && most > 1:
 			note = glyphs.Peak
 		}
 		if note != "" {
-			row = append(row, ChartRun{Text: strings.Repeat(" ", countW-runsWidth(counts[i])+2), Part: PartGap, Series: -1, Recency: recency},
-				ChartRun{Text: note, Part: PartNote, Series: -1, Recency: recency})
+			row = append(row, ChartRun{Text: strings.Repeat(" ", countW-runsWidth(counts[i])+ColumnGap), Part: PartGap, Series: -1,
+				Recency: recency}, ChartRun{Text: note, Part: PartNote, Series: -1, Recency: recency})
 		}
 		rows = append(rows, row)
 	}
-	return append(rows, []ChartRun{{Text: strings.Repeat(" ", labelW+1), Part: PartGap, Series: -1, Recency: 1},
-		{Text: glyphs.Axis + " ", Part: PartAxis, Series: -1, Recency: 1}, {Text: trail(stretches, barW, glyphs), Part: PartTrail, Series: -1, Recency: 1}})
+	if !bars {
+		return rows
+	}
+	return append(rows, []ChartRun{{Text: strings.Repeat(" ", labelW+inset), Part: PartGap, Series: -1, Recency: 1},
+		{Text: glyphs.Axis + side, Part: PartAxis, Series: -1, Recency: 1}, {Text: trail(stretches, barW, glyphs), Part: PartTrail, Series: -1, Recency: 1}})
 }
 
-// Counts of the series the stretch holds, each run of its series with a plus between two
+// countRuns returns the counts per series in the stretch, each run in its series, with a plus between two counts.
 func countRuns(s Stretch) []ChartRun {
 	var out []ChartRun
 	for series, count := range s.Counts {
@@ -257,7 +303,7 @@ func countRuns(s Stretch) []ChartRun {
 	return out
 }
 
-// Cells the runs take
+// runsWidth returns the runs' width in cells.
 func runsWidth(runs []ChartRun) int {
 	n := 0
 	for _, run := range runs {
@@ -266,13 +312,13 @@ func runsWidth(runs []ChartRun) int {
 	return n
 }
 
-// The text right aligned to the width
+// pad returns the text aligned to the right in width cells.
 func pad(text string, width int) string {
 	return strings.Repeat(" ", max(width-ansi.StringWidth(text), 0)) + text
 }
 
-// Cells of a bar of the length each series takes, its share of the bar by its count, each series held at least one cell, the cells left
-// after the whole shares going to the largest parts left over, the earliest series first of two alike
+// split returns each series' cells in a bar that is length cells long: its count's share of the bar, at least one cell per series. The
+// cells left after the whole shares go to the largest leftover parts, and the earlier series goes first between two equal parts.
 func split(counts []int, total, length int) []int {
 	out := make([]int, len(counts))
 	present := 0
@@ -306,8 +352,8 @@ func split(counts []int, total, length int) []int {
 	return out
 }
 
-// Trail of what happened in all as the stretches add up, as wide as the bars: a star where each stretch brings the count in all to its
-// share of the width, dots between
+// trail returns the running total's trail, as wide as the bars: a star where each stretch brings the running total to its share of the
+// width, and dots between the stars.
 func trail(stretches []Stretch, width int, glyphs ChartGlyphs) string {
 	cells := make([]string, width)
 	for i := range cells {
@@ -335,7 +381,8 @@ func trail(stretches []Stretch, width int, glyphs ChartGlyphs) string {
 	return strings.Join(cells, "")
 }
 
-// Ink of a stretch of the recency, from quiet for the oldest to bright for the newest along an eased gradient
+// ChartInk returns the ink for a stretch at the recency, from quiet for the oldest stretch to bright for the newest, along an eased
+// gradient.
 func ChartInk(recency float64) float64 {
 	const old, middle, fresh, turn = 0.42, 0.74, 0.95, 0.52
 	t := min(max(recency, 0), 1)
@@ -349,8 +396,8 @@ func ChartInk(recency float64) float64 {
 	return middle + (fresh-middle)*ease((t-turn)/(1-turn))
 }
 
-// The rows of a chart painted in the theme: each series in its color, faded toward the background the older its stretch is, the label of
-// the row selected bright, the axis and the counts between series quiet
+// PaintTimeline returns a chart's rows painted in the theme: each series in its color, faded toward the background by its stretch's age,
+// the selected row's label bright, and the axis and the pluses between counts quiet.
 func PaintTimeline(rows [][]ChartRun, colors []color.Color, t theme.Theme, selected int) []string {
 	out := make([]string, len(rows))
 	for i, row := range rows {
@@ -387,7 +434,7 @@ func PaintTimeline(rows [][]ChartRun, colors []color.Color, t theme.Theme, selec
 	return out
 }
 
-// Color of the series, the theme's ice for one given none
+// seriesColor returns the series' color, and the theme's ice color for a series without one.
 func seriesColor(colors []color.Color, series int, t theme.Theme) color.Color {
 	if series >= 0 && series < len(colors) && colors[series] != nil {
 		return colors[series]
@@ -395,7 +442,7 @@ func seriesColor(colors []color.Color, series int, t theme.Theme) color.Color {
 	return t.Ice
 }
 
-// The counts as one row of bars of eight heights, the highest count the tallest and none blank
+// Spark returns the counts as one row of bars in eight heights, the highest count the tallest and a zero count blank.
 func Spark(counts []int64, t theme.Theme) string {
 	levels := t.Glyphs.Ramp
 	top := int64(0)
@@ -414,7 +461,7 @@ func Spark(counts []int64, t theme.Theme) string {
 	return out.String()
 }
 
-// Bar of the count's share of the top count in cells of the full width, at least one cell for a count above none
+// ShareBar returns a bar for n's share of top, where top fills width cells, and at least one cell for a count above zero.
 func ShareBar(n, top int64, width int, t theme.Theme) string {
 	if n <= 0 || top <= 0 {
 		return ""

@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"slices"
@@ -27,25 +28,18 @@ import (
 )
 
 const (
-	// Finished subagents whose goal and delegation stay known, for what their processes are attributed to
-	recentSubagents = 200
 	// Hops a walk up the spawn tree takes before it gives up
 	treeHops = 8
-	// Newest bytes of a transcript a tail reads
-	tailBytes = 16 << 10
 	// Name of the index of the spawn trees kept for a session
 	treesIndex = "_index.jsonl"
 	// Layout of the second a kept spawn tree finished at, which names its file
 	treeStamp = "20060102T150405"
 )
 
-// Subagents running in this process, in the order they were spawned, and what is kept of those that finished
+// A spawnTree holds the subagents running in this process, in the order they were spawned.
 type spawnTree struct {
 	mu   sync.Mutex
 	live []*child
-	// Goal and delegation of finished subagents, by id, the oldest dropped past the cap
-	recent map[string]finished
-	order  []string
 	// Spawn trees whose new subagents are refused, by the run of the session at the top of each
 	paused map[*run]bool
 	// Short numbers of the delegations of each session, such as set 2, by delegation id
@@ -54,12 +48,8 @@ type spawnTree struct {
 	warned bool
 }
 
-type finished struct {
-	goal, delegation, owner string
-}
-
 func newSpawnTree() *spawnTree {
-	return &spawnTree{recent: map[string]finished{}, sets: map[string]map[string]int{}, paused: map[*run]bool{}}
+	return &spawnTree{sets: map[string]map[string]int{}, paused: map[*run]bool{}}
 }
 
 func (t *spawnTree) add(c *child) {
@@ -68,20 +58,12 @@ func (t *spawnTree) add(c *child) {
 	t.live = append(t.live, c)
 }
 
-// Takes the finished subagent off the live list, keeping its goal and delegation
+// remove takes the finished subagent off the live list.
 func (t *spawnTree) remove(c *child) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	i := slices.Index(t.live, c)
-	if i < 0 {
-		return
-	}
-	t.live = slices.Delete(t.live, i, i+1)
-	t.recent[c.id] = finished{goal: c.goal, delegation: c.delegation, owner: c.owner}
-	t.order = append(t.order, c.id)
-	for len(t.order) > recentSubagents {
-		delete(t.recent, t.order[0])
-		t.order = t.order[1:]
+	if i := slices.Index(t.live, c); i >= 0 {
+		t.live = slices.Delete(t.live, i, i+1)
 	}
 }
 
@@ -264,7 +246,7 @@ func (a *Agent) subagentsOf(ctx context.Context, r *run, session string) *agentv
 	for _, c := range a.ownedBy(session, lineage) {
 		out.Subagents = append(out.Subagents, c.listed())
 	}
-	out.Failed = a.async.failed(settings, session, lineage)
+	out.Failed = a.async.failed(ctx, settings, session, lineage)
 	return out
 }
 
@@ -300,8 +282,8 @@ func (a *Agent) Steer(ctx context.Context, session, id, text string) (bool, stri
 	return a.steerOne(r, c, text)
 }
 
-// Newest part of the transcript of a subagent the session's spawn tree runs or ran, false when it left none
-func (a *Agent) Tail(ctx context.Context, session, id string) (string, bool, bool, error) {
+// Tail returns the full live transcript of a subagent the session's spawn tree runs or ran, and false when the subagent did not leave one.
+func (a *Agent) Tail(ctx context.Context, session, id string) (string, bool, error) {
 	path := ""
 	lineage := a.ancestry(ctx, session)
 	if c := a.tree.find(id); c != nil && a.owns(c, session, lineage) {
@@ -310,33 +292,17 @@ func (a *Agent) Tail(ctx context.Context, session, id string) (string, bool, boo
 	if path == "" {
 		var err error
 		if path, err = a.transcriptOf(ctx, session, id, lineage); err != nil {
-			return "", false, false, err
+			return "", false, err
 		}
 	}
 	if path == "" {
-		return "", false, false, nil
+		return "", false, nil
 	}
-	f, err := os.Open(path)
+	data, err := os.ReadFile(path)
 	if err != nil {
-		return "", false, false, nil
+		return "", false, nil
 	}
-	defer f.Close()
-	info, err := f.Stat()
-	if err != nil {
-		return "", false, false, nil
-	}
-	start := max(info.Size()-tailBytes, 0)
-	data := make([]byte, info.Size()-start)
-	if _, err := f.ReadAt(data, start); err != nil && len(data) == 0 {
-		return "", false, false, nil
-	}
-	text := strings.ToValidUTF8(string(data), "�")
-	if start > 0 {
-		if _, rest, ok := strings.Cut(text, "\n"); ok {
-			text = rest
-		}
-	}
-	return text, true, start > 0, nil
+	return strings.ToValidUTF8(string(data), "�"), true, nil
 }
 
 // Transcript a finished subagent of the session's conversation kept, found through the sessions it delegated to, hop by hop down from the
@@ -478,8 +444,9 @@ func (a *Agent) treesOf(r *run, session string, every bool, limit int) ([]*agent
 			}
 		}
 	}
+	// Without a limit, every kept tree is listed
 	if limit <= 0 {
-		limit = 50
+		limit = math.MaxInt
 	}
 	call := a.listings.begin()
 	defer a.listings.end(call)
@@ -658,7 +625,7 @@ func (a *Agent) LoadTree(profile, path string) (*agentv1.SpawnTree, error) {
 	}
 	trees, err := filepath.EvalSymlinks(filepath.Join(a.config.ProfileDir(profile), "spawn-trees"))
 	if err != nil || !fsx.Within(resolved, trees) {
-		return nil, connect.NewError(connect.CodePermissionDenied, fmt.Sprintf("%s is not among the saved subagent trees of %s, so it can't be opened.", resolved,
+		return nil, connect.NewError(connect.CodePermissionDenied, fmt.Sprintf("%s is not a saved subagent tree in profile %s, so it can't be opened.", resolved,
 			profile))
 	}
 	tree, err := readTree(resolved)
@@ -739,11 +706,11 @@ func (s *service) Tail(ctx context.Context, request *agentv1.TailRequest) (*agen
 	if err := s.agent.scoped(ctx, request.GetProfile(), request.GetSessionId()); err != nil {
 		return nil, err
 	}
-	text, ok, truncated, err := s.agent.Tail(ctx, request.GetSessionId(), request.GetSubagentId())
+	text, ok, err := s.agent.Tail(ctx, request.GetSessionId(), request.GetSubagentId())
 	if err != nil {
 		return nil, err
 	}
-	return &agentv1.TailResponse{Available: ok, Text: text, Truncated: truncated}, nil
+	return &agentv1.TailResponse{Available: ok, Text: text}, nil
 }
 
 func (s *service) SaveTree(ctx context.Context, request *agentv1.SaveTreeRequest) (*agentv1.SaveTreeResponse, error) {

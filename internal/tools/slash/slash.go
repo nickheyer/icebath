@@ -58,7 +58,7 @@ func (f filler) Fill(_ context.Context, ask slash.Ask) ([]slash.Value, bool) {
 		for _, def := range defs {
 			if def.Toolset != "" && !seen[def.Toolset] && !named(def.Toolset) {
 				seen[def.Toolset] = true
-				sets = append(sets, slash.Value{Text: def.Toolset, About: "every tool of " + cmp.Or(groups[def.Toolset], def.Toolset)})
+				sets = append(sets, slash.Value{Text: def.Toolset, About: "every tool in " + cmp.Or(groups[def.Toolset], def.Toolset)})
 			}
 			// Enable offers the tools that are off, disable those that are on
 			if off[def.Name] == on && !named(def.Name) {

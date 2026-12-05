@@ -2,21 +2,18 @@ package slash
 
 import (
 	"context"
+	"path/filepath"
 	"strings"
 	"time"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/diagnostics"
 	"github.com/nickheyer/icebath/v2/internal/slash"
-	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // Words /heapdump takes
 const usage = "[list]"
-
-// Most dumps /heapdump list names
-const listed = 10
 
 type commands struct {
 	diagnostics *diagnostics.Diagnostics
@@ -32,8 +29,8 @@ func (c commands) Commands(*config.Config) []slash.Command {
 	}
 }
 
-// /heapdump writes a dump of the memory of the icebath that runs the session, its heap profile and its memory facts, and says where they
-// are; /heapdump list lists the newest dumps of the folder
+// run answers /heapdump, which writes a memory dump for the icebath that runs the session, its heap profile and its memory facts, and says
+// where they are. /heapdump list lists every dump in the folder.
 func (c commands) run(_ context.Context, call *slash.Call) (string, error) {
 	words, err := strs.Chat(call.Argument)
 	if err != nil {
@@ -58,25 +55,22 @@ func (c commands) run(_ context.Context, call *slash.Call) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return "**Memory dump written**\n\n- Heap profile: " + fsx.Tilde(dump.Profile) + "\n- Memory facts: " + fsx.Tilde(dump.Facts) + "\n" +
+	return "**Memory dump written**\n\n- Heap profile: " + filepath.Clean(dump.Profile) + "\n- Memory facts: " + filepath.Clean(dump.Facts) + "\n" +
 		"\n" +
 		"Open the profile with go tool pprof, or share both files with support. They contain code symbols and memory statistics, without your messages or agent responses.", nil
 }
 
-// The newest dumps of the folder, each with its time, what wrote it and its size
+// list returns every dump in the folder, newest first, each with its time, what wrote it and its size.
 func (c commands) list() string {
 	dumps := c.diagnostics.Dumps()
-	folder := fsx.Tilde(c.diagnostics.Folder())
+	folder := filepath.Clean(c.diagnostics.Folder())
 	if len(dumps) == 0 {
 		return "No memory dumps in " + folder + ". Use /heapdump to save one."
 	}
 	lines := []string{"**Memory dumps** in " + folder}
-	for _, dump := range dumps[:min(len(dumps), listed)] {
+	for _, dump := range dumps {
 		lines = append(lines, "- "+dump.At.Local().Format(time.DateTime)+", "+said(dump.Trigger)+", "+strs.Size(float64(dump.Size))+
-			": "+fsx.Tilde(dump.Main()))
-	}
-	if more := len(dumps) - listed; more > 0 {
-		lines = append(lines, "- and "+strs.Count(more, "older dump"))
+			": "+filepath.Clean(dump.Main()))
 	}
 	return strings.Join(lines, "\n")
 }

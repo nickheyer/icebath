@@ -5,7 +5,6 @@ package app
 import (
 	"cmp"
 	"errors"
-	"fmt"
 	"slices"
 	"strconv"
 	"strings"
@@ -90,11 +89,10 @@ type storage struct {
 	rows []storageRow
 	// Cells of the rows as handed to the list last, handed again while the rows and their cells read the same
 	shown [][]string
-	// Lines over the rows as last made, with the stats and the look they were made of
+	// Facts about the storage as last made, with the stats they were made of
 	said struct {
 		stats *sessionsv1.StatsResponse
-		look  theme.ID
-		lines []string
+		facts []render.Fact
 	}
 }
 
@@ -125,7 +123,8 @@ func (s *storage) open(job string) tea.Cmd {
 		Key:     Storage,
 		Context: cards.HubContext,
 		Primary: "hub.use",
-		Intro:   s.intro,
+		// The storage totals sit in the frame's trailer and the rest under each job, so no row moves when the stats are read again
+		Status:  s.status,
 		Columns: configapp.Columns,
 		Rows: func() [][]string {
 			rows := s.order()
@@ -143,9 +142,15 @@ func (s *storage) open(job string) tea.Cmd {
 			}
 			return ""
 		},
-		Detail: func(i int) []string { return s.detail(s.rows[i], s.list.Cut(i, 2)) },
-		Empty:  func() string { return tui.Waiting(s.loaded, s.err, "") },
-		Free:   map[string]bool{"hub.refresh": true},
+		Detail: func(i int) []string { return s.detail(s.rows[i]) },
+		Facts: func(i int) []render.Fact {
+			if s.rows[i].job != nil {
+				return s.storeFacts()
+			}
+			return s.options.Facts(s.rows[i].setting)
+		},
+		Empty: func() string { return tui.Waiting(s.loaded, s.err, "") },
+		Free:  map[string]bool{"hub.refresh": true},
 		Hints: func(_ *cards.List, i int) []wm.Hint {
 			if i < 0 || i >= len(s.rows) {
 				return nil
@@ -191,38 +196,37 @@ func (s *storage) open(job string) tea.Cmd {
 	return tea.Batch(cmd, s.read(true))
 }
 
-// How much the profile keeps and the size of the whole database, then the rebuild of the search index while one is under way: made once
-// for each read of the stats and each look, as the list reads them again whenever anything changed on screen
-func (s *storage) intro() []string {
+// status returns the frame's trailer: how many sessions and messages the profile keeps, and the size of the database for every profile.
+func (s *storage) status() string {
+	if s.stats == nil {
+		return ""
+	}
+	return strs.Count(int(s.stats.GetSessions()), "session") + " · " + strs.Count(int(s.stats.GetMessages()), "message") + " · " +
+		strs.Size(float64(s.stats.GetBytes())) + " database"
+}
+
+// storeFacts returns the labeled values about the storage that each job row shows: where the sessions came from, and the database's file
+// and journal mode. They are made once for each stats read.
+func (s *storage) storeFacts() []render.Fact {
 	if s.stats == nil {
 		return nil
 	}
-	t := s.kit.Env.Theme
-	if s.said.stats == s.stats && s.said.look == t.ID() {
-		return s.said.lines
+	if s.said.stats == s.stats {
+		return s.said.facts
 	}
-	lines := []string{fmt.Sprintf("%s keeps %s with %s.", s.stats.GetProfile(), strs.Count(int(s.stats.GetSessions()), "session"),
-		strs.Count(int(s.stats.GetMessages()), "message"))}
 	var from []string
 	for _, count := range s.stats.GetSources() {
 		if count.GetSessions() > 0 {
 			from = append(from, strs.Number(float64(count.GetSessions()))+" from "+cmp.Or(count.GetSource(), "unknown places"))
 		}
 	}
-	if len(from) > 1 {
-		lines = append(lines, render.Dim(strs.Capital(strs.And(from))+".", t))
-	}
-	database := "The session database for all profiles uses " + strs.Size(float64(s.stats.GetBytes()))
+	database := ""
 	if path := s.stats.GetPath(); path != "" {
-		database += ", in " + fsx.Tilde(path) + " with " + journalName(s.stats.GetJournalMode())
+		database = fsx.Tilde(path) + ", " + journalName(s.stats.GetJournalMode())
 	}
-	lines = append(lines, render.Dim(database+".", t))
-	if indexing := s.stats.GetIndexing(); indexing != nil {
-		lines = append(lines, render.Warm(fmt.Sprintf("Rebuilding the search index, %d%% done, %s of %s messages. Searches read the rest "+
-			"directly meanwhile.", indexing.GetPercent(), strs.Number(float64(indexing.GetIndexed())), strs.Number(float64(indexing.GetTotal()))), t))
-	}
-	s.said.stats, s.said.look, s.said.lines = s.stats, t.ID(), lines
-	return lines
+	s.said.stats, s.said.facts = s.stats, []render.Fact{{Label: "Sessions", Value: strs.Capital(strs.And(from))},
+		{Label: "Database", Value: database}}
+	return s.said.facts
 }
 
 // Rows of the jobs under their headings
@@ -267,12 +271,12 @@ func (s *storage) cells(r storageRow) []string {
 	return cells
 }
 
-func (s *storage) detail(r storageRow, cut bool) []string {
+func (s *storage) detail(r storageRow) []string {
 	switch {
 	case r.job != nil:
 		return []string{r.job.about + "."}
 	case r.setting != nil:
-		return s.options.Detail(r.setting, cut)
+		return s.options.Detail(r.setting)
 	}
 	return nil
 }
@@ -280,11 +284,12 @@ func (s *storage) detail(r storageRow, cut bool) []string {
 // Reads the stats and the agents imported from again, and the options, once a job changed them
 func (s *storage) load() tea.Cmd { return s.read(false) }
 
-// Reads the stats and the agents imported from, and the options. A read the user waits on, as the page opens or they ask for it again,
-// shows a spinner under the rows until it is done. One that fails says why
+// read reads the stats and the agents imported from, and the options. A read the user waits on, as the page opens or they ask for it
+// again, shows a busy note in the foot until it is done. One that fails raises a toast with the reason.
 func (s *storage) read(busy bool) tea.Cmd {
+	note := 0
 	if busy {
-		s.hub.Busy("Reading session storage...")
+		note = s.hub.Busy("Reading session storage...")
 	}
 	reading := tui.Async(func() func() tea.Cmd {
 		stats, err := s.service.Stats(s.kit.Env.Ctx, &sessionsv1.StatsRequest{Profile: s.profile})
@@ -299,12 +304,12 @@ func (s *storage) read(busy bool) tea.Cmd {
 				s.jobs = s.jobRows()
 			}
 			s.list.Refresh()
-			switch {
-			case err != nil:
-				// The jobs and options stay listed, so why the stats could not be read goes under them
+			if busy {
+				s.hub.Over(note)
+			}
+			if err != nil {
+				// The jobs and options stay listed, and a toast says why the stats could not be read
 				return s.hub.Fail(tui.Reason(err))
-			case busy && s.hub.Waiting():
-				s.hub.Quiet()
 			}
 			return nil
 		}
@@ -476,7 +481,7 @@ func (s *storage) conditions(prune bool, idle string) tea.Cmd {
 	return f.Ask("", fields, "Find", func(values map[string]string) tea.Cmd {
 		filter, narrowed, err := s.filtered(values)
 		if err != nil {
-			return s.hub.Fail(err.Error())
+			return s.hub.Fail(tui.Reason(err))
 		}
 		filter.IncludeArchived, filter.IncludePinned = values["archived"] == "true", values["pinned"] == "true"
 		if !prune && !narrowed {
@@ -874,3 +879,12 @@ func (g gathered) Line(text string, _ tui.Tone)          { g(text) }
 func (g gathered) Status(string)                         {}
 func (g gathered) Table(_ []render.Column, _ [][]string) {}
 func (g gathered) Markdown(text string)                  { g(text) }
+
+// Facts passes each labeled value that is not empty to the function as one line, label first.
+func (g gathered) Facts(facts []render.Fact) {
+	for _, f := range facts {
+		if f.Value != "" {
+			g(f.Label + ": " + f.Value)
+		}
+	}
+}

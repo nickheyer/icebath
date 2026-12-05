@@ -73,7 +73,7 @@ type StatusResponse struct {
 	// How the sessions pick their Camofox user
 	Identity  string `protobuf:"bytes,2,opt,name=identity,proto3" json:"identity,omitempty"`
 	Reachable bool   `protobuf:"varint,3,opt,name=reachable,proto3" json:"reachable,omitempty"`
-	// Address a person watches the browser at, empty when the server shows none
+	// Address a user watches the browser at, empty when the server shows none
 	Vnc           string `protobuf:"bytes,4,opt,name=vnc,proto3" json:"vnc,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

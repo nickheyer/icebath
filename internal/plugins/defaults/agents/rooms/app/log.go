@@ -235,8 +235,8 @@ func (r *room) said(e *roomsv1.Event, w int) []string {
 	return nil
 }
 
-// Lines of a message at space.Lead: who wrote it, the members it addresses and when, then its text drawn as markdown and its files with
-// their names and sizes and the members they are for, every member for none named, the mark of each file in the mark column
+// message returns a message's lines at space.Lead: a head with the sender, the addressed members and the time, right over its text drawn as
+// markdown, then a block apart its files with their names, sizes and recipients, each file's mark in the mark column.
 func (r *room) message(head string, e *roomsv1.Event, text string, files []*roomsv1.File, to []string, w int) []string {
 	t := r.d.kit.Env.Theme
 	switch names, everyone := r.addressed(text); {
@@ -245,10 +245,14 @@ func (r *room) message(head string, e *roomsv1.Event, text string, files []*room
 	case len(names) > 0:
 		head += render.Dim(" · to "+strs.And(names), t)
 	}
-	lines := markRows("", head+render.Dim("  "+render.When(timeOf(e.GetAt())), t), w, nil)
+	lines := markRows("", head+render.Dim(apart+render.When(timeOf(e.GetAt())), t), w, nil)
 	if strings.TrimSpace(text) != "" {
-		lead := strings.Repeat(" ", space.Lead)
-		for _, line := range r.d.md.Lines(text, max(w-space.Lead, 1), t) {
+		// A log too narrow for a column of text past space.Lead sets the text at its first column
+		lead, room := strings.Repeat(" ", space.Lead), w-space.Lead
+		if room < 1 {
+			lead, room = "", max(w, 1)
+		}
+		for _, line := range r.d.md.Lines(text, room, t) {
 			if line == "" {
 				lines = append(lines, "")
 				continue
@@ -263,6 +267,9 @@ func (r *room) message(head string, e *roomsv1.Event, text string, files []*room
 			names[i] = r.who(member)
 		}
 		recipients = " · for " + strs.And(names)
+	}
+	if len(files) > 0 {
+		lines = append(lines, make([]string, space.Gap)...)
 	}
 	for _, file := range files {
 		about := render.Dim(" · "+render.Bytes(file.GetSize())+recipients, t)

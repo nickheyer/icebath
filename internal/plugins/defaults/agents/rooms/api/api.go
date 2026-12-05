@@ -18,9 +18,9 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Programs reach the rooms over the HTTP API: they list the rooms, make one, read how one stands and its log, post a message to it and
-// stop its work, each answered as JSON, and run any words of /rooms, answered as the text /rooms answers. Other icebaths reach it too:
-// they seat the profiles of this one in their rooms and have them answer there, and sync the rooms they share with it
+// Register adds the rooms routes to the HTTP API. Programs list rooms, create a room, read a room's status and log, post a message and
+// stop a room's work, each answered in JSON, and run any /rooms command, answered with the /rooms text. Other icebaths use these routes
+// too: they seat this icebath's profiles in their rooms, have those profiles answer there, and sync shared rooms
 func Register(registry *api.Registry, verbs *server.Verbs, seated *seats.Seats) {
 	registry.Register(served{verbs: verbs})
 	registry.Register(reached{seats: seated, verbs: verbs})
@@ -325,7 +325,8 @@ func (s served) sending(w http.ResponseWriter, r *http.Request, from server.From
 	return nil
 }
 
-// Stops the work of the room, under the id the request gives the stop where it gives one, so stopping again under it changes nothing
+// stopping stops the room's work under the request's stop id when the request has a stop id, so a repeated stop with that id changes
+// nothing
 func (s served) stopping(w http.ResponseWriter, r *http.Request, from server.From) error {
 	var body struct {
 		ID string `json:"id"`

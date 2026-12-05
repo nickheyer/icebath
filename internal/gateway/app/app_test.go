@@ -67,17 +67,17 @@ func TestRowsOfTheChatApps(t *testing.T) {
 		t.Fatalf("headings %q", headings)
 	}
 	for i, a := range p.rows {
-		cells, detail := p.cells(a), p.detail(a)
-		if len(cells) != 3 || cells[0] != a.GetTitle() || cells[1] == "" || len(detail) == 0 || detail[0] == "" {
-			t.Errorf("row %d: cells %q, detail %q", i, cells, detail)
+		cells, detail, known := p.cells(a), p.detail(a), facts(a)
+		if len(cells) != 3 || cells[0] != a.GetTitle() || cells[1] == "" || len(known) == 0 && (len(detail) == 0 || detail[0] == "") {
+			t.Errorf("row %d: cells %q, detail %q, facts %q", i, cells, detail, known)
 		}
 	}
 	row := func(name string) *gatewayv1.App { return p.rows[slices.Index(names, name)] }
 	if cells := p.read(row("pigeon")); cells[1] != "Connected" || cells[2] != "As Coo" {
 		t.Errorf("a connected app shows as %q", cells)
 	}
-	if detail := strings.Join(p.detail(row("pigeon")), "\n"); !strings.Contains(detail, "Pigeon is connected as Coo, since ") {
-		t.Errorf("a connected app is told of as %q", detail)
+	if known := facts(row("pigeon")); len(known) != 2 || known[0].Value != "Coo" || known[1].Value == "" {
+		t.Errorf("a connected app's facts are %q", known)
 	}
 	if cells := p.read(row("drum")); cells[1] != "Not connected" || cells[2] != "The token was refused" {
 		t.Errorf("an app that failed shows as %q", cells)
@@ -128,15 +128,15 @@ func TestRowsOfTheChatApps(t *testing.T) {
 	if got := actions(p.hints(-1)); !slices.Equal(got, []string{"chatapps.people"}) {
 		t.Errorf("no row offers %q", got)
 	}
-	if intro := p.intro(); len(intro) != 1 || colored.ReplaceAllString(intro[0], "") != "1 chat app connected, of 6 apps turned on." {
-		t.Errorf("intro %q", intro)
+	if status := p.status(); status != "1 connected · 6 turned on" {
+		t.Errorf("status %q", status)
 	}
 	// A profile with every app turned off is told what to do, and nothing is listed before the first read
 	for _, a := range p.apps {
 		a.State = gatewayv1.State_STATE_OFF
 	}
-	if intro := p.intro(); len(intro) != 1 || !strings.Contains(intro[0], "No chat app is turned on yet.") {
-		t.Errorf("intro %q", intro)
+	if status := p.status(); status != "None turned on" {
+		t.Errorf("status %q", status)
 	}
 	p.loaded = false
 	if rows := p.order(); rows != nil {

@@ -13,7 +13,6 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/mcp"
 	webconfig "github.com/nickheyer/icebath/v2/internal/web/config"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 const allPaid = "All keyless web providers are pinned to paid tiers."
@@ -48,7 +47,7 @@ func FreeMCP(ctx context.Context, cfg *config.Config, endpoint, tool string, arg
 	if text := result.Text(); text != "" {
 		return text, nil
 	}
-	return "", FreeErrorf("MCP response contained no text content")
+	return "", FreeErrorf("MCP response did not contain any text content")
 }
 
 // Whether the free ring may answer: the main service is Free, or Automatic
@@ -198,7 +197,8 @@ func (r *Registry) Rescues(cfg *config.Config, backend Backend) bool {
 	return rescueOn(cfg) && (backend.Free == nil || backend.Free.Used == nil || !backend.Free.Used(cfg))
 }
 
-// Search the free ring answers in place of the backend that failed it, saying so, otherwise the failure of both
+// RescueSearch answers a search with the free tier when the configured backend failed, and notes the fallback in the result. It returns
+// both failures when the free tier fails too.
 func (r *Registry) RescueSearch(ctx context.Context, cfg *config.Config, name, failure, query string, limit int) (*Results, error) {
 	rescued, err := r.FreeSearch(ctx, cfg, name, query, limit)
 	if err != nil {
@@ -208,7 +208,7 @@ func (r *Registry) RescueSearch(ctx context.Context, cfg *config.Config, name, f
 		data := rescued.data()
 		data.RescuedFrom = name
 		data.BackendError = fmt.Sprintf("Configured backend '%s' failed this call (%s), so the keyless free tier served the result. The next call will use '%s' again.",
-			name, strs.Head(cmp.Or(failure, "unknown error"), 300), name)
+			name, cmp.Or(failure, "unknown error"), name)
 		return rescued, nil
 	}
 	return Failed(fmt.Sprintf("%s (keyless rescue also failed: %s)", cmp.Or(failure, "search failed"), cmp.Or(rescued.Error, "unknown"))), nil

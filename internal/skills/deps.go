@@ -99,8 +99,8 @@ func (s *Scope) provide(ctx context.Context, fm Frontmatter, skill string) (stri
 				got, err := pm.UseExtra(ctx, s.Config, dep)
 				switch {
 				case err != nil:
-					notes = append(notes, "Its scripts need "+set.Title+", which is not ready. "+cause(err)+" Ask the user to install it on the page of "+
-						skill+" in /skills.")
+					notes = append(notes, "Its scripts need "+set.Title+", which is not ready. "+cause(err)+" Ask the user to install it on the "+
+						skill+" page in /skills.")
 				case python == "":
 					python = got
 				}

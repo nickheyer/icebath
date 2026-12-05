@@ -373,9 +373,9 @@ func walMode(ctx context.Context, db *sql.DB) bool {
 	return db.QueryRowContext(ctx, "PRAGMA journal_mode").Scan(&mode) == nil && strings.EqualFold(mode, "wal")
 }
 
-// Puts the file in write-ahead log mode, otherwise, where its file system can't keep one, in delete mode with a warning once. A file that
-// keeps a log stays as it is, and one another icebath holds open in delete mode stays in it, as SQLite changes the mode only while no other
-// connection uses the file. Called holding the lock of the store
+// journal puts the file in write-ahead log mode, or in delete mode with a one-time warning when its file system does not support
+// write-ahead logs. A file already in write-ahead log mode is not changed, and a file open in delete mode in another icebath stays in
+// delete mode, because SQLite changes the mode only while the file has no other connection. The caller has the store's lock
 func (s *Store) journal(ctx context.Context, db *sql.DB, path string) error {
 	if walMode(ctx, db) {
 		return nil

@@ -177,7 +177,7 @@ func (p *page) open(argument string) tea.Cmd {
 		Context: cards.HubContext,
 		Shared:  []string{hooksContext},
 		Primary: "hub.use",
-		Intro:   p.intro,
+		Status:  p.status,
 		Columns: []render.Column{{}, {}, {}},
 		// The rows are made again only once the webhooks or the look changed, and handed back as the very rows while they read the same; a
 		// minute turning makes them again, so the line under the list that says when a webhook was made is asked for again
@@ -204,7 +204,7 @@ func (p *page) open(argument string) tea.Cmd {
 		},
 		Empty: func() string {
 			if !p.loaded {
-				// The spinner along the bottom tells of the first read
+				// The hub's foot shows the first read's spinner.
 				return ""
 			}
 			return tui.Waiting(p.loaded, p.err, "")
@@ -240,33 +240,20 @@ func (p *page) open(argument string) tea.Cmd {
 	return tea.Batch(cmd, p.load(then))
 }
 
-// Lines above the rows: how the listener stands, and whether an icebath runs the events of the profile
-func (p *page) intro() []string {
-	t := p.kit.Env.Theme
+// status returns the frame's trailer: the listener's address while an icebath on this computer listens for the profile's webhooks.
+func (p *page) status() string {
 	l := p.listener
-	if l == nil {
-		return nil
-	}
-	var lines []string
 	switch {
-	case !l.GetEnabled():
-		lines = append(lines, render.Dim("Webhooks are off. Turn on Receive in Settings to take events.", t))
-	case l.GetListening() && l.GetHere():
-		lines = append(lines, render.Good("Listening at "+l.GetAddress()+".", t))
-	case l.GetListening():
-		lines = append(lines, "Another icebath on this computer listens at "+l.GetAddress()+" and forwards events.")
-	case l.GetProblem() != "":
-		lines = append(lines, render.Warm(strs.Full(l.GetProblem()), t))
-	default:
-		lines = append(lines, render.Warm("No icebath listens yet. It starts in a few seconds.", t))
+	case l == nil || !l.GetEnabled() || !l.GetListening():
+		return ""
+	case l.GetHere():
+		return "Listening at " + l.GetAddress()
 	}
-	if l.GetEnabled() && !l.GetServed() {
-		lines = append(lines, render.Warm("No icebath runs this profile now, so its events wait to be sent again.", t))
-	}
-	return lines
+	return "Another icebath listens at " + l.GetAddress()
 }
 
-// Reads the webhooks again, then runs then. A read that answers after one asked later is dropped
+// load reads the webhooks again, then runs then. A read that answers after a later read was asked is dropped, and a failed read raises its
+// reason once as a toast.
 func (p *page) load(then func() tea.Cmd) tea.Cmd {
 	read := p.places == nil
 	p.asked++
@@ -279,6 +266,7 @@ func (p *page) load(then func() tea.Cmd) tea.Cmd {
 			places, _ = runnerapp.ReadPlaces(p.kit.Env.Ctx, p.runners, p.profile)
 		}
 		return func() tea.Cmd {
+			var cmds []tea.Cmd
 			if at > p.heard {
 				p.heard = at
 				if p.reading {
@@ -296,16 +284,19 @@ func (p *page) load(then func() tea.Cmd) tea.Cmd {
 				p.rows = p.order()
 				p.gen++
 				p.list.Refresh()
+				if err != nil {
+					cmds = append(cmds, p.hub.Fail(tui.Reason(err)))
+				}
 			}
 			if then != nil {
-				return then()
+				cmds = append(cmds, then())
 			}
-			return nil
+			return tea.Batch(cmds...)
 		}
 	})
 }
 
-// Rows once the webhooks are read: each webhook, the row that adds one, then every event and the settings
+// order returns the rows after the webhooks load: each webhook, the Add a webhook row, then the Events and Settings rows
 func (p *page) order() []row {
 	if !p.loaded || p.err != nil {
 		return nil
@@ -327,7 +318,7 @@ func (p *page) cells(r row) []string {
 	case r.add:
 		return []string{"Add a webhook", opens, ""}
 	case r.events:
-		return []string{"Events", opens, render.Dim("What every webhook received", t)}
+		return []string{"Events", opens, render.Dim("All webhooks", t)}
 	}
 	return []string{"Settings", opens, render.Dim("Listener and event limits", t)}
 }
@@ -509,19 +500,14 @@ func (p *page) schemeChoices() []cards.Choice {
 // The lines a sender follows to post to the webhook signed as it takes, with its address
 func (p *page) sender(hook *webhooksv1.Hook) tea.Cmd {
 	t := p.kit.Env.Theme
-	lines := []string{"How a sender signs each event it posts to " + hook.GetName() + ", as " + p.scheme(hook.GetScheme()).GetTitle() + ".", ""}
+	blocks := [][]string{{"How a sender signs each event it posts to " + hook.GetName() + ", using " + p.scheme(hook.GetScheme()).GetTitle() + "."}}
 	for _, line := range hook.GetSender() {
-		lines = append(lines, line, "")
+		blocks = append(blocks, []string{line})
 	}
-	lines = append(lines, render.Dim("The secret is the one shown when the webhook was made or rotated. Rotate it for a new one.", t))
+	lines := render.Blocks(append(blocks, []string{render.Dim("The secret is the one shown when the webhook was created or rotated. Rotate it "+
+		"for a new one.", t)})...)
 	return p.hub.Push(cards.NewPage(p.kit.Env, cards.PageSpec{Title: "Signing for " + hook.GetName(), Key: "webhooks.sender",
-		Lines: func(w int) []string {
-			var out []string
-			for _, line := range lines {
-				out = append(out, strings.Split(render.Wrap(line, max(w, 20)), "\n")...)
-			}
-			return out
-		}}))
+		Lines: func(int) []string { return lines }}))
 }
 
 // What can be done with a webhook, picked from a list
@@ -704,7 +690,7 @@ func (p *page) form(hook *webhooksv1.Hook, kindName string, skills, toolsets []c
 	case creating && posted:
 		title = "New webhook"
 	case creating:
-		title = "New webhook of " + kind.GetTitle()
+		title = "New " + kind.GetTitle() + " webhook"
 	}
 	form := cards.NewForm(p.kit.Env, cards.FormSpec{
 		Title:  title,
@@ -798,24 +784,18 @@ func (p *page) save(form *cards.Form, hook *webhooksv1.Hook, original, secret st
 
 // Shows the address and the secret of a webhook, the secret this once
 func (p *page) secret(hook *webhooksv1.Hook, secret string) tea.Cmd {
-	t := p.kit.Env.Theme
-	lines := []string{"Give these to the service that posts to the webhook. The secret is shown this once, and a new one can be made later.",
-		"", render.Dim("Address", t), hook.GetUrl(), "", render.Dim("Secret", t), secret}
+	var old []string
 	if until := hook.GetPreviousUntil(); until != nil {
-		lines = append(lines, "", render.Warm("The old secret is taken too until "+until.AsTime().Local().Format("Jan 2 15:04")+
-			", so the service can move over before it is refused.", t))
+		old = []string{render.Warm("The old secret is accepted too until "+until.AsTime().Local().Format("Jan 2 15:04")+
+			", so the service can move over before it is refused.", p.kit.Env.Theme)}
 	}
-	if sender := hook.GetSender(); len(sender) > 0 {
-		lines = append(lines, "", render.Dim("How a sender signs, as "+p.scheme(hook.GetScheme()).GetTitle(), t))
-		lines = append(lines, sender...)
-	}
+	signing := "Signing, " + p.scheme(hook.GetScheme()).GetTitle()
 	return p.hub.Push(cards.NewPage(p.kit.Env, cards.PageSpec{Title: hook.GetName() + " secret", Key: "webhooks.secret",
 		Lines: func(w int) []string {
-			var out []string
-			for _, line := range lines {
-				out = append(out, strings.Split(render.Wrap(line, max(w, 20)), "\n")...)
-			}
-			return out
+			t := p.kit.Env.Theme
+			return render.Blocks([]string{"Give these to the service that posts to the webhook. The secret is shown only this once, and you can " +
+				"create a new one later."}, render.Facts([]render.Fact{{Label: "Address", Value: hook.GetUrl()}, {Label: "Secret", Value: secret}}, w, t),
+				old, render.Section(signing, hook.GetSender(), t))
 		}}))
 }
 
@@ -903,7 +883,8 @@ func (p *page) events(name string) tea.Cmd {
 	if name != "" {
 		title = name + " events"
 	}
-	// Reads the events again, beside a spinner along the bottom until they come. A read that answers after one asked later is dropped
+	// read reads the events again, with a spinner in the hub's foot until they arrive. A read that answers after a later read was asked is
+	// dropped, and a failed read raises its reason once as a toast.
 	read := func() tea.Cmd {
 		asked++
 		at := asked
@@ -924,8 +905,8 @@ func (p *page) events(name string) tea.Cmd {
 				switch {
 				case at != asked:
 					return nil
-				case err != nil && len(received) > 0:
-					// The events read before stay, and why they could not be read again is said along the bottom
+				case err != nil:
+					// The events read before stay, and the list shows the static failed text only when it has no rows.
 					return p.hub.Fail(tui.Reason(err))
 				}
 				p.hub.Quiet()
@@ -975,7 +956,7 @@ func (p *page) events(name string) tea.Cmd {
 		},
 		Empty: func() string {
 			if !loaded {
-				// The spinner along the bottom tells of the first read
+				// The hub's foot shows the first read's spinner.
 				return ""
 			}
 			return tui.Waiting(loaded, failed, "No events yet.")

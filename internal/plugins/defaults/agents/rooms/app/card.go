@@ -14,6 +14,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/tui"
 	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
 	"github.com/nickheyer/icebath/v2/pkg/ui/render"
+	"github.com/nickheyer/icebath/v2/pkg/ui/space"
 	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
@@ -77,8 +78,7 @@ func (r *room) page(at string, ask func(s *sheet) tea.Cmd) tea.Cmd {
 		Shared:  []string{roomsContext},
 		Primary: "hub.use",
 		Intro:   s.intro,
-		Columns: []render.Column{{}, {Flex: 1}, {Max: 32}},
-		Yield:   []int{2},
+		Columns: []render.Column{{}, {Flex: 1}, {}},
 		// The rows made as the room was read, handed back as the very rows until a read or the look changes them
 		Rows: func() [][]string {
 			if s.look != kit.Env.Theme.ID() {
@@ -98,16 +98,10 @@ func (r *room) page(at string, ask func(s *sheet) tea.Cmd) tea.Cmd {
 			}
 			return nil
 		},
-		Status: func() string { return strings.Join(glance(r.found), " · ") },
-		Banner: s.banner,
-		Empty: func() string {
-			if r.gone != "" {
-				return r.gone
-			}
-			return tui.Waiting(r.loaded, r.err, "This room has nothing to show.")
-		},
-		Free:  map[string]bool{"hub.rename": true, "hub.remove": true, "hub.refresh": true, "rooms.stop": true, "rooms.continue": true},
-		Hints: func(_ *cards.List, i int) []wm.Hint { return s.hints(i) },
+		Status: s.status,
+		Empty:  func() string { return tui.Waiting(r.loaded, r.err, "No details yet.") },
+		Free:   map[string]bool{"hub.rename": true, "hub.remove": true, "hub.refresh": true, "rooms.stop": true, "rooms.continue": true},
+		Hints:  func(_ *cards.List, i int) []wm.Hint { return s.hints(i) },
 		Actions: map[string]func(*cards.List, int) tea.Cmd{
 			"hub.use": func(_ *cards.List, i int) tea.Cmd {
 				if e := s.at(i); e != nil && e.use != nil {
@@ -210,15 +204,17 @@ func alike(a, b entry) bool {
 	})
 }
 
-// Lines above the rows: the name and id of the room, how its work stands and how many replies of each standing it holds
+// intro returns the line above the rows: the room's name and id, which stay one line regardless of the room's state.
 func (s *sheet) intro() []string {
 	r := s.r
 	t := r.d.kit.Env.Theme
-	lines := []string{render.Heading(r.Title(), t) + "  " + render.Dim(r.id, t)}
-	if parts := glance(r.found); len(parts) > 0 {
-		lines = append(lines, tinted(parts, t))
-	}
-	counts := r.found.GetStatus().GetCounts()
+	return []string{render.Heading(r.Title(), t) + apart + render.Dim(r.id, t)}
+}
+
+// status returns the page's trailer: the room's work status and its reply count for each status, so their changes move no row.
+func (s *sheet) status() string {
+	parts := glance(s.r.found)
+	counts := s.r.found.GetStatus().GetCounts()
 	var tally []string
 	for _, standing := range standings {
 		if n := counts[standing.status]; n > 0 {
@@ -226,22 +222,9 @@ func (s *sheet) intro() []string {
 		}
 	}
 	if len(tally) > 0 {
-		lines = append(lines, render.Dim("Replies: "+strings.Join(tally, " · "), t))
+		parts = append(parts, "replies: "+strings.Join(tally, ", "))
 	}
-	return lines
-}
-
-// Line above the rows while the room could not be read again, or can no longer be
-func (s *sheet) banner() string {
-	r := s.r
-	t := r.d.kit.Env.Theme
-	switch {
-	case r.gone != "":
-		return render.Bad(r.gone, t)
-	case r.err != nil:
-		return render.Warm("The room could not be refreshed, so the page shows its last known state. "+strs.Full(tui.Reason(r.err)), t)
-	}
-	return ""
+	return strings.Join(parts, " · ")
 }
 
 // Buttons for the row in hand, then those of the room while it takes them
@@ -326,7 +309,8 @@ func (s *sheet) made() []entry {
 	return entries
 }
 
-// Row of an approval a member asks for: approve once on enter, deny beside it. One answered already waits for the reply to take it up
+// approval returns the row for a member's approval request: approve once on enter, deny beside it. An answered request waits for the reply
+// to take it up.
 func (s *sheet) approval(ask *roomsv1.Approval) entry {
 	r := s.r
 	t := r.d.kit.Env.Theme
@@ -341,7 +325,7 @@ func (s *sheet) approval(ask *roomsv1.Approval) entry {
 		detail = append(detail, field("Why", reason))
 	}
 	if command := strings.TrimSpace(ask.GetCommand()); command != "" {
-		detail = append(detail, "", command)
+		detail = append(append(detail, make([]string, space.Gap)...), command)
 	}
 	if when := render.Relative(timeOf(ask.GetAsked())); when != "" {
 		detail = append(detail, field("Asked", when))
@@ -371,8 +355,8 @@ func (s *sheet) approval(ask *roomsv1.Approval) entry {
 	return e
 }
 
-// Row of a reply put off, of one whose outcome is not known, or of the preparation of the room that stalled: retry on enter where it
-// takes one, discard beside it where it takes that
+// pending returns the row for a delayed reply, a reply with an unknown outcome, or a stalled room preparation. Enter retries when the
+// row allows a retry, and discard is offered beside it when the row allows a discard
 func (s *sheet) pending(wait *roomsv1.Pending, why string) entry {
 	r := s.r
 	t := r.d.kit.Env.Theme
@@ -601,7 +585,7 @@ func (d *desk) answer(hub *cards.Hub, id string, ask *roomsv1.Approval, choice, 
 
 // Has a reply put off tried again, or the preparation of a room that stalled, as it stood when it was shown
 func (d *desk) retry(hub *cards.Hub, id string, wait *roomsv1.Pending, who string, then func() tea.Cmd) tea.Cmd {
-	said := "Trying the reply of " + who + " again."
+	said := "Retrying the reply from " + who + "."
 	if wait.GetStatus() == stalled {
 		said = "Trying again to give the members their replies."
 	}
@@ -615,11 +599,11 @@ func (d *desk) retry(hub *cards.Hub, id string, wait *roomsv1.Pending, who strin
 // goes on without it
 func (d *desk) discard(hub *cards.Hub, on *cards.List, id string, wait *roomsv1.Pending, who string, then func() tea.Cmd) tea.Cmd {
 	request := &roomsv1.DiscardRequest{Room: id, Task: wait.GetTask(), Generation: wait.GetGeneration(), Cancels: wait.GetCancels()}
-	on.Confirm(cards.Question{Text: "Discard the reply of " + who + "? The discussion goes on without it.", Verb: "Discard", Deletes: true},
+	on.Confirm(cards.Question{Text: "Discard the reply from " + who + "? The discussion continues without it.", Verb: "Discard", Deletes: true},
 		func() tea.Cmd {
 			return act(d, hub, "Discarding...", func(ctx context.Context) (*roomsv1.DiscardResponse, error) {
 				return d.service.Discard(ctx, request)
-			}, func(*roomsv1.DiscardResponse) string { return "Discarded the reply of " + who + "." }, then)
+			}, func(*roomsv1.DiscardResponse) string { return "Discarded the reply from " + who + "." }, then)
 		})
 	return hub.PopTo(on)
 }

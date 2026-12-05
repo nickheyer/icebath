@@ -108,7 +108,7 @@ func running(st *botdesktopv1.Screen) string {
 		text += " on display " + display
 	}
 	if geometry := st.GetGeometry(); geometry != "" {
-		text += " with a screen of " + geometry
+		text += " with a " + geometry + " screen"
 	}
 	return text
 }

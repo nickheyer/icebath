@@ -553,7 +553,7 @@ func (s *signins) Follow(ctx context.Context, cfg *config.Config, change provide
 		err := s.call(ctx, h.profile, m, &protocolv1.SignInOut{Held: h.carried()}, nil)
 		s.told("out", began, err)
 		if err == nil {
-			out = append(out, "a sign-in of "+m.extension.Title()+" ended")
+			out = append(out, "a sign-in for "+m.extension.Title()+" ended")
 		}
 	}
 	return out, nil

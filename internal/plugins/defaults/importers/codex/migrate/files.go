@@ -66,8 +66,8 @@ func (r *reading) prompts() {
 		name := strings.TrimSuffix(filepath.Base(path), filepath.Ext(path))
 		slug := migrate.Slug(name, "prompt")
 		description := strs.Filled(migrate.Text(fields["description"]), strs.Line(body))
-		lead := "Do as the prompt /prompts:" + name + " of Codex did. What the user asked with it stands for $ARGUMENTS below, and its " +
-			"words one by one for $1 to $9."
+		lead := "Do as the Codex prompt /prompts:" + name + " did. The user's input to it stands for $ARGUMENTS below, and its words one " +
+			"by one for $1 to $9."
 		written := map[string]string{"SKILL.md": migrate.SkillText(slug, "Prompt "+name, description, "# Prompt "+name+"\n\n"+lead+"\n\n"+
 			strings.TrimSpace(body))}
 		r.add(migrate.Thing{Key: "skill/" + slug, Title: "Prompt " + name, From: fsx.Tilde(path), Option: optPrompts,

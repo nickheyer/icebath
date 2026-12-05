@@ -151,16 +151,11 @@ func (s *search) open(words string) tea.Cmd {
 			return lines
 		},
 		Empty: func() string {
-			switch {
-			case s.err != nil:
-				return tui.Reason(s.err)
-			case s.busy:
-				// The note under the list spins while the search runs
+			if s.busy {
+				// The busy note in the foot spins while the search runs
 				return ""
-			case s.list.Query() == "":
-				return "Type the words to look for."
 			}
-			return "Nothing matches."
+			return tui.Waiting(true, s.err, "No matches yet.")
 		},
 		Status: func() string {
 			if s.list.Query() == "" {
@@ -291,9 +286,13 @@ func (s *search) fetch(query string, offset int, wait time.Duration) tea.Cmd {
 				return s.hub.Fail(tui.Reason(err))
 			}
 			s.err = err
-			if err == nil {
-				s.searched = response.GetProfile()
+			if err != nil {
+				s.hits = nil
+				s.changes++
+				s.list.Refresh()
+				return s.hub.Fail(tui.Reason(err))
 			}
+			s.searched = response.GetProfile()
 			if offset == 0 {
 				s.hits = nil
 			}

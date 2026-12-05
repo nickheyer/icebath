@@ -12,7 +12,7 @@ func Register(cfg *config.Config, stores func() []config.Option) {
 			Key:    Key,
 			Global: true,
 			Title:  "Session storage",
-			About:  "How sessions are saved, cleaned up and limited",
+			About:  "Cleanup, archiving and session limits",
 			Group:  config.GroupSessions,
 			Order:  10,
 			Settings: []config.Setting{

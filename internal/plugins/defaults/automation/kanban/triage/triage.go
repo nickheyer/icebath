@@ -130,13 +130,6 @@ func pick(known map[string]bool, fallback string, names ...string) string {
 // How long a helper session may run when the time limit of its helper task holds none
 const ceiling = 10 * time.Minute
 
-// Most characters the title and the body of a task a helper model writes keep, a title as long as one of a split and a body about as
-// long as six thousand tokens of text, so a reply that runs on fills no task with all of it
-const (
-	titleLimit = 200
-	bodyLimit  = 24000
-)
-
 // One question a helper model is asked of a task
 type question struct {
 	// Helper task that answers it, and what a user calls that task

@@ -150,7 +150,7 @@ func Count(info string) int {
 	return 0
 }
 
-// Why poppler could not read the PDF of the name, from what it wrote, as a sentence that says what to do
+// Failure returns why poppler could not read the named PDF, from its whole output, as a sentence that says what to do.
 func Failure(name, stderr string) error {
 	switch lower := strings.ToLower(stderr); {
 	case strings.Contains(lower, "incorrect password"), strings.Contains(lower, "encrypted"):
@@ -158,7 +158,7 @@ func Failure(name, stderr string) error {
 	case strings.Contains(lower, "may not be a pdf"), strings.Contains(lower, "couldn't find trailer"), strings.Contains(lower, "couldn't read xref"):
 		return fmt.Errorf("%s is damaged or is not a PDF, so its pages can't be read.", name)
 	}
-	said := strs.Last(stderr)
+	said := strs.Line(stderr)
 	if said == "" {
 		return fmt.Errorf("Poppler could not read %s.", name)
 	}

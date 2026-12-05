@@ -20,7 +20,7 @@ func Register(cfg *config.Config) {
 				Help: "Default for new editor sessions. Editors can override it per session.", Default: toolsconfig.EditsAsk,
 				Options: config.Options(toolsconfig.Edits()...)},
 			{Key: ToolOutputLimit, Title: "Tool result length", About: "Maximum characters per tool result sent to editors.",
-				Help: "Longer results are truncated with a note about the omitted content.", Default: 20000, Empty: true, Counts: "characters",
+				Help: "Leave empty for no limit. Longer results end with a note about the omitted content.", Default: 0, Empty: true, Counts: "characters",
 				Least: config.Num(1), Advanced: true},
 		},
 	}})

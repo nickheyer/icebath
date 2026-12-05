@@ -189,9 +189,10 @@ func read(path string) ([]Project, error) {
 	return held.Projects, nil
 }
 
-// Why projects written into the file by hand can't be kept as they are, nil when they can: each needs an id and a slug no other has, a
-// name, and folders by their whole paths no other project holds, and no name, mark, label or what it is for holds a control character,
-// such as an escape a terminal acts on, as none typed anywhere may. The paths are cleaned on the way
+// check returns the reason that projects written into the file by hand can't be saved unchanged, or nil when they can. Each project
+// needs a unique id and slug, a name, and folders with absolute paths that no other project has. A name, mark, label or purpose can't
+// contain a control character, such as an escape that a terminal acts on, because typed text can't contain control characters either.
+// check also cleans the paths
 func check(projects []Project) error {
 	ids, slugs, owners := map[string]bool{}, map[string]bool{}, map[string]string{}
 	for i := range projects {
@@ -208,7 +209,7 @@ func check(projects []Project) error {
 		case strings.TrimSpace(project.Name) == "":
 			return fmt.Errorf("the project %s has no name", project.Slug)
 		case controls(project.Name, false) || controls(project.Icon, false) || controls(project.Description, true):
-			return fmt.Errorf("the project %s has a control character in its name, mark or what it is for", project.Slug)
+			return fmt.Errorf("the project %s has a control character in its name, mark or purpose", project.Slug)
 		case len(project.Folders) == 0:
 			return fmt.Errorf("the project %s has no folder", project.Slug)
 		}
@@ -283,8 +284,8 @@ func (p *Projects) save(projects []Project) error {
 	return nil
 }
 
-// Changes the projects under the lock of the file, reading them again first as another icebath may have written them, and saves what change
-// returns when it returns no error: every check that depends on the other projects runs inside change
+// change changes the projects while it holds the file's lock. It reads them again first, because another icebath may have written them,
+// and saves the result when change returns nil. Every check that depends on the other projects runs inside change
 func (p *Projects) change(ctx context.Context, change func(projects []Project) ([]Project, error)) ([]Project, error) {
 	release, err := p.lock(ctx)
 	if err != nil {

@@ -92,9 +92,9 @@ func (n *notes) handle(ctx context.Context, call *tools.Call) string {
 	}
 	n.failures[call.SessionID]++
 	if failed := n.failures[call.SessionID]; failed > failuresPerTurn {
-		call.Display = "Making room in memory failed too often this turn, so memory stays as it is."
+		call.Display = "Making room in memory failed too often this turn, so memory was not changed."
 		return Reply{"success": false, "done": true, "error": fmt.Sprintf("Making room in memory failed %d times this turn. Stop calling "+
-			"the memory tool, leave memory as it is and go on with your reply to the user. The fact can be saved in a later turn.", failed)}.JSON()
+			"the memory tool, leave memory unchanged and continue with your reply to the user. The fact can be saved in a later turn.", failed)}.JSON()
 	}
 	return o.reply.JSON()
 }
@@ -110,7 +110,7 @@ func (n *notes) run(ctx context.Context, call *tools.Call) outcome {
 	}
 	target, ops, refusal := parse(store, call.Args)
 	if refusal != "" {
-		shown := "Not saved, as the change was incomplete."
+		shown := "Not saved because the change was incomplete."
 		if named, _ := call.Args["target"].(string); (named == memory.Notes || named == memory.User) && !store.Enabled(named) {
 			shown = memory.Title(named) + " is off in the memory settings, so nothing was saved."
 		}
@@ -181,7 +181,7 @@ func parse(store *memory.Store, args map[string]any) (string, []memory.Op, strin
 			return "", nil, fmt.Sprintf("Operation %d is not an object of action, content and old_text. Nothing was written.", i+1)
 		}
 		if named, ok := fields["target"]; ok && named != nil && named != target {
-			return "", nil, fmt.Sprintf("Operation %d names another target. One call writes one store, so make a call for each. Nothing was "+
+			return "", nil, fmt.Sprintf("Operation %d has another target. One call writes one store, so make a call for each. Nothing was "+
 				"written.", i+1)
 		}
 		ops = append(ops, memory.Op{Action: text(fields["action"]), Content: text(fields["content"]), Old: text(fields["old_text"])})

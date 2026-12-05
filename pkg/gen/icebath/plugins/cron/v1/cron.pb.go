@@ -72,7 +72,7 @@ type Job struct {
 	Grace int64 `protobuf:"varint,34,opt,name=grace,proto3" json:"grace,omitempty"`
 	// run or skip for the runs missed while icebath was off, empty for the profile's setting
 	CatchUp string `protobuf:"bytes,35,opt,name=catch_up,json=catchUp,proto3" json:"catch_up,omitempty"`
-	// Every run goes on in the one session of the job, which the person can open and answer
+	// Every run goes on in the one session of the job, which the user can open and answer
 	Attach bool `protobuf:"varint,36,opt,name=attach,proto3" json:"attach,omitempty"`
 	// Session the runs go on in, once one was made
 	Session string `protobuf:"bytes,37,opt,name=session,proto3" json:"session,omitempty"`
@@ -87,7 +87,7 @@ type Job struct {
 	RetryAt      *timestamppb.Timestamp `protobuf:"bytes,41,opt,name=retry_at,json=retryAt,proto3" json:"retry_at,omitempty"`
 	RetryAttempt int32                  `protobuf:"varint,42,opt,name=retry_attempt,json=retryAttempt,proto3" json:"retry_attempt,omitempty"`
 	Retries      int32                  `protobuf:"varint,43,opt,name=retries,proto3" json:"retries,omitempty"`
-	// A provider's limit holds it until then, the provider named; none while nothing holds it
+	// A provider's limit holds it until then, the provider named. None while nothing holds it
 	HeldUntil *timestamppb.Timestamp `protobuf:"bytes,44,opt,name=held_until,json=heldUntil,proto3" json:"held_until,omitempty"`
 	HeldBy    string                 `protobuf:"bytes,45,opt,name=held_by,json=heldBy,proto3" json:"held_by,omitempty"`
 	// What its schedule means in plain English, and its next three fires
@@ -95,9 +95,9 @@ type Job struct {
 	NextRuns []*timestamppb.Timestamp `protobuf:"bytes,47,rep,name=next_runs,json=nextRuns,proto3" json:"next_runs,omitempty"`
 	// It names its own model or provider, so it runs on them whatever the main model becomes, and never falls back
 	Pinned bool `protobuf:"varint,48,opt,name=pinned,proto3" json:"pinned,omitempty"`
-	// When it resumes by itself, paused until then; none for a pause with no end
+	// When it resumes by itself, paused until then. None for a pause with no end
 	ResumeAt *timestamppb.Timestamp `protobuf:"bytes,49,opt,name=resume_at,json=resumeAt,proto3" json:"resume_at,omitempty"`
-	// How fast its provider serves its runs: normal, slow, fast or ultrafast; empty for Speed of the jobs settings
+	// How fast its provider serves its runs: normal, slow, fast or ultrafast. Empty for Speed of the jobs settings
 	Speed string `protobuf:"bytes,50,opt,name=speed,proto3" json:"speed,omitempty"`
 	// Folders its runs change without asking, besides the session's folder
 	Writable      []string `protobuf:"bytes,51,rep,name=writable,proto3" json:"writable,omitempty"`
@@ -721,7 +721,7 @@ type Incident struct {
 	Error string `protobuf:"bytes,10,opt,name=error,proto3" json:"error,omitempty"`
 	// Failures it holds
 	Failures int32 `protobuf:"varint,11,opt,name=failures,proto3" json:"failures,omitempty"`
-	// Name of its job as a person reads it, the job's id once the job is gone
+	// Name of its job as a user reads it, the job's id once the job is gone
 	JobName       string `protobuf:"bytes,12,opt,name=job_name,json=jobName,proto3" json:"job_name,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1101,7 +1101,7 @@ func (x *ListRequest) GetProfile() string {
 type ListResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Jobs  []*Job                 `protobuf:"bytes,1,rep,name=jobs,proto3" json:"jobs,omitempty"`
-	// The outside scheduler that decides when the jobs run, as a person reads it, empty for this icebath's own clock; and why the scheduler
+	// The outside scheduler that decides when the jobs run, as a user reads it, empty for this icebath's own clock. And why the scheduler
 	// the settings name does not decide, empty when it does
 	Scheduler        string `protobuf:"bytes,2,opt,name=scheduler,proto3" json:"scheduler,omitempty"`
 	SchedulerProblem string `protobuf:"bytes,3,opt,name=scheduler_problem,json=schedulerProblem,proto3" json:"scheduler_problem,omitempty"`
@@ -1217,7 +1217,7 @@ func (x *Names) GetNames() []string {
 // Toolsets the runs of a job may use
 type Toolsets struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// The runs may use those named alone, none for an empty list; the usual ones when false
+	// The runs may use those named alone, none for an empty list. The usual ones when false
 	Restricted    bool     `protobuf:"varint,1,opt,name=restricted,proto3" json:"restricted,omitempty"`
 	Names         []string `protobuf:"bytes,2,rep,name=names,proto3" json:"names,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -1300,7 +1300,7 @@ type Changes struct {
 	Attach  *bool   `protobuf:"varint,22,opt,name=attach,proto3,oneof" json:"attach,omitempty"`
 	// Seconds a run may take, zero for no limit
 	Limit *int64 `protobuf:"varint,23,opt,name=limit,proto3,oneof" json:"limit,omitempty"`
-	// Hold the job to the main model as it is now, or let it follow the main model again; a model named beside it wins
+	// Hold the job to the main model as it is now, or let it follow the main model again. A model named beside it wins
 	Pinned *bool `protobuf:"varint,24,opt,name=pinned,proto3,oneof" json:"pinned,omitempty"`
 	// On making alone: made paused, for a person to look at first, and why
 	Paused       *bool   `protobuf:"varint,25,opt,name=paused,proto3,oneof" json:"paused,omitempty"`
@@ -1649,7 +1649,7 @@ type JobRequest struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	Id      string                 `protobuf:"bytes,2,opt,name=id,proto3" json:"id,omitempty"`
-	// For Pause: when it resumes by itself; for Resume: when to resume instead of now, or when a one-time job that ran runs once more. As a
+	// For Pause: when it resumes by itself. For Resume: when to resume instead of now, or when a one-time job that ran runs once more. As a
 	// person writes it: a length such as 3h, a time of day such as 9am, or a date and time such as 2026-12-02T09:00; empty for none
 	Until         string `protobuf:"bytes,3,opt,name=until,proto3" json:"until,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -2252,7 +2252,7 @@ type Blueprint struct {
 	Slots       []*Slot                `protobuf:"bytes,5,rep,name=slots,proto3" json:"slots,omitempty"`
 	Deliver     string                 `protobuf:"bytes,6,opt,name=deliver,proto3" json:"deliver,omitempty"`
 	Skills      []string               `protobuf:"bytes,7,rep,name=skills,proto3" json:"skills,omitempty"`
-	// Extension that offers it, by the title a person knows it by; empty for icebath's own
+	// Extension that offers it, by the title a user knows it by. Empty for icebath's own
 	Plugin        string `protobuf:"bytes,8,opt,name=plugin,proto3" json:"plugin,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -2774,7 +2774,7 @@ type PreviewRequest struct {
 	Profile  string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	Schedule string                 `protobuf:"bytes,2,opt,name=schedule,proto3" json:"schedule,omitempty"`
 	Timezone string                 `protobuf:"bytes,3,opt,name=timezone,proto3" json:"timezone,omitempty"`
-	// Job the schedule is for, whose id H takes its value from; empty for one not made yet
+	// Job the schedule is for, whose id H takes its value from. Empty for one not made yet
 	Job           string `protobuf:"bytes,4,opt,name=job,proto3" json:"job,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -2847,7 +2847,7 @@ type PreviewResponse struct {
 	Problem string `protobuf:"bytes,3,opt,name=problem,proto3" json:"problem,omitempty"`
 	// What the schedule means in plain English
 	Meaning string `protobuf:"bytes,4,opt,name=meaning,proto3" json:"meaning,omitempty"`
-	// What the person should know of the runs shown, such as that H takes its value from the job's id once it is made
+	// What the user should know of the runs shown, such as that H takes its value from the job's id once it is made
 	Note          string `protobuf:"bytes,5,opt,name=note,proto3" json:"note,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

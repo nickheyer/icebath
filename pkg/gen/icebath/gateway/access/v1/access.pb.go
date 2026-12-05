@@ -81,7 +81,7 @@ func (Origin) EnumDescriptor() ([]byte, []int) {
 // A chat app as the list of people groups them
 type App struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Name its settings sit under, such as telegram, and what a person calls it
+	// Name its settings sit under, such as telegram, and what a user calls it
 	Name  string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
 	Title string `protobuf:"bytes,2,opt,name=title,proto3" json:"title,omitempty"`
 	// Who may write to it directly, as one sentence
@@ -150,7 +150,7 @@ func (x *App) GetOn() bool {
 	return false
 }
 
-// A stranger who was given a pairing code and waits to be approved; the code itself is never shown
+// A stranger who was given a pairing code and waits to be approved. The code itself is never shown
 type Pairing struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Id the request is approved or denied by
@@ -688,9 +688,9 @@ type PersonRequest struct {
 	state    protoimpl.MessageState `protogen:"open.v1"`
 	Profile  string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	Platform string                 `protobuf:"bytes,2,opt,name=platform,proto3" json:"platform,omitempty"`
-	// Id of the person on the app
+	// Id of the user on the app
 	User string `protobuf:"bytes,3,opt,name=user,proto3" json:"user,omitempty"`
-	// What to call them, for a person added or shut out by hand
+	// What to call them, for a user added or shut out by hand
 	Name          string `protobuf:"bytes,4,opt,name=name,proto3" json:"name,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -757,9 +757,9 @@ func (x *PersonRequest) GetName() string {
 type RevokeResponse struct {
 	state  protoimpl.MessageState `protogen:"open.v1"`
 	Person *Person                `protobuf:"bytes,1,opt,name=person,proto3" json:"person,omitempty"`
-	// Titles of the settings the person was taken out of
+	// Titles of the settings the user was taken out of
 	Settings []string `protobuf:"bytes,2,rep,name=settings,proto3" json:"settings,omitempty"`
-	// Why the person is still let in after all, as a sentence, empty when nothing names them any more
+	// Why the user is still let in after all, as a sentence, empty when nothing names them any more
 	Still         string `protobuf:"bytes,3,opt,name=still,proto3" json:"still,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

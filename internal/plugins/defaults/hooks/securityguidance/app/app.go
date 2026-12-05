@@ -94,7 +94,6 @@ func (p *page) open(words string) tea.Cmd {
 		Shared:  []string{guidanceContext},
 		Primary: "hub.use",
 		Columns: configapp.Columns,
-		Intro:   p.intro,
 		Rows: func() [][]string {
 			p.rows = p.order()
 			cells := make([][]string, len(p.rows))
@@ -113,7 +112,13 @@ func (p *page) open(words string) tea.Cmd {
 			if i < 0 || i >= len(p.rows) {
 				return nil
 			}
-			return p.detail(p.rows[i], p.list.Cut(i, 2))
+			return p.detail(p.rows[i])
+		},
+		Facts: func(i int) []render.Fact {
+			if i < 0 || i >= len(p.rows) {
+				return nil
+			}
+			return p.options.Facts(p.rows[i].setting)
 		},
 		Words: func(i int) string {
 			if rule := p.rows[i].rule; rule != nil {
@@ -186,26 +191,6 @@ func (p *page) order() []row {
 	return rows
 }
 
-// Whether it warns and what it does on a dangerous write, and the variables that override the settings
-func (p *page) intro() []string {
-	if !p.loaded || p.err != nil {
-		return nil
-	}
-	t := p.kit.Env.Theme
-	s := p.status
-	if !s.GetEnabled() {
-		return []string{render.Warm("Security guidance is off, so nothing warns of dangerous code the agent writes. Turn it on below.", t)}
-	}
-	said := map[string]string{"warn": "The agent is handed guidance when a file it writes takes in a dangerous pattern, and the write goes through.",
-		"first": "The first write of each file that takes in a dangerous pattern is refused with guidance; the same write again goes through.",
-		"block": "Every write that takes in a dangerous pattern is refused with guidance."}[s.GetMode()]
-	lines := []string{said}
-	for _, over := range s.GetOverrides() {
-		lines = append(lines, render.Warm(strs.Capital(over)+" in this profile's environment.", t))
-	}
-	return lines
-}
-
 // Cells of a row
 func (p *page) cells(r row) []string {
 	t := p.kit.Env.Theme
@@ -227,7 +212,7 @@ func (p *page) cells(r row) []string {
 }
 
 // Lines under the list about the row in hand
-func (p *page) detail(r row, cut bool) []string {
+func (p *page) detail(r row) []string {
 	t := p.kit.Env.Theme
 	switch {
 	case r.rule != nil:
@@ -240,9 +225,9 @@ func (p *page) detail(r row, cut bool) []string {
 		if broken := rule.GetBroken(); broken != "" {
 			lines = append(lines, render.Bad(broken, t))
 		}
-		return append(lines, render.Dim("Enter turns it on or off for this profile.", t))
+		return lines
 	case r.setting != nil:
-		return p.options.Detail(r.setting, cut)
+		return p.options.Detail(r.setting)
 	}
 	return nil
 }
@@ -263,7 +248,7 @@ func (p *page) hints(_ *cards.List, i int) []wm.Hint {
 	return []wm.Hint{{Action: "hub.use", Label: "open"}, scan}
 }
 
-// Reads how security guidance stands
+// load reads the security guidance status. A failed read raises its reason once as a toast.
 func (p *page) load() tea.Cmd {
 	return tui.AsyncTo(p.hub, func() func() tea.Cmd {
 		status, err := p.service.Status(p.kit.Env.Ctx, &securityguidancev1.StatusRequest{Profile: p.profile})
@@ -299,7 +284,7 @@ func (p *page) toggle(rule *securityguidancev1.Rule) tea.Cmd {
 
 // Asks for a file of the computer of the server and shows the patterns it holds with the guidance they give
 func (p *page) scan() tea.Cmd {
-	field := cards.Field{Label: "File", Help: "A file of the computer icebath runs on."}
+	field := cards.Field{Label: "File", Help: "A file on the computer that runs icebath."}
 	return p.kit.Ask(p.hub, "Scan a file", field, "Scan", func(text string) tea.Cmd {
 		path := strings.TrimSpace(text)
 		p.hub.Busy("Looking at " + path + "...")
@@ -315,16 +300,10 @@ func (p *page) scan() tea.Cmd {
 	})
 }
 
-// Shows a long answer on a page of its own
+// show shows a long answer on its own page, which wraps it to its width.
 func (p *page) show(title, text string) tea.Cmd {
-	lines := strings.Split(text, "\n")
-	page := cards.NewPage(p.kit.Env, cards.PageSpec{Title: title, Key: Screen + ":said", Lines: func(w int) []string {
-		var out []string
-		for _, line := range lines {
-			out = append(out, strings.Split(render.Wrap(line, max(w, 8)), "\n")...)
-		}
-		return out
-	}})
+	lines := strings.Split(render.Untab(text), "\n")
+	page := cards.NewPage(p.kit.Env, cards.PageSpec{Title: title, Key: Screen + ":said", Lines: func(int) []string { return lines }})
 	return p.hub.Push(page)
 }
 

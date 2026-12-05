@@ -354,7 +354,7 @@ func (d *Driver) check(ctx context.Context, cfg *config.Config, binary string) C
 		return c
 	case out.code != 0:
 		lines := strings.Split(strings.TrimSpace(cmp.Or(out.stderr, out.stdout, "it failed when asked what it can do")), "\n")
-		c.Reason = strs.Head(lines[len(lines)-1], 200)
+		c.Reason = lines[len(lines)-1]
 		return c
 	}
 	manifest := object(out.stdout)
@@ -415,12 +415,11 @@ func (p Printer) fail(message string) bool {
 	return false
 }
 
-// Last three lines of what a run printed on stderr, otherwise stdout, each cut at 200 characters
+// tail prints every line a run printed on stderr, otherwise on stdout, each whole.
 func (p Printer) tail(out *completed) {
-	lines := strings.Split(strings.TrimSpace(cmp.Or(out.stderr, out.stdout)), "\n")
-	for _, line := range lines[max(0, len(lines)-3):] {
+	for _, line := range strings.Split(strings.TrimSpace(cmp.Or(out.stderr, out.stdout)), "\n") {
 		if line != "" {
-			p.Info(strs.Head(line, 200))
+			p.Info(line)
 		}
 	}
 }

@@ -102,7 +102,7 @@ func (g *Guest) serve(ctx context.Context, frame *protocolv1.Frame) (proto.Messa
 	case *protocolv1.Frame_GetEnv:
 		name := body.GetEnv.GetName()
 		if !slices.Contains(m.Readable(), name) {
-			return nil, wire.Denied("%s's manifest grants no access to the variable %s.", m.Name, name)
+			return nil, wire.Denied("%s's manifest does not grant access to the variable %s.", m.Name, name)
 		}
 		value, ok := cfg.LookupEnv(name)
 		return &protocolv1.Variable{Value: value, Set: ok}, nil
@@ -158,8 +158,8 @@ func (h *Extensions) owned(ctx context.Context, cfg *config.Config, session stri
 	return nil
 }
 
-// Key of one setting of the extension, refused when it can't name one: each part between its dots a name, the first none of those the host
-// keeps under the extension's section, which what the user allows it is among
+// settingKey returns the config key for one extension setting. A key is refused when any dot-separated part is not a valid name, or
+// when its first part is reserved for the host, such as Allowed
 func settingKey(extension, key string) (string, error) {
 	parts := strings.Split(key, ".")
 	if slices.ContainsFunc(parts, func(part string) bool { return !config.Named(part) }) || slices.Contains(extensionsconfig.Reserved, parts[0]) {
@@ -303,7 +303,7 @@ func (g *Guest) granted(cfg *config.Config, p string, write bool) (string, error
 		if write {
 			kind = "write"
 		}
-		return "", wire.Denied("%s's manifest grants no %s access to %s.", g.extension.Name, kind, p)
+		return "", wire.Denied("%s's manifest does not grant %s access to %s.", g.extension.Name, kind, p)
 	}
 	refusal := g.host.tools.Unreadable(cfg, target)
 	if write {
@@ -339,7 +339,7 @@ func (g *Guest) fetch(ctx context.Context, cfg *config.Config, request *protocol
 			return wire.Denied("Extensions make http and https requests, not %s.", u.Scheme)
 		}
 		if !reaches(net, u.Hostname()) {
-			return wire.Denied("%s's manifest grants no access to %s.", g.extension.Name, u.Hostname())
+			return wire.Denied("%s's manifest does not grant access to %s.", g.extension.Name, u.Hostname())
 		}
 		return nil
 	}
@@ -391,7 +391,7 @@ func (g *Guest) fetch(ctx context.Context, cfg *config.Config, request *protocol
 		return nil, err
 	}
 	if len(data) > httpMaxBody {
-		return nil, fmt.Errorf("The answer of %s is larger than 64 MB.", target.Host)
+		return nil, fmt.Errorf("The response from %s is larger than 64 MB.", target.Host)
 	}
 	headers := map[string]string{}
 	for name, values := range resp.Header {

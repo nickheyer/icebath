@@ -212,7 +212,7 @@ func (v *Verbs) list(cfg *config.Config) string {
 	return head + "\n" + strings.TrimSpace(out.String())
 }
 
-// One extension in full: what it is, how it stands, adds and may do, and where it came from
+// show returns one extension in full: what it is, its status, its additions and permissions, and its source.
 func (v *Verbs) show(cfg *config.Config, name string) string {
 	var e *extensionsv1.Extension
 	listed := v.service.list(cfg)
@@ -260,7 +260,7 @@ func (v *Verbs) show(cfg *config.Config, name string) string {
 		out.WriteString("Named by the pack " + strs.And(packs) + ".\n")
 	}
 	if update := e.GetUpdate(); update != nil {
-		out.WriteString("Update ready, " + extensions.Short(update.GetFrom()) + " to " + extensions.Short(update.GetTo()) +
+		out.WriteString("Update ready, " + update.GetFrom() + " to " + update.GetTo() +
 			": /extensions update " + name + "\n")
 	}
 	out.WriteString(from(e))
@@ -284,7 +284,7 @@ func from(e *extensionsv1.Extension) string {
 		return "Put in the extensions folder by hand."
 	}
 	if commit := e.GetCommit(); commit != "" {
-		where += ", commit " + extensions.Short(commit)
+		where += ", commit " + commit
 	}
 	return where + "."
 }
@@ -323,7 +323,7 @@ func (v *Verbs) catalog(ctx context.Context, cfg *config.Config) (string, error)
 	return text, nil
 }
 
-// What a review of a source or an update fetched, as a user reads it before they agree
+// reviewed returns what a review of a source or an update fetched, for the user to read before agreeing.
 func reviewed(r *extensions.Review) string {
 	m := r.Manifest
 	var out strings.Builder
@@ -332,7 +332,7 @@ func reviewed(r *extensions.Review) string {
 		fmt.Fprintf(&out, " — from %s", r.Record.URL)
 	}
 	if r.Record.Commit != "" {
-		fmt.Fprintf(&out, " at %s", extensions.Short(r.Record.Commit))
+		fmt.Fprintf(&out, " at %s", r.Record.Commit)
 	}
 	if r.Record.Tier != "" {
 		fmt.Fprintf(&out, " (%s in the catalog)", r.Record.Tier)
@@ -430,12 +430,12 @@ func installed(e *extensions.Extension, update bool) string {
 	return strings.TrimSpace(title+" "+version) + " is installed and on."
 }
 
-// Looks for newer files of every extension of the profile
+// updates looks for newer versions of every profile extension.
 func (v *Verbs) updates(ctx context.Context, cfg *config.Config) (string, error) {
 	found, err := v.service.host.CheckUpdates(ctx, cfg)
 	var lines []string
 	for _, name := range slices.Sorted(maps.Keys(found)) {
-		lines = append(lines, "- "+name+": "+extensions.Short(found[name].From)+" to "+extensions.Short(found[name].To)+
+		lines = append(lines, "- "+name+": "+found[name].From+" to "+found[name].To+
 			" — /extensions update "+name)
 	}
 	text := "Every extension is up to date."
@@ -586,8 +586,8 @@ func (v *Verbs) pack(ctx context.Context, cfg *config.Config, line string, words
 	return packed(r) + "\n" + packAgree(source, r), nil
 }
 
-// A pack read, as a user reads it before they agree: every extension with its pin, tier and what it may do, what needs their own word,
-// every setting from what to what and every skill
+// packed returns a pack review the user reads before agreeing: every extension with its pin, tier and permissions, what needs their
+// approval, every setting change with its old and new value, and every skill.
 func packed(r *extensions.PackReview) string {
 	var out strings.Builder
 	fmt.Fprintf(&out, "**%s** %s", r.Pack.Name, r.Pack.Version)
@@ -600,7 +600,7 @@ func packed(r *extensions.PackReview) string {
 	}
 	out.WriteString("\n**Extensions**\n")
 	for _, part := range r.Parts {
-		pin := extensions.Short(part.Entry.Ref)
+		pin := part.Entry.Ref
 		switch {
 		case part.Problem != "":
 			fmt.Fprintf(&out, "- ✗ %s at %s: %s\n", part.Entry.Shown(), pin, part.Problem)
@@ -701,7 +701,7 @@ func stepped(steps []extensions.PackStep) string {
 func (v *Verbs) packs(cfg *config.Config) string {
 	records := v.service.host.Packs(cfg)
 	if len(records) == 0 {
-		return "The profile installed no pack. /extensions pack show <file or https address> says what one would do."
+		return "No packs yet."
 	}
 	var out strings.Builder
 	for _, record := range records {

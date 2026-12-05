@@ -36,7 +36,7 @@ var stepKeys = []keys.Action{
 	{ID: "setup.skip", Context: stepsContext, Label: "skip", Doc: "Skip or restore the selected step", Default: []string{"s"}},
 	{ID: "setup.try", Context: stepsContext, Label: "try", Doc: "Try the selected step",
 		Default: []string{"t"}},
-	{ID: "setup.next", Context: stepsContext, Label: "next", Doc: "Go to the next unfinished step", Default: []string{"n"}},
+	{ID: "setup.next", Context: stepsContext, Label: "next", Doc: "Go to the next unfinished step"},
 	{ID: "setup.finish", Context: stepsContext, Label: "finish", Doc: "Finish setup (reopen it with /setup)",
 		Default: []string{"f"}},
 }
@@ -181,7 +181,7 @@ func (f *firstRun) show(kit *tui.Kit, argument string) tea.Cmd {
 				if err != nil {
 					return kit.WM.Toast(tui.Reason(err), wm.Warn, wm.DefaultToastTTL)
 				}
-				return kit.WM.Toast("Setup complete. Reopen it with /setup.", wm.Success, wm.DefaultToastTTL)
+				return kit.WM.Toast("Setup is complete, and /setup reopens it.", wm.Success, wm.DefaultToastTTL)
 			}
 		})
 	}
@@ -235,11 +235,16 @@ func (f *firstRun) build(kit *tui.Kit) tea.Cmd {
 		Shared:  []string{stepsContext},
 		Primary: "setup.open",
 		Columns: []render.Column{{}, {}, {}, {Flex: 1}},
-		Intro:   f.intro,
-		Rows:    f.rows,
-		Detail:  f.detail,
-		Empty:   func() string { return tui.Waiting(f.loaded, f.err, "No setup steps are available.") },
-		Hints:   f.hints,
+		// The intro is static and whether setup is complete sits in the frame's trailer, so no row moves when the plan changes
+		Intro: func() []string {
+			return []string{"Each step opens a settings page. Nothing is sent until you make a choice there."}
+		},
+		Status: f.status,
+		Rows:   f.rows,
+		Detail: f.detail,
+		Facts:  f.facts,
+		Empty:  func() string { return tui.Waiting(f.loaded, f.err, "No setup steps yet.") },
+		Hints:  f.hints,
 		Actions: map[string]func(*cards.List, int) tea.Cmd{
 			"setup.open":   f.use,
 			"setup.skip":   f.skip,
@@ -267,7 +272,7 @@ func (f *firstRun) build(kit *tui.Kit) tea.Cmd {
 		if f.plan.Finished || len(f.plan.Left()) == 0 {
 			return nil
 		}
-		return kit.WM.Toast("Progress saved. Continue with /setup.", wm.Info, wm.DefaultToastTTL)
+		return kit.WM.Toast("Saved your setup progress, and /setup continues it.", wm.Info, wm.DefaultToastTTL)
 	})
 	return cmd
 }
@@ -283,7 +288,10 @@ func (f *firstRun) read(then func() tea.Cmd) tea.Cmd {
 				if f.list != nil {
 					f.list.Refresh()
 				}
-				return nil
+				if f.hub != nil {
+					return f.hub.Fail(tui.Reason(err))
+				}
+				return wm.Notify(tui.Reason(err), wm.Error)
 			}
 			f.steps, f.here, f.progress = steps, here, progress
 			f.made()
@@ -331,7 +339,7 @@ func (f *firstRun) mark(mark, about string, then func() tea.Cmd) tea.Cmd {
 // Ends a first run nothing of which waits any more, saying so
 func (f *firstRun) ended() tea.Cmd {
 	return tea.Batch(f.mark(setup.MarkFinish, "", nil),
-		f.hub.Done("Setup complete. Reopen it with /setup."))
+		f.hub.Done("Setup is complete, and /setup reopens it."))
 }
 
 // Puts the cursor on the step in view
@@ -362,21 +370,12 @@ func (f *firstRun) wayChosen(way string) tea.Cmd {
 	return f.current()
 }
 
-// Lines above the steps: what the screen is, and how the first run stands
-func (f *firstRun) intro() []string {
-	lines := []string{"Each step opens a settings page. Nothing is sent " +
-		"until you make a choice there."}
-	switch needs := f.plan.Needs; {
-	case f.plan.Finished:
-		lines = append(lines, "Setup complete. You can still change these settings.")
-	case len(needs) > 0:
-		var titles []string
-		for _, step := range needs {
-			titles = append(titles, step.Title)
-		}
-		lines = append(lines, render.Warm("The agent can't reply until "+strs.Lower(strs.And(titles))+" is set up.", f.kit.Env.Theme))
+// status returns the frame's trailer: whether setup is complete.
+func (f *firstRun) status() string {
+	if f.plan.Finished {
+		return "Complete"
 	}
-	return lines
+	return ""
 }
 
 // Cells of the rows: the way chosen first, then each step with its mark, how it stands and what was found of it
@@ -432,26 +431,31 @@ func standing(r firstrun.Row) string {
 	return said
 }
 
-// What the row in hand is about: what the step is for, what was found, what can be taken, and what a try found
+// detail returns the lines about the selected row: what the step is for, what was found, and what a try found.
 func (f *firstRun) detail(i int) []string {
 	if i < 0 || i >= len(f.shown) {
 		return nil
 	}
 	if f.shown[i].way {
-		return []string{wayWords[f.plan.Way][1] + ". Press Enter to change the setup mode."}
+		return []string{wayWords[f.plan.Way][1] + "."}
 	}
 	step := f.shown[i].step.Step
 	lines := []string{step.About}
 	if step.Found.Said != "" {
 		lines = append(lines, step.Found.Said)
 	}
-	if len(step.Found.Offers) > 0 {
-		lines = append(lines, "Found here: "+strs.And(step.Found.Offers)+".")
-	}
 	if tried, ok := f.proofs[step.ID]; ok {
 		lines = append(lines, tried.said)
 	}
 	return lines
+}
+
+// facts returns the selected step's labeled values: what this computer has that the step can use.
+func (f *firstRun) facts(i int) []render.Fact {
+	if i < 0 || i >= len(f.shown) || f.shown[i].way {
+		return nil
+	}
+	return []render.Fact{{Label: "Found here", Value: strs.Capital(strs.And(f.shown[i].step.Step.Found.Offers))}}
 }
 
 // Buttons of the row in hand
@@ -514,7 +518,7 @@ func (f *firstRun) openStep(step firstrun.Step) tea.Cmd {
 	case step.Slash != "":
 		cmd, ok := f.kit.Slash(step.Slash)
 		if !ok {
-			return tea.Batch(view, f.hub.Fail(step.Title+" has no page in this window. Type "+step.Slash+" where it has one."))
+			return tea.Batch(view, f.hub.Fail(step.Title+" has no page in this window. Type "+step.Slash+" in a window with that page."))
 		}
 		page = cmd
 	default:
@@ -583,7 +587,7 @@ func (f *firstRun) next() tea.Cmd {
 	}
 	id := f.plan.Next(from)
 	if id == "" {
-		return f.hub.Done("All steps are complete. Select Finish to close setup.")
+		return f.hub.Done("All steps are complete.")
 	}
 	if at := slices.IndexFunc(f.shown, func(r row) bool { return !r.way && r.step.Step.ID == id }); at >= 0 {
 		f.list.Select(at)
@@ -595,7 +599,7 @@ func (f *firstRun) next() tea.Cmd {
 func (f *firstRun) end() tea.Cmd {
 	return f.mark(setup.MarkFinish, "", func() tea.Cmd {
 		return tea.Batch(f.kit.WM.DismissCard(f.hub),
-			f.kit.WM.Toast("Setup complete. Reopen it with /setup.", wm.Success, wm.DefaultToastTTL))
+			f.kit.WM.Toast("Setup is complete, and /setup reopens it.", wm.Success, wm.DefaultToastTTL))
 	})
 }
 
@@ -656,6 +660,9 @@ func (f *firstRun) blank() tea.Cmd {
 		response, err := f.service.Blank(ctx, &setupv1.BlankRequest{})
 		return func() tea.Cmd {
 			loaded, failed, blanks = true, err, response.GetBlanks()
+			if err != nil {
+				return f.hub.Fail(tui.Reason(err))
+			}
 			return nil
 		}
 	}))

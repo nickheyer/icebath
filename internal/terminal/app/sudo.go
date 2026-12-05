@@ -64,8 +64,8 @@ func listenSudo(kit *tui.Kit, service terminalv1connect.SudoServiceClient) tea.C
 	}
 }
 
-// Shows the form asking the sudo password over whatever is in front, once for an ask, and answers the ask with what is typed. Leaving it
-// declines the ask
+// promptSudo shows the sudo password form over the current view, once per ask, and answers the ask with the typed password. Leaving the
+// form declines the ask.
 func promptSudo(kit *tui.Kit, service terminalv1connect.SudoServiceClient, shown map[string]*cards.Hub, ask *terminalv1.SudoAsk) tea.Cmd {
 	id := ask.GetId()
 	if _, open := shown[id]; open {
@@ -91,9 +91,11 @@ func promptSudo(kit *tui.Kit, service terminalv1connect.SudoServiceClient, shown
 			}
 		})
 	}
-	intro := []string{"icebath needs your sudo password to run this as root:", "`" + strs.Clip(ask.GetCommand(), 200) + "`"}
+	intro := []string{"icebath needs your sudo password to run this command as root:", ask.GetCommand()}
+	// A toast reports a password that sudo turned down, so the form reads the same every time it asks
+	var refused tea.Cmd
 	if ask.GetAgain() {
-		intro = append([]string{"Sudo turned down the password given for it. Type it again."}, intro...)
+		refused = wm.Notify("Sudo turned down the password. Type it again.", wm.Warn)
 	}
 	var hub *cards.Hub
 	form := cards.NewForm(kit.Env, cards.FormSpec{
@@ -114,5 +116,5 @@ func promptSudo(kit *tui.Kit, service terminalv1connect.SudoServiceClient, shown
 	// appears never reach its field
 	hub.Prompted()
 	shown[id] = hub
-	return kit.WM.ShowOverlay(hub)
+	return tea.Batch(refused, kit.WM.ShowOverlay(hub))
 }

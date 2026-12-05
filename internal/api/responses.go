@@ -13,6 +13,7 @@ import (
 	apiconfig "github.com/nickheyer/icebath/v2/internal/api/config"
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/runner"
+	"github.com/nickheyer/icebath/v2/internal/sessions"
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
@@ -111,7 +112,8 @@ func conversationName(raw json.RawMessage) string {
 	return strings.TrimSpace(held.ID)
 }
 
-// The text with all past the most characters told of a tool result cut off, and a note of how much went
+// clipped returns a tool result within the "Tool result length" limit, the context budget for tool results that a client sends back to
+// its model as history. A longer result ends with a line saying how many characters were left out. A limit of 0 keeps it whole.
 func clipped(text string, limit int) string {
 	if limit <= 0 || utf8.RuneCountInString(text) <= limit {
 		return text
@@ -294,8 +296,8 @@ func (a *API) store(cfg *config.Config, id string, answer map[string]any, sessio
 	})
 }
 
-// Answers a request of the responses API: the agent answers what the input ends with, going on from an answer kept before, in a
-// conversation the program names, or in the conversation the input tells
+// respond answers a responses API request: the agent answers the end of the input, continuing from a saved answer, in a conversation the
+// program specifies, or in the conversation the input gives.
 func (a *API) respond(w http.ResponseWriter, r *http.Request, cfg *config.Config) error {
 	var raw json.RawMessage
 	if err := Decode(w, r, &raw); err != nil {
@@ -343,7 +345,7 @@ func (a *API) respond(w http.ResponseWriter, r *http.Request, cfg *config.Config
 		if err != nil {
 			return err
 		}
-		if session, err = a.open(ctx, cfg, store, key, strs.Clip(asked.first, 60), asked.history); err != nil {
+		if session, err = a.open(ctx, cfg, store, key, sessions.DeriveTitle(asked.first, ""), asked.history); err != nil {
 			return err
 		}
 		if name != "" {
@@ -376,7 +378,7 @@ func (a *API) respond(w http.ResponseWriter, r *http.Request, cfg *config.Config
 	}
 	answering := &responding{id: "resp_" + strs.Random(14), model: strs.Filled(strings.TrimSpace(body.Model), modelName(cfg)),
 		created: time.Now().Unix(), limit: cfg.GetInt(apiconfig.ToolOutputLimit), calls: map[string]int{}, message: -1, reasoning: -1}
-	ask := asking{session: session, title: strs.Clip(asked.first, 60), text: strs.Filled(strings.TrimSpace(asked.last.text), lookAt),
+	ask := asking{session: session, title: sessions.DeriveTitle(asked.first, ""), text: strs.Filled(strings.TrimSpace(asked.last.text), lookAt),
 		media: asked.last.media, system: asked.system, route: a.route(cfg, body.Model, body.Provider), tuning: tuning}
 	headers := map[string]string{sessionHeader: session}
 	if key != "" {

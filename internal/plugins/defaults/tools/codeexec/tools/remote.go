@@ -162,7 +162,7 @@ func (r *registrant) spawnRemote(ctx context.Context, call *tools.Call, env term
 			}
 		}
 		if pid == "" || strings.IndexFunc(pid, func(r rune) bool { return !unicode.IsDigit(r) }) >= 0 {
-			log.Warn().Msg("remote kernel spawn returned no PID: " + strings.TrimSpace(started.Output))
+			log.Warn().Msg("A remote kernel spawn did not return a PID: " + strings.TrimSpace(started.Output))
 			return nil
 		}
 		candidate := &remoteKernel{key: k, env: env, dir: dir, pid: pid, token: secret, used: time.Now(), idle: idle, pinned: call.Env.Delegated != nil}

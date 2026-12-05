@@ -3,12 +3,13 @@ package app
 import (
 	"errors"
 	"fmt"
+	"path/filepath"
+	"slices"
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/nickheyer/icebath/v2/internal/app/known"
-	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	backupv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/backup/v1"
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/backup/v1/backupv1connect"
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/profile/v1/profilev1connect"
@@ -28,8 +29,8 @@ const (
 	rows
 )
 
-// The list of archives: each with when and why it was taken, its size and who signed it, then the rows that take one, bring one in from a
-// file, check the databases and open the snapshots
+// archives is the archive list: each archive's creation time, reason, size and signer, then the rows that take a new archive, import an
+// archive from a file, check the databases and open the snapshots.
 type archives struct {
 	kit      *tui.Kit
 	service  backupv1connect.BackupServiceClient
@@ -39,6 +40,8 @@ type archives struct {
 	listed   *backupv1.ArchivesResponse
 	loaded   bool
 	err      error
+	// reading is the number of the busy note that shows while the archives are read
+	reading int
 }
 
 func (a *archives) open() tea.Cmd {
@@ -50,21 +53,15 @@ func (a *archives) open() tea.Cmd {
 		Context: cards.HubContext,
 		Primary: "hub.use",
 		Columns: []render.Column{{}, {}, {}, {}},
-		Intro: func() []string {
-			if a.listed == nil {
-				return nil
-			}
-			return []string{"Archives in " + fsx.Tilde(a.listed.GetFolder()) + ". " + a.schedule()}
-		},
 		Rows: func() [][]string {
 			var out [][]string
 			for _, one := range a.archives() {
 				out = append(out, a.cells(one))
 			}
 			if a.loaded && a.err == nil {
-				out = append(out, []string{"Create backup", "", "", render.Dim(t.Glyphs.Forward, t)},
-					[]string{"Restore file", "", "", render.Dim(t.Glyphs.Forward, t)},
-					[]string{"Check databases", "", "", ""}, []string{"Snapshots", "", "", render.Dim(t.Glyphs.Forward, t)})
+				opens := render.Dim(t.Glyphs.Forward, t)
+				out = append(out, []string{"Create backup", opens, "", ""}, []string{"Restore file", opens, "", ""},
+					[]string{"Check databases", "", "", ""}, []string{"Snapshots", opens, "", ""})
 			}
 			return out
 		},
@@ -82,6 +79,15 @@ func (a *archives) open() tea.Cmd {
 				rowImport:    "Restore a local archive from this or another installation.",
 				rowCheck:     "Check all databases and restore any that are damaged from snapshots.",
 				rowSnapshots: "Quick snapshots of settings, sessions and keys, taken on a schedule and before updates and restores."}[a.extra(i)]}
+		},
+		Facts: func(i int) []render.Fact {
+			if one := a.at(i); one != nil {
+				return a.facts(one)
+			}
+			if a.extra(i) == rowTake {
+				return a.scheduleFacts()
+			}
+			return nil
 		},
 		Empty: func() string { return tui.Waiting(a.loaded, a.err, "") },
 		Free:  map[string]bool{"hub.add": true, "hub.refresh": true},
@@ -118,7 +124,7 @@ func (a *archives) open() tea.Cmd {
 				return nil
 			},
 			"hub.refresh": func(*cards.List, int) tea.Cmd {
-				a.hub.Busy("Reading the archives...")
+				a.reading = a.hub.Busy("Reading the archives...")
 				return a.load()
 			},
 		},
@@ -126,7 +132,7 @@ func (a *archives) open() tea.Cmd {
 	a.list.ToggleDetail()
 	hub, cmd := a.kit.Show(Screen, a.list)
 	a.hub = hub
-	a.hub.Busy("Reading the archives...")
+	a.reading = a.hub.Busy("Reading the archives...")
 	return tea.Batch(cmd, a.load())
 }
 
@@ -148,27 +154,25 @@ func (a *archives) extra(i int) int {
 	return min(max(i-len(a.archives()), 0), rows-1)
 }
 
-// A sentence of how the schedule stands
-func (a *archives) schedule() string {
+// scheduleFacts returns the labeled values about where archives are saved and the backup schedule, which the create row shows under the
+// list: the folder, what the schedule takes, when it takes the next one, and why the last scheduled one failed.
+func (a *archives) scheduleFacts() []render.Fact {
+	kind := "Snapshots"
 	switch a.listed.GetSchedule() {
 	case "off":
-		return "No scheduled backups."
+		kind = "Off"
 	case "full":
-		return "Full backups are scheduled" + a.next()
+		kind = "Full backups"
 	}
-	return "Snapshots are scheduled" + a.next()
-}
-
-// When the schedule takes its next one, as the end of a sentence
-func (a *archives) next() string {
-	text := "."
-	if next := a.listed.GetNext(); next != nil {
-		text = ", next " + render.Relative(next.AsTime()) + "."
+	next, failed := "", ""
+	if at := a.listed.GetNext(); at != nil && kind != "Off" {
+		next = render.Relative(at.AsTime())
 	}
 	if last := a.listed.GetLast(); last != nil && last.GetFailure() != "" {
-		text += " The last one failed: " + last.GetFailure()
+		failed = render.Warm(strs.Full(last.GetFailure()), a.kit.Env.Theme)
 	}
-	return text
+	return []render.Fact{{Label: "Folder", Value: filepath.Clean(a.listed.GetFolder())}, {Label: "Schedule", Value: kind},
+		{Label: "Next", Value: next}, {Label: "Last failure", Value: failed}}
 }
 
 // Words of why an archive was taken
@@ -200,7 +204,7 @@ func (a *archives) signer(signer string) string {
 	return render.Warm("Not signed", t)
 }
 
-// Cells of an archive: when, why, how big, and who signed it
+// cells returns an archive's row cells: when, why, its size, and who signed it.
 func (a *archives) cells(one *backupv1.Archive) []string {
 	t := a.kit.Env.Theme
 	if one.GetProblem() != "" {
@@ -210,48 +214,57 @@ func (a *archives) cells(one *backupv1.Archive) []string {
 		a.signer(one.GetSigner())}
 }
 
-// Lines under the list about an archive
+// detail returns the line under the list about an archive: why it can't be read, when it can't.
 func (a *archives) detail(one *backupv1.Archive) []string {
-	t := a.kit.Env.Theme
 	if one.GetProblem() != "" {
-		return []string{fsx.Tilde(one.GetPath()), render.Warm(strs.Full(one.GetProblem()), t)}
+		return []string{render.Warm(strs.Full(one.GetProblem()), a.kit.Env.Theme)}
 	}
-	what := strs.And(one.GetProfiles())
-	if one.GetShared() {
-		what += ", and what every profile shares"
-	}
-	lines := []string{fsx.Tilde(one.GetPath()), render.Dim(fmt.Sprintf("%s, %s before compression, of %s.", strs.Count(int(one.GetFiles()),
-		"file"), strs.Size(float64(one.GetBytes())), what), t)}
-	if !one.GetSecrets() {
-		lines = append(lines, render.Dim("It contains no keys or passwords.", t))
-	}
-	if left := one.GetLeft(); len(left) > 0 {
-		lines = append(lines, render.Dim("Left out: "+strs.And(left)+".", t))
-	}
-	if failed := one.GetFailed(); len(failed) > 0 {
-		lines = append(lines, render.Warm(strs.Count(len(failed), "file")+" could not be taken: "+strings.Join(failed[:min(3, len(failed))], "; "),
-			t))
-	}
-	if one.GetVersion() != "" {
-		lines = append(lines, render.Dim("Taken by icebath "+one.GetVersion()+" on "+one.GetHost()+".", t))
-	}
-	return lines
+	return nil
 }
 
-// Reads the archives again
+// facts returns an archive's labeled values under the list: its path, contents, file count, size before compression, whether it has
+// keys, what it left out, and the icebath and computer that made it.
+func (a *archives) facts(one *backupv1.Archive) []render.Fact {
+	path := render.Fact{Label: "Path", Value: filepath.Clean(one.GetPath())}
+	if one.GetProblem() != "" {
+		return []render.Fact{path}
+	}
+	parts := slices.Clone(one.GetProfiles())
+	if one.GetShared() {
+		parts = append(parts, "shared data")
+	}
+	secrets := "Included"
+	if !one.GetSecrets() {
+		secrets = "Not included"
+	}
+	made := ""
+	if one.GetVersion() != "" {
+		made = "icebath " + one.GetVersion() + " on " + one.GetHost()
+	}
+	return []render.Fact{
+		path,
+		{Label: "Contents", Value: strs.Capital(strs.And(parts))},
+		{Label: "Files", Value: strs.Number(float64(one.GetFiles()))},
+		{Label: "Size", Value: strs.Size(float64(one.GetBytes())) + " before compression"},
+		{Label: "Keys", Value: secrets},
+		{Label: "Left out", Value: strs.Capital(strs.And(one.GetLeft()))},
+		{Label: "Not saved", Value: render.Warm(strs.And(one.GetFailed()), a.kit.Env.Theme)},
+		{Label: "Made by", Value: made},
+	}
+}
+
+// load reads the archives again and ends the reading's busy note. A failed read raises a toast with the reason.
 func (a *archives) load() tea.Cmd {
 	return tui.AsyncTo(a.hub, func() func() tea.Cmd {
 		listed, err := a.service.Archives(a.kit.Env.Ctx, &backupv1.ArchivesRequest{})
 		return func() tea.Cmd {
 			a.loaded, a.err = true, err
-			if a.hub.Waiting() {
-				a.hub.Quiet()
-			}
-			if err == nil {
-				a.listed = listed
-			} else if len(a.archives()) > 0 {
+			a.hub.Over(a.reading)
+			if err != nil {
+				a.list.Refresh()
 				return a.hub.Fail(tui.Reason(err))
 			}
+			a.listed = listed
 			a.list.Refresh()
 			return nil
 		}
@@ -326,17 +339,17 @@ func confirm(r *restoring, question string) tea.Cmd {
 	})
 }
 
-// Asks the file of an archive from anywhere on this computer, then what of it to write back
+// bring asks for an archive file from anywhere on this computer, then which parts of it to restore.
 func (a *archives) bring() tea.Cmd {
 	field := cards.Field{ID: "file", Label: "Archive", Path: cards.PathFile, Required: true}
 	return a.kit.Ask(a.hub, "Restore file", field, "Next", func(text string) tea.Cmd {
-		a.hub.Busy("Reading the archive...")
+		note := a.hub.Busy("Reading the archive...")
 		return tui.Call(a.hub, func() (*backupv1.Done, error) {
 			return verified(a.kit, a.service, &backupv1.VerifyRequest{Path: text})
 		}, func(done *backupv1.Done) tea.Cmd {
-			a.hub.Quiet()
+			a.hub.Over(note)
 			if len(done.GetProblems()) > 0 && done.GetSigner() != "other" && done.GetSigner() != "unsigned" {
-				return a.hub.Fail("The archive is damaged: " + strings.Join(done.GetProblems()[:min(3, len(done.GetProblems()))], " "))
+				return a.hub.Fail("The archive is damaged: " + strings.Join(done.GetProblems(), " "))
 			}
 			one := done.GetArchive()
 			return a.restore(one.GetPath(), one.GetName(), one.GetProfiles(), one.GetShared())
@@ -369,11 +382,11 @@ func verified(kit *tui.Kit, service backupv1connect.BackupServiceClient, request
 // take asks what a backup has and where it goes, then takes it on a job page.
 // The profiles are picked from this installation's profiles, read off the UI loop first.
 func (a *archives) take() tea.Cmd {
-	a.hub.Busy("Reading the profiles...")
+	note := a.hub.Busy("Reading the profiles...")
 	return tui.Async(func() func() tea.Cmd {
 		choices := known.Profiles(a.kit.Env.Ctx, a.profiles)
 		return func() tea.Cmd {
-			a.hub.Quiet()
+			a.hub.Over(note)
 			var form *cards.Form
 			form = cards.NewForm(a.kit.Env, cards.FormSpec{
 				Title: "Create backup",
@@ -414,7 +427,7 @@ func (a *archives) create(request *backupv1.CreateRequest) tea.Cmd {
 				return
 			}
 			one := done.GetArchive()
-			out.Line(fmt.Sprintf("Saved %s of %s, %s.", strs.Count(int(one.GetFiles()), "file"), strs.And(one.GetProfiles()),
+			out.Line(fmt.Sprintf("Saved %s from %s, %s.", strs.Count(int(one.GetFiles()), "file"), strs.And(one.GetProfiles()),
 				strs.Size(float64(one.GetSize()))), tui.ToneGood)
 			for _, problem := range done.GetProblems() {
 				out.Line(problem, tui.ToneBad)
@@ -423,7 +436,7 @@ func (a *archives) create(request *backupv1.CreateRequest) tea.Cmd {
 			if pruned := len(done.GetPruned()); pruned > 0 {
 				out.Line("Removed "+strs.Count(pruned, "older archive")+" past those kept.", tui.ToneDim)
 			}
-			outcome.Made, outcome.MadeWhat = fsx.Tilde(one.GetPath()), "Archive"
+			outcome.Made, outcome.MadeWhat = filepath.Clean(one.GetPath()), "Archive"
 		})
 		if outcome.Err == nil && done == nil {
 			outcome.Err = errors.New("The backup ended without a result.")
@@ -523,10 +536,10 @@ func (a *archives) check(mend bool) tea.Cmd {
 				case d.GetFailure() != "":
 					out.Line(fmt.Sprintf("%s is damaged and could not be restored: %s", d.GetTitle(), d.GetFailure()), tui.ToneBad)
 				case d.GetCopy() != "":
-					out.Line(fmt.Sprintf("%s (%s) is damaged: %s The snapshot %s holds a good copy.", d.GetTitle(), fsx.Tilde(d.GetPath()),
+					out.Line(fmt.Sprintf("%s (%s) is damaged: %s The snapshot %s holds a good copy.", d.GetTitle(), filepath.Clean(d.GetPath()),
 						d.GetProblem(), d.GetCopy()), tui.ToneBad)
 				default:
-					out.Line(fmt.Sprintf("%s (%s) is damaged: %s No snapshot holds a good copy.", d.GetTitle(), fsx.Tilde(d.GetPath()),
+					out.Line(fmt.Sprintf("%s (%s) is damaged: %s No snapshot holds a good copy.", d.GetTitle(), filepath.Clean(d.GetPath()),
 						d.GetProblem()), tui.ToneBad)
 				}
 			}

@@ -20,8 +20,8 @@ func Register(host *status.Status, tm *terminal.Terminal) {
 	host.Register(report{terminal: tm})
 }
 
-// Where the agent's commands run: the place in the brief report. Whether it is ready, what its own checks found, the folder commands start
-// in and the sudo password in the full one. And what the machine of a place off this computer runs in the deep one
+// Sections returns where the agent's commands run: the environment in the brief report, its readiness, its own checks, the commands' start
+// folder and the sudo password in the full report, and the remote machine's details in the deep report.
 func (r report) Sections(ctx context.Context, ask status.Ask) []status.Section {
 	cfg := ask.Config
 	backend, err := r.terminal.Configured(cfg)
@@ -97,7 +97,7 @@ func (r report) Sections(ctx context.Context, ask status.Ask) []status.Section {
 			continue
 		}
 		running++
-		item := status.Row{Label: strs.Clip(strs.Line(job.Command), 80), Value: "Process " + strconv.Itoa(job.Pid)}
+		item := status.Row{Label: strs.Line(job.Command), Value: "Process " + strconv.Itoa(job.Pid)}
 		if job.Uptime != nil {
 			item.Value += ", running for " + strs.Rounded(time.Duration(*job.Uptime)*time.Second)
 		}

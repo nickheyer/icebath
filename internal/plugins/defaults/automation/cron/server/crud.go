@@ -167,7 +167,7 @@ func trimmed(p *string) string {
 // Sets what the spec gives on the job and checks the whole job after
 func (s *Scheduler) apply(cfg *config.Config, job *Job, spec Spec, creating bool) error {
 	if spec.Name != nil {
-		job.Name = strs.Clip(trimmed(spec.Name), 80)
+		job.Name = trimmed(spec.Name)
 	}
 	if spec.Prompt != nil {
 		job.Prompt = trimmed(spec.Prompt)

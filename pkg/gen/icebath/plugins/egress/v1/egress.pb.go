@@ -342,7 +342,7 @@ func (x *StatusResponse) GetUncovered() []string {
 type TurnRequest struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	// Hide the keys, else stop hiding them
+	// Hide the keys, otherwise stop hiding them
 	On bool `protobuf:"varint,2,opt,name=on,proto3" json:"on,omitempty"`
 	// Set the proxy up again though it is set up, making tokens for providers added since
 	Again bool `protobuf:"varint,3,opt,name=again,proto3" json:"again,omitempty"`

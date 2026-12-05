@@ -17,7 +17,8 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Longest full text of a page saved to the cache folder
+// maxStored is the character limit for a page's text saved to the cache folder, the bound on one cache file. A longer page's saved copy ends
+// in a line saying where it stops, and a more specific URL reads the rest
 const maxStored = 2_000_000
 
 // Marks of a page cut to its budget: the line in place of the middle left out, the first line of the footer after the tail, and the lead of
@@ -180,7 +181,7 @@ func save(cfg *config.Config, url, content string) string {
 	sum := sha256.Sum256([]byte(url))
 	path := filepath.Join(dir, fmt.Sprintf("%s-%s.md", hostSlug(url), hex.EncodeToString(sum[:])[:10]))
 	if n := utf8.RuneCountInString(content); n > maxStored {
-		content = strs.Head(content, maxStored) + fmt.Sprintf("\n\n[... stored copy truncated at %s chars of %s. Extract a more specific URL for the rest ...]", strs.Thousands(maxStored), strs.Thousands(n))
+		content = strs.Head(content, maxStored) + fmt.Sprintf("\n\n[... stored copy truncated at %s of %s chars. Extract a more specific URL for the rest ...]", strs.Thousands(maxStored), strs.Thousands(n))
 	}
 	if fsx.Write(path, []byte(content), 0o600) != nil {
 		return ""

@@ -121,25 +121,25 @@ func (p *profiles) askStart(flow *tui.Flow, a *adding) tea.Cmd {
 	})
 }
 
-// Asks whether a copy takes the keys and sign-ins of the profile it copies, then whether it takes its chat apps
+// askKeys asks whether a copy gets the source profile's keys and sign-ins, then asks about its chat apps
 func (p *profiles) askKeys(flow *tui.Flow, a *adding) tea.Cmd {
 	keys := []tui.Choice{
-		{ID: "copy", Title: "Copy", Detail: "The API keys and sign-ins of " + a.from + ", copied once"},
+		{ID: "copy", Title: "Copy", Detail: "API keys and sign-ins from " + a.from + ", copied once"},
 		{ID: "none", Title: "None", Detail: "No keys or sign-ins. Add them in the new profile"},
 	}
-	return flow.Pick("Keys and sign-ins of "+a.name+".", keys, "copy", func(choice tui.Choice) tea.Cmd {
+	return flow.Pick("Keys and sign-ins for "+a.name+".", keys, "copy", func(choice tui.Choice) tea.Cmd {
 		return p.askChannels(flow, a, choice.ID == "none")
 	})
 }
 
-// Asks whether a copy takes the chat apps of the profile it copies, then makes it. The bot of an app answers one profile at a time, so a
-// copy leaves them unless asked, and one that takes them is refused while they are connected
+// askChannels asks whether a copy takes over the source profile's chat apps, then creates the copy. An app's bot answers one profile at a
+// time, so a copy leaves the apps unless asked, and a transfer is refused while they are connected
 func (p *profiles) askChannels(flow *tui.Flow, a *adding, bare bool) tea.Cmd {
 	choices := []tui.Choice{
-		{ID: "leave", Title: "Leave", Detail: "The bots of " + a.from + " keep answering " + a.from + " alone"},
+		{ID: "leave", Title: "Leave", Detail: "Bots stay with " + a.from},
 		{ID: "take", Title: "Transfer", Detail: "Transfer bots, settings and access rules. Disable them in " + a.from + " first"},
 	}
-	return flow.PickVerb("Chat apps of "+a.name+".", choices, "leave", "Add", func(choice tui.Choice) tea.Cmd {
+	return flow.PickVerb("Chat apps for "+a.name+".", choices, "leave", "Add", func(choice tui.Choice) tea.Cmd {
 		a.channels = choice.ID == "take"
 		return p.create(flow, a, bare, false)
 	})
@@ -251,34 +251,34 @@ func (p *profiles) askSource(flow *tui.Flow, a *adding) tea.Cmd {
 	})
 }
 
-// Lines of what an install would do: the distribution, where it goes, what it replaces, the keys it uses and the jobs it brings
-func planLines(plan *profilev1.Plan, t theme.Theme) []string {
-	lines := manifestLines(plan.GetManifest(), t)
-	lines = append(lines, "", "From: "+plan.GetProvenance(), "Goes to: "+fsx.Tilde(plan.GetTarget()))
+// planLines returns an install's lines at width w: the distribution, where it comes from and goes, what it replaces, and the scheduled jobs
+// it adds.
+func planLines(plan *profilev1.Plan, w int, t theme.Theme) []string {
+	var existing, cron []string
 	if plan.GetExisting() {
 		if plan.GetDistribution() {
-			lines = append(lines, "", "A profile with that name already exists. Only this distribution's files are replaced.")
+			existing = append(existing, "A profile with that name already exists. Only this distribution's files are replaced.")
 		} else {
-			lines = append(lines, "", render.Warm("A profile with that name already exists, and it is not a distribution. Its SOUL.md, its mcp.json, and any "+
-				"skill or scheduled job with a matching name are replaced. Your memories, sessions, sign-ins and keys file stay.", t))
+			existing = append(existing, render.Warm("A profile with that name already exists, and it is not a distribution. Its SOUL.md, its "+
+				"mcp.json, and any skill or scheduled job with a matching name are replaced. Your memories, sessions, sign-ins and keys file stay.", t))
 		}
 		// An install writes the distribution's settings over the profile's. Only an update leaves them
 		if !plan.GetPreservesConfig() {
-			lines = append(lines, render.Warm("Its settings in config.yaml are replaced with the distribution's when it brings them.", t))
+			existing = append(existing, render.Warm("Its settings in config.yaml are replaced with the distribution's when it brings them.", t))
 		}
 	}
 	if plan.GetHasCron() {
-		lines = append(lines, "", render.Warm("It brings scheduled jobs, which run on their schedules while icebath runs. They are in /cron.", t))
+		cron = []string{render.Warm("It brings scheduled jobs, which run on their schedules while icebath runs. They are in /cron.", t)}
 	}
-	return lines
+	where := render.Facts([]render.Fact{{Label: "From", Value: plan.GetProvenance()}, {Label: "Goes to", Value: filepath.Clean(plan.GetTarget())}}, w, t)
+	return render.Blocks(manifestLines(plan.GetManifest(), w, t), where, existing, cron)
 }
 
-// Last step of installing a distribution: what it would do, installed on enter, a profile of that name replaced after a question. The flow
-// ends with the profile in hand and what to do next, when anything is, in the note
+// planPage returns the last step of installing a distribution: what it would do, installed with enter, and a profile with that name
+// replaced after a question. The flow ends with the selected profile and, when there is a next step, that step in the note.
 func (p *profiles) planPage(flow *tui.Flow, plan *profilev1.Plan, source, name string) *cards.Page {
 	t := p.kit.Env.Theme
 	m := plan.GetManifest()
-	lines := planLines(plan, t)
 	verb := "install"
 	if plan.GetExisting() {
 		verb = "replace"
@@ -300,7 +300,7 @@ func (p *profiles) planPage(flow *tui.Flow, plan *profilev1.Plan, source, name s
 			done := i.plan
 			told := "Installed " + done.GetManifest().GetName() + version(done.GetManifest().GetVersion()) + "."
 			if len(done.GetManifest().GetEnv()) > 0 {
-				told += " It uses keys, so fill in .env.EXAMPLE in " + fsx.Tilde(done.GetTarget()) + " and save it as .env."
+				told += " It uses keys, so fill in .env.EXAMPLE in " + filepath.Clean(done.GetTarget()) + " and save it as .env."
 			}
 			if done.GetHasCron() {
 				told += " It brought scheduled jobs, which run on their schedules while icebath runs. They are in /cron."
@@ -312,7 +312,7 @@ func (p *profiles) planPage(flow *tui.Flow, plan *profilev1.Plan, source, name s
 	page = cards.NewPage(p.kit.Env, cards.PageSpec{
 		Title:   "Add a profile",
 		Key:     "install:" + m.GetName(),
-		Lines:   wrapped(lines),
+		Lines:   func(w int) []string { return planLines(plan, w, t) },
 		Context: cards.HubContext,
 		Hints:   func(*cards.Page) []wm.Hint { return []wm.Hint{{Action: "hub.use", Label: verb}} },
 		Actions: map[string]func(*cards.Page) tea.Cmd{

@@ -122,7 +122,7 @@ func (r *registrant) videoSchema(env *tools.Env) map[string]any {
 	cfg := env.Config
 	service, err := r.services.Active(cfg, generation.Video)
 	if err != nil {
-		return tools.Schema(videoDescription+"\n\nNo video backend is available. Calls will return an error until the user picks one with /videos.", []string{"prompt"},
+		return tools.Schema(videoDescription+"\n\nNo video backend is available. Calls will return an error until the user picks a video backend with /videos.", []string{"prompt"},
 			map[string]any{"prompt": videoProperties()["prompt"]})
 	}
 	videos := service.Videos
@@ -326,7 +326,7 @@ func (r *registrant) upscale(ctx context.Context, call *tools.Call) string {
 		return failure(generation.Image, err.Error(), kind, generation.Chosen(cfg, generation.Image))
 	}
 	if service.Images.Upscale == nil {
-		return failure(generation.Image, service.Title+" does not upscale pictures. The user picks one that does with /images.", "modality_unsupported",
+		return failure(generation.Image, service.Title+" does not upscale pictures. The user can pick an image service that upscales with /images.", "modality_unsupported",
 			service.Name)
 	}
 	asked := 0

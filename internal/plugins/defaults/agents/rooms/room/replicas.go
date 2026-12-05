@@ -481,7 +481,7 @@ func (s *Store) Answered(ctx context.Context, home, id, refused string) error {
 			return err
 		}
 		_, err := t.ExecContext(ctx, `UPDATE outbox SET acked = 1, error = ? WHERE id = ? AND room_id IN (SELECT room_id FROM replicas WHERE `+
-			`home = ?)`, strs.Clip(refused, 1000), id, home)
+			`home = ?)`, refused, id, home)
 		return err
 	})
 }

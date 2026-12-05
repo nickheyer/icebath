@@ -7,8 +7,8 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/config"
 )
 
-// What decides when the jobs of a profile fire: the clock of the scheduler of jobs in this process, or a scheduler outside icebath a plugin
-// brings, such as a service of triggers an extension speaks to. The scheduler's setting picks one for each profile
+// Clock decides when a profile's jobs fire: this process's job scheduler clock, or an outside scheduler that a plugin provides, such as an
+// extension's trigger service. The scheduler setting chooses a clock for each profile
 type Clock struct {
 	// As the scheduler's setting names it, lower case
 	Name, Title, About string

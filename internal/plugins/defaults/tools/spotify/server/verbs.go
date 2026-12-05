@@ -619,11 +619,8 @@ func (v *Verbs) queue(c *call) (string, error) {
 	if current != nil {
 		lines = append(lines, "Now: "+current.Line())
 	}
-	for i, item := range queued[:min(len(queued), 20)] {
+	for i, item := range queued {
 		lines = append(lines, fmt.Sprintf("  %d. %s", i+1, item.Line()))
-	}
-	if len(queued) > 20 {
-		lines = append(lines, fmt.Sprintf("  and %s more", strs.Count(len(queued)-20, "item")))
 	}
 	return strings.Join(lines, "\n"), nil
 }
@@ -717,7 +714,7 @@ func (v *Verbs) signin(c *call) (string, error) {
 	if pasted := c.Rest(0); pasted != "" {
 		s, ok := v.accounts.Signing(c.cfg.Profile(), "")
 		if !ok {
-			return "", errors.New("No sign-in to Spotify waits for an address. /spotify signin starts one.")
+			return "", errors.New("No Spotify sign-in is waiting for an address. Start a sign-in with /spotify signin.")
 		}
 		if err := s.Deliver(pasted); err != nil {
 			return "", err

@@ -119,24 +119,24 @@ func TestMalformedFoldersRefusedInWords(t *testing.T) {
 		files map[string]string
 		words string
 	}{
-		{"empty", map[string]string{Manifest: ""}, "HOOK.yaml of empty is empty, so it declares no hook."},
-		{"blank", map[string]string{Manifest: "{}\n"}, "HOOK.yaml of blank is empty, so it declares no hook."},
-		{"listed", map[string]string{Manifest: "- events\n- command\n"}, "HOOK.yaml of listed is a list, where keys such as events and command were expected."},
-		{"keyed", map[string]string{Manifest: "1: agent:start\n"}, "HOOK.yaml of keyed has a key that is no name"},
-		{"broken", map[string]string{Manifest: "events: [agent:start\ncommand: x\n"}, "HOOK.yaml of broken does not read as YAML: "},
-		{"binary", map[string]string{Manifest: "events: \xff\xfe\n"}, "HOOK.yaml of binary is not text in UTF-8."},
-		{"counted", map[string]string{Manifest: "events: 3\ncommand: x\n"}, "The events in HOOK.yaml of counted are a number, where a list was expected."},
-		{"silent", map[string]string{Manifest: "command: x\n"}, "HOOK.yaml of silent names no events, so its command never runs."},
-		{"blanks", map[string]string{Manifest: "events: ['', ' ']\ncommand: x\n"}, "HOOK.yaml of blanks names no events, so its command never runs."},
-		{"nested", map[string]string{Manifest: "events: [{agent: start}]\ncommand: x\n"}, "An event in HOOK.yaml of nested is a mapping, where the name of an event was expected."},
-		{"typo", map[string]string{Manifest: "events: [agent:strat]\ncommand: x\n"}, "HOOK.yaml of typo names the event agent:strat, which is no event a hook runs on."},
-		{"plugin", map[string]string{Manifest: "events: [transform_api_error_classification]\ncommand: x\n"}, "names the event transform_api_error_classification, which is no event a hook runs on."},
-		{"idle", map[string]string{Manifest: "events: [agent:end]\n"}, "HOOK.yaml of idle names no command, so nothing runs on its events."},
+		{"empty", map[string]string{Manifest: ""}, "HOOK.yaml in empty is empty, so it does not declare a hook."},
+		{"blank", map[string]string{Manifest: "{}\n"}, "HOOK.yaml in blank is empty, so it does not declare a hook."},
+		{"listed", map[string]string{Manifest: "- events\n- command\n"}, "HOOK.yaml in listed is a list instead of keys such as events and command."},
+		{"keyed", map[string]string{Manifest: "1: agent:start\n"}, "HOOK.yaml in keyed has a key that is not a name"},
+		{"broken", map[string]string{Manifest: "events: [agent:start\ncommand: x\n"}, "HOOK.yaml in broken is not valid YAML: "},
+		{"binary", map[string]string{Manifest: "events: \xff\xfe\n"}, "HOOK.yaml in binary is not UTF-8 text."},
+		{"counted", map[string]string{Manifest: "events: 3\ncommand: x\n"}, "The events in HOOK.yaml in counted are a number instead of a list."},
+		{"silent", map[string]string{Manifest: "command: x\n"}, "HOOK.yaml in silent has no events, so its command never runs."},
+		{"blanks", map[string]string{Manifest: "events: ['', ' ']\ncommand: x\n"}, "HOOK.yaml in blanks has no events, so its command never runs."},
+		{"nested", map[string]string{Manifest: "events: [{agent: start}]\ncommand: x\n"}, "An event in HOOK.yaml in nested is a mapping instead of an event name."},
+		{"typo", map[string]string{Manifest: "events: [agent:strat]\ncommand: x\n"}, "HOOK.yaml in typo has the event agent:strat, which is not a hook event."},
+		{"plugin", map[string]string{Manifest: "events: [transform_api_error_classification]\ncommand: x\n"}, "has the event transform_api_error_classification, which is not a hook event."},
+		{"idle", map[string]string{Manifest: "events: [agent:end]\n"}, "HOOK.yaml in idle has no command, so nothing runs on its events."},
 		{"python", map[string]string{Manifest: "events: [agent:end]\n", "handler.py": "def handle(): pass\n"}, "Its handler.py is Python source, which icebath does not load"},
-		{"argued", map[string]string{Manifest: "events: [agent:end]\ncommand: [notify, now]\n"}, "The command in HOOK.yaml of argued is a list, where text was expected."},
-		{"quoted", map[string]string{Manifest: "events: [agent:end]\ncommand: \"notify 'now\"\n"}, "The command in HOOK.yaml of quoted can't be read, because its quotes or escapes are not closed."},
-		{"named", map[string]string{Manifest: "name: [a, b]\nevents: [agent:end]\ncommand: x\n"}, "The name in HOOK.yaml of named is a list, where text was expected."},
-		{"described", map[string]string{Manifest: "description: {a: b}\nevents: [agent:end]\ncommand: x\n"}, "The description in HOOK.yaml of described is a mapping, where text was expected."},
+		{"argued", map[string]string{Manifest: "events: [agent:end]\ncommand: [notify, now]\n"}, "The command in HOOK.yaml in argued is a list instead of text."},
+		{"quoted", map[string]string{Manifest: "events: [agent:end]\ncommand: \"notify 'now\"\n"}, "The command in HOOK.yaml in quoted can't be read, because its quotes or escapes are not closed."},
+		{"named", map[string]string{Manifest: "name: [a, b]\nevents: [agent:end]\ncommand: x\n"}, "The name in HOOK.yaml in named is a list instead of text."},
+		{"described", map[string]string{Manifest: "description: {a: b}\nevents: [agent:end]\ncommand: x\n"}, "The description in HOOK.yaml in described is a mapping instead of text."},
 	}
 	root := t.TempDir()
 	for _, c := range cases {
@@ -166,7 +166,7 @@ func TestTimeoutsReadAsAlphaReadsThem(t *testing.T) {
 		}
 	}
 	dir := folder(t, root, "extra", map[string]string{Manifest: "events: [agent:end]\ncommand: x\ncomand: y\n"})
-	if f, err := Read(dir, known); err != nil || len(f.Notes) != 1 || !strings.Contains(f.Notes[0], "the key comand, which icebath does not read") {
+	if f, err := Read(dir, known); err != nil || len(f.Notes) != 1 || !strings.Contains(f.Notes[0], "the key comand, which icebath ignores") {
 		t.Errorf("a key icebath does not read: notes %v (%v)", f.Notes, err)
 	}
 }
@@ -225,7 +225,7 @@ func TestContextsAsHookFoldersReadThem(t *testing.T) {
 	long := strings.Repeat("é", 600)
 	start := Context(AgentStart, map[string]any{"platform": "telegram", "session_id": "s1", "user_message": long}, chat)
 	want := map[string]any{"platform": "telegram", "user_id": "u1", "chat_id": "c9", "thread_id": "t2", "chat_type": "dm", "session_id": "s1",
-		"message": strings.Repeat("é", 500)}
+		"message": long}
 	if !reflect.DeepEqual(start, want) {
 		t.Fatalf("agent:start %v\nwant %v", start, want)
 	}

@@ -93,7 +93,7 @@ func (s *screens) Screens(conn *connect.Client) []tui.Screen {
 	}
 }
 
-// Pages of the installed extensions of the profile as a search of Settings finds them, each holding the settings of its extension
+// pages returns the profile's installed extensions as pages a Settings search finds, each with its extension's settings.
 func pages(kit *tui.Kit, service extensionsv1connect.ExtensionServiceClient, name string) []tui.Page {
 	response, err := service.List(kit.Env.Ctx, &extensionsv1.ListRequest{Profile: name})
 	if err != nil {
@@ -101,7 +101,7 @@ func pages(kit *tui.Kit, service extensionsv1connect.ExtensionServiceClient, nam
 	}
 	var out []tui.Page
 	for _, e := range response.GetExtensions() {
-		out = append(out, tui.Page{Title: e.GetTitle(), About: strs.Opening(e.GetDescription()),
+		out = append(out, tui.Page{Title: e.GetTitle(), About: strs.Line(e.GetDescription()),
 			Words: strings.Join(append([]string{e.GetName()}, e.GetTags()...), " "), Argument: e.GetName(),
 			Keys: []string{extensionsconfig.Section(e.GetName()) + "."}})
 	}

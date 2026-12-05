@@ -44,7 +44,7 @@ func notebook(data []byte, name string) (string, error) {
 		}
 	}
 	if len(cells) == 0 {
-		return "", fail("Notebook contains no cells")
+		return "", fail("Notebook has no cells")
 	}
 	counts := map[string]int{}
 	var lines []string
@@ -67,7 +67,7 @@ func notebook(data []byte, name string) (string, error) {
 			lines = append(lines, fmt.Sprintf("# ── Output (cell %d) ──", counts[kind]), strings.TrimRight(out, "\n"), "")
 		}
 	}
-	return joined(lines, "Notebook contains no readable cells")
+	return joined(lines, "Notebook has no readable cells")
 }
 
 func cellLabel(kind string) string {

@@ -370,7 +370,7 @@ func (e *statusError) message() string {
 		if text == "" || strings.HasPrefix(text, "<") {
 			return e.Error()
 		}
-		return strs.Head(text, 500)
+		return text
 	}
 	code := strings.TrimSpace(detail["code"].String())
 	message := cmp.Or(strings.TrimSpace(detail["error"].String()), text)

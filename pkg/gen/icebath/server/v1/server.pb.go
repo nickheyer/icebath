@@ -132,7 +132,7 @@ func (x *HealthResponse) GetProblems() []*Problem {
 // Something of icebath that is not well
 type Problem struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// What it is, by the name a person controls it by, and what a person calls it
+	// What it is, by the name a user controls it by, and what a user calls it
 	Name  string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
 	Title string `protobuf:"bytes,2,opt,name=title,proto3" json:"title,omitempty"`
 	// Why it is not well, a sentence

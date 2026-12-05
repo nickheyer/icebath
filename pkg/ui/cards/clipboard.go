@@ -15,13 +15,18 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// Folder under Pasted the images pasted from the clipboard are kept in
+// clips returns the folder under Pasted where clipboard images are saved.
 func (c *Composer) clips() string {
 	base := c.Pasted
 	if base == "" {
-		base = filepath.Join(os.TempDir(), "icebath-attached")
+		base = PastedFallback()
 	}
 	return filepath.Join(base, "clipboard")
+}
+
+// PastedFallback returns the folder in the temporary folder where a composer with an empty Pasted saves clipboard images.
+func PastedFallback() string {
+	return filepath.Join(os.TempDir(), "icebath-attached")
 }
 
 // Attaches the image on the clipboard to the message being written, as /paste and its key do: read off the UI loop within its limit, kept

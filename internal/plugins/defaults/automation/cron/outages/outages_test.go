@@ -31,7 +31,7 @@ func TestRetryOfAnUnreachableModel(t *testing.T) {
 		// A fourth failure ends the ladder after its three rungs, the job left to its next run
 		next, ended := Plan(retry, Unreachable, true, daily, time.Now(), "every 24h")
 		if next != nil || ended != 3 {
-			t.Fatalf("after every rung: %+v, ended after %d; want no retry after 3", next, ended)
+			t.Fatalf("after the last rung, the next retry is %+v and the ladder ended after %d, want nil and 3", next, ended)
 		}
 		if said := Spent(ended); !strings.Contains(said, "3 times, after 5, 15 and 30 minutes") || !strings.HasSuffix(said, ".") {
 			t.Fatalf("spent words %q", said)

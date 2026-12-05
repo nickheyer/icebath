@@ -91,8 +91,6 @@ const (
 	LeafGrouping = "tool_progress_grouping"
 	// Those messages are taken away once the reply is in
 	LeafCleanup = "cleanup_progress"
-	// Characters of what a call works on that a line shows
-	LeafPreview = "tool_preview_length"
 	// Replies show as they are written
 	LeafStreaming = "streaming"
 	// What the agent writes on the way to its answer shows
@@ -177,14 +175,6 @@ const (
 func ProgressCleanup(name string) string {
 	return Display(name, LeafCleanup)
 }
-
-// Key of the setting that says how many characters of what a tool call works on a line of tool progress of the app of the name shows
-func ProgressPreview(name string) string {
-	return Display(name, LeafPreview)
-}
-
-// PreviewBuiltIn is the default preview length in characters.
-const PreviewBuiltIn = 40
 
 // Lets /verbose typed in a chat change what the chats of its app are shown of the tools a reply runs
 const ProgressCommand = Key + ".tool_progress_command"

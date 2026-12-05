@@ -200,7 +200,7 @@ func (c *Config) seedSignins(text, profile string) bool {
 		value := tree[name]
 		if !into.Holds(providersKey + "." + name) {
 			if err := into.SetNamed(providersKey, value, name); err != nil {
-				log.Warn().Err(err).Str("provider", name).Msg("A sign-in of " + SigninVariable + " could not go into the profile")
+				log.Warn().Err(err).Str("provider", name).Msg("A sign-in from " + SigninVariable + " could not be added to the profile")
 				taken = false
 				continue
 			}
@@ -214,7 +214,7 @@ func (c *Config) seedSignins(text, profile string) bool {
 				continue
 			}
 			if err := into.SetNamed(providersKey, accounts[account], name, accountsKey, account); err != nil {
-				log.Warn().Err(err).Str("provider", name).Str("account", account).Msg("A sign-in of " + SigninVariable + " could not go into " +
+				log.Warn().Err(err).Str("provider", name).Str("account", account).Msg("A sign-in from " + SigninVariable + " could not be added to " +
 					"the profile")
 				taken = false
 				continue

@@ -147,8 +147,8 @@ func profileParts(cfg *config.Config, resolved string) ([]string, bool) {
 	return strings.Split(filepath.ToSlash(rel), "/"), true
 }
 
-// What a feature keeps at the parts below the profile's folder as the Backup contract has it: the kind of the most specific entry naming
-// them or a folder above them, and its title. false for parts no feature keeps
+// keptAt returns the Backup contract entry for the parts below the profile's folder: the kind and title for the most specific entry that
+// matches those parts or a parent folder. It returns false when no feature stores data there
 func (c *Cleanup) keptAt(cfg *config.Config, parts []string) (backup.Kind, string, bool) {
 	if c.kept == nil || len(parts) == 0 {
 		return 0, "", false

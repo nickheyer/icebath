@@ -10,7 +10,6 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/dlclark/regexp2/v2"
 
-	shellhooks "github.com/nickheyer/icebath/v2/internal/plugins/defaults/hooks/shellhooks/hooks"
 	toolsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/tools/v1"
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/tools/v1/toolsv1connect"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
@@ -175,8 +174,8 @@ func (t *tools) choices(pattern string) []tui.Choice {
 	return append(first, rest...)
 }
 
-// What the picker of tools shows, made once for the tools as read, the pattern and the look: the tools listed, the rows, the lines above
-// them, and for each tool whether the pattern names it and whether it covers it without naming it
+// ticks caches the tool picker's contents for one tool list, pattern and look: the listed tools, their rows, and for each tool whether the
+// pattern lists it by name and whether the pattern covers it without listing it.
 type ticks struct {
 	ok      bool
 	gen     int
@@ -184,7 +183,6 @@ type ticks struct {
 	look    theme.ID
 	listed  []*toolsv1.Tool
 	rows    [][]string
-	intro   []string
 	named   []bool
 	covered []bool
 }
@@ -235,10 +233,6 @@ func (t *tools) open(kit *tui.Kit, hub *cards.Hub, ask tui.Ask) tea.Cmd {
 			next.covered[i] = !next.named[i] && pattern != "" && matching(tool.GetName())
 			next.rows = append(next.rows, []string{box, cmp.Or(tool.GetTitle(), tool.GetName()), render.Dim(tool.GetName(), look)})
 		}
-		next.intro = slices.Clone(ask.Intro)
-		if extra := t.unnamed(named); extra != "" {
-			next.intro = append(next.intro, "The pattern also holds "+extra+".")
-		}
 		shown = next
 	}
 	// Tool of row i, nil for the row before the tools and for no row
@@ -254,7 +248,7 @@ func (t *tools) open(kit *tui.Kit, hub *cards.Hub, ask tui.Ask) tea.Cmd {
 		Context: cards.HubContext,
 		Primary: "hub.use",
 		Pick:    true,
-		Intro:   func() []string { return shown.intro },
+		Intro:   func() []string { return ask.Intro },
 		Columns: []render.Column{{}, {}, {Flex: 1}},
 		// The rows are made again only once the tools, the pattern or the look changed, and handed back as the very rows while they did not
 		Rows: func() [][]string {
@@ -266,7 +260,7 @@ func (t *tools) open(kit *tui.Kit, hub *cards.Hub, ask tui.Ask) tea.Cmd {
 		Detail: func(i int) []string {
 			switch {
 			case i == 0:
-				return []string{"Tool names joined by |, or a pattern such as web_.* for every tool whose name starts so."}
+				return []string{"Tool names joined by |, or a pattern such as web_.* for every tool whose name starts with web_."}
 			case tool(i) == nil:
 				return nil
 			}
@@ -329,17 +323,6 @@ func (t *tools) open(kit *tui.Kit, hub *cards.Hub, ask tui.Ask) tea.Cmd {
 		hub.Quiet()
 		return nil
 	}))
-}
-
-// Parts of the pattern that name no tool read, in words, empty for none
-func (t *tools) unnamed(named []string) string {
-	var extra []string
-	for _, part := range named {
-		if _, ok := t.titled(part); !ok {
-			extra = append(extra, part)
-		}
-	}
-	return shellhooks.ToolWords(strings.Join(extra, "|"))
 }
 
 // Asks for a pattern typed, the one held in the field to change, an empty one standing for every tool

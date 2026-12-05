@@ -3,7 +3,6 @@ package backup
 import (
 	"context"
 	"crypto/sha256"
-	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -154,7 +153,7 @@ func (b *Backup) placed(e Entry) (*config.Config, Kept) {
 	return b.config, at
 }
 
-// Profiles a backup holds the folders of, by the names its members say
+// heldProfiles returns the profiles with folders in a backup, from its members' names.
 func heldProfiles(m *Manifest) []string {
 	var out []string
 	for _, e := range m.Members {
@@ -168,12 +167,9 @@ func heldProfiles(m *Manifest) []string {
 	return out
 }
 
-// Text of a list of problems, at most the first few with how many more there are
-func problems(found []string, most int) string {
-	if len(found) <= most {
-		return strings.Join(found, " ")
-	}
-	return strings.Join(found[:most], " ") + fmt.Sprintf(" And %d more.", len(found)-most)
+// problems returns every problem in the list as one text.
+func problems(found []string) string {
+	return strings.Join(found, " ")
 }
 
 // Folder of the snapshot of the id, empty for an id that names none

@@ -216,7 +216,7 @@ func (x *Row) GetRows() []*Row {
 
 type Section struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Name a person asks for it alone by, such as models
+	// Name a user asks for it alone by, such as models
 	Name          string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
 	Title         string `protobuf:"bytes,2,opt,name=title,proto3" json:"title,omitempty"`
 	Rows          []*Row `protobuf:"bytes,3,rep,name=rows,proto3" json:"rows,omitempty"`

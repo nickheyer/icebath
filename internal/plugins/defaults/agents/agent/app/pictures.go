@@ -18,10 +18,12 @@ func (d *drawer) pictureOf(p *toolsapp.Picture) *gfx.Picture {
 	return g.Picture(p.Data)
 }
 
-// Rows of a picture at space.Lead, as large as a transcript lets a picture be, drawn as the terminal draws pictures and
-// Images asks. A part that drew rows standing in for it while it is laid out is drawn again once it came ready. Whether it drew any
+// picture adds a picture's rows at the block's text column, up to the block's text width, drawn the way the terminal draws pictures and
+// Images asks, space.Gap rows apart from the text above and under it at every density, because it is a box with an edge. A part that drew
+// placeholder rows while the picture was being laid out is drawn again when the picture is ready. A narrow span leaves the picture out. It
+// reports whether it drew any rows.
 func (d *drawer) picture(p *gfx.Picture) bool {
-	if p == nil || d.look.Plain {
+	if p == nil || d.look.Plain || d.narrow() {
 		return false
 	}
 	cols, rows := p.Inline(d.body())
@@ -29,20 +31,33 @@ func (d *drawer) picture(p *gfx.Picture) bool {
 	if !ready && d.part != nil {
 		d.c.painted.pending[*d.part] = true
 	}
-	for _, line := range lines {
-		d.add(indent + line)
+	if len(lines) == 0 {
+		return false
 	}
-	return len(lines) > 0
+	d.edge()
+	pad := d.pad() + indent
+	for _, line := range lines {
+		d.rows = append(d.rows, row{text: pad + line, edge: true})
+	}
+	return true
 }
 
-// Rows of the images a message of the user handed the model, each drawn as a picture. Whether any was drawn
+// media adds each image that a user's message gave the model, drawn as a picture a block apart. It reports whether it drew any picture.
 func (d *drawer) media(message *sessionsv1.Message) bool {
 	g := d.c.kit.Env.Graphics
 	drawn := false
 	for _, one := range message.GetMedia() {
-		if g != nil && len(one.GetData()) > 0 && d.picture(g.Picture(one.GetData())) {
-			drawn = true
+		if g == nil || len(one.GetData()) == 0 {
+			continue
 		}
+		before := len(d.rows)
+		d.gap()
+		if d.picture(g.Picture(one.GetData())) {
+			drawn = true
+			continue
+		}
+		// A picture without rows takes its gap back
+		d.rows = d.rows[:before]
 	}
 	return drawn
 }

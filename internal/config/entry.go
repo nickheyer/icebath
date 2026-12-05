@@ -56,7 +56,7 @@ func (s Setting) Part(path string) (Setting, bool) {
 		if !more {
 			return Setting{}, false
 		}
-		// The field is the first part of the rest that names one, through the groups on the way to it
+		// The field is the first remaining part that matches a field, walking through the groups on the way
 		entry, key := s.Entry, []string{}
 		found := false
 		for more {

@@ -244,7 +244,7 @@ func (d *Driver) versionCheck(ctx context.Context, cfg *config.Config, binary st
 	if m := versionRe.FindStringSubmatch(text); m != nil {
 		return status, m[1]
 	}
-	return status, firstLine(text, 1<<30)
+	return status, firstLine(text)
 }
 
 // Row of one grant check_permissions reports
@@ -311,7 +311,7 @@ func (d *Driver) fallback(ctx context.Context, cfg *config.Config, binary, reaso
 	if v := show(p.version); p.version != nil && v != "" {
 		status, version = "pass", v
 	}
-	short := strs.Fit(strings.TrimSpace(cmp.Or(reason, "cua-driver did not return a health report")), 160, "...")
+	short := strs.Line(cmp.Or(reason, "cua-driver did not return a health report"))
 	message := version
 	if status == "pass" {
 		message = "cua-driver " + version
@@ -337,7 +337,7 @@ func (d *Driver) fallback(ctx context.Context, cfg *config.Config, binary, reaso
 	}
 	if out, err := d.run(ctx, cfg, binary, 8*time.Second, "doctor"); err == nil {
 		if text := strings.TrimSpace(out.stdout + out.stderr); text != "" {
-			row := check{"status": "skip", "message": strings.TrimSpace(strings.Split(text, "\n")[0]), "data": map[string]any{"snippet": strs.Head(text, 2000)}}
+			row := check{"status": "skip", "message": strings.TrimSpace(strings.Split(text, "\n")[0]), "data": map[string]any{"output": text}}
 			if strings.Contains(strings.ToLower(text), "[ok") || strings.Contains(text, "ok  ]") {
 				row["status"] = "pass"
 			}
@@ -462,7 +462,7 @@ func tokenOf(text string) string {
 func (d *Driver) identity(ctx context.Context, cfg *config.Config, binary string, r map[string]any) map[string]any {
 	cli := ""
 	if out, err := d.run(ctx, cfg, binary, 5*time.Second, "--version"); err == nil {
-		cli = firstLine(cmp.Or(out.stdout, out.stderr), 1<<30)
+		cli = firstLine(cmp.Or(out.stdout, out.stderr))
 	}
 	reported := ""
 	if v := r["driver_version"]; config.Truthy(v) {

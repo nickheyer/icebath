@@ -214,7 +214,7 @@ func (p *Projects) Boards(id string) ([]Board, error) {
 	return bound, err
 }
 
-// Projects not archived as the setting of the project each profile works in offers them: by id, with the title and the main folder
+// options returns the unarchived projects as options for each profile's project setting: by id, with the title and the full main folder.
 func (p *Projects) options() []config.Option {
 	projects, err := p.List(false)
 	if err != nil {
@@ -222,7 +222,7 @@ func (p *Projects) options() []config.Option {
 	}
 	options := make([]config.Option, 0, len(projects))
 	for _, project := range projects {
-		options = append(options, config.Option{Value: project.ID, Title: project.Title(), About: fsx.Tilde(project.Main())})
+		options = append(options, config.Option{Value: project.ID, Title: project.Title(), About: filepath.Clean(project.Main())})
 	}
 	return options
 }
@@ -255,7 +255,7 @@ func (p *Projects) judged(cfg *config.Config, value any) (Project, bool, error) 
 	}
 	project, ok, err := p.chosen(cfg.Expanded(written))
 	if err != nil {
-		return Project{}, false, fmt.Errorf("%s is not a usable project for new sessions. Pick one on /projects, or set the variable to "+
+		return Project{}, false, fmt.Errorf("%s is not a usable project for new sessions. Choose a project on /projects, or set the variable to "+
 			"a project id.", strings.TrimSpace(written))
 	}
 	return project, ok, nil

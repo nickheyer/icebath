@@ -79,6 +79,6 @@ func (c checks) machine(ctx context.Context, cfg *config.Config) ([]doctor.Findi
 	if machine := strings.TrimSpace(c.terminal.Probe(ctx, cfg, backend)); machine != "" {
 		return []doctor.Finding{{Status: doctor.Good, Text: backend.Title + " answers", Detail: machine}}, nil
 	}
-	return []doctor.Finding{{Status: doctor.Fail, Text: "The machine of " + backend.Title + " does not answer a command", Key: "silent",
-		Fix: "Check the address and the credentials of " + backend.Title + " in /sandbox, and that the machine is up."}}, nil
+	return []doctor.Finding{{Status: doctor.Fail, Text: "The " + backend.Title + " machine does not answer commands", Key: "silent",
+		Fix: "Check " + backend.Title + "'s address and credentials in /sandbox, and check that the machine is running."}}, nil
 }

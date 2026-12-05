@@ -131,7 +131,7 @@ func (c checks) standing(ctx context.Context, cfg *config.Config) ([]doctor.Find
 	}
 	if len(listed.GetProviders()) == 0 {
 		return []doctor.Finding{{Status: doctor.Fail, Text: "No provider is set up, so no model can answer", Key: "none",
-			Fix: "Add one in /providers, or put a provider API key in the profile's .env."}}, nil
+			Fix: "Add a provider in /providers, or put a provider API key in the profile's .env."}}, nil
 	}
 	var out []doctor.Finding
 	ready := 0
@@ -156,7 +156,7 @@ func (c checks) standing(ctx context.Context, cfg *config.Config) ([]doctor.Find
 	return out, nil
 }
 
-// What is wrong with one account of a provider: it must sign in again, or its sign-in ends soon
+// account reports a provider account's problems: it must sign in again, or its sign-in ends soon.
 func (c checks) account(cfg *config.Config, message *providerv1.Provider, account *providerv1.Account) []doctor.Finding {
 	name, title := message.GetDisplayName(), account.GetTitle()
 	key := message.GetName() + "/" + account.GetName()
@@ -165,7 +165,7 @@ func (c checks) account(cfg *config.Config, message *providerv1.Provider, accoun
 	case credentials.NeedsSignIn, credentials.Gone:
 		finding := doctor.Finding{Status: doctor.Warn, Text: name + ": the account " + title + " must sign in again",
 			Detail: strs.Filled(account.GetReason(), account.GetState()), Key: "sign-in:" + key,
-			Fix: "Sign " + title + " in again on the page of " + name + " in /providers."}
+			Fix: "Sign " + title + " in again on the " + name + " page in /providers."}
 		if account.GetRenewable() {
 			finding.Repair = func(ctx context.Context) (string, error) {
 				renewed, err := c.service.Renew(ctx, &providerv1.RenewRequest{Provider: message.GetName(), Account: account.GetName(),
@@ -173,21 +173,21 @@ func (c checks) account(cfg *config.Config, message *providerv1.Provider, accoun
 				if err != nil {
 					return "", err
 				}
-				return "Renewed the sign-in of " + title + " of " + name + ": " + strs.Lower(renewed.GetAccount().GetState()), nil
+				return "Renewed the sign-in for " + title + " on " + name + ": " + strs.Lower(renewed.GetAccount().GetState()), nil
 			}
 		}
 		out = append(out, finding)
 	case credentials.Unavailable:
 		if missing := account.GetMissing(); missing != "" {
 			out = append(out, doctor.Finding{Status: doctor.Warn, Text: name + ": the account " + title + " has no credential", Detail: missing,
-				Fix: "Give " + title + " its key, or sign it in, on the page of " + name + " in /providers.", Key: "missing:" + key})
+				Fix: "Give " + title + " its key, or sign it in, on the " + name + " page in /providers.", Key: "missing:" + key})
 		}
 	}
 	if expires := account.GetExpires(); expires != nil && account.GetStatus() != credentials.NeedsSignIn {
 		if left := time.Until(expires.AsTime()); left > 0 && left < ending && !account.GetRenewable() {
-			out = append(out, doctor.Finding{Status: doctor.Note, Text: name + ": the sign-in of " + title + " ends " +
+			out = append(out, doctor.Finding{Status: doctor.Note, Text: name + ": the sign-in for " + title + " ends " +
 				expires.AsTime().Local().Format("Mon 2 Jan 15:04"), Key: "ending:" + key,
-				Fix: "Sign " + title + " in again on the page of " + name + " in /providers before then."})
+				Fix: "Sign " + title + " in again on the " + name + " page in /providers before then."})
 		}
 	}
 	return out
@@ -214,10 +214,10 @@ func (c checks) answers(ctx context.Context, cfg *config.Config, id string) ([]d
 		return nil, nil
 	case unlisted.Status == http.StatusUnauthorized || unlisted.Status == http.StatusForbidden:
 		return []doctor.Finding{{Status: doctor.Fail, Text: name + " refuses its key", Detail: fmt.Sprintf("HTTP %d", unlisted.Status),
-			Fix: "Put a key that works on the page of " + name + " in /providers.", Key: "refused"}}, nil
+			Fix: "Put a working key on the " + name + " page in /providers.", Key: "refused"}}, nil
 	case unlisted.Status == http.StatusPaymentRequired:
 		return []doctor.Finding{{Status: doctor.Fail, Text: name + " says the account is out of credit", Detail: "HTTP 402",
-			Fix: "Add credit to the account of " + name + ", or choose another provider with /model.", Key: "credit"}}, nil
+			Fix: "Add credit to your " + name + " account, or choose another provider with /model.", Key: "credit"}}, nil
 	case unlisted.Status == http.StatusTooManyRequests:
 		return []doctor.Finding{{Status: doctor.Warn, Text: name + " holds back requests at the moment", Detail: "HTTP 429",
 			Fix: "Wait a while, or use another account or provider.", Key: "limited"}}, nil

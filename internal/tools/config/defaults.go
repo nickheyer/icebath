@@ -16,7 +16,7 @@ func Register(cfg *config.Config, tools func() []config.Option, sets func(values
 			{Key: Toolsets, Title: "Custom toolsets", About: "Named collections of tools and other toolsets.",
 				Help:    "Toolsets can include other toolsets, but cannot include themselves.",
 				Default: map[string]any{}, Empty: true, Apply: config.NextMessage, Entry: &config.Entry{Noun: "toolset", Fields: []config.Setting{
-					{Key: SetAbout, Title: "Description", About: "What the toolset is for.", Default: ""},
+					{Key: SetAbout, Title: "Description", About: "The toolset's purpose.", Default: ""},
 					{Key: SetMembers, Title: "Contents", About: "Included tool and toolset names.", Default: []string{}, Need: true,
 						NamesOf: sets},
 				}}},

@@ -7,7 +7,7 @@ func Register(cfg *config.Config) {
 		Key:    Key,
 		Global: true,
 		Title:  "Logs",
-		About:  "Log output and retention",
+		About:  "Level, file size and retention",
 		Group:  config.GroupApp,
 		Order:  62,
 		Settings: []config.Setting{

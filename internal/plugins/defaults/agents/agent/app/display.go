@@ -23,14 +23,15 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 	"github.com/nickheyer/icebath/v2/pkg/tui"
 	"github.com/nickheyer/icebath/v2/pkg/ui/render"
+	"github.com/nickheyer/icebath/v2/pkg/ui/space"
 	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
 	"github.com/nickheyer/icebath/v2/pkg/ui/toggle"
 	"github.com/nickheyer/icebath/v2/pkg/ui/tty"
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// How the windows of the terminal show their transcripts and status lines, as Session display says, and the detail level a /detail
-// --session gave one window alone
+// displaying is how this terminal's windows show their transcripts and their facts by the Session display settings, and the detail level
+// that /detail --session gave a single window.
 type displaying struct {
 	timestamps bool
 	density    string
@@ -39,10 +40,11 @@ type displaying struct {
 	// Where the status line sits, and the facts it says
 	at     string
 	fields []string
-	// Count of the clocks begun of the time of the sessions, which names the one still wanted. Each window keeps the time it said last
-	ticks int
-	// The battery is said on the status line. The battery of this computer as last read off the UI loop and whether it has one, and the
-	// count of the readings begun, which names the one still wanted
+	// ticks counts the changes of the Status line settings, which names the clock of the sessions' time still wanted, and clocking is that
+	// count plus one while its clock runs, 0 while none does. Each window keeps the time it said last
+	ticks, clocking int
+	// battery reports whether the status line shows the battery. power is this computer's battery as last read off the UI loop, powered
+	// reports whether the computer has a battery, and polls counts the readings started, so only the latest reading is applied
 	battery bool
 	power   proc.Battery
 	powered bool
@@ -94,21 +96,21 @@ func (c *chat) refolded() {
 	c.refold(":call", ":result", "spawn")
 }
 
-// Reasoning open in the transcript, its rows laid out at space.Lead: its first rows and a fold for the rest unless Whole reasoning is on,
-// all of them once the fold opens
+// reasoned adds the rows of reasoning open in the transcript, laid out from the block's mark column: its first rows and a fold for the
+// rest right under them unless Whole reasoning is on, and all of them once that fold opens.
 func (d *drawer) reasoned(id string, lines []string) {
 	c := d.c
 	if c.desk.display.full || len(lines) <= preview {
-		d.adds(lines)
+		d.lay(lines)
 		return
 	}
 	more := id + ":more"
 	if c.open(more, false) {
-		d.adds(lines)
+		d.lay(lines)
 		d.foldText("Show less", more, true)
 		return
 	}
-	d.adds(lines[:preview])
+	d.lay(lines[:preview])
 	d.foldText(strconv.Itoa(len(lines)-preview)+" more lines", more, false)
 }
 
@@ -152,15 +154,16 @@ func (d *drawer) shows(e *entry, k int) bool {
 	return true
 }
 
-// Whether a blank row goes between the blocks inside a part, and between the parts, at the density of the window
+// roomy reports whether space.Gap rows go between the blocks inside a part, which only the comfortable density puts there.
 func (d *drawer) roomy() bool {
 	return cmp.Or(d.c.desk.display.density, toggle.DensityComfortable) == toggle.DensityComfortable
 }
 
+// spaced reports whether space.Gap rows go between the parts of the transcript, which every density but the dense one puts there.
 func (c *chat) spaced() bool { return c.desk.display.density != toggle.DensityDense }
 
-// Puts the time a message was sent on a row of its own at space.Lead over the first row of its part while the timestamps show, so the rows
-// of the message keep their columns
+// stamp puts the message's send time on its own row at space.Lead right over the part's first row while the timestamps show, so the
+// message's rows keep their columns. The time labels the message, so it sits directly over the message.
 func (d *drawer) stamp(i int) {
 	message := d.c.log.entries[i].message
 	role := message.GetRole()
@@ -169,7 +172,7 @@ func (d *drawer) stamp(i int) {
 		return
 	}
 	format := cmp.Or(d.c.desk.display.format, "%H:%M")
-	at := atLead("", strs.Strftime(message.GetTime().AsTime().Local(), format), d.w, d.dim)
+	at := atLead("", strs.Strftime(message.GetTime().AsTime().Local(), format), d.span(), d.dim)
 	for k := range d.rows {
 		if d.rows[k].text != "" {
 			stamped := make([]row, 0, len(d.rows)+len(at))
@@ -313,19 +316,29 @@ func (d *desk) readBattery(poll int) tea.Cmd {
 	})
 }
 
-// Draws again what shows the facts after one changed outside a message to a window: the bar while Status line puts them there, and every
-// window, whose line or panel may say them
+// refacted redraws the places that show the facts after a fact changed outside a window message: the bar while Status line puts the facts
+// there, and each window's edge, content or panel (factsChanged).
 func (d *desk) refacted() tea.Cmd {
 	if d.display.at == toggle.StatusTop {
 		d.restatus()
 	}
 	cmds := make([]tea.Cmd, 0, len(d.chats))
 	for _, c := range d.chats {
-		if d.display.at != toggle.StatusTop || c.panel != nil {
-			cmds = append(cmds, d.kit.WM.Touch(c))
-		}
+		cmds = append(cmds, c.factsChanged())
 	}
 	return tea.Batch(cmds...)
+}
+
+// factsChanged redraws a window's facts after one of them changed. While the facts or the open panel show in the window's content, the
+// window is drawn again. Otherwise only the frame is drawn again: the window manager paints the top edge from Line and keeps the content.
+func (c *chat) factsChanged() tea.Cmd {
+	if c.panel != nil || c.factsIn() {
+		return c.kit.WM.Touch(c)
+	}
+	if facts, _ := c.ownFacts(); len(facts) > 0 {
+		c.kit.WM.Redraw()
+	}
+	return nil
 }
 
 // The battery as the status line says it, alpha's mark of a computer plugged in or not before its charge, and the category of a charge
@@ -404,7 +417,7 @@ func (c *chat) terminalTitle() string {
 		mark = "⏳"
 	}
 	state := c.log.state
-	return tty.Title(mark, 40, redact.Text(c.Title(), false, redact.Ends), state.GetModel(), state.GetProject())
+	return tty.Title(mark, redact.Text(c.Title(), false, redact.Ends), state.GetModel(), state.GetProject())
 }
 
 // Names the terminal's tab after the session in front and tells the terminal what that session does, as Terminal title and Terminal status
@@ -640,37 +653,54 @@ func paint(f fact, t theme.Theme) string {
 	return render.Dim(f.text, t)
 }
 
-// The time of the session as the status line says it, alpha's: hours and minutes past an hour, minutes and seconds past a minute, otherwise
-// seconds. Empty while its start is not known
+// timeText returns the session's time for its facts: the running time since its conversation started, and empty while the start is
+// unknown. The time keeps every part it reached (render.Clock), so a session that runs for hours shows its time to the second, just like
+// in its first minute (I2).
 func (c *chat) timeText(now time.Time) string {
-	started := c.log.state.GetStarted()
-	if started == nil || !started.IsValid() || started.AsTime().IsZero() {
+	started, known := knownTime(c.log.state.GetStarted())
+	if !known {
 		return ""
 	}
-	t := int64(max(now.Sub(started.AsTime()), 0) / time.Second)
-	h, m, s := t/3600, t%3600/60, t%60
-	switch {
-	case h > 0:
-		return "session " + strconv.FormatInt(h, 10) + "h " + strconv.FormatInt(m, 10) + "m"
-	case m > 0:
-		return "session " + strconv.FormatInt(m, 10) + "m " + strconv.FormatInt(s, 10) + "s"
-	}
-	return "session " + strconv.FormatInt(s, 10) + "s"
+	return "session " + render.Clock(now.Sub(started))
 }
 
-// Draws again, each second, the windows whose status line says the time of their session where that time reads differently now than it
-// was drawn, and the bar while it says the time of the window in front. A clock of an earlier setting is left to end, and none runs while
-// the status line is off or Status facts leaves the time out
+// clock redraws, each second, every place where a session's time now reads differently: the window's frame while the time shows on its
+// top edge, its content while its facts or its facts panel show there, and the bar while it shows the focused window's time. A frame
+// drawn again for its edge redraws nothing in the window's content, so a ticking clock redraws only the cells that show the time. A clock
+// for an earlier setting stops on its own, and no clock runs while the facts are off with no panel open or while Status facts leaves the
+// time out. The clock never stops while the settings stay the same, however long a session runs or sits idle, and one clock runs at a
+// time.
 func (d *desk) clock(tick int) tea.Cmd {
-	if tick != d.display.ticks || cmp.Or(d.display.at, toggle.StatusBottom) == toggle.StatusOff || !d.says(agentconfig.FieldDuration) {
+	if tick != d.display.ticks || d.display.clocking == tick+1 || !d.timed() {
 		return nil
 	}
+	d.display.clocking = tick + 1
+	return d.ticked(tick)
+}
+
+// timed reports whether a session's time shows anywhere: Status facts includes the time, and the facts show on the windows or on the bar,
+// or a facts panel is open.
+func (d *desk) timed() bool {
+	if !d.says(agentconfig.FieldDuration) {
+		return false
+	}
+	if cmp.Or(d.display.at, toggle.StatusBottom) != toggle.StatusOff {
+		return true
+	}
+	return slices.ContainsFunc(d.chats, func(c *chat) bool { return c.panel != nil })
+}
+
+// ticked is the clock's next second (clock).
+func (d *desk) ticked(tick int) tea.Cmd {
 	return tui.After(d.kit.Env.Ctx, time.Second, func() tea.Cmd {
-		if tick != d.display.ticks {
+		if tick != d.display.ticks || !d.timed() {
+			if d.display.clocking == tick+1 {
+				d.display.clocking = 0
+			}
 			return nil
 		}
 		now := time.Now()
-		cmds := []tea.Cmd{d.clock(tick)}
+		cmds := []tea.Cmd{d.ticked(tick)}
 		for _, c := range d.chats {
 			text := c.timeText(now)
 			if text == c.timedText {
@@ -680,10 +710,7 @@ func (d *desk) clock(tick int) tea.Cmd {
 			if d.display.at == toggle.StatusTop && c == d.front {
 				d.restatus()
 			}
-			// A window draws again only where it says the time: on its top edge, or in its open facts panel
-			if d.display.at != toggle.StatusTop || c.panel != nil {
-				cmds = append(cmds, d.kit.WM.Touch(c))
-			}
+			cmds = append(cmds, c.factsChanged())
 		}
 		return tea.Batch(cmds...)
 	})
@@ -704,14 +731,156 @@ func (c *chat) Footer(int) wm.FooterLine {
 		Spans: []wm.FooterSpan{{X0: 0, X1: ansi.StringWidth(button), Right: true, Action: "session.clone"}}}
 }
 
-// Top edge of the window beside its title: what the session does now, then its facts, the first three kept before the title gives way.
-// Facts sit here unless Status line puts them on the bar or turns them off. What the session does always shows
+// Line returns the window's top edge line beside its title: what the session does now, which always shows where it fits, then every fact
+// the window shows itself (ownFacts). The window manager puts the facts on the edge only when they all fit there whole beside the title and
+// what the session does, and otherwise the window shows them in its content (FactsInside), so at every width every fact shows whole.
 func (c *chat) Line() wm.Line {
-	l := wm.Line{Doing: c.doing(), Keep: 3, Action: "session.facts"}
-	if cmp.Or(c.desk.display.at, toggle.StatusBottom) == toggle.StatusBottom {
-		l.Facts = c.lineFacts()
+	_, painted := c.ownFacts()
+	return wm.Line{Doing: c.doing(), Facts: painted, Action: "session.facts"}
+}
+
+// ownFacts returns the facts that the window shows itself, on its top edge or in its content, and the same facts in the edge's colours.
+// It follows the Status line setting. While the facts sit on the windows, it returns every fact. While they sit on the bar, the focused
+// window shows the facts that the bar leaves out for want of room, so a fact never leaves the screen when the bar is full. While the
+// facts are off, it returns none, and the facts panel shows them.
+func (c *chat) ownFacts() ([]fact, []string) {
+	switch cmp.Or(c.desk.display.at, toggle.StatusBottom) {
+	case toggle.StatusBottom:
+		return c.facts(), c.lineFacts()
+	case toggle.StatusTop:
+		if c.desk.front != c {
+			return nil, nil
+		}
+		all, line := c.facts(), c.lineFacts()
+		var facts []fact
+		var painted []string
+		for i, f := range all {
+			if c.kit.WM.BarHides(factKey(f.field)) {
+				facts, painted = append(facts, f), append(painted, line[i])
+			}
+		}
+		return facts, painted
 	}
-	return l
+	return nil, nil
+}
+
+// factKey returns the key for a fact's dial on the bar. The bar reports with it whether it left the dial out (wm.Model.BarHides).
+func factKey(field string) string { return "fact:" + field }
+
+// factsInside records where a window's facts sit, from the window manager's last call (FactsInside), and their last layout in the
+// window's content.
+type factsInside struct {
+	// rows has, for each content width, the most rows that the facts have needed in the content, and ticks counts the Status line
+	// settings in force then: a change of those settings starts the reservations over. width is the last width the window manager gave.
+	// at and shown are the window rows that the facts took in the last drawing, and at is -1 while the facts showed on the edge.
+	rows      map[int]int
+	ticks     int
+	width     int
+	at, shown int
+	// drawn has the facts' last laid out rows and the inputs of that layout.
+	drawn struct {
+		ok    bool
+		width int
+		look  theme.ID
+		said  string
+		lines []string
+	}
+}
+
+// FactsInside tells the window manager where the window's facts sit, before it draws the window's content w columns wide. The rule: the
+// facts sit on the top edge while they all fit there whole beside the title and the session's activity (fit), and otherwise in the
+// window's content, above the prompt, wrapped over as many rows as they need. Once the facts needed the content at a width, they stay
+// there at that width, on the most rows that they have needed at that width. So the transcript never moves when a fact grows, appears or
+// leaves, or when the activity changes. Only new Status line settings lay them out again. It reports whether the content
+// changed.
+func (c *chat) FactsInside(w int, fit bool) (inside, changed bool) {
+	k := &c.inside
+	was := c.factsIn()
+	if k.rows == nil || k.ticks != c.desk.display.ticks {
+		k.rows, k.ticks = map[int]int{}, c.desk.display.ticks
+	}
+	k.width = w
+	if facts, _ := c.ownFacts(); !fit && len(facts) > 0 && k.rows[w] == 0 {
+		k.rows[w] = max(len(c.factLines(w)), 1)
+	}
+	inside = k.rows[w] > 0
+	return inside, inside != was
+}
+
+// factsIn reports whether the window's facts sit in its content at the width it was last told.
+func (c *chat) factsIn() bool { return c.inside.rows[c.inside.width] > 0 }
+
+// factsBlock returns the rows the window's facts take in its content w columns wide: the facts laid out (factLines), then blank rows up to
+// the most rows they have needed at that width, which the block keeps. It returns nil while the facts sit on the top edge.
+func (c *chat) factsBlock(w int) []string {
+	k := &c.inside
+	// The rows are kept for the width the window manager told, which the window's own width can fall short of while the manager keeps a
+	// rail beside a window too small for its rows
+	if !c.factsIn() {
+		return nil
+	}
+	lines := c.factLines(w)
+	k.rows[k.width] = max(k.rows[k.width], len(lines))
+	block := make([]string, k.rows[k.width])
+	copy(block, lines)
+	return block
+}
+
+// factLines returns the window's own facts laid out for its content w columns wide: from space.Lead to the last text column, short of the
+// scrollbar's rail. Each fact sits whole after the previous fact where it fits on that row, with " · " between two facts on a row, and a
+// fact wider than a row wraps at its words onto its own rows, so no fact is ever cut. Each fact keeps its colour on every row.
+func (c *chat) factLines(w int) []string {
+	facts, _ := c.ownFacts()
+	t := c.kit.Env.Theme
+	var said strings.Builder
+	for _, f := range facts {
+		said.WriteString(f.text)
+		said.WriteByte(byte('0' + f.style))
+		said.WriteByte(0)
+	}
+	d := &c.inside.drawn
+	if d.ok && d.width == w && d.look == t.ID() && d.said == said.String() {
+		return d.lines
+	}
+	cols := max(lineWidth(w)-space.Lead, 1)
+	sep := render.Dim(lineSep, t)
+	var lines []string
+	row, used := "", 0
+	flush := func() {
+		if used > 0 {
+			lines = append(lines, indent+row)
+		}
+		row, used = "", 0
+	}
+	for _, f := range facts {
+		fw := ansi.StringWidth(f.text)
+		switch {
+		case used > 0 && used+ansi.StringWidth(lineSep)+fw <= cols:
+			row, used = row+sep+paint(f, t), used+ansi.StringWidth(lineSep)+fw
+		case fw <= cols:
+			flush()
+			row, used = paint(f, t), fw
+		default:
+			flush()
+			parts := strings.Split(render.Wrap(f.text, cols), "\n")
+			for _, part := range parts[:len(parts)-1] {
+				lines = append(lines, indent+paint(fact{text: part, style: f.style}, t))
+			}
+			last := parts[len(parts)-1]
+			row, used = paint(fact{text: last, style: f.style}, t), ansi.StringWidth(last)
+		}
+	}
+	flush()
+	d.ok, d.width, d.look, d.said, d.lines = true, w, t.ID(), said.String(), lines
+	return lines
+}
+
+// lineSep separates two facts on a row inside the window, the same separator as on the top edge.
+const lineSep = " · "
+
+// onFacts reports whether a window row showed the window's facts in its last drawing. A click there opens the facts panel.
+func (c *chat) onFacts(y int) bool {
+	return c.inside.at >= 0 && c.inside.shown > 0 && y >= c.inside.at && y < c.inside.at+c.inside.shown
 }
 
 // What the session does now, the subagents at work and what the voice hears, in the colour of the top edge
@@ -758,7 +927,9 @@ func (c *chat) fastClosing() tea.Cmd {
 	})
 }
 
-// Reads how many accounts the session's provider has once its provider changed, which says whether the account is a fact worth showing
+// countAccounts reads how many accounts the session's provider has once its provider changed, which says whether the account is a fact
+// worth showing. A read that failed is made again with the next state, and the count read before stays meanwhile, so the account fact
+// never leaves for a server that did not answer once (I3).
 func (c *chat) countAccounts(provider string) tea.Cmd {
 	if provider == "" || provider == c.counted {
 		return nil
@@ -767,10 +938,13 @@ func (c *chat) countAccounts(provider string) tea.Cmd {
 	id, on, ctx := c.id, c.on(), c.kit.Env.Ctx
 	return tui.AsyncTo(c, func() func() tea.Cmd {
 		response, err := c.desk.agents.Chat(ctx, &agentv1.ChatRequest{SessionId: id, Profile: on})
-		if err != nil {
-			return nil
-		}
 		return func() tea.Cmd {
+			if err != nil {
+				if c.counted == provider {
+					c.counted = ""
+				}
+				return nil
+			}
 			c.accounts = response.GetAccounts()
 			return c.restated()
 		}
@@ -800,7 +974,7 @@ func (c *chat) preview() tea.Cmd {
 	})
 }
 
-// Opens the panel of every fact of the session on the window, or closes it when it is open
+// toggleFacts opens the session's facts panel on the window, or closes the panel when it is open. The clock runs while the panel is open.
 func (c *chat) toggleFacts() tea.Cmd {
 	if c.panel != nil {
 		panel := c.panel
@@ -808,21 +982,27 @@ func (c *chat) toggleFacts() tea.Cmd {
 		return c.kit.WM.DismissCard(panel)
 	}
 	c.panel = &factsSheet{chat: c}
-	return c.kit.WM.Attach(c, c.panel)
+	// The panel says the session's time even while the facts are off, so the clock runs while it is open
+	return tea.Batch(c.kit.WM.Attach(c, c.panel), c.desk.clock(c.desk.display.ticks))
 }
 
-// Keymap context of the panel of every fact of a session
+// factsContext is the keymap context for a session's facts panel.
 const factsContext = "agent.facts"
 
-// Panel on the window with what the session does and every fact of it, open until a second click on the line or esc closes it
+// factsSheet is the panel on the window with the session's activity and every session fact. It stays open until a second click on the
+// facts or esc closes it.
 type factsSheet struct {
 	chat *chat
-	// Rows as last made and what they were made from
+	// made is true once the rows exist, and width, look, doing and facts record their inputs: the width, the look, the session's activity
+	// and the facts.
 	made  bool
 	width int
+	look  theme.ID
 	doing string
 	facts factsKey
 	rows  []string
+	// scroll scrolls the rows beside the panel's scrollbar while they run past the panel's height
+	scroll sheetScroll
 }
 
 func (f *factsSheet) Title() string      { return "Session" }
@@ -833,24 +1013,31 @@ func (f *factsSheet) ClosesItself() bool { return true }
 
 func (f *factsSheet) FitIn(w, h int) (int, int) { return w, min(len(f.lines(w)), h) }
 
-func (f *factsSheet) View(w, h int) string { return sheetView(f.lines(w), 0, h) }
+// Grabs reports whether a press on the cell grabs the thumb on the panel's scrollbar, so the drag moves the thumb.
+func (f *factsSheet) Grabs(x, y int) bool { return f.scroll.scroll.Grabs(x, y) }
 
-// Rows of the panel at the width: what the session does, then every fact unless Status line turns them off, each whole and wrapped
+// Hover lights the part of the panel's scrollbar under the pointer and reports whether that changed.
+func (f *factsSheet) Hover(x, y int) bool { return f.scroll.hover(x, y) }
+
+// View returns the panel's visible rows beside a scrollbar while they run past the panel's height, so every fact can be reached.
+func (f *factsSheet) View(w, h int) string {
+	return f.scroll.view(f.lines(w), nil, -1, w, h, f.chat.kit.Env.Theme)
+}
+
+// lines returns the panel's rows w columns wide: the session's activity, then every fact Status facts names, wherever the Status line puts
+// the facts and while it turns them off, each fact complete and wrapped from space.Lead to the panel's last text column.
 func (f *factsSheet) lines(w int) []string {
 	c := f.chat
 	doing := c.doing()
-	var facts []fact
-	if cmp.Or(c.desk.display.at, toggle.StatusBottom) != toggle.StatusOff {
-		facts = c.facts()
-	}
+	facts := c.facts()
 	key := c.factsSaid.key
 	if len(facts) == 0 {
 		key = factsKey{}
 	}
-	if f.made && f.width == w && f.doing == doing && f.facts == key {
+	t := c.kit.Env.Theme
+	if f.made && f.width == w && f.look == t.ID() && f.doing == doing && f.facts == key {
 		return f.rows
 	}
-	t := c.kit.Env.Theme
 	// Each fact is wrapped as plain words and every row painted in its colour, so a fact that wraps keeps its colour on every row
 	shown := make([]fact, 0, len(facts)+1)
 	if doing != "" {
@@ -859,9 +1046,9 @@ func (f *factsSheet) lines(w int) []string {
 	shown = append(shown, facts...)
 	rows := []string{}
 	for _, said := range shown {
-		rows = append(rows, atLead("", said.text, w, func(part string) string { return paint(fact{text: part, style: said.style}, t) })...)
+		rows = append(rows, atLead("", said.text, lineWidth(w), func(part string) string { return paint(fact{text: part, style: said.style}, t) })...)
 	}
-	f.made, f.width, f.doing, f.facts, f.rows = true, w, doing, key, rows
+	f.made, f.width, f.look, f.doing, f.facts, f.rows = true, w, t.ID(), doing, key, rows
 	return rows
 }
 
@@ -879,12 +1066,16 @@ func (f *factsSheet) Update(msg tea.Msg) (wm.Card, tea.Cmd) {
 		if msg.ID == "palette.close" || msg.ID == "palette.pick" {
 			return f, f.chat.toggleFacts()
 		}
+		f.scroll.act(msg.ID)
+	default:
+		f.scroll.mouse(msg)
 	}
 	return f, nil
 }
 
-// The facts of the session in front as dials on the bar while Status line puts them there, the least important first so the bar drops it
-// first. Made with the bar's status, once each time it changes
+// statusDials puts the focused session's facts on the bar as dials while Status line puts the facts there, the least important first so
+// the bar drops it first. Each dial has its fact's key, so the focused window shows every fact that the bar leaves out for want of room
+// (ownFacts), and a click on a dial opens the facts panel. The dials are made with the bar's status, once for each change.
 func (d *desk) statusDials(status *wm.Status) {
 	if d.display.at != toggle.StatusTop || d.front == nil {
 		return
@@ -895,7 +1086,8 @@ func (d *desk) statusDials(status *wm.Status) {
 		if facts[i].field == agentconfig.FieldProfile && facts[i].text == "@"+d.here {
 			continue
 		}
-		status.Dials = append(status.Dials, wm.Segment{Text: facts[i].text, Style: cmp.Or(facts[i].style, wm.Dim)})
+		status.Dials = append(status.Dials, wm.Segment{Text: facts[i].text, Style: cmp.Or(facts[i].style, wm.Dim), Key: factKey(facts[i].field),
+			Action: "session.facts"})
 	}
 }
 
@@ -988,7 +1180,8 @@ func (d *desk) turnTimestamps(kit *tui.Kit, echo, argument string) tea.Cmd {
 	return d.keepDisplay(kit, echo, "Timestamps are "+onOff(next)+".", written{agentconfig.Timestamps, strconv.FormatBool(next)})
 }
 
-// /statusbar: the place of the status line, as alpha's takes it, or with fields the facts it says, all of them again with fields all
+// turnStatusBar answers /statusbar: it moves the facts to the bar, the windows or nowhere, or with fields sets the facts shown, and with
+// fields all shows every fact again.
 func (d *desk) turnStatusBar(kit *tui.Kit, echo, argument string) tea.Cmd {
 	if rest, ok := strings.CutPrefix(argument, "fields"); ok && (rest == "" || rest[0] == ' ') {
 		return d.turnFields(kit, echo, strings.TrimSpace(rest))
@@ -997,8 +1190,9 @@ func (d *desk) turnStatusBar(kit *tui.Kit, echo, argument string) tea.Cmd {
 	if !ok {
 		return d.tell(kit, echo, "Usage: /statusbar ["+strings.Join(toggle.StatusWords, "|")+"], or /statusbar fields and the facts to show.", wm.Warn)
 	}
-	said := map[string]string{toggle.StatusTop: "Session facts show on the bar.",
-		toggle.StatusBottom: "Session facts show on the top edge of each window.", toggle.StatusOff: "Session facts are hidden."}[next]
+	said := map[string]string{toggle.StatusTop: "Session facts show on the bar, and in the focused window when the bar is full.",
+		toggle.StatusBottom: "Session facts show on each window's border, and above the prompt when the border is full.",
+		toggle.StatusOff:    "Session facts show only in the facts panel."}[next]
 	return d.keepDisplay(kit, echo, said, written{agentconfig.StatusBar, strconv.Quote(next)})
 }
 

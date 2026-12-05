@@ -202,7 +202,7 @@ func names() []string {
 func (m Machine) step(b Backend, why string) Step {
 	s := Step{Backend: b, Why: why}
 	if _, ok := b.Builds[m.Target]; !ok {
-		s.Out, s.Why = true, fmt.Sprintf("llama.cpp publishes no %s build for %s.", b.Title, Words(m.Target))
+		s.Out, s.Why = true, fmt.Sprintf("llama.cpp does not publish the %s build for %s.", b.Title, Words(m.Target))
 		return s
 	}
 	if b.Needs != "" && !m.Libraries[b.Needs] {

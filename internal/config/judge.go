@@ -114,8 +114,8 @@ const (
 // SplitNames are the words a manifest or a skill names a Split by, in the order they are said: words, names, lines and arguments
 var SplitNames = []string{"words", "names", "lines", "arguments"}
 
-// SplitNamed returns the Split that a word of SplitNames names, in any case, and whether it names one. No word at all names SplitWords,
-// the default. Any other word names none, and SplitWords stands in for it.
+// SplitNamed returns the Split for a word from SplitNames, matched in any case, and whether the word is known. An empty word gives
+// SplitWords, the default. Any other word is unknown, and SplitWords is used instead.
 func SplitNamed(word string) (Split, bool) {
 	switch strings.ToLower(strings.TrimSpace(word)) {
 	case "", "words":
@@ -191,7 +191,7 @@ func (s Split) items(text string) ([]any, bool) {
 }
 
 // judge applies the rule to one written value, with its references already read.
-// It returns the value that the setting takes, whether it takes one, and whether it took the whole value as written.
+// It returns the value that the setting accepts, whether the setting accepts a value, and whether it accepted the full written value.
 // With written set, a text that holds a reference is taken as it is written, because it is read for showing and not for use.
 func (s Setting) judge(value any, written bool) (out any, set, whole bool) {
 	if value == nil {
@@ -267,7 +267,7 @@ func (s Setting) judgeList(items []any, written bool) (out any, set, whole bool)
 	return kept, true, whole
 }
 
-// taken returns the value that the setting takes from one written value, and whether it takes one.
+// taken returns the value that the setting accepts from one written value, and whether the setting accepts a value.
 func (s Setting) taken(value any, written bool) (any, bool) {
 	out, set, _ := s.judge(value, written)
 	return out, set

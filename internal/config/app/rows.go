@@ -7,7 +7,6 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
-	"github.com/charmbracelet/x/ansi"
 
 	configv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/config/v1"
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/config/v1/configv1connect"
@@ -26,27 +25,27 @@ func NewRows(kit *tui.Kit, hub *cards.Hub, service configv1connect.ConfigService
 	return &Rows{s: newSettings(kit, service, profile).on(hub)}
 }
 
-// Alone opens the control of the setting at key by itself over the window, with no settings menu under it.
-// Esc closes it onto the window. A toast says each value it keeps.
+// Alone opens the control for the setting at key on its own over the window, without the settings menu under it. Esc closes it and returns
+// to the window. A toast reports each saved value.
 func Alone(kit *tui.Kit, service configv1connect.ConfigServiceClient, profile, key string) tea.Cmd {
 	rows := NewRows(kit, nil, service, profile)
 	return rows.Load(func() tea.Cmd {
 		setting := rows.Setting(key)
 		switch {
 		case rows.Err() != nil:
-			// The failed reading already showed its own toast.
+			// The failed reading already raised its own toast.
 			return nil
 		case setting == nil:
-			return kit.WM.Toast("There is no setting named "+key+".", wm.Warn, wm.DefaultToastTTL)
+			return wm.Notify("There is no setting "+key+". Search /settings for it.", wm.Warn)
 		}
 		return rows.Change(setting)
 	})
 }
 
-// Reads the settings again, refreshes the lists that watch them, then runs then. Then runs once the reading is over whether or not the
-// settings could be read, so a page that waits for its option rows never waits for good: a reading that failed says why under the hub,
-// Err tells the page so, and the rows stay as they were last read. The first time the rows of a page are loaded is the page opening,
-// which changed nothing yet, so Ready answers it: the settings another page read a moment ago are shown at once
+// Load reads the settings again, refreshes the lists that watch them, then runs then. Then runs after the reading ends whether or not the
+// settings could be read, so a page that waits for its option rows never waits permanently: a reading that failed raises a toast with the
+// reason, Err reports the failure to the page, and the rows stay as they were last read. A page's first load is its opening, which changed
+// nothing yet, so Ready answers it and shows the settings that another page read a moment ago immediately.
 func (r *Rows) Load(then func() tea.Cmd) tea.Cmd {
 	if !r.s.opened {
 		return r.Ready(then)
@@ -115,8 +114,15 @@ func (r *Rows) Cells(setting *configv1.Setting) []string {
 	return r.s.cells(row{setting: r.s.current(setting)})
 }
 
-func (r *Rows) Detail(setting *configv1.Setting, cut bool) []string {
-	return r.s.detail(row{setting: r.s.current(setting)}, cut)
+// Detail returns the lines that a list shows under its rows about the setting, the way Settings shows them.
+func (r *Rows) Detail(setting *configv1.Setting) []string {
+	return r.s.detail(row{setting: r.s.current(setting)})
+}
+
+// Facts returns the setting's labeled values for a list's Facts, the way Settings shows them. A nil setting, such as a row that is not a
+// setting, has no facts.
+func (r *Rows) Facts(setting *configv1.Setting) []render.Fact {
+	return r.s.facts(row{setting: r.s.current(setting)})
 }
 
 func (r *Rows) Hints(setting *configv1.Setting) []wm.Hint {
@@ -337,7 +343,9 @@ func (s *settings) reset(l *cards.List, setting *configv1.Setting) tea.Cmd {
 	for _, each := range s.group(setting) {
 		values[each.GetKey()] = s.cleared(each)
 	}
-	l.Confirm(cards.Question{Text: text, Verb: "Reset"}, func() tea.Cmd { return s.keep(setting, values, nil, false, "", nil) })
+	l.Confirm(cards.Question{Text: text, Verb: "Reset"}, func() tea.Cmd {
+		return s.keep(setting, values, nil, false, "Reset "+setting.GetTitle()+".", nil)
+	})
 	return nil
 }
 
@@ -396,13 +404,14 @@ func (s *settings) hints(shown []row, i int) []wm.Hint {
 	return hints
 }
 
-// List of the rows of one section over the hub: what is set there, then name and value of each row, the highlighted one explained under it
+// list returns the list of one section's rows on the hub: what is set there, then each row's name and value, with the highlighted row
+// explained below.
 func (s *settings) list(title, key, about string, rows func(searching bool) []row) *cards.List {
 	var shown []row
 	var list *cards.List
 	// What the list drew of its rows, each kept until the settings are read again
 	kept := &drawn{make: s.cells}
-	intro := []string{about}
+	intro := opening(about)
 	list = cards.NewList(s.kit.Env, cards.ListSpec{
 		Title:   title,
 		Glyph:   s.kit.Env.Theme.Glyphs.Settings,
@@ -419,13 +428,14 @@ func (s *settings) list(title, key, about string, rows func(searching bool) []ro
 		},
 		Words: func(i int) string { return kept.words(s, shown[i]) },
 		Detail: func(i int) []string {
-			// A row that does something says what in its own value cell, said again only when the row cut it
-			if shown[i].act != nil && !list.Cut(i, 2) {
+			// A row that does something says what in its own value cell, which shows whole in the row or among the detail's facts
+			if shown[i].act != nil {
 				return nil
 			}
-			return kept.detail(s, shown[i], list.Cut(i, 2))
+			return kept.detail(s, shown[i])
 		},
-		Empty:   func() string { return tui.Waiting(s.loaded, s.err, "No settings to show.") },
+		Facts:   func(i int) []render.Fact { return kept.facts(s, shown[i]) },
+		Empty:   func() string { return tui.Waiting(s.loaded, s.err, "No settings yet.") },
 		Free:    map[string]bool{"hub.refresh": true},
 		Hints:   func(_ *cards.List, i int) []wm.Hint { return s.hints(shown, i) },
 		Actions: s.rowActions(&shown),
@@ -690,7 +700,8 @@ func (s *settings) changed(key string) int {
 	return s.changes[key]
 }
 
-// Cells of a row of a section: its name, the mark of a value that was changed or of a row that opens, and its value or what it opens
+// cells returns a section row's cells: its name, the mark for a changed value or for a row that opens, and its whole value or what it
+// opens.
 func (s *settings) cells(r row) []string {
 	t := s.kit.Env.Theme
 	opens := render.Dim(t.Glyphs.Forward, t)
@@ -702,21 +713,20 @@ func (s *settings) cells(r row) []string {
 	case r.act != nil:
 		return []string{s.name(r), opens, render.Dim(r.act.about, t)}
 	}
-	value, _ := s.value(r.setting)
-	return []string{s.name(r), "", value}
+	return []string{s.name(r), "", s.value(r.setting)}
 }
 
-// What a row that opens a section says is inside: how many settings, and how many of them were changed. For the advanced settings of a
-// section only those count
+// inside returns what a row that opens a section says is inside: how many settings, and how many of them were changed. For a section's
+// advanced settings, only those count. A page without its own settings to count shows nothing in its row, and the detail pane shows its
+// description.
 func (s *settings) inside(key string, advanced bool) string {
 	if advanced {
 		_, rare := s.own(key)
 		return s.tally(rare)
 	}
 	total, changed := s.count(key)
-	// A page with no setting of its own to count says what is there instead
-	if section := s.section(key); total == 0 && section != nil {
-		return section.GetDescription()
+	if total == 0 {
+		return ""
 	}
 	return counted(total, changed)
 }
@@ -741,19 +751,17 @@ func counted(total, changed int) string {
 	return said
 }
 
-// Value of a setting as a row shows it: what its picker says, otherwise the value as the server gives it, a list of text cut after its last
-// whole item that fits and any other value cut at the room a row has, nothing for a value that names a variable that is not set. Then its
-// tags. Whether it was cut
-func (s *settings) value(setting *configv1.Setting) (string, bool) {
-	shown, cut := s.shown(setting), false
-	// A list of records is said as the server says it, how many it holds, its records being no items of text
+// value returns a setting's whole value for its row, followed by its first tag: its picker's words, otherwise the server's text. A list of
+// text items shows every item. The value is empty when it refers to an unset variable. When the row has no room for the value, the list
+// shows it in the detail pane.
+func (s *settings) value(setting *configv1.Setting) string {
+	shown := s.shown(setting)
+	// A list of records shows the server's text, its record count, because records are not text items
 	if items := list(setting.GetValue()); setting.GetKind() == configv1.Kind_KIND_LIST && !recorded(setting) && len(items) > 0 {
 		for i := range items {
 			items[i] = s.itemWords(setting, items[i])
 		}
-		shown, cut = brief(items, valueRoom)
-	} else if ansi.StringWidth(shown) > valueRoom {
-		shown, cut = ansi.Truncate(shown, valueRoom, s.kit.Env.Theme.Glyphs.Ellipsis), true
+		shown = strings.Join(items, ", ")
 	}
 	if setting.GetVariable() != "" && setting.GetSource() != configv1.Source_SOURCE_ENVIRONMENT {
 		shown = ""
@@ -766,7 +774,7 @@ func (s *settings) value(setting *configv1.Setting) (string, bool) {
 		}
 		shown += tag
 	}
-	return shown, cut
+	return shown
 }
 
 // Words that say where a setting's value stands, the first one first: invalid for a value written that the setting can't take, locked,
@@ -809,37 +817,12 @@ func (s *settings) shown(setting *configv1.Setting) string {
 	return setting.GetShown()
 }
 
-// Items joined by commas up to the last whole one that fits the room, the rest counted. Whether any were left out
-func brief(items []string, room int) (string, bool) {
-	said := ""
-	for i, item := range items {
-		next := said
-		if i > 0 {
-			next += ", "
-		}
-		next += item
-		if rest := len(items) - i - 1; ansi.StringWidth(next)+len(more(rest)) > room && i > 0 {
-			return said + more(len(items)-i), true
-		}
-		said = next
-	}
-	return said, false
-}
-
-// Count of the items a list left out, nothing for none
-func more(n int) string {
-	if n <= 0 {
-		return ""
-	}
-	return " +" + strconv.Itoa(n) + " more"
-}
-
 // Why a setting can't be changed here, as the refusal says it
 func locked(setting *configv1.Setting) string {
 	return setting.GetTitle() + " can't be changed here. " + setting.GetLocked()
 }
 
-// When a change of the setting takes hold where no tag says it: from the next message. Nothing for any other
+// applies returns when a setting change takes effect if no tag covers it: from the next message. Otherwise it is empty.
 func applies(setting *configv1.Setting) string {
 	if setting.GetApply() == configv1.Apply_APPLY_NEXT_MESSAGE {
 		return "Takes effect from your next message"
@@ -847,18 +830,17 @@ func applies(setting *configv1.Setting) string {
 	return ""
 }
 
-// Lines under the list about the highlighted row. A setting: what it does, then its default, bounds, when a change takes hold and the
-// command that changes it too, then where its value comes from when that is not the default, whether every profile shares it, its keys and
-// variables, and its whole value when the row cut it. Any other row: what it opens
-func (s *settings) detail(r row, cut bool) []string {
+// detail returns the lines under the list about the highlighted row. A setting's lines say what it does, when a change takes effect, its
+// tags, why it is locked and which profiles it applies to, and facts lays out its values. Any other row's line says what it opens.
+func (s *settings) detail(r row) []string {
 	t := s.kit.Env.Theme
 	switch {
 	case r.section != nil:
-		return []string{r.section.GetDescription()}
+		return opening(r.section.GetDescription())
 	case r.advanced != nil:
 		return []string{"Advanced " + r.advanced.GetTitle() + " settings"}
 	case r.act != nil:
-		return []string{r.act.about}
+		return opening(r.act.about)
 	}
 	setting := r.setting
 	lines := []string{setting.GetDescription()}
@@ -868,18 +850,10 @@ func (s *settings) detail(r row, cut bool) []string {
 	if skill := setting.GetSkill(); skill != "" {
 		lines = append(lines, "The "+skill+" skill asks for this value.")
 	}
-	var facts []string
-	if shown := setting.GetDefaultShown(); !setting.GetSecret() && shown != "" && shown != setting.GetShown() {
-		facts = append(facts, "Default: "+shown)
+	if when := applies(setting); when != "" {
+		lines = append(lines, render.Dim(when, t))
 	}
-	facts = append(facts, setting.GetBounds(), applies(setting))
-	if slash := setting.GetSlash(); slash != "" {
-		facts = append(facts, "Also /"+slash)
-	}
-	if facts = slices.DeleteFunc(facts, func(fact string) bool { return fact == "" }); len(facts) > 0 {
-		lines = append(lines, render.Dim(strings.Join(facts, " · "), t))
-	}
-	// Every tag that applies, where the row shows the first. And why a setting is locked where something says why
+	// The row shows the first tag, and the detail shows every tag
 	if tags := s.tags(setting); len(tags) > 0 {
 		lines = append(lines, render.Dim(strings.Join(tags, " · "), t))
 	}
@@ -892,28 +866,39 @@ func (s *settings) detail(r row, cut bool) []string {
 	case s.profile != "":
 		lines = append(lines, render.Dim("Applies to the "+s.profile+" profile only.", t))
 	}
+	return lines
+}
+
+// facts returns a setting row's labeled values for the detail pane: its default, its allowed values, its slash command, and its config keys
+// and variables. Any other row has no facts.
+func (s *settings) facts(r row) []render.Fact {
+	setting := r.setting
+	if setting == nil {
+		return nil
+	}
+	var facts []render.Fact
+	if shown := setting.GetDefaultShown(); !setting.GetSecret() && shown != setting.GetShown() {
+		facts = append(facts, render.Fact{Label: "Default", Value: shown})
+	}
+	facts = append(facts, render.Fact{Label: "Allowed", Value: setting.GetBounds()})
+	if slash := setting.GetSlash(); slash != "" {
+		facts = append(facts, render.Fact{Label: "Command", Value: "/" + slash})
+	}
 	var keys, variables []string
 	for _, each := range s.group(setting) {
 		keys = append(keys, each.GetKey())
 		variables = append(variables, each.GetEnv()...)
 	}
-	where := "Config key: " + keys[0]
+	keyLabel, variableLabel := "Config key", "Variable"
 	if len(keys) > 1 {
-		where = "Config keys: " + strings.Join(keys, ", ")
+		keyLabel = "Config keys"
 	}
-	switch len(variables) {
-	case 0:
-	case 1:
-		where += " · Variable: " + variables[0]
-	default:
-		where += " · Variables: " + strings.Join(variables, ", ")
+	if len(variables) > 1 {
+		variableLabel = "Variables"
 	}
-	lines = append(lines, render.Dim(where, t))
-	// The value whole, where its row could not show it so
-	if _, long := s.value(setting); long || cut {
-		lines = append(lines, render.Dim("Value: "+s.shown(setting), t))
-	}
-	return lines
+	facts = append(facts, render.Fact{Label: keyLabel, Value: strings.Join(keys, ", ")},
+		render.Fact{Label: variableLabel, Value: strings.Join(variables, ", ")})
+	return facts
 }
 
 // Whether the settings of the section are kept once for every profile

@@ -44,8 +44,8 @@ func ReadText(path string) (string, error) {
 	return strings.NewReplacer("\r\n", "\n", "\r", "\n").Replace(strings.ToValidUTF8(string(data), "")), nil
 }
 
-// The object a JSON file holds, read as programs that let people write comments and trailing commas in theirs read it. nil and no error
-// for a file that is not there
+// ReadJSON returns a JSON file's object, read the way programs that allow comments and trailing commas read their files. A missing file
+// gives nil and no error.
 func ReadJSON(path string) (map[string]any, error) {
 	text, err := ReadText(path)
 	if os.IsNotExist(err) {
@@ -59,7 +59,7 @@ func ReadJSON(path string) (map[string]any, error) {
 		return object, nil
 	}
 	if err := json.Unmarshal([]byte(Plain(text)), &object); err != nil {
-		return nil, fmt.Errorf("%s is not JSON that reads: %s", fsx.Tilde(path), err)
+		return nil, fmt.Errorf("%s is not JSON that reads: %s", filepath.Clean(path), err)
 	}
 	return object, nil
 }
@@ -112,7 +112,7 @@ func Plain(text string) string {
 	return b.String()
 }
 
-// The table a TOML file holds. nil and no error for a file that is not there
+// ReadTOML returns a TOML file's table. A missing file gives nil and no error.
 func ReadTOML(path string) (map[string]any, error) {
 	data, err := os.ReadFile(path)
 	if os.IsNotExist(err) {
@@ -123,7 +123,7 @@ func ReadTOML(path string) (map[string]any, error) {
 	}
 	var table map[string]any
 	if err := toml.Unmarshal(bytes.TrimPrefix(data, bom), &table); err != nil {
-		return nil, fmt.Errorf("%s is not TOML that reads: %s", fsx.Tilde(path), err)
+		return nil, fmt.Errorf("%s is not TOML that reads: %s", filepath.Clean(path), err)
 	}
 	return table, nil
 }
@@ -258,8 +258,8 @@ var (
 	spaces      = regexp.MustCompile(`\s+`)
 )
 
-// Splits a markdown file into what the agent remembers: each bullet and paragraph an entry of its own, after the headings above it, code
-// and tables left out, the same entry once
+// Entries splits a markdown file into memory entries: each bullet and paragraph is its own entry, after the headings above it, without code
+// and tables, and each entry appears once.
 func Entries(text string) []string {
 	_, text = Frontmatter(text)
 	var entries, headings, paragraph []string
@@ -323,8 +323,8 @@ func Entries(text string) []string {
 	return out
 }
 
-// A name made of lower case letters, digits and dashes, at most 64 long, which names a skill, a server or a folder: the fallback when
-// nothing of the name is left
+// Slug returns a name of lower case letters, digits and dashes for a skill, a server or a folder, or the fallback when no usable character
+// is left. It keeps at most 64 characters, the Agent Skills specification's limit for a skill name, which skill_manage enforces.
 func Slug(name, fallback string) string {
 	var b strings.Builder
 	dash := false

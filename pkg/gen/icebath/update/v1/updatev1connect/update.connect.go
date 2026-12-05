@@ -137,17 +137,17 @@ type UpdateServiceClient interface {
 	Check(context.Context, *v1.CheckRequest) (*v1.CheckResponse, error)
 	// What an update would do now, changing nothing
 	Plan(context.Context, *v1.PlanRequest) (*v1.PlanResponse, error)
-	// Updates icebath, each step told as it happens, then its receipt; a question when the person must agree first
+	// Updates icebath, each step told as it happens, then its receipt. A question when the user must agree first
 	Apply(context.Context, *v1.ApplyRequest) (UpdateServiceApplyClientStream, error)
 	// Keeps the channel this install follows
 	Channel(context.Context, *v1.ChannelRequest) (*v1.ChannelResponse, error)
-	// Channels a person may pick: stable, main and those the channel archive lists
+	// Channels a user may pick: stable, main and those the channel archive lists
 	Channels(context.Context, *v1.ChannelsRequest) (*v1.ChannelsResponse, error)
 	// Updates of this install kept, newest first
 	History(context.Context, *v1.HistoryRequest) (*v1.HistoryResponse, error)
 	// One update whole, by its id or the start of it
 	Receipt(context.Context, *v1.ReceiptRequest) (*v1.ReceiptResponse, error)
-	// What befalls the updates as it happens; with mine, what an update of another process tells this one
+	// What befalls the updates as it happens. With mine, what an update of another process tells this one
 	Watch(context.Context, *v1.WatchRequest) (UpdateServiceWatchClientStream, error)
 	// Settles now what an update left part way or still owes
 	Settle(context.Context, *v1.SettleRequest) (*v1.SettleResponse, error)
@@ -210,17 +210,17 @@ type UpdateServiceHandler interface {
 	Check(context.Context, *v1.CheckRequest) (*v1.CheckResponse, error)
 	// What an update would do now, changing nothing
 	Plan(context.Context, *v1.PlanRequest) (*v1.PlanResponse, error)
-	// Updates icebath, each step told as it happens, then its receipt; a question when the person must agree first
+	// Updates icebath, each step told as it happens, then its receipt. A question when the user must agree first
 	Apply(context.Context, *v1.ApplyRequest, UpdateServiceApplyServerStream) error
 	// Keeps the channel this install follows
 	Channel(context.Context, *v1.ChannelRequest) (*v1.ChannelResponse, error)
-	// Channels a person may pick: stable, main and those the channel archive lists
+	// Channels a user may pick: stable, main and those the channel archive lists
 	Channels(context.Context, *v1.ChannelsRequest) (*v1.ChannelsResponse, error)
 	// Updates of this install kept, newest first
 	History(context.Context, *v1.HistoryRequest) (*v1.HistoryResponse, error)
 	// One update whole, by its id or the start of it
 	Receipt(context.Context, *v1.ReceiptRequest) (*v1.ReceiptResponse, error)
-	// What befalls the updates as it happens; with mine, what an update of another process tells this one
+	// What befalls the updates as it happens. With mine, what an update of another process tells this one
 	Watch(context.Context, *v1.WatchRequest, UpdateServiceWatchServerStream) error
 	// Settles now what an update left part way or still owes
 	Settle(context.Context, *v1.SettleRequest) (*v1.SettleResponse, error)

@@ -640,8 +640,9 @@ func (r *router) deliver(level zerolog.Level, masked []byte, top map[string]stri
 	}
 }
 
-// Profile a record belongs to: the one it names when this computer has it; else, in a process that works on one profile, that one; none
-// for a record of icebath server that names none or one of another computer. Named says the record names one, so none is added to it
+// profileOf returns a record's profile. A record with a profile field gets that profile when this computer has it, and no profile
+// otherwise. A record without the field gets the process's profile, or no profile in icebath server. named reports whether the record
+// has a profile field, so that no profile is added to it
 func (r *router) profileOf(field string, s *settings) (profile string, named bool) {
 	switch {
 	case field != "" && r.there(field):

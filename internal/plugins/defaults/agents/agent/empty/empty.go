@@ -26,7 +26,7 @@ var Threshold = big.NewRat(1, 4)
 type Attempt struct {
 	// Model and provider that answered, and why the model said it stopped
 	Model, Provider, Finish string
-	// The reply said what it took, and that it generated no tokens, its reasoning's included
+	// Counted reports that the reply included its token usage, and Nothing that the usage was zero tokens, reasoning included
 	Counted, Nothing bool
 	// Something of the reply was seen as it came, such as its reasoning, though it ended with nothing
 	Seen bool
@@ -77,8 +77,9 @@ func (s *Streak) Cost() *big.Rat {
 	return s.cost
 }
 
-// Whether the same request keeps giving the same nothing, so no retry will help: two replies or more, all of one model, provider and finish
-// reason, each saying it generated no tokens, or none saying what it took and nothing of any seen as it came. Never while the guard is off
+// Deterministic reports whether the same request keeps returning the same empty reply, so retrying will not help: two or more replies, all
+// from the same model, provider and finish reason, where each reported zero generated tokens, or none reported its usage and nothing from
+// any reply was seen while it streamed. It returns false while the guard is off.
 func (s *Streak) Deterministic(on bool) bool {
 	if !on || len(s.attempts) < 2 {
 		return false

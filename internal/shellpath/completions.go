@@ -50,7 +50,7 @@ func (s *ShellPath) writeCompletions(ctx context.Context, in install.Install, ma
 			continue
 		}
 		if err := fsx.Write(c.Path, script, 0o644); err != nil {
-			errs = append(errs, fmt.Errorf("The completions of %s could not be written to %s: %v.", c.Shell.Title(), c.Path, err))
+			errs = append(errs, fmt.Errorf("%s completions could not be written to %s: %v.", c.Shell.Title(), c.Path, err))
 			continue
 		}
 		files = append(files, c.Path)
@@ -59,7 +59,7 @@ func (s *ShellPath) writeCompletions(ctx context.Context, in install.Install, ma
 				continue
 			}
 			if _, err := install.AddShellLine(rc, c.Line); err != nil {
-				errs = append(errs, fmt.Errorf("%s could not be given the line that loads the completions of %s: %v.", rc, c.Shell.Title(), err))
+				errs = append(errs, fmt.Errorf("The %s completion line could not be added to %s: %v.", c.Shell.Title(), rc, err))
 				continue
 			}
 			rcs = append(rcs, rc)

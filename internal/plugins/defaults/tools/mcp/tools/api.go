@@ -262,7 +262,7 @@ func (m *Manager) Probe(ctx context.Context, cfg *config.Config, name string, ra
 	listed := srv.offered()
 	result.SchemaChars = map[string]int{}
 	for _, t := range listed {
-		result.Tools = append(result.Tools, Summary{Name: t.Name, Description: strs.Fit(t.Description, 80, "...")})
+		result.Tools = append(result.Tools, Summary{Name: t.Name, Description: t.Description})
 		result.SchemaChars[t.Name] = len(fmt.Sprint(schema.Make(t.InputSchema).Parameters)) + len(t.Description)
 	}
 	srv.mu.Lock()
@@ -331,7 +331,7 @@ func NextStep(name string, err error) string {
 	case errors.As(err, new(*abiError)):
 		return "Once it is rebuilt, test " + name + " again."
 	case missing(err) != "" || strings.Contains(err.Error(), notFound):
-		return "Install that program, or give its full path as the command of " + name + "."
+		return "Install that program, or set its full path as " + name + "'s command."
 	}
 	return "Check that the server runs and that its address or command is right, then test " + name + " again."
 }

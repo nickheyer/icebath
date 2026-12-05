@@ -12,9 +12,6 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
 )
 
-// Lines of what a step that failed printed last shown in the window, its end kept
-const tailRows = 20
-
 // Columns of the tables of a recipe and of a run
 var (
 	recipeColumns = []render.Column{{Title: "Step"}, {Title: "Runs", Flex: 1}}
@@ -120,17 +117,15 @@ func verifyResult(call toolsapp.Call, width int, look theme.Theme) *toolsapp.Sho
 	if r.Result == nil {
 		shown := &toolsapp.Shown{Head: render.Dim(about, look), Open: true}
 		cells := recipeTable(r.Recipe.Bootstrap, r.Recipe.Build, r.Recipe.Test, r.Recipe.Start, r.Recipe.Port, r.Recipe.Path)
-		if len(cells) == 0 {
-			shown.Rows = append(shown.Rows, toolsapp.Notes(look, "It runs nothing")...)
-		} else {
-			shown.Rows = append(shown.Rows, strings.Split(render.Table(recipeColumns, cells, width, look), "\n")...)
+		steps := toolsapp.Notes(look, "It runs nothing")
+		if len(cells) > 0 {
+			steps = strings.Split(render.Table(recipeColumns, cells, width, look), "\n")
 		}
-		if len(r.Recipe.Evidence) > 0 {
-			shown.Rows = append(shown.Rows, render.Heading("Found", look))
+		evidence := make([]string, len(r.Recipe.Evidence))
+		for i, line := range r.Recipe.Evidence {
+			evidence[i] = render.Dim(line, look)
 		}
-		for _, line := range r.Recipe.Evidence {
-			shown.Rows = append(shown.Rows, render.Dim(line, look))
-		}
+		shown.Rows = render.Blocks(steps, render.Section("Found", evidence, look))
 		return shown
 	}
 	head := render.Good("Every step passed", look)
@@ -146,10 +141,9 @@ func verifyResult(call toolsapp.Call, width int, look theme.Theme) *toolsapp.Sho
 	if ready != nil {
 		cells = append(cells, stepCells("start", ready.Ready, false, ready.Duration, r.Recipe.Start))
 	}
-	if len(cells) == 0 {
-		shown.Rows = append(shown.Rows, toolsapp.Notes(look, "No step ran")...)
-	} else {
-		shown.Rows = append(shown.Rows, strings.Split(render.Table(runColumns, cells, width, look), "\n")...)
+	blocks := [][]string{toolsapp.Notes(look, "No step ran")}
+	if len(cells) > 0 {
+		blocks[0] = strings.Split(render.Table(runColumns, cells, width, look), "\n")
 	}
 	if ready != nil {
 		status, failure := 0, ""
@@ -161,19 +155,20 @@ func verifyResult(call toolsapp.Call, width int, look theme.Theme) *toolsapp.Sho
 		}
 		answered := verifytools.Answered(ready.URL, ready.Ready, int32(status), failure)
 		if ready.Ready {
-			shown.Rows = append(shown.Rows, render.Good(answered, look))
+			blocks = append(blocks, []string{render.Good(answered, look)})
 		} else {
-			shown.Rows = append(shown.Rows, render.Bad(answered, look))
+			blocks = append(blocks, []string{render.Bad(answered, look)})
 		}
 	}
 	for _, p := range r.Result.Phases {
 		if !p.OK {
-			shown.Rows = append(shown.Rows, printed("Last lines of "+strings.ToLower(verifytools.Word(p.Phase))+", "+p.Command, p.Tail, look)...)
+			blocks = append(blocks, printed("Last lines of "+strings.ToLower(verifytools.Word(p.Phase))+", "+p.Command, p.Tail, look))
 		}
 	}
 	if ready != nil && !ready.Ready {
-		shown.Rows = append(shown.Rows, printed("Last lines of the app", ready.Tail, look)...)
+		blocks = append(blocks, printed("Last lines of the app", ready.Tail, look))
 	}
+	shown.Rows = render.Blocks(blocks...)
 	return shown
 }
 
@@ -205,17 +200,14 @@ func stepCells(step string, ok, timedOut bool, seconds float64, command string) 
 	return []string{verifytools.Word(step), verifytools.Outcome(ok, timedOut), verifytools.Took(seconds), command}
 }
 
-// The last lines a step printed under its heading, none when it printed nothing
+// printed returns the step's kept output under its heading, every line, and none when it printed nothing. A step that kept only the end of
+// a long output tells that in its first line.
 func printed(heading, text string, look theme.Theme) []string {
 	lines := toolsapp.Text(text)
 	if len(lines) == 0 {
 		return nil
 	}
 	rows := []string{render.Heading(heading, look)}
-	if len(lines) > tailRows {
-		rows = append(rows, render.Dim(strs.Count(len(lines)-tailRows, "earlier line"), look))
-		lines = lines[len(lines)-tailRows:]
-	}
 	for _, line := range lines {
 		rows = append(rows, render.Dim(line, look))
 	}

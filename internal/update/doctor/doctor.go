@@ -28,7 +28,7 @@ func (c checks) Checks(*config.Config) []doctor.Check {
 	return []doctor.Check{
 		{Name: "update.check", Title: "Newer versions", Area: doctor.AreaInstall, Order: 20, Run: c.check},
 		{Name: "update.interrupted", Title: "Updates cut short", Area: doctor.AreaInstall, Order: 21, Run: c.interrupted},
-		{Name: "update.owed", Title: "What an update owes", Area: doctor.AreaInstall, Order: 22, Run: c.owed},
+		{Name: "update.owed", Title: "Owed update steps", Area: doctor.AreaInstall, Order: 22, Run: c.owed},
 		{Name: "update.channels", Title: "Install channels", Area: doctor.AreaInstall, Order: 23, Run: c.channels},
 		{Name: "update.folder", Title: "Program folder", Area: doctor.AreaInstall, Order: 24, Run: c.folder},
 	}
@@ -46,7 +46,7 @@ func (c checks) check(context.Context, *config.Config) ([]doctor.Finding, error)
 		return nil, nil
 	case o.Failure != "" && time.Since(o.Checked) >= failingFor:
 		return []doctor.Finding{{Status: doctor.Warn, Text: "Looking for a newer version has failed for days", Detail: o.Failure,
-			Fix: "Check that this computer reaches GitHub, through its proxy when it uses one, then look again with /update check.",
+			Fix: "Check that this computer can reach GitHub, through its proxy if it uses a proxy, then check again with /update check.",
 			Key: "failing"}}, nil
 	case o.Newer():
 		return []doctor.Finding{{Status: doctor.Note, Text: "icebath " + o.Version + " is out", Detail: "this is " + st.Build.Shown(),

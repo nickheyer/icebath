@@ -95,7 +95,7 @@ func stage(b *packages.Build) error {
 		return err
 	}
 	if len(b.Archives) == 0 {
-		return fmt.Errorf("The lock file pins no archive of %s for %s.", IronProxy, b.Target)
+		return fmt.Errorf("The lock file has no %s archive for %s.", IronProxy, b.Target)
 	}
 	archive := b.Archives[0]
 	data, err := os.ReadFile(filepath.Join(b.Dir, provenance, "checksums.txt"))

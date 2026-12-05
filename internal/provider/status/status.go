@@ -49,7 +49,7 @@ func (r report) Sections(ctx context.Context, ask status.Ask) []status.Section {
 	row := status.Row{Label: "Providers", Value: strs.Count(len(listed.GetProviders()), "provider")}
 	if len(listed.GetProviders()) == 0 {
 		row.Value, row.Mark = "None yet", status.Warn
-		row.Notes = []string{"Add one in /providers, or put a provider API key in the profile's .env."}
+		row.Notes = []string{"Add a provider in /providers, or put a provider API key in the profile's .env."}
 	}
 	for _, message := range listed.GetProviders() {
 		row.Rows = append(row.Rows, r.provider(ctx, ask, message, instances[message.GetName()], look))
@@ -57,7 +57,7 @@ func (r report) Sections(ctx context.Context, ask status.Ask) []status.Section {
 	return []status.Section{{Name: status.Models, Rows: []status.Row{row}}}
 }
 
-// Row of the brief report: the providers ready, and how many are not
+// brief returns the brief report's row: the ready providers, and the count of providers that are not ready.
 func brief(providers []*providerv1.Provider) status.Row {
 	var ready []string
 	for _, message := range providers {
@@ -68,7 +68,7 @@ func brief(providers []*providerv1.Provider) status.Row {
 	row := status.Row{Label: "Providers", Value: strs.And(ready) + " ready", Mark: status.Good}
 	switch {
 	case len(providers) == 0:
-		row.Value, row.Mark = "None yet, add one in /providers", status.Warn
+		row.Value, row.Mark = "None yet, add a provider in /providers", status.Warn
 	case len(ready) == 0:
 		row.Value, row.Mark = "None ready", status.Bad
 	}

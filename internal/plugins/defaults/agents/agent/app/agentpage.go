@@ -105,7 +105,6 @@ func (d *desk) openAgent(kit *tui.Kit, argument string) tea.Cmd {
 	p.list = pageList(kit, pageSpec{
 		title:   "Agent",
 		key:     agentScreen,
-		intro:   p.intro,
 		rows:    p.rows,
 		empty:   func() string { return tui.Waiting(p.loaded, p.err, "") },
 		refresh: p.reread,
@@ -138,17 +137,8 @@ func (p *agentPage) endNote() {
 	}
 }
 
-// What the area is, and in the warm color what is wrong with the window's model
-func (p *agentPage) intro() []string {
-	lines := []string{"The model that answers you and how it works."}
-	if p.held != nil && p.held.GetModel() == "" {
-		lines = append(lines, render.Warm("This session has no model it can use. Pick one under Model.", p.kit.Env.Theme))
-	}
-	return lines
-}
-
-// Reads what the window keeps for itself, then the settings, then opens the job. The page is made of the settings, so why they can't be
-// read is what it says in place of its rows
+// load reads what the window keeps for itself, then the settings, then opens the job. The page is made of the settings, so when they can't
+// be read the page shows the kit's static failed text in place of its rows, and the reason is a toast.
 func (p *agentPage) load(job string) tea.Cmd {
 	return tui.Async(func() func() tea.Cmd {
 		held, fresh := p.read(), p.readNew()
@@ -160,7 +150,7 @@ func (p *agentPage) load(job string) tea.Cmd {
 				p.endNote()
 				p.loaded = false
 				p.list.Refresh()
-				return nil
+				return p.hub.Fail(tui.Reason(err))
 			}
 			return p.options.Load(func() tea.Cmd {
 				p.endNote()
@@ -362,8 +352,9 @@ func countOf(setting *configv1.Setting, noun string) string {
 	return ""
 }
 
-// Row of a setting of New sessions. One the profile leaves unset shows the value new sessions take when something gives one, tagged with
-// the level it comes from: the provider's default model, the effort Reasoning by model sets for the model. A value nothing gives stays empty
+// newRow returns the row for a New sessions setting. When the profile leaves the setting unset, the row shows the value new sessions get
+// from another level, tagged with that level: the provider's default model, or the effort that Reasoning by model sets for the model. The
+// value stays empty when no level sets it.
 func (p *agentPage) newRow(setting *configv1.Setting) pageRow {
 	row := optionRow(p.options, setting, newChats)
 	if plain(setting.GetValue()) != "" || len(row.cells) < 3 {
@@ -411,7 +402,7 @@ func (p *agentPage) chatRows(h *agentv1.ChatResponse) []pageRow {
 			"How much the model thinks before it answers in this session.", "/reasoning", effortNotes(h), h.GetOwnEffort(), p.chooseEffort,
 			func() (string, error) { return p.setEffort("", true) }),
 		p.chatRow("Enter while busy", tagged(p.kit, agentconfig.BusyTitle(h.GetBusy()), chosen(h.GetOwnBusy())),
-			"What happens to a message you send while the agent is working.", "/busy", nil, h.GetOwnBusy(), p.chooseBusy,
+			"How to handle messages sent while the agent is working.", "/busy", nil, h.GetOwnBusy(), p.chooseBusy,
 			func() (string, error) { return p.setBusy("", true) }),
 		p.chatRow("Speed", tagged(p.kit, provider.SpeedTitle(h.GetSpeed()), chosen(h.GetOwnSpeed())),
 			"Whether the model is asked to answer faster, at a higher price.", "/fast", speedNotes(h), h.GetOwnSpeed(), p.chooseSpeed,
@@ -419,7 +410,7 @@ func (p *agentPage) chatRows(h *agentv1.ChatResponse) []pageRow {
 		p.chatRow("Mixture", tagged(p.kit, h.GetMixture(), chosen(h.GetOwnMixture())),
 			"The agent mixture used for every reply in this session.", "/moa use", nil, h.GetOwnMixture(), p.chooseMixture,
 			func() (string, error) { return p.setMixture("", true) }),
-		p.chatRow("Account", tagged(p.kit, account, accountLevel), "The account of "+h.GetProviderTitle()+" this session is on.", "", nil,
+		p.chatRow("Account", tagged(p.kit, account, accountLevel), "This session's "+h.GetProviderTitle()+" account.", "", nil,
 			h.GetAccount() != "", p.chooseAccount, func() (string, error) { return p.setAccount(h.GetProvider(), "") }),
 	}
 }
@@ -435,7 +426,7 @@ func (p *agentPage) chatRow(name, value, about, slash string, notes []string, ow
 	}
 	hints := []wm.Hint{{Action: "hub.use", Label: "change"}}
 	if own {
-		detail = append(detail, render.Cool("Chosen for this session. "+p.kit.Env.Keys.Reach("hub.remove")+" gives it the profile's value.", t))
+		detail = append(detail, render.Cool("Chosen for this session. Reset gives it the profile's value.", t))
 		hints = append(hints, wm.Hint{Action: "hub.remove", Label: "reset"})
 	}
 	return pageRow{group: thisChat, cells: []string{name, "", value}, detail: detail, hints: hints, words: about + " " + slash,
@@ -596,7 +587,7 @@ func (p *agentPage) chooseBusy() tea.Cmd {
 	for _, option := range p.options.Setting(agentconfig.BusyInputMode).GetOptions() {
 		choices = append(choices, tui.Choice{ID: option.GetValue(), Title: option.GetTitle(), Detail: option.GetDescription()})
 	}
-	return pickOwn(p.kit, p.hub, "Enter while busy", []string{"What happens to a message you send while the agent is working."},
+	return pickOwn(p.kit, p.hub, "Enter while busy", []string{"How to handle messages sent while the agent is working."},
 		choices, p.held.GetBusy(), p.held.GetOwnBusy(), func(mode string) tea.Cmd {
 			return p.keep(func() (string, error) { return p.setBusy(mode, mode == "") })
 		})
@@ -651,7 +642,7 @@ func (p *agentPage) chooseMixture() tea.Cmd {
 // and its provider chooses again
 func (p *agentPage) chooseAccount() tea.Cmd {
 	h := p.held
-	ask := tui.Ask{Title: "Account", Intro: []string{"The account of " + h.GetProviderTitle() + " this session is on."}, Profile: p.profile,
+	ask := tui.Ask{Title: "Account", Intro: []string{"This session's " + h.GetProviderTitle() + " account."}, Profile: p.profile,
 		Values: map[string]string{providerconfig.AskProvider: quoted(h.GetProvider()), providerconfig.AskAccount: quoted(h.GetAccount())}}
 	if h.GetAccount() != "" {
 		ask.Empty = func() tea.Cmd { return p.keep(func() (string, error) { return p.setAccount(h.GetProvider(), "") }) }

@@ -44,7 +44,7 @@ func target(place gateway.Chat) (types.JID, error) {
 		if number := digits(place.ID); number != "" && !strings.Contains(place.ID, "@") {
 			return types.NewJID(number, types.DefaultUserServer), nil
 		}
-		return types.JID{}, gateway.Refuse(fmt.Errorf("%q is no chat of WhatsApp.", place.ID))
+		return types.JID{}, gateway.Refuse(fmt.Errorf("%q is not a WhatsApp chat.", place.ID))
 	}
 	return jid, nil
 }
@@ -98,12 +98,12 @@ func failed(err error) error {
 	case errors.Is(err, whatsmeow.ErrRecipientNotOnWhatsApp):
 		return gateway.Refuse(errors.New("That number is not on WhatsApp, so nothing was sent to it."))
 	case errors.Is(err, whatsmeow.ErrNoPermissionInGroup):
-		return gateway.Refuse(errors.New("Only the admins of the group may write in it, so nothing was posted there."))
+		return gateway.Refuse(errors.New("Only the group's admins can write in it, so nothing was posted there."))
 	case errors.Is(err, whatsmeow.ErrNotInGroup), errors.Is(err, whatsmeow.ErrGroupNotFound):
 		return gateway.Refuse(errors.New("The account is not in that group, so nothing was posted there."))
 	case errors.Is(err, whatsmeow.ErrUnknownServer), errors.Is(err, whatsmeow.ErrRecipientADJID),
 		errors.Is(err, whatsmeow.ErrBroadcastListUnsupported):
-		return gateway.Refuse(fmt.Errorf("WhatsApp takes no messages in that chat: %w.", err))
+		return gateway.Refuse(fmt.Errorf("WhatsApp does not accept messages in that chat: %w.", err))
 	case dropped, errors.Is(err, whatsmeow.ErrNotConnected), errors.Is(err, whatsmeow.ErrNotLoggedIn):
 		return gateway.ErrOffline
 	}
@@ -274,8 +274,8 @@ func ballots(rows [][]gateway.Button) ([]ballot, []string) {
 	return polls, lines
 }
 
-// One poll of the choices, each label one of its own within the poll, as WhatsApp tells a vote by the digest of the label, and no longer
-// than WhatsApp shows
+// ballotOf makes one poll with the choices, each label unique within the poll, because WhatsApp tells a vote by the label's digest. A label
+// can't be split, so one over WhatsApp's 100 character poll option limit is cut at the limit with "...".
 func ballotOf(buttons []gateway.Button) ballot {
 	poll := ballot{choices: map[string]string{}}
 	for i, button := range buttons {
@@ -450,7 +450,7 @@ func (d *device) mp4(ctx context.Context, data []byte, name string, quiet bool) 
 	job := d.speech.Job(d.link.Config)
 	ffmpeg := job.FFmpeg(ctx)
 	if ffmpeg == "" {
-		d.link.Log().Warn().Str("file", name).Msg("ffmpeg is needed to make a video that WhatsApp plays, and this computer has none")
+		d.link.Log().Warn().Str("file", name).Msg("ffmpeg is needed to make a video that WhatsApp plays, and it is not installed")
 		return nil, false
 	}
 	dir, err := os.MkdirTemp(job.Scratch(), "icebath-whatsapp-")
@@ -494,7 +494,7 @@ func (d *device) Edit(ctx context.Context, place gateway.Chat, message string, o
 	}
 	d.mu.Unlock()
 	if kept != nil && time.Since(kept.info.Timestamp) > whatsmeow.EditWindow-editMargin {
-		return fmt.Errorf("WhatsApp shows a change of a message only within %s of it being sent, so the message was left as it is.",
+		return fmt.Errorf("WhatsApp shows a message edit only within %s of sending, so the message was not changed.",
 			strs.Span(whatsmeow.EditWindow))
 	}
 	text, called := d.written(out.Text, out.Mentions)

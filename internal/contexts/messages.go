@@ -67,14 +67,14 @@ const (
 // Messages icebath sends the model as if from the user, never what the user asked
 var syntheticTexts = map[string]bool{
 	Continuation: true,
-	"You've reached the maximum number of tool-calling iterations allowed. Please provide a final response summarizing what you've found and accomplished so far, without calling any more tools.":                                                                                                                                               true,
-	"[System: Your previous response contained only internal reasoning and never produced a visible answer or tool call. Do not keep thinking. Produce your final answer as plain text now (or make the tool call you were planning).]":                                                                                                          true,
-	"[System: Continue now. Execute the required tool calls and only send your final answer after completing the task.]":                                                                                                                                                                                                                         true,
-	"[System: Your previous message ended the turn with a fragment that is not a usable answer. If the task is unfinished, continue it and then give the complete answer. If that fragment WAS your complete answer, send it again exactly as before.]":                                                                                          true,
-	"Your previous turn indicated a tool call but none was included. Do not narrate a plan or restate intent. Issue the actual tool call now to continue the task.":                                                                                                                                                                             true,
-	"You just executed tool calls but returned an empty response. Please process the tool results above and continue with the task.":                                                                                                                                                                                                             true,
+	"You've reached the maximum number of tool-calling iterations allowed. Please provide a final response summarizing what you've found and accomplished so far, without calling any more tools.":                                                                                                                                                       true,
+	"[System: Your previous response contained only internal reasoning and never produced a visible answer or tool call. Do not keep thinking. Produce your final answer as plain text now (or make the tool call you were planning).]":                                                                                                                  true,
+	"[System: Continue now. Execute the required tool calls and only send your final answer after completing the task.]":                                                                                                                                                                                                                                 true,
+	"[System: Your previous message ended the turn with a fragment that is not a usable answer. If the task is unfinished, continue it and then give the complete answer. If that fragment WAS your complete answer, send it again exactly as before.]":                                                                                                  true,
+	"Your previous turn indicated a tool call but none was included. Do not narrate a plan or restate intent. Issue the actual tool call now to continue the task.":                                                                                                                                                                                      true,
+	"You just executed tool calls but returned an empty response. Please process the tool results above and continue with the task.":                                                                                                                                                                                                                     true,
 	"[System: The previous response was cut off by a network error mid-stream. This was a transport interruption, NOT a change in your capabilities. Your tools are still fully available. Call them as normal and ignore any earlier claim that you lack tool access. Continue the task from where you left off. Do not restart or repeat prior text.]": true,
-	"[System: Your previous response was truncated by the output length limit. Continue exactly where you left off. Do not restart or repeat prior text. Finish the answer directly.]":                                                                                                                                                           true,
+	"[System: Your previous response was truncated by the output length limit. Continue exactly where you left off. Do not restart or repeat prior text. Finish the answer directly.]":                                                                                                                                                                   true,
 }
 
 // Openings of messages icebath sends as if from the user
@@ -314,11 +314,8 @@ func Size(system string, messages []*sessionsv1.Message, definitions []map[strin
 // Start of the note left in place of a skill's loaded text that compression pruned
 const SkillMarkerStart = "[SKILL_PRUNED:"
 
-// Most skills one reload notice names, and the first line of the notice
-const (
-	maxReloads        = 20
-	SkillReloadHeader = "[Skills pruned during compression: reload before acting on these tasks]"
-)
+// SkillReloadHeader is the first line of the notice that names the skills a compression pruned.
+const SkillReloadHeader = "[Skills pruned during compression: reload before acting on these tasks]"
 
 var skillMarker = regexp.MustCompile(regexp.QuoteMeta(SkillMarkerStart) + `[^\]]*?reload with skill_view\(name='([^']+)'\)`)
 
@@ -349,7 +346,7 @@ func SkillReloadNotice(messages []*sessionsv1.Message) string {
 		return ""
 	}
 	calls := make([]string, 0, len(names))
-	for _, name := range names[:min(len(names), maxReloads)] {
+	for _, name := range names {
 		calls = append(calls, "skill_view(name='"+name+"')")
 	}
 	return SkillReloadHeader + "\n" +
@@ -375,7 +372,8 @@ const markerMost = min(1e12-1, math.MaxInt)
 // Widest mark any count under a terabyte renders, in code points
 var MarkerWidth = utf8.RuneCountInString(Marker(markerMost, markerMost))
 
-// Text cut to the limit in code points with the mark at its end, the mark alone when the limit can't hold it
+// Elide returns a text cut to the limit in code points with the mark at its end, which names how much was left out, or the mark alone when
+// the limit can't hold it. The context compressor uses it to keep an old message within its budget in the model's context.
 func Elide(text string, limit int) string {
 	total := utf8.RuneCountInString(text)
 	if total <= limit {
@@ -389,7 +387,8 @@ func Elide(text string, limit int) string {
 	return kept + Marker(total-utf8.RuneCountInString(kept), total)
 }
 
-// Text keeping head code points from its start and tail from its end with the mark between them
+// ElideMiddle returns a text keeping head code points from its start and tail from its end with the mark between them, for the same budget
+// as Elide.
 func ElideMiddle(text string, head, tail int) string {
 	return strs.Middle(text, head, tail, Marker)
 }

@@ -109,7 +109,7 @@ func outcome(run *Run, timeout int, blocking bool) (string, string) {
 	case run.Code != nil && *run.Code != 0 && !(blocking && *run.Code == BlockExit):
 		said := fmt.Sprintf("It ended with exit code %d.", *run.Code)
 		if stderr := strings.TrimSpace(run.Stderr); stderr != "" {
-			said += " " + strs.Line(strs.Head(stderr, stderrLimit))
+			said += " " + strs.Line(stderr)
 		}
 		return RanFailed, said
 	}
@@ -168,7 +168,7 @@ func (b *book) keep(p *page, profile string) {
 	}
 	// What could not be kept is kept at the next change
 	again := func(err error) {
-		log.Warn().Err(err).Msg("The runs of the shell hooks could not be kept")
+		log.Warn().Err(err).Msg("A shell hook run record could not be saved")
 		b.mu.Lock()
 		for key := range changed {
 			p.changed[key] = true

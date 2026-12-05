@@ -146,7 +146,7 @@ func TestResultsWaitOnDiskThroughAStop(t *testing.T) {
 			synctest.Wait()
 			got := second.seen()
 			if len(got) != 1 || got[0].rest != "home" || got[0].text != "The news." || got[0].id != first.seen()[0].id {
-				t.Fatalf("the try of the next icebath: %+v, want one to home with the first try's id %s", got, first.seen()[0].id)
+				t.Fatalf("the next icebath's tries: %+v, want a single try to home with the first try's id %s", got, first.seen()[0].id)
 			}
 			if !got[0].at.Equal(began.Add(30 * time.Second)) {
 				t.Fatalf("tried again at %v, want 30 s after the first try at %v", got[0].at, began)

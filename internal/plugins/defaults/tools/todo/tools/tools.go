@@ -22,10 +22,11 @@ import (
 const (
 	Name    = "todo_list"
 	toolset = "todo"
-	// Characters of one item's content kept, the rest cut with a mark
+	// Characters of one item's content kept, the rest cut with a mark: the list is the tool's result each time, so each item has a budget in
+	// the model's context, and the model sees the mark where its item was cut
 	contentChars = 4000
 	cutMark      = "... [truncated]"
-	// Items a list keeps
+	// maxItems is a list's item limit. A write past it is refused with the count, so no item is dropped unseen
 	maxItems = 256
 	// Largest result of the tool, the most a list's text can take, and the largest one read back from the session
 	resultChars = 512_000
@@ -249,7 +250,7 @@ func held(messages []*sessionsv1.Message) ([]Item, int, bool) {
 		if err != nil {
 			items = nil
 		}
-		return items[:min(len(items), maxItems)], revision, true
+		return items, revision, true
 	}
 	return nil, 0, false
 }
@@ -353,7 +354,10 @@ func write(items []Item, todos []any, merge bool) ([]Item, error) {
 	if err != nil {
 		return nil, err
 	}
-	written = written[:min(len(written), maxItems)]
+	if len(written) > maxItems {
+		return nil, fmt.Errorf("This write makes %d items, over the %d item limit for a list. Merge or remove items, then write again.",
+			len(written), maxItems)
+	}
 	parents(written)
 	return written, nil
 }

@@ -78,7 +78,7 @@ func (b *Backup) scheduled(ctx context.Context) {
 			} else {
 				last.Taken = made.Path
 				if made.Incomplete() {
-					last.Failure = "It is incomplete: " + problems(made.Manifest.Failed, 3)
+					last.Failure = "It is incomplete: " + problems(made.Manifest.Failed)
 				}
 			}
 		default:

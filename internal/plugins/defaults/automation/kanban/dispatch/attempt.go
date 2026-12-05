@@ -355,7 +355,7 @@ func (a *attempt) turn(next message, limit time.Duration) (*runner.Run, error) {
 	session := a.session
 	a.questions = nil
 	a.mu.Unlock()
-	a.log("Sent the worker: " + cmp.Or(next.display, strs.Clip(strs.Line(text), 200)))
+	a.log("Sent the worker: " + cmp.Or(next.display, strs.Line(text)))
 	steps := make(chan runner.Step, stepBuffer)
 	ended := make(chan struct{})
 	request := runner.Request{Profile: a.task.Assignee, Source: board.Source, Origin: a.origin, Title: a.task.Title, Session: session,

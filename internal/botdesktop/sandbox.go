@@ -253,7 +253,7 @@ func (d *Desktop) published(cfg *config.Config, code int, printed string) map[st
 	return parseEnv(printed)
 }
 
-// Last n characters of what a program printed, never one cut in two
+// tail returns the last n characters a program printed, never cutting a character in two. Only log fields use it.
 func tail(b []byte, n int) string {
 	return strs.Tail(text(b), n)
 }
@@ -275,7 +275,7 @@ func (d *Desktop) imageAdvice(cfg *config.Config, backend string) string {
 	if found, ok := d.terminal.Named(cfg, backend); ok {
 		title = found.Title
 	}
-	return "Give the sandbox of " + title + " an image that has the desktop, such as " + sandbox.Image + ", the image icebath builds."
+	return "Give the " + title + " sandbox an image that has the desktop, such as " + sandbox.Image + ", the image icebath builds."
 }
 
 // Brings the screen up inside the sandbox, a live one kept, answering the variables it published or why it could not
@@ -311,7 +311,7 @@ func (d *Desktop) sandboxStart(cfg *config.Config, env terminal.Environment, pro
 		return nil, err
 	}
 	if out.Code != 0 {
-		return nil, errors.New("The agent desktop's folder in the sandbox could not be set up: " + tail(out.Stderr, 500))
+		return nil, errors.New("The agent desktop's folder in the sandbox could not be set up: " + strings.TrimSpace(text(out.Stderr)))
 	}
 	vars := map[string]string{
 		"ICEBATH_BD_PROFILE": profile, "ICEBATH_BD_DISPLAY_NUM": "20", "ICEBATH_BD_SOCKET": dir + "/rfb.sock", "ICEBATH_BD_XAUTH": dir + "/Xauthority",
@@ -326,7 +326,7 @@ func (d *Desktop) sandboxStart(cfg *config.Config, env terminal.Environment, pro
 		return nil, err
 	}
 	if out.Code != 0 {
-		return nil, errors.New("The agent desktop in the sandbox did not start: " + tail(out.Stderr, 500))
+		return nil, errors.New("The agent desktop in the sandbox did not start: " + strings.TrimSpace(text(out.Stderr)))
 	}
 	deadline := time.Now().Add(wait)
 	for time.Now().Before(deadline) {

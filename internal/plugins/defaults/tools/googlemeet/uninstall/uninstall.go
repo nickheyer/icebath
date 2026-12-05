@@ -3,7 +3,6 @@ package uninstall
 import (
 	"context"
 	"strconv"
-	"strings"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/googlemeet/meet"
@@ -12,21 +11,18 @@ import (
 
 type left struct{}
 
-// What the bot leaves outside the folders of the profiles: the virtual microphones of its calls, loaded into PulseAudio while a call goes on
-// and left loaded by one that crashed. Its browser, transcripts and sign-in are in the profile's folder and go with it
+// Register adds the Google Meet registrant. The bot's browser, transcripts and sign-in are in the profile folder and are removed with it.
 func Register(registry *uninstall.Registry) {
 	registry.Register(left{})
 }
 
+// Leftovers returns the PulseAudio modules for the bot's virtual microphones, which a call loads while it runs and a crashed call leaves
+// loaded. Each module is its own item.
 func (left) Leftovers(ctx context.Context, _ *config.Config) []uninstall.Leftover {
-	ids := meet.Leftover(ctx)
-	if len(ids) == 0 {
-		return nil
+	var out []uninstall.Leftover
+	for _, id := range meet.Leftover(ctx) {
+		out = append(out, uninstall.Leftover{Title: "Google Meet audio module", Where: strconv.Itoa(id), Part: uninstall.Program, Runs: true,
+			Remove: func(ctx context.Context) error { return meet.Unload(ctx, []int{id}) }})
 	}
-	names := make([]string, len(ids))
-	for i, id := range ids {
-		names[i] = strconv.Itoa(id)
-	}
-	return []uninstall.Leftover{{Title: "Google Meet virtual microphones", Where: "PulseAudio modules " + strings.Join(names, ", "),
-		Part: uninstall.Program, Runs: true, Remove: func(ctx context.Context) error { return meet.Unload(ctx, ids) }}}
+	return out
 }

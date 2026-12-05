@@ -14,7 +14,6 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/config"
 	firecrawlconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/webbackends/firecrawl/config"
 	"github.com/nickheyer/icebath/v2/internal/web"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // cloud is Firecrawl's cloud address.
@@ -42,7 +41,7 @@ func (c client) post(ctx context.Context, path string, payload any) (json.RawMes
 		return nil, err
 	}
 	if response.Status >= 400 {
-		return nil, fmt.Errorf("HTTP %d: %s", response.Status, strs.Head(strings.TrimSpace(response.Text()), 300))
+		return nil, fmt.Errorf("HTTP %d: %s", response.Status, strings.TrimSpace(response.Text()))
 	}
 	var answer json.RawMessage
 	if err := response.Decode(&answer); err != nil {

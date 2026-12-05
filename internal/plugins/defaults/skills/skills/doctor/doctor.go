@@ -58,7 +58,7 @@ func (c checks) held(_ context.Context, cfg *config.Config) ([]doctor.Finding, e
 		if unreadable > 0 {
 			out = append(out, doctor.Finding{Status: doctor.Warn, Text: "Some changes " + queue.of + " held for approval can't be read",
 				Detail: strs.Count(unreadable, "file") + " in " + q.Dir, Key: queue.subsystem + ".unreadable",
-				Fix: "Look at the files of " + q.Dir + " that are no record, and remove those that are not."})
+				Fix: "Check the unreadable files in " + q.Dir + ", and remove any that are not change records."})
 		}
 		seen := q.Seen()
 		stale := 0
@@ -94,7 +94,7 @@ func index(ctx context.Context, cfg *config.Config) ([]doctor.Finding, error) {
 		switch {
 		case err != nil:
 			out = append(out, doctor.Finding{Status: doctor.Note, Text: published.text, Detail: doctor.Said(err), Key: published.key,
-				Fix: "Check that this computer reaches icebath.app, through the proxy of the profile if it has one."})
+				Fix: "Check that this computer can reach icebath.app, through the profile's proxy if it uses a proxy."})
 		case status != http.StatusOK:
 			out = append(out, doctor.Finding{Status: doctor.Note, Text: published.text, Detail: "HTTP " + strconv.Itoa(status),
 				Key: published.key})
@@ -135,7 +135,7 @@ func (c checks) installed(ctx context.Context, cfg *config.Config) ([]doctor.Fin
 		}
 	}
 	if len(updates) > 0 {
-		out = append(out, doctor.Finding{Status: doctor.Note, Text: "Updates of " + strs.And(updates) + " wait on the hub", Key: "updates",
+		out = append(out, doctor.Finding{Status: doctor.Note, Text: "Updates are available on the hub for " + strs.And(updates), Key: "updates",
 			Fix: "Update them in /skills."})
 	}
 	if len(out) == 0 && len(checked) > 0 {

@@ -2,11 +2,11 @@ package status
 
 import (
 	"context"
+	"path/filepath"
 	"time"
 
 	"github.com/nickheyer/icebath/v2/internal/migrate"
 	"github.com/nickheyer/icebath/v2/internal/status"
-	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
@@ -25,8 +25,8 @@ const (
 	order   = 105
 )
 
-// The setups the profile brought in from other agent programs: each with where from and when at every depth, what came of it in the full
-// report, and whether its source changed since in the deep one, which reads every source again
+// Sections returns the setups the profile imported from other agent programs: each with its source and time at every depth, its outcome
+// in the full report, and whether its source changed since in the deep report, which reads every source again.
 func (r report) Sections(ctx context.Context, ask status.Ask) []status.Section {
 	record, err := migrate.Read(ask.Config)
 	if err != nil {
@@ -54,7 +54,7 @@ func (r report) Sections(ctx context.Context, ask status.Ask) []status.Section {
 		row := status.Row{Label: last.Title, Mark: status.Good}
 		from := "a pasted export"
 		if last.Place != "" {
-			from = fsx.Tilde(last.Place)
+			from = filepath.Clean(last.Place)
 		}
 		switch last.State {
 		case migrate.Undone:
@@ -101,7 +101,7 @@ func (r report) Sections(ctx context.Context, ask status.Ask) []status.Section {
 		rows = append(rows, row)
 	}
 	for _, aside := range record.Cleaned {
-		rows = append(rows, status.Row{Label: "Renamed source", Value: fsx.Tilde(aside.From) + " renamed to " + fsx.Tilde(aside.To) + ", " +
+		rows = append(rows, status.Row{Label: "Renamed source", Value: filepath.Clean(aside.From) + " renamed to " + filepath.Clean(aside.To) + ", " +
 			ago(aside.At)})
 	}
 	return []status.Section{{Name: section, Title: title, Order: order, Rows: rows}}

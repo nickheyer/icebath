@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strconv"
 	"time"
+	"unicode/utf8"
 
 	"github.com/nickheyer/icebath/v2/internal/terminal"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
@@ -24,7 +25,18 @@ func (a *Agent) runGate(ctx context.Context, r *run, gate goalGate) (bool, int, 
 	case ran.TimedOut:
 		return false, -1, "[The gate timed out after " + strs.Span(timeout) + "]", nil
 	}
-	return ran.Code == 0, ran.Code, strs.Tail(ran.Output, gateOutputTail), nil
+	return ran.Code == 0, ran.Code, gateTail(ran.Output), nil
+}
+
+// gateTail returns the end of a gate's output within gateOutputTail characters, a budget for the model's prompt that asks it to fix the
+// gate. A longer output starts with a note that says how much is left out and that running the gate's command shows all of it.
+func gateTail(output string) string {
+	total := utf8.RuneCountInString(output)
+	if total <= gateOutputTail {
+		return output
+	}
+	return fmt.Sprintf("[%d earlier characters not shown. Run the gate's command to see the full output.]\n...", total-gateOutputTail) +
+		strs.Tail(output, gateOutputTail)
 }
 
 // Runs the gates of the goal where the session's commands run, once the judge found it done: the step of the first that failed, nil when

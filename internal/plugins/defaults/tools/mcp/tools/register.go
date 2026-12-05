@@ -416,7 +416,7 @@ func (s *server) unready() string {
 	case s.session != nil || s.state == stateRecycled || s.state == stateLazy:
 		return ""
 	case s.state == stateParked && s.err != nil:
-		return "The " + s.name + " MCP server failed and is tried again later: " + strs.Fit(strs.Line(s.err.Error()), 200, "...") + "."
+		return "The " + s.name + " MCP server failed and is tried again later: " + strings.TrimSuffix(strs.Line(s.err.Error()), ".") + "."
 	case s.state == stateParked:
 		return "The " + s.name + " MCP server failed and is tried again later."
 	case s.state == stateStopped:

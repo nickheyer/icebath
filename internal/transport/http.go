@@ -117,12 +117,13 @@ func tlsConfig(t trust, env httpx.Env) *tls.Config {
 	return config
 }
 
-// Sets the headers every request to the provider carries over those of the request: the extra headers of the transports, for the OpenAI
-// APIs that take them, then what the provider adds (its kind's variables, such as OPENAI_PROJECT_ID, and its own Headers), and the key the
-// request sticks by (Affinity: what the work it is made for names, otherwise the scope of its session, which a summary that continues it in
-// a new session keeps) under the provider's affinity header. None replaces a header icebath controls, nor the credential of a request that
-// has one. An added header the route's credential gives another value keeps the credential's. An error in words for an added header or
-// parameter that can't be sent, which the request is refused with, as the routes of such a provider are
+// Extra sets the provider headers on every request, over the request's own headers: the transports' extra headers for the OpenAI APIs
+// that accept them, then the provider's additions (its kind's variables, such as OPENAI_PROJECT_ID, and its own Headers), and the request's
+// affinity key under the provider's affinity header. The affinity key is the work's Affinity, otherwise its session's scope, which a summary
+// that continues the session in a new session keeps. No added header replaces a header that icebath controls, or the credential of a
+// keyed request. When the route's credential sets an added header to another value, the credential's value stays. It returns a
+// user-facing error for an added header or parameter that can't be sent, and the request is refused with that error, like every route on
+// such a provider
 func Extra(h http.Header, cfg *config.Config, spec provider.Spec, route provider.Route, settings config.View, affinity string, openai bool) error {
 	keyed := strings.TrimSpace(route.APIKey) != "" || route.Sign != nil
 	if headers, ok := cfg.Get(transportconfig.DefaultHeaders).(map[string]any); ok && openai {

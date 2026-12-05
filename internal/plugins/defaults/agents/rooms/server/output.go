@@ -10,16 +10,6 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Most characters an answer to /rooms typed in a session or a chat app holds, which one message of a chat app takes
-const chatLength = 3800
-
-// The answer as a session or a chat app shows it: at most chatLength characters, its start and its end kept and the cut said between them
-func clipped(text string) string {
-	return strs.Middle(text, chatLength*3/4, chatLength/4, func(omitted, _ int) string {
-		return fmt.Sprintf("\n... (%d characters omitted. The Rooms screen in the terminal app shows the full answer)\n", omitted)
-	})
-}
-
 // Time as the lines of /rooms give it, to the minute in the zone of this computer
 func when(at time.Time) string {
 	return at.Local().Format("2006-01-02 15:04")
@@ -95,7 +85,7 @@ func roster(states []State, more, all bool) string {
 		if all {
 			return "There are no rooms, and no disbanded room whose log is kept."
 		}
-		return "There are no rooms yet. /rooms new <name> <profile> <profile> makes one."
+		return "No rooms yet."
 	}
 	lines := []string{"Rooms, the one that changed last first:"}
 	for _, state := range states {
@@ -221,7 +211,7 @@ func progress(found room.Room, task room.Task) string {
 		return fmt.Sprintf("%s will answer later%s. /rooms retry %s %s tries again, /rooms discard %s %s discards it.", who, why, found.ID,
 			handle, found.ID, handle)
 	}
-	return fmt.Sprintf("The reply of %s is %s.", who, task.Status)
+	return fmt.Sprintf("The reply from %s is %s.", who, task.Status)
 }
 
 // An approval a reply waits on, with the words that answer it, or the answer its reply has not taken up yet

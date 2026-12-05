@@ -119,7 +119,7 @@ func reviewSchema() map[string]any {
 		"task can cycle through review across follow-ups without ever being falsely escalated to triage. Use this instead of blocking "+
 		"with a free-form 'review-required:' reason.", []string{"summary"}, map[string]any{
 		"task_id": tools.Property("string", taskID),
-		"summary": tools.Property("string", "What was implemented and how it was verified, in one or two sentences, shown to the "+
+		"summary": tools.Property("string", "The implemented change and how it was verified, in one or two sentences, shown to the "+
 			"reviewer. Don't paste the whole diff. The reviewer has the board and the PR."),
 		"reviewer": tools.Property("string", "Optional reviewer profile. When provided, the task is reassigned to that profile before "+
 			"review dispatch."),
@@ -208,7 +208,7 @@ func createSchema() map[string]any {
 				"workspace_kind says otherwise, a project task works in the git worktree <repository>/.worktrees/<task id> inside the "+
 				"project's repository, on the branch <project slug>/<task id>-<title words>, which is kept after the task is done. It works in "+
 				"the main folder itself when that folder is not in a repository. When omitted, a worker's new task inherits its own task's project, and "+
-				"any other task gets the board's project if the board has one."),
+				"any other task gets the board's project if the board has a project."),
 			"priority": tools.Property("integer", "Dispatcher tiebreaker. Higher = picked sooner when multiple ready tasks share an "+
 				"assignee."),
 			"workspace_kind": choice("Workspace flavor: 'scratch' (fresh tmp dir, the default for a task without a project), 'dir' (shared "+

@@ -1,12 +1,12 @@
 package app
 
 import (
+	"path/filepath"
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/nickheyer/icebath/v2/internal/profile"
-	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	profilev1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/profile/v1"
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/profile/v1/profilev1connect"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
@@ -15,7 +15,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// Asks where to save a profile and exports it there, the job finishing once it is saved
+// export asks where to save a profile and exports it there. The job finishes when the profile is saved.
 func (p *profiles) export(row *profilev1.Profile) tea.Cmd {
 	if row == nil {
 		return nil
@@ -33,7 +33,7 @@ func (p *profiles) export(row *profilev1.Profile) tea.Cmd {
 				exported, path, err := write(p.kit, p.service, name, output)
 				return [2]string{exported, path}, err
 			}, func(done [2]string) tea.Cmd {
-				return tea.Batch(p.hub.Done("Exported "+done[0]+" to "+fsx.Tilde(done[1])+"."), p.hub.Finish(form))
+				return tea.Batch(p.hub.Done("Exported "+done[0]+" to "+filepath.Clean(done[1])+"."), p.hub.Finish(form))
 			})
 		},
 	})
@@ -50,15 +50,15 @@ func write(kit *tui.Kit, service profilev1connect.ProfileServiceClient, name, ou
 	return exported.GetName(), path, err
 }
 
-// /export: alone, the job of exporting the profile in use on the page of Profiles. With a profile and a file, the export itself on that
-// page. The words are read as a line typed in a session is, so a file whose name holds a space is given in quotes and a path of Windows
-// keeps its backslashes
+// exportSlash answers /export: without arguments, it opens the job of exporting the current profile on the Profiles page, and with a
+// profile and a file, it runs the export on that page. The arguments are read like a line typed in a session, so a file name with a space
+// is given in quotes and a Windows path keeps its backslashes.
 func exportSlash(kit *tui.Kit, argument string) tea.Cmd {
 	if strings.TrimSpace(argument) == "" {
 		return kit.Open(Screen, atExport)
 	}
 	if words, err := strs.Chat(argument); err != nil || len(words) > 2 {
-		return kit.WM.Toast("/export takes a profile and the file to write.", wm.Warn, wm.DefaultToastTTL)
+		return kit.WM.Toast("Give the profile to export, then the file to write.", wm.Warn, wm.DefaultToastTTL)
 	}
 	return kit.Open(Screen, atExportTo+argument)
 }
@@ -67,7 +67,7 @@ func exportSlash(kit *tui.Kit, argument string) tea.Cmd {
 func (p *profiles) exportTo(argument string) tea.Cmd {
 	words, err := strs.Chat(argument)
 	if err != nil || len(words) == 0 || len(words) > 2 {
-		return p.hub.Fail("/export takes a profile and the file to write.")
+		return p.hub.Fail("Give the profile to export, then the file to write.")
 	}
 	name, output := words[0].Text, ""
 	if len(words) == 2 {
@@ -78,6 +78,6 @@ func (p *profiles) exportTo(argument string) tea.Cmd {
 		exported, path, err := write(p.kit, p.service, name, output)
 		return [2]string{exported, path}, err
 	}, func(done [2]string) tea.Cmd {
-		return p.hub.Done("Exported " + done[0] + " to " + fsx.Tilde(done[1]) + ".")
+		return p.hub.Done("Exported " + done[0] + " to " + filepath.Clean(done[1]) + ".")
 	})
 }

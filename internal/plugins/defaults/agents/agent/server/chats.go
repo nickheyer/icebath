@@ -148,9 +148,10 @@ func (c Chats) Retract(ctx context.Context, session, id string, reworded map[str
 	return nil
 }
 
-// Tells what the session does from now on: what the agent writes, what the user is told and asked, when a reply starts and ends. The
-// channel closes once the context ends, the agent lets go of the session or the listener falls too far behind. A session the agent does
-// not hold is taken up when hold says so, and gives no channel otherwise
+// Follow sends what the session does after the call: what the agent writes, the notices and questions for the user, and when a reply starts
+// and ends. The channel closes once the context ends, the agent releases the session, or the listener falls too far behind, after which
+// the chat reads what it missed from the transcript. A session that the agent does not run is taken up when hold is set, and otherwise
+// Follow returns a nil channel.
 func (c Chats) Follow(ctx context.Context, session string, hold bool) (<-chan gateway.Event, error) {
 	a := c.Agent
 	a.mu.Lock()
@@ -168,7 +169,7 @@ func (c Chats) Follow(ctx context.Context, session string, hold bool) (<-chan ga
 	events := make(chan *agentv1.WatchResponse, 1024)
 	standing, _ := chatEvent(a.state(r))
 	r.mu.Lock()
-	r.watchers[events] = struct{}{}
+	r.watchers[events] = nil
 	busy := r.busy
 	questions := r.questions
 	r.mu.Unlock()

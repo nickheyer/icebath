@@ -152,7 +152,7 @@ type call struct {
 	// Attempt of a worker of the board, which its turn carries. The zero attempt for any other caller
 	attempt board.Attempt
 	worker  bool
-	// A session of the board whose turn carries no attempt and whose profile has no planner tools, so it proves no run of its own
+	// unbound marks a board session with no attempt in its turn and no planner tools in its profile, so it can't prove that it owns a run
 	unbound bool
 }
 
@@ -280,8 +280,8 @@ func (c *call) own(id string) error {
 	return nil
 }
 
-// Run a hand-off closes: a worker's own, zero for a caller that holds none, which changes a task no live attempt holds. A session of the
-// board that proves no run is refused
+// run returns the run that a hand-off closes: the worker's own run, or zero for a caller without a run, which changes a task only while no
+// live attempt owns it. It refuses a board session that can't prove that it owns a run
 func (c *call) run() (int64, error) {
 	if c.unbound {
 		return 0, refused(c.tool + " refused: this worker cannot resolve its run id, so it cannot prove that it owns the card's current " +

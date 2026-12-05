@@ -46,7 +46,7 @@ const protocol = "\n\n## Lifecycle\n\n" +
 	"`kanban_complete` your own task with a summary of the decomposition. Do NOT execute the work yourself. Your job is routing, not " +
 	"implementation.\n\n" +
 	"**Decision ownership.** Design decisions belong to you, the orchestrator, not to workers. Settle naming schemes, schemas, file " +
-	"formats, and API shapes before fanning out. Never let two subtree cards decide the same question: if two tasks would each pick one, " +
+	"formats, and API shapes before fanning out. Never let two subtree cards decide the same question: if two tasks would each pick an answer, " +
 	"decide it yourself and write the decision into BOTH card bodies. Every child card body must carry the decisions it depends on, " +
 	"because workers cannot see sibling context.\n\n" +
 	"## Reference details that change outcomes\n\n" +

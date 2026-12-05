@@ -46,7 +46,7 @@ func (a *Agent) TryNewChats(ctx context.Context, cfg *config.Config) (Tried, err
 		return tried, err
 	}
 	if route.Model == "" {
-		return tried, fmt.Errorf("No model is set for %s. Pick one in /setup model.", instance.Label())
+		return tried, fmt.Errorf("No model is set for %s. Pick a model in /setup model.", instance.Label())
 	}
 	client, err := a.transports.Client(route)
 	if err != nil {
@@ -72,11 +72,11 @@ const contactFirst = "If this message is itself a real request or task, DO THE T
 	"for. "
 
 // Note of the install's very first message once the offer to learn about the user was made or is off
-const contactIntro = "[System note: This is the user's very first message ever. " + contactFirst + "What this note asks: briefly " +
+const contactIntro = "[System note: This is the user's very first message ever. " + contactFirst + "This note asks: briefly " +
 	"introduce yourself and mention that /help shows available commands, in one or two sentences.]"
 
 // Note of the install's very first message that offers, once, to learn about the user, asking before any look-up
-const contactOffer = "[System note: This is the user's very first message ever. " + contactFirst + "What this note asks: after a " +
+const contactOffer = "[System note: This is the user's very first message ever. " + contactFirst + "This note asks: after a " +
 	"one-sentence introduction (mention /help shows commands), OFFER -- do not assume -- to build a short user profile so you can be " +
 	"more useful, and explain they can decline or do it later. If and ONLY IF they accept:\n" +
 	"  1. Ask for whatever they're comfortable sharing (name, what they do, how they like you to work). Volunteered facts come first.\n" +

@@ -160,7 +160,7 @@ func (c *client) initialize(ctx context.Context) (map[string]any, error) {
 		if raw, ok := result["protocolVersion"]; ok && raw != nil {
 			return nil, fmt.Errorf("Unsupported protocol version from the server: %v", raw)
 		}
-		return nil, errors.New("The server reported no protocol version")
+		return nil, errors.New("The server did not report a protocol version")
 	}
 	note, err := mcp.NewNotification("notifications/initialized", nil)
 	if err != nil {

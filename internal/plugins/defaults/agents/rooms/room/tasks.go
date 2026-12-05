@@ -307,7 +307,7 @@ type move struct {
 	fenced []any
 	// Lease that must hold the room for the change to be made. A change made before is told so whoever holds the room by now
 	lease *Lease
-	// Host and epoch the room must still be at, for a change that needs no lease
+	// binding is the room's required host and epoch, for a change that does not need a lease
 	binding *Binding
 	// Whether the task is as the change leaves it already, so nothing is left to do. A refusal when it ended another way
 	done func(task Task) (bool, error)
@@ -414,7 +414,7 @@ func settling(id, outcome string, result Result) (string, func(task Task) (bool,
 		return "", nil, err
 	}
 	if len(encoded) > maxResultBytes {
-		return "", nil, refuse(causeInvalid, "What is kept of how a reply ended takes %d bytes at most.", maxResultBytes)
+		return "", nil, refuse(causeInvalid, "The stored reply outcome is over the %d byte limit.", maxResultBytes)
 	}
 	kept := string(encoded)
 	return kept, func(task Task) (bool, error) {

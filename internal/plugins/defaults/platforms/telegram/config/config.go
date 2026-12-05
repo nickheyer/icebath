@@ -27,7 +27,7 @@ const (
 	Fallbacks     = Key + ".fallback_ips"
 	Discover      = Key + ".discover_ips"
 	DiscoverLimit = Key + ".discover_timeout"
-	// How long photos a user sends one after another are waited for, so they go on as one message
+	// PhotoWait is how long icebath waits for more photos in a burst from a user, so the burst reaches the agent as a single message
 	PhotoWait = Key + ".media_batch_delay"
 	// The bot's profile says whether icebath runs, and the words it says that with
 	Status        = Key + ".status_indicator"

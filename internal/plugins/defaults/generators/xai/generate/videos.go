@@ -276,7 +276,7 @@ func (s *Services) submit(ctx context.Context, job *generation.Job, bearer web.X
 		return generation.Result{}, httpx.Said(err, bearer.BaseURL, bearer.Shown)
 	}
 	if status < 200 || status > 299 {
-		return call.Fail(fmt.Sprintf("xAI submit failed (%d): %s", status, strs.Filled(strs.Head(string(raw), 500), generation.Status(status, bearer.Shown+"/videos/"+endpoint).Error())),
+		return call.Fail(fmt.Sprintf("xAI submit failed (%d): %s", status, strs.Filled(string(raw), generation.Status(status, bearer.Shown+"/videos/"+endpoint).Error())),
 			"api_error"), nil
 	}
 	var submitted map[string]any

@@ -49,7 +49,12 @@ func (h *handing) picture(source string) (string, error) {
 	kind := generation.Sniff(data)
 	switch {
 	case kind == "":
-		return "", fmt.Errorf("%s is no picture icebath knows the kind of.", strs.Head(source, 120))
+		// A data address is named as one rather than by its bytes, which are not text
+		named := source
+		if strings.HasPrefix(lower, "data:") {
+			named = "The data address"
+		}
+		return "", fmt.Errorf("%s is not a picture of a kind icebath knows.", named)
 	case len(data) <= pictureLimit:
 		return generation.DataURL(kind, data), nil
 	}
@@ -107,13 +112,13 @@ func keepPicture(ctx context.Context, job *generation.Job, prefix, image string)
 	lower := strings.ToLower(image)
 	switch {
 	case image == "":
-		return "", errors.New("it named no picture")
+		return "", errors.New("it did not give a picture")
 	case strings.HasPrefix(lower, "data:"):
 		return job.Download(ctx, generation.Image, image, generation.Fetch{Prefix: prefix})
 	case generation.Remote(image):
 		saved, err := job.Download(ctx, generation.Image, image, generation.Fetch{Prefix: prefix})
 		if err != nil {
-			log.Warn().Msgf("The picture at %s could not be kept (%v), so its address is handed on", image, err)
+			log.Warn().Msgf("The picture at %s could not be saved (%v), so its address is used instead", image, err)
 			return image, nil
 		}
 		return saved, nil
@@ -124,7 +129,7 @@ func keepPicture(ctx context.Context, job *generation.Job, prefix, image string)
 	}
 	kind := generation.Sniff(data)
 	if kind == "" {
-		return "", fmt.Errorf("the file %s holds no picture icebath knows the kind of", image)
+		return "", fmt.Errorf("the file %s does not contain a picture of a kind icebath knows", image)
 	}
 	return job.Save(generation.Image, data, prefix, cmp.Or(ending(kind), "png"))
 }

@@ -109,7 +109,7 @@ func (e *Engine) start(kind, title, model string, body func(ctx context.Context,
 			j.State = Done
 		case (packages.IsDownload(err, packages.Paused) || errors.Is(err, context.Canceled)) && j.Pausable():
 			j.State, j.Phase = Paused, "Paused"
-			j.Detail = "What came down is kept, and starting it again goes on from there."
+			j.Detail = "The downloaded part is saved, and starting again resumes the download."
 		case errors.Is(err, context.Canceled):
 			j.State, j.Phase, j.Error = Failed, "Stopped", "It was stopped before it ended."
 		default:
@@ -298,8 +298,8 @@ func (e *Engine) rows(ctx context.Context, cfg *config.Config, wanted Wanted) ([
 				return fmt.Errorf("Hugging Face has no file %s in %s, which the catalog names. The catalog may be out of date.", f.Path,
 					entry.RepoOf(f))
 			case found.Size != f.Size:
-				return fmt.Errorf("Hugging Face holds %s of %s, and the catalog gives it %s. The catalog may be out of date.", Size(found.Size),
-					f.Path, Size(f.Size))
+				return fmt.Errorf("On Hugging Face %s is %s, but the catalog lists %s. The catalog may be out of date.", f.Path,
+					Size(found.Size), Size(f.Size))
 			}
 			r := row{url: resolve(entry.RepoOf(f), f.At(), f.Path), dest: filepath.Join(dir, f.Name()), sha256: found.SHA256, size: f.Size,
 				optional: optional}
@@ -371,7 +371,7 @@ func roomFor(dir string, need int64) error {
 	if !ok || free >= need+diskMargin {
 		return nil
 	}
-	return fmt.Errorf("The disk of %s has %s free, and the download needs %s with room to spare. Free some space, or set Models folder in "+
+	return fmt.Errorf("The disk for %s has %s free, and the download needs %s with room to spare. Free some space, or set Models folder in "+
 		"/local to a folder on a larger disk.", dir, Size(free), Size(need))
 }
 
@@ -433,7 +433,7 @@ func (e *Engine) download(ctx context.Context, cfg *config.Config, wanted Wanted
 		return "", err
 	}
 	if err := e.keepDownload(model, &record); err != nil {
-		log.Warn().Err(err).Msg("What a download of a local model brought could not be recorded")
+		log.Warn().Err(err).Msg("A local model download's record could not be saved")
 	}
 	if r, ok := e.Running(); ok {
 		step(func(j *Job) { j.Phase, j.Rate, j.Left = "Telling the server of it", 0, 0 })
@@ -576,7 +576,7 @@ func (e *Engine) Check(model string) Job {
 			done += f.Size
 			step(func(j *Job) { j.progress(done, total) })
 		}
-		step(func(j *Job) { j.Phase, j.Detail = "Whole", "Every file of "+model+" is the one that was downloaded." })
+		step(func(j *Job) { j.Phase, j.Detail = "Whole", "Every file in "+model+" matches its download." })
 		return nil
 	})
 }

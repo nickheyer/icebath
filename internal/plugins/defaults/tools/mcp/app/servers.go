@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -23,9 +24,6 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
-
-// First line of the page, what the area is
-const intro = "Servers that give the agent more tools."
 
 // How often the page reads how the servers stand while it is open, so a server that connects or fails shows it
 const refresh = 3 * time.Second
@@ -68,8 +66,7 @@ type servers struct {
 	asked, heard int
 }
 
-// Row of the page: a server, the row that adds one, the row of every value, something done to every server, an option or the row of the
-// advanced options
+// row is a page row: a server, the add server row, the all values row, an action on every server, an option or the advanced options row
 type row struct {
 	server   *mcpv1.Server
 	add      bool
@@ -96,7 +93,6 @@ func (s *servers) open(argument string) tea.Cmd {
 		Shared:  []string{serversContext},
 		Primary: "hub.use",
 		Pick:    true,
-		Intro:   func() []string { return []string{intro} },
 		Columns: configapp.Columns,
 		Rows: func() [][]string {
 			var advanced []string
@@ -118,7 +114,16 @@ func (s *servers) open(argument string) tea.Cmd {
 			if i < 0 || i >= len(s.shown) {
 				return nil
 			}
-			return s.explain(s.shown[i], s.list.Cut(i, 2))
+			return s.explain(s.shown[i])
+		},
+		Facts: func(i int) []render.Fact {
+			if i < 0 || i >= len(s.shown) {
+				return nil
+			}
+			if server := s.shown[i].server; server != nil {
+				return serverFacts(server, s.kit.Env.Theme)
+			}
+			return s.options.Facts(s.shown[i].setting)
 		},
 		Empty: func() string { return tui.Waiting(s.loaded, s.failed, "") },
 		// Back in view, such as once a view over it closed, the list reads the servers again and follows them from then on. While the read
@@ -170,8 +175,9 @@ func (s *servers) open(argument string) tea.Cmd {
 	return tea.Batch(cmd, s.options.Load(nil), s.read("", then), s.watch())
 }
 
-// Rows of the page: the servers set up here, those of extensions, the row that adds one, the row of every value, what is done to every
-// server while there are any, then the options and the row of the advanced ones. And the cells of that row when there is one
+// order returns the page rows: the servers set up here, then the extension servers, the add server row, the all values row, the actions
+// on every server while the page has servers, then the options and the advanced options row. It also returns the advanced options row's
+// cells when the page has that row
 func (s *servers) order() ([]row, []string) {
 	if !s.loaded || s.failed != nil {
 		return nil, nil
@@ -227,8 +233,8 @@ func (s *servers) group(r row) string {
 	return ""
 }
 
-// Cells of a row: a server's name and its state, the row that adds one, what a row does, an option as Settings draws it, and the row of
-// the advanced options the cells given
+// cells returns a row's cells: a server's name and state, the add server row, an action's title, an option in the Settings layout, and
+// the given cells for the advanced options row
 func (s *servers) cells(r row, advanced []string) []string {
 	t := s.kit.Env.Theme
 	switch {
@@ -261,7 +267,7 @@ func stateWord(server *mcpv1.Server, t theme.Theme) string {
 }
 
 // Lines under the list about the row in hand, never what the row or the first line says
-func (s *servers) explain(r row, cut bool) []string {
+func (s *servers) explain(r row) []string {
 	switch {
 	case r.server != nil:
 		return s.detail(r.server)
@@ -272,58 +278,53 @@ func (s *servers) explain(r row, cut bool) []string {
 	case r.act != nil:
 		return []string{r.act.about}
 	case r.setting != nil:
-		return s.options.Detail(r.setting, cut)
+		return s.options.Detail(r.setting)
 	}
 	return nil
 }
 
-// Lines of a server's detail: what went wrong, where it runs, the tools it offers and those the agent may use, the values it lacks, how it
-// signs in, what it asked of the agent's model and of you, and the extension it comes with
+// detail returns the line under the list about a server: what went wrong. Its facts follow.
 func (s *servers) detail(server *mcpv1.Server) []string {
-	t := s.kit.Env.Theme
-	var out []string
 	if e := server.GetError(); e != "" {
-		out = append(out, render.Bad(strs.Full(e), t))
+		return []string{render.Bad(strs.Full(e), s.kit.Env.Theme)}
 	}
-	if u := server.GetUrl(); u != "" {
-		out = append(out, "Reached at "+u+".")
-	}
+	return nil
+}
+
+// serverFacts returns a server's labeled values: its address or the command that runs it, the tools it offers and those the agent can
+// use, the values it lacks, its sign-in, its requests to the agent's model and to you, and the extension it comes with.
+func serverFacts(server *mcpv1.Server, t theme.Theme) []render.Fact {
+	// The command is quoted for a shell, so a word with a space in it shows as one word
+	command, tools, allowed, missing, signed := "", "", "", "", ""
 	if c := server.GetCommand(); c != "" {
-		// As a shell would read it back, so a word with a space in it shows as one word
-		out = append(out, "Runs on this computer: "+strs.Quote(append([]string{c}, server.GetArgs()...)...))
+		command = strs.Quote(append([]string{c}, server.GetArgs()...)...)
 	}
 	if n := server.GetTools(); n > 0 {
-		out = append(out, "Offers "+strs.Count(int(n), "tool")+".")
+		tools = strconv.Itoa(int(n))
 	}
 	switch {
 	case server.GetIncluded():
-		out = append(out, "The agent may use only "+strings.Join(server.GetInclude(), ", ")+".")
+		allowed = "Only " + strings.Join(server.GetInclude(), ", ")
 	case len(server.GetExclude()) > 0:
-		out = append(out, "The agent may use every tool but "+strings.Join(server.GetExclude(), ", ")+".")
+		allowed = "All except " + strings.Join(server.GetExclude(), ", ")
 	}
-	if missing := server.GetMissing(); len(missing) > 0 && server.GetShown() != "Needs values" {
-		out = append(out, render.Warm("Needs values that are not set: "+strings.Join(missing, ", ")+".", t))
+	if names := server.GetMissing(); len(names) > 0 && server.GetShown() != "Needs values" {
+		missing = render.Warm(strings.Join(names, ", "), t)
 	}
 	if server.GetOauth() && server.GetSignedIn() {
-		out = append(out, "Signed in.")
+		signed = "Signed in"
 	}
-	for _, kind := range []struct {
-		name   string
-		counts map[string]int32
-	}{{"Asked the agent's model", server.GetSampling()}, {"Asked you", server.GetElicitation()}} {
-		if len(kind.counts) == 0 {
-			continue
-		}
+	asked := func(counts map[string]int32) string {
 		var parts []string
-		for _, key := range slices.Sorted(maps.Keys(kind.counts)) {
-			parts = append(parts, fmt.Sprintf("%s %d", strings.ReplaceAll(key, "_", " "), kind.counts[key]))
+		for _, key := range slices.Sorted(maps.Keys(counts)) {
+			parts = append(parts, fmt.Sprintf("%s %d", strings.ReplaceAll(key, "_", " "), counts[key]))
 		}
-		out = append(out, render.Dim(kind.name+": "+strings.Join(parts, ", ")+".", t))
+		return strings.Join(parts, ", ")
 	}
-	if extension := server.GetExtension(); extension != "" {
-		out = append(out, render.Dim("Comes with the extension "+extension+".", t))
-	}
-	return out
+	return []render.Fact{{Label: "Address", Value: server.GetUrl()}, {Label: "Command", Value: command}, {Label: "Tools", Value: tools},
+		{Label: "Agent can use", Value: allowed}, {Label: "Missing values", Value: missing}, {Label: "Sign-in", Value: signed},
+		{Label: "Asked the model", Value: asked(server.GetSampling())}, {Label: "Asked you", Value: asked(server.GetElicitation())},
+		{Label: "Extension", Value: server.GetExtension()}}
 }
 
 // Buttons for the row in hand: on a server open, turn off or on, test, remove for one of yours, and add. What a row does on any other
@@ -355,8 +356,8 @@ func (s *servers) hints(i int) []wm.Hint {
 	return []wm.Hint{{Action: "hub.use", Label: "open"}, add}
 }
 
-// What enter does on a row: opens a server's page, adds one, opens every value, does what the row does, changes an option or opens the
-// advanced ones
+// use runs enter on a row: it opens a server's page, adds a server, opens all values, runs the row's action, changes an option or opens
+// the advanced options
 func (s *servers) use(l *cards.List, r row) tea.Cmd {
 	switch {
 	case r.server != nil:
@@ -398,8 +399,9 @@ func (s *servers) with(act func(l *cards.List, server *mcpv1.Server) tea.Cmd) fu
 // Reads the servers again, the named one put in hand
 func (s *servers) load(focus string) tea.Cmd { return s.read(focus, nil) }
 
-// Reads the servers again, the named one put in hand, then runs then. A read that answers after a later one is dropped, then running
-// with what the later one read
+// read reads the servers again, puts the named one under the cursor, then runs then. A read that answers after a later read is dropped,
+// and then runs with the later read's results. A failed read raises its reason as a toast when a then waits on it and on the first
+// failure after a good read, so the watch's reads do not repeat it.
 func (s *servers) read(focus string, then func() tea.Cmd) tea.Cmd {
 	if focus != "" {
 		s.focus = focus
@@ -409,8 +411,12 @@ func (s *servers) read(focus string, then func() tea.Cmd) tea.Cmd {
 	return tui.AsyncTo(s.hub, func() func() tea.Cmd {
 		response, err := s.service.List(s.kit.Env.Ctx, &mcpv1.ListRequest{Profile: s.profile})
 		return func() tea.Cmd {
+			var failed tea.Cmd
 			if at > s.heard {
 				s.heard = at
+				if err != nil && (s.failed == nil || then != nil) {
+					failed = s.hub.Fail(tui.Reason(err))
+				}
 				s.loaded, s.failed = true, err
 				if err == nil {
 					s.take(response)
@@ -426,9 +432,9 @@ func (s *servers) read(focus string, then func() tea.Cmd) tea.Cmd {
 				}
 			}
 			if then != nil {
-				return then()
+				return tea.Batch(failed, then())
 			}
-			return nil
+			return failed
 		}
 	})
 }

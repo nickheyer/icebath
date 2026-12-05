@@ -96,7 +96,7 @@ var (
 type WebhooksServiceClient interface {
 	// Webhooks of the profile by name, and how the listener stands
 	List(context.Context, *v1.ListRequest) (*v1.ListResponse, error)
-	// Makes a webhook, or changes the one the original name names; a webhook made is given its secret this once
+	// Makes a webhook, or changes the one the original name names. A webhook made is given its secret this once
 	Save(context.Context, *v1.SaveRequest) (*v1.SaveResponse, error)
 	Remove(context.Context, *v1.NameRequest) (*v1.RemoveResponse, error)
 	// Gives the webhook a new secret, given this once, the old one taken beside it for as long as webhooks.rotation_overlap says
@@ -120,7 +120,7 @@ func NewWebhooksServiceClient(client *connect.Client) WebhooksServiceClient {
 type WebhooksServiceHandler interface {
 	// Webhooks of the profile by name, and how the listener stands
 	List(context.Context, *v1.ListRequest) (*v1.ListResponse, error)
-	// Makes a webhook, or changes the one the original name names; a webhook made is given its secret this once
+	// Makes a webhook, or changes the one the original name names. A webhook made is given its secret this once
 	Save(context.Context, *v1.SaveRequest) (*v1.SaveResponse, error)
 	Remove(context.Context, *v1.NameRequest) (*v1.RemoveResponse, error)
 	// Gives the webhook a new secret, given this once, the old one taken beside it for as long as webhooks.rotation_overlap says

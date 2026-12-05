@@ -77,7 +77,7 @@ var (
 // MonitoringServiceClient is a client for the icebath.monitoring.v1.MonitoringService service.
 type MonitoringServiceClient interface {
 	// How the export and the scrape stand: what is sent where, how each signal went last, the events waiting and dropped, what keeps the
-	// export from being whole, what every request says of the process, and the ids what a person named leaves this computer as
+	// export from being whole, what every request says of the process, and the ids what a user named leaves this computer as
 	Overview(context.Context, *v1.OverviewRequest) (*v1.OverviewResponse, error)
 	// The measures of this icebath as they stand now
 	Measures(context.Context, *v1.MeasuresRequest) (*v1.MeasuresResponse, error)
@@ -99,7 +99,7 @@ func NewMonitoringServiceClient(client *connect.Client) MonitoringServiceClient 
 // service.
 type MonitoringServiceHandler interface {
 	// How the export and the scrape stand: what is sent where, how each signal went last, the events waiting and dropped, what keeps the
-	// export from being whole, what every request says of the process, and the ids what a person named leaves this computer as
+	// export from being whole, what every request says of the process, and the ids what a user named leaves this computer as
 	Overview(context.Context, *v1.OverviewRequest) (*v1.OverviewResponse, error)
 	// The measures of this icebath as they stand now
 	Measures(context.Context, *v1.MeasuresRequest) (*v1.MeasuresResponse, error)

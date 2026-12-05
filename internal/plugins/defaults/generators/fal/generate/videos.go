@@ -348,7 +348,7 @@ func makeVideo(ctx context.Context, job *generation.Job, request generation.Vide
 	video, address := videoOf(result)
 	if address == "" {
 		call.Aspect = ""
-		return call.Fail("FAL returned no video URL in response", "empty_response")
+		return call.Fail("FAL did not return a video URL in its response", "empty_response")
 	}
 	upscaled := false
 	if request.Upscale != nil && *request.Upscale {
@@ -396,7 +396,7 @@ func enlargeVideo(ctx context.Context, cfg *config.Config, address string) strin
 	}
 	_, u := videoOf(result)
 	if u == "" {
-		log.Warn().Msg("Video upscaler returned no URL")
+		log.Warn().Msg("A video upscale result did not include a URL")
 	}
 	return u
 }

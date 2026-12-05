@@ -214,12 +214,13 @@ func (r *Relay) open(cfg *config.Config) {
 		r.mu.Unlock()
 	}()
 	if !Loopback(address) && !cfg.GetBool(relayconfig.Remote) {
-		problem = fmt.Sprintf("The relay of %s does not take %s, which other computers reach, while Other computers is off.", profile, written)
+		problem = fmt.Sprintf("The relay for %s can't listen on %s while Remote access is off, because other computers can reach that "+
+			"address.", profile, written)
 		return
 	}
 	release, free, err := fsx.TryLock(lockPath(cfg))
 	if err != nil {
-		problem = fmt.Sprintf("The relay of %s could not take its lock: %v.", profile, err)
+		problem = fmt.Sprintf("The relay for %s could not acquire its lock: %v.", profile, err)
 		return
 	}
 	if !free {
@@ -229,7 +230,7 @@ func (r *Relay) open(cfg *config.Config) {
 	taken, err := net.Listen("tcp", address)
 	if err != nil {
 		release()
-		problem = fmt.Sprintf("The relay of %s could not take %s: %v. Pick another Address under Relay in the settings.", profile, written,
+		problem = fmt.Sprintf("The relay for %s could not listen on %s: %v. Pick another Address under Relay in the settings.", profile, written,
 			httpx.Unaddressed(err))
 		return
 	}
@@ -247,7 +248,7 @@ func (r *Relay) open(cfg *config.Config) {
 		r.mu.Lock()
 		if r.listening[profile] == opened {
 			delete(r.listening, profile)
-			r.problems[profile] = fmt.Sprintf("The relay of %s stopped: %v.", profile, httpx.Unaddressed(err))
+			r.problems[profile] = fmt.Sprintf("The relay for %s stopped: %v.", profile, httpx.Unaddressed(err))
 		}
 		r.mu.Unlock()
 		opened.close()

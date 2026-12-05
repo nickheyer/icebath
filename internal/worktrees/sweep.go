@@ -183,8 +183,9 @@ func (w *Worktrees) reapOne(repo string, v pruneVerdict) (string, error) {
 	return branch, nil
 }
 
-// Removes the trees of the repository idle past their tier and the branches no tree has, archiving the ones holding work first unless the
-// settings act as the pruner before archives. Then reclaims what features keep for checkouts that are gone
+// PruneStale removes the repository's trees that were idle past their tier and the branches without a tree, archiving trees with work
+// first unless the settings ask for the pruner's behavior from before archives. Then it reclaims the data that features saved for removed
+// checkouts
 func (w *Worktrees) PruneStale(ctx context.Context, cfg *config.Config, repo string, hours float64) error {
 	defer w.Hooks().Reclaim(ctx)
 	dir := filepath.Join(repo, ".worktrees")
@@ -609,7 +610,7 @@ func (w *Worktrees) Execute(cfg *config.Config, repo string, plan []*Decision) (
 	return preserved, kept, archived
 }
 
-// Plans and carries out the sweep of one repository, deletes the archives past their retention and the branches no tree has
+// Sweep plans and runs one repository's sweep, then deletes archives past their retention and branches without a tree
 func (w *Worktrees) Sweep(cfg *config.Config, repo string, hours float64) error {
 	preserved, kept, archived := w.Execute(cfg, repo, w.Plan(cfg, repo, hours, nil))
 	removed := 0

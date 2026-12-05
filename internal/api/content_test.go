@@ -58,7 +58,7 @@ func TestWhatAMessageCarries(t *testing.T) {
 	if got, err := read(cfg, nil, false); err != nil || got.visible() {
 		t.Errorf("nothing read as %+v, %v", got, err)
 	}
-	if got, _ := read(cfg, strings.Repeat("é", textLimit+50), false); len([]rune(got.text)) != textLimit {
+	if got, _ := read(cfg, strings.Repeat("é", fileLimit+50), false); len([]rune(got.text)) != fileLimit+50 {
 		t.Errorf("a long text was cut to %d characters", len([]rune(got.text)))
 	}
 	// Images are shown to the model, whether they come in the message or are read from an address
@@ -86,8 +86,8 @@ func TestWhatAMessageCarries(t *testing.T) {
 	if data, _ := os.ReadFile(kept[0]); string(data) != "line one\nline two" {
 		t.Errorf("the kept file holds %q", data)
 	}
-	if !strings.HasPrefix(got.text, "[A file came with the message: notes_final.txt, kept at "+kept[0]+". What it says follows.]\nline one\nline two\n[A file came with the message: document") ||
-		!strings.HasSuffix(got.text, "What it says follows.]\nremember the milk") {
+	if !strings.HasPrefix(got.text, "[A file came with the message: notes_final.txt, kept at "+kept[0]+". Its contents follow.]\nline one\nline two\n[A file came with the message: document") ||
+		!strings.HasSuffix(got.text, "Its contents follow.]\nremember the milk") {
 		t.Errorf("the files are told as %q", got.text)
 	}
 	// A message of the conversation so far is read for what it says alone

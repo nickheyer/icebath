@@ -42,7 +42,7 @@ import (
 //go:embed sidecar/*
 var sidecar embed.FS
 
-// Most a message holds
+// messageLimit is the most characters icebath puts in one iMessage. The host splits a longer reply into several messages.
 const messageLimit = 8000
 
 // Longest line of what the program writes that is kept for the log
@@ -333,7 +333,7 @@ func (b *bridge) install(ctx context.Context, base map[string]string) error {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		if last = strs.Clip(strs.Line(out), 300); last == "" && err != nil {
+		if last = strings.TrimSpace(out); last == "" && err != nil {
 			last = err.Error()
 		}
 	}
@@ -500,7 +500,7 @@ func (b *bridge) start(ctx context.Context) (*running, error) {
 			// What it writes ends with it, and the pipe is closed here once it ended: only another failure leaves a program running that
 			// nothing reads anymore, which is ended by closing its input, and stopped when it does not end on that
 			if !errors.Is(err, io.EOF) && !errors.Is(err, os.ErrClosed) {
-				logger.Error().Err(err).Msg("What the program that talks to Photon writes can't be read anymore, so the program is ended")
+				logger.Error().Err(err).Msg("The Photon program's output could not be read, so the program was ended")
 				program.in.Close()
 				select {
 				case <-program.done:
@@ -630,7 +630,7 @@ func (b *bridge) call(ctx context.Context, program *running, path string, body, 
 	}
 	json.Unmarshal(raw, &told)
 	if response.StatusCode != http.StatusOK || !told.OK {
-		said := strs.Full(strs.Filled(told.Error, strs.Clip(string(raw), 200), "The program did not give a reason"))
+		said := strs.Full(strs.Filled(told.Error, string(raw), "The program did not give a reason"))
 		failed := &refusal{said: said, class: told.Class, later: told.Retryable, status: response.StatusCode}
 		if told.Class == "target_not_allowed" {
 			failed.said, failed.later = "A shared Photon line can't be the first to write to someone. They have to text the line first, or "+

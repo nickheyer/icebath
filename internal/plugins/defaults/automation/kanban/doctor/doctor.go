@@ -51,7 +51,7 @@ func (c checks) files(ctx context.Context, _ *config.Config) ([]doctor.Finding, 
 		switch checked.Status {
 		case "corrupt":
 			out = append(out, doctor.Finding{Status: doctor.Fail, Text: "The file for the board " + name + " is damaged",
-				Detail: strs.Clip(strings.Join(checked.Messages, "; "), 160), Key: "corrupt:" + slug,
+				Detail: strings.Join(checked.Messages, "; "), Key: "corrupt:" + slug,
 				Fix: "Restore the board from a backup, or export what it still reads with /kanban and start it again."})
 		case "mendable":
 			out = append(out, doctor.Finding{Status: doctor.Warn, Text: "The indexes for the board " + name + " do not match its tasks",

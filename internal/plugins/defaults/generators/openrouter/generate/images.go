@@ -77,7 +77,7 @@ var imageAPIOrder = []string{"google/gemini-3.1-flash-lite-image", "google/gemin
 var imageAPI = map[string]knobs{
 	"google/gemini-3.1-flash-lite-image": {title: "Nano Banana 2 Lite", strengths: "Gemini 3.1 Flash Lite Image, cheap and fast, 14 exact aspect ratios and 14 reference images",
 		aspects: geminiRatios, resolutions: []string{"1K"}, maxN: 1, maxRefs: 14},
-	"google/gemini-3.1-flash-image": {title: "Nano Banana 2", strengths: "Gemini 3.1 Flash Image, the aspect ratios of Lite, and a choice of 512, 1K, 2K or 4K",
+	"google/gemini-3.1-flash-image": {title: "Nano Banana 2", strengths: "Gemini 3.1 Flash Image, the Lite aspect ratios, and a choice of 512, 1K, 2K or 4K",
 		aspects: geminiRatios, resolutions: []string{"512", "1K", "2K", "4K"}, maxN: 1, maxRefs: 14},
 	"openai/gpt-image-2": {title: "OpenAI GPT Image 2", strengths: "The most faithful edits, up to 16 reference images, follows prompts most closely",
 		aspects: []string{"1:1", "3:2", "2:3", "4:3", "3:4", "16:9", "9:16", "21:9", "auto"}, quality: openAIQuality, background: []string{"auto", "opaque"},
@@ -231,12 +231,12 @@ func imagePayload(cfg *config.Config, model, prompt, shape string, refs []string
 	return payload, notes
 }
 
-// One line of a failed Image API reply: its error message, the issues of a validation error, otherwise the head of the body
+// imageAPIMessage gives a failed Image API reply's error message, a validation error's issues, otherwise the full body.
 func imageAPIMessage(status int, body []byte) string {
 	fallback := strings.TrimSpace(fmt.Sprintf("%d %s", status, http.StatusText(status)))
 	var parsed any
 	if json.Unmarshal(body, &parsed) != nil {
-		return strs.Filled(strs.Head(string(body), 300), fallback)
+		return strs.Filled(string(body), fallback)
 	}
 	node := generation.Object(parsed)["error"]
 	if text, ok := node.(string); ok && strings.TrimSpace(text) != "" {
@@ -246,7 +246,7 @@ func imageAPIMessage(status int, body []byte) string {
 	if !ok {
 		if parsed != nil {
 			compact, _ := json.Marshal(parsed)
-			return strs.Head(string(compact), 300)
+			return string(compact)
 		}
 		return fallback
 	}
@@ -254,7 +254,7 @@ func imageAPIMessage(status int, body []byte) string {
 	if object["name"] == "ZodError" && message != "" {
 		var issues []map[string]any
 		if json.Unmarshal([]byte(message), &issues) != nil {
-			return strs.Head(message, 300)
+			return message
 		}
 		var parts []string
 		for _, issue := range issues {
@@ -264,13 +264,13 @@ func imageAPIMessage(status int, body []byte) string {
 			}
 			parts = append(parts, strs.Filled(strings.Join(path, "."), "request")+": "+strs.Filled(generation.Text(issue, "message"), "invalid"))
 		}
-		return strs.Filled(strs.Head(strings.Join(parts, ". "), 400), strs.Head(message, 300))
+		return strs.Filled(strings.Join(parts, ". "), message)
 	}
 	if strings.TrimSpace(message) != "" {
-		return strs.Head(strings.TrimSpace(message), 300)
+		return strings.TrimSpace(message)
 	}
 	compact, _ := json.Marshal(object)
-	return strs.Head(string(compact), 300)
+	return string(compact)
 }
 
 // Extension of a media type, the fallback for an unknown one
@@ -376,7 +376,7 @@ func accessHint(model string, status int, message string) string {
 	if !gated {
 		return ""
 	}
-	return fmt.Sprintf("%s can't reach image model '%s' (%d). Enable OpenAI image access in your %s account, or the user chooses %s as the model of OpenRouter with /images.",
+	return fmt.Sprintf("%s can't reach image model '%s' (%d). Enable OpenAI image access in your %s account, or the user chooses %s as the OpenRouter model with /images.",
 		label, model, status, label, chatFallback)
 }
 
@@ -429,7 +429,7 @@ func (s *Services) viaImages(ctx context.Context, job *generation.Job, a attempt
 	job.Record(route, generation.Object(reply)["usage"])
 	entries := generation.List(reply, "data")
 	if len(entries) == 0 {
-		return call.Fail(fmt.Sprintf("%s returned no image data for '%s'.", label, a.model), "empty_response"), true
+		return call.Fail(fmt.Sprintf("%s did not return image data for '%s'.", label, a.model), "empty_response"), true
 	}
 	prefix := openrouterconfig.Name + "_" + slug(a.model)
 	var saved []string
@@ -528,7 +528,8 @@ func (s *Services) viaChat(ctx context.Context, job *generation.Job, a attempt) 
 		}
 	}
 	if len(images) == 0 {
-		return call.Fail(fmt.Sprintf("%s returned no image. Ensure the model '%s' supports image output.", label, a.model), "empty_response"), "returned no image"
+		return call.Fail(fmt.Sprintf("%s did not return an image. Ensure the model '%s' supports image output.", label, a.model), "empty_response"),
+			"did not return an image"
 	}
 	prefix := openrouterconfig.Name + "_gen"
 	var path string
@@ -536,7 +537,8 @@ func (s *Services) viaChat(ctx context.Context, job *generation.Job, a attempt) 
 	if first := images[0]; strings.HasPrefix(first, "data:") {
 		header, b64, _ := strings.Cut(first, ",")
 		if strings.TrimSpace(b64) == "" {
-			return call.Fail(fmt.Sprintf("%s returned an empty image data URI for '%s'.", label, a.model), "empty_response"), "returned no image"
+			return call.Fail(fmt.Sprintf("%s returned an empty image data URI for '%s'.", label, a.model), "empty_response"),
+				"did not return an image"
 		}
 		kind, _, _ := strings.Cut(strings.TrimPrefix(header, "data:"), ";")
 		path, err = job.Unpack(generation.Image, b64, prefix, extension(kind, "png"))

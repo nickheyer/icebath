@@ -28,8 +28,8 @@ import (
 // Most characters of a running line's output a window holds, its end
 const held = 64 << 10
 
-// Rows of output a line shows in a window, its last ones, the rest counted above them
-const shownRows = 40
+// apart is the run of blanks between a title and its details on one row, the gap between two cells in a row.
+var apart = strings.Repeat(" ", render.ColumnGap)
 
 // Runs the lines a user types in a window after a !, in their own shell in the session's folder
 type lines struct{}
@@ -43,7 +43,7 @@ func (lines) Lines(conn *connect.Client) []toolsapp.Liner {
 	go term.DefaultShell()
 	return []toolsapp.Liner{{
 		Mark: "!",
-		Hint: func(env *cards.Env) string { return "! runs a line in " + filepath.Base(env.Shell().Path) },
+		Hint: func(env *cards.Env) string { return "! for " + filepath.Base(env.Shell().Path) + " commands" },
 		Run: func(ctx context.Context, run toolsapp.Run, told func(toolsapp.Ran)) func() {
 			return start(ctx, service, run, told)
 		},
@@ -189,21 +189,27 @@ func ranOf(line *linesv1.Line) toolsapp.Ran {
 		Stopped: line.GetStopped(), Error: line.GetError(), Folder: line.GetFolder()}
 }
 
-// What a window shows of a line: the line under the mark of the shell, then what it printed, its last rows while it printed more, and how
-// it ended when it did not end well or printed nothing
+// shown returns a line's window view: the line under the shell's mark, then every output row wrapped to the window's row width, which
+// scrolls with the transcript while it prints and after it ended, and its outcome when it did not end well or had no output. One plain line
+// says when icebath kept only the end of what it printed. A tab in the output takes the columns up to its next stop, and a row the program drew
+// over with carriage returns keeps only the text after the last one, matching a terminal's display.
 func shown(ran toolsapp.Ran, width int, t theme.Theme, stop string) *toolsapp.Shown {
 	head := render.Cool("! ", t) + ran.Line
 	// Where it ran, as a shell's prompt says it, once the server said where
 	if ran.Folder != "" {
-		head += render.Dim("  in "+fsx.Tilde(ran.Folder), t)
+		head += render.Dim(apart+"in "+fsx.Tilde(ran.Folder), t)
 	}
 	var rows []string
-	limit := max(width-2, 8)
+	limit := max(width, 1)
 	for _, line := range strings.Split(strings.TrimRight(ansi.Strip(ran.Output), "\n"), "\n") {
 		if ran.Output == "" {
 			break
 		}
-		line = strings.ReplaceAll(line, "\t", "    ")
+		line = strings.TrimRight(line, "\r")
+		if at := strings.LastIndex(line, "\r"); at >= 0 {
+			line = line[at+1:]
+		}
+		line = render.Untab(line)
 		// A line of no more bytes than the width takes no more cells, so it is one row as it is: a window draws a running line on every frame
 		// it prints in, and only the lines too long are wrapped
 		if len(line) <= limit {
@@ -212,15 +218,9 @@ func shown(ran toolsapp.Ran, width int, t theme.Theme, stop string) *toolsapp.Sh
 		}
 		rows = append(rows, strings.Split(ansi.Hardwrap(line, limit, true), "\n")...)
 	}
-	before := 0
-	if len(rows) > shownRows {
-		before, rows = len(rows)-shownRows, rows[len(rows)-shownRows:]
-	}
-	if before > 0 || ran.Cut {
-		rows = append([]string{render.Dim(fmt.Sprintf("%d lines before these are not shown.", before), t)}, rows...)
-		if before == 0 {
-			rows[0] = render.Dim("What came before these lines is not shown.", t)
-		}
+	printed := len(rows)
+	if ran.Cut {
+		rows = append([]string{render.Dim("icebath kept only the end of the output.", t)}, rows...)
 	}
 	switch {
 	case ran.Error != "":
@@ -234,5 +234,5 @@ func shown(ran toolsapp.Ran, width int, t theme.Theme, stop string) *toolsapp.Sh
 	case len(rows) == 0:
 		rows = append(rows, render.Dim("It printed nothing.", t))
 	}
-	return &toolsapp.Shown{Head: head, Folded: fmt.Sprintf("%s  %s", head, render.Dim(strs.Count(len(rows), "line"), t)), Rows: rows, Open: true}
+	return &toolsapp.Shown{Head: head, Folded: head + render.Dim(apart+strs.Count(printed, "line"), t), Rows: rows, Open: true}
 }

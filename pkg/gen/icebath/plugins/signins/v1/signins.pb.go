@@ -111,7 +111,7 @@ func (x *MethodsResponse) GetMethods() []*Method {
 	return nil
 }
 
-// A way to sign in an extension brings: the extension, its name there, what a person calls it and what it is, and the kinds of provider
+// A way to sign in an extension brings: the extension, its name there, what a user calls it and what it is, and the kinds of provider
 // whose accounts it signs in
 type Method struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
@@ -197,7 +197,7 @@ type StartRequest struct {
 	// Kind of provider the account is of, and the provider's settings by their names below it
 	Provider string            `protobuf:"bytes,4,opt,name=provider,proto3" json:"provider,omitempty"`
 	Settings map[string]string `protobuf:"bytes,5,rep,name=settings,proto3" json:"settings,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
-	// The person is on another computer than the server, so a browser there can't reach it
+	// The user is on another computer than the server, so a browser there can't reach it
 	Remote        bool `protobuf:"varint,6,opt,name=remote,proto3" json:"remote,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -284,7 +284,7 @@ type Step struct {
 	// Address to open and the code to type there
 	Link string `protobuf:"bytes,3,opt,name=link,proto3" json:"link,omitempty"`
 	Code string `protobuf:"bytes,4,opt,name=code,proto3" json:"code,omitempty"`
-	// Question for the person, a secret one masked
+	// Question for the user, a secret one masked
 	Ask    string `protobuf:"bytes,5,opt,name=ask,proto3" json:"ask,omitempty"`
 	Secret bool   `protobuf:"varint,6,opt,name=secret,proto3" json:"secret,omitempty"`
 	// Address the server waits for the browser at, which a person whose browser can't reach it pastes the address it ended on in place of

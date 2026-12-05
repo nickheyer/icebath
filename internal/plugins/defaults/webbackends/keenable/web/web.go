@@ -16,7 +16,6 @@ import (
 	keenableconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/webbackends/keenable/config"
 	"github.com/nickheyer/icebath/v2/internal/web"
 	webconfig "github.com/nickheyer/icebath/v2/internal/web/config"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 const (
@@ -199,7 +198,7 @@ func public(ctx context.Context, cfg *config.Config, method, path string, query 
 		if origin := originError(response.Status, text); origin != "" {
 			return web.FreeErrorf("%s", origin)
 		}
-		return web.FreeErrorf("HTTP %d: %s", response.Status, strs.Head(text, 300))
+		return web.FreeErrorf("HTTP %d: %s", response.Status, text)
 	}
 	return response.Decode(v)
 }

@@ -71,7 +71,7 @@ type GenerateServiceClient interface {
 	List(context.Context, *v1.ListRequest) (*v1.ListResponse, error)
 	// Models of one service, read live where the service lists its own
 	Models(context.Context, *v1.ModelsRequest) (*v1.ModelsResponse, error)
-	// Uses a service for a kind, the model it has kept as it was; the first service that is ready for none
+	// Uses a service for a kind, the model it has kept as it was. The first service that is ready for none
 	Choose(context.Context, *v1.ChooseRequest) (*v1.ChooseResponse, error)
 	// Turns the making of videos on or off
 	Videos(context.Context, *v1.VideosRequest) (*v1.ChooseResponse, error)
@@ -90,7 +90,7 @@ type GenerateServiceHandler interface {
 	List(context.Context, *v1.ListRequest) (*v1.ListResponse, error)
 	// Models of one service, read live where the service lists its own
 	Models(context.Context, *v1.ModelsRequest) (*v1.ModelsResponse, error)
-	// Uses a service for a kind, the model it has kept as it was; the first service that is ready for none
+	// Uses a service for a kind, the model it has kept as it was. The first service that is ready for none
 	Choose(context.Context, *v1.ChooseRequest) (*v1.ChooseResponse, error)
 	// Turns the making of videos on or off
 	Videos(context.Context, *v1.VideosRequest) (*v1.ChooseResponse, error)

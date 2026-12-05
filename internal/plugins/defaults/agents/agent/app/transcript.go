@@ -11,27 +11,40 @@ import (
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
-// The state as the server sent it, with the facts it could not read this time kept at their last known value: the start of the
-// conversation, which never moves later, its cost, its project and folder, its context window, and its profile, provider and model
+// steady returns the server's new state with each fact that the server could not read this time kept at its last known value, so no fact
+// that the window showed leaves after a reconnect, a server restart or a compression that continued the conversation in a new session
+// (I3). It keeps the conversation's start, which never moves later, its cost and its compression count, which never go down within the
+// conversation, its context window, its profile, provider, model and account, and, while the server could not read the session's record,
+// the facts that come from that record: the project and folder, the goal, the cache share, the owner and the family.
 func steady(old, now *agentv1.State) *agentv1.State {
 	if old == nil || now == nil {
 		return now
 	}
 	kept := proto.Clone(now).(*agentv1.State)
-	if was := old.GetStarted(); was != nil && (kept.GetStarted() == nil || was.AsTime().Before(kept.GetStarted().AsTime())) {
-		kept.Started = was
+	if was, known := knownTime(old.GetStarted()); known {
+		if at, set := knownTime(kept.GetStarted()); !set || was.Before(at) {
+			kept.Started = old.GetStarted()
+		}
 	}
-	if kept.GetCost() == 0 {
-		kept.Cost = old.GetCost()
-	}
+	kept.Cost = max(kept.GetCost(), old.GetCost())
+	kept.Compressions = max(kept.GetCompressions(), old.GetCompressions())
+	// Every session works in a folder, so a state without one is a state whose record the server could not read
 	if kept.GetProject() == "" && kept.GetDirectory() == "" {
 		kept.Project, kept.Directory = old.GetProject(), old.GetDirectory()
+		kept.Goal, kept.CacheHit, kept.Owner = cmp.Or(kept.GetGoal(), old.GetGoal()), cmp.Or(kept.GetCacheHit(), old.GetCacheHit()),
+			cmp.Or(kept.GetOwner(), old.GetOwner())
+		kept.Relation, kept.ParentId = cmp.Or(kept.GetRelation(), old.GetRelation()), cmp.Or(kept.GetParentId(), old.GetParentId())
+		kept.ConversationId = cmp.Or(kept.GetConversationId(), old.GetConversationId())
 	}
 	if kept.GetContextMax() == 0 {
 		kept.ContextMax = old.GetContextMax()
 	}
 	if kept.GetModel() == "" {
 		kept.Model, kept.Provider, kept.ProviderTitle = old.GetModel(), old.GetProvider(), old.GetProviderTitle()
+	}
+	// The account a provider was on stays named while the provider is the same and the server could not read it this time
+	if kept.GetAccount() == "" && kept.GetProvider() == old.GetProvider() {
+		kept.Account = old.GetAccount()
 	}
 	if kept.GetProfile() == "" {
 		kept.Profile = old.GetProfile()
@@ -102,9 +115,12 @@ type transcript struct {
 	cut     bool
 }
 
+// row is a transcript row: its text, the fold that a click on it toggles, and whether it is part of a box with an edge, such as a picture,
+// which space.Gap blank rows always part from the text above and under it at every density.
 type row struct {
 	text string
 	fold string
+	edge bool
 }
 
 func (t *transcript) apply(response *agentv1.WatchResponse) (taken string) {
@@ -202,19 +218,6 @@ func (t *transcript) apply(response *agentv1.WatchResponse) (taken string) {
 // Whether the calls without an answer show as running: a reply runs, and waits on no approval and no answer to a question
 func (t *transcript) running() bool {
 	return t.busy && len(t.approvals) == 0 && t.questions == nil
-}
-
-// The session's stream went away, so no reply runs that this window knows of
-func (t *transcript) idle() {
-	if !t.busy {
-		return
-	}
-	running := t.running()
-	t.busy = false
-	t.touchFrom(t.replyFrom)
-	if running {
-		t.touchWaiting()
-	}
 }
 
 // Takes the entry after the others: its reply, the calls it makes waiting for their answers and the call it answers
@@ -333,8 +336,13 @@ func (t *transcript) touchWaiting() {
 	}
 }
 
+// replay prepares the transcript for a stream's opening, which reports the session again from its start: the messages, the reply's text so
+// far, the queue, the approvals and the questions. The opening reports a reply only while one runs, so the running reply, the session's
+// other activity and its tool calls' progress keep their last known values until the window takes in the opening (chat.intake). So the
+// window never shows a working session as idle while it reads the session again (I3). The state stays too, because the opening's first
+// event replaces it.
 func (t *transcript) replay() {
-	t.entries, t.approvals, t.questions, t.busy, t.progress, t.activity, t.queued = nil, nil, nil, false, nil, "", nil
+	t.entries, t.approvals, t.questions, t.queued = nil, nil, nil, nil
 	t.text.Reset()
 	t.reasoning.Reset()
 	t.waiting, t.latest, t.ids, t.replyFrom = nil, nil, nil, 0

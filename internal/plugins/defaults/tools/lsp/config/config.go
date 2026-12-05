@@ -14,7 +14,7 @@ const (
 	WarmupTimeout = Key + ".warmup_timeout"
 	// Seconds before a server that failed is tried again, never for zero
 	BrokenRetry = Key + ".broken_retry_seconds"
-	// Glob patterns of the folders no server runs in
+	// ExcludeRoots lists glob patterns for folders where servers never run
 	ExcludeRoots = Key + ".exclude_roots"
 	// A missing server is installed the first time a file needs it, otherwise only servers already installed are used
 	InstallWhenNeeded = Key + ".install_when_needed"

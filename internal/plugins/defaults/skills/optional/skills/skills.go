@@ -32,7 +32,8 @@ func Register(registry *skills.Registry) {
 	registry.Register(source{files: skills.Archive(archive)})
 }
 
-// The official optional skills, from the folder the profile names instead when it names one that is there
+// Sources returns the official optional skills from the folder set in the profile's Optional setting, or nil when that folder is missing.
+// Without that setting, the skills come from the built-in archive
 func (s source) Sources(cfg *config.Config) []skills.Source {
 	if dir := strings.TrimSpace(cfg.GetString(optionalconfig.Path)); dir != "" {
 		if !fsx.IsDir(dir) {

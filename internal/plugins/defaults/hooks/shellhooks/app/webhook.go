@@ -9,7 +9,6 @@ import (
 	shellconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/hooks/shellhooks/config"
 	configv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/config/v1"
 	hooksv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/hooks/v1"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
 	"github.com/nickheyer/icebath/v2/pkg/tui"
 	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
 	"github.com/nickheyer/icebath/v2/pkg/ui/render"
@@ -22,9 +21,9 @@ type entry struct {
 	act     *act
 }
 
-// Opens the page of a webhook over the page of the area: its state as a sentence, then its address, events, name, the tools it posts for
-// while one of its events is about a tool, its time limit and its secret with the variable that can hold it, each changed as Settings
-// changes it, then a test and removing it
+// webhookPage opens a webhook's page over the area's page, with the webhook's state on the frame. Its rows edit the address, events, name,
+// tool pattern, time limit and secret with its variable in the same way as Settings, and the tool pattern only shows while one of the
+// events is about a tool. The last rows test and remove the webhook.
 func (p *page) webhookPage(key string) tea.Cmd {
 	t := p.kit.Env.Theme
 	var lines []entry
@@ -39,11 +38,11 @@ func (p *page) webhookPage(key string) tea.Cmd {
 		Key:     Screen + ":webhook:" + key,
 		Context: cards.HubContext,
 		Primary: "hub.use",
-		Intro: func() []string {
+		Status: func() string {
 			if webhook := p.webhook(key); webhook != nil {
-				return p.webhookState(webhook)
+				return webhook.GetState()
 			}
-			return nil
+			return ""
 		},
 		Columns: configapp.Columns,
 		Rows: func() [][]string {
@@ -63,11 +62,17 @@ func (p *page) webhookPage(key string) tea.Cmd {
 				return nil
 			}
 			if e := lines[i]; e.setting != nil {
-				return p.options.Detail(e.setting, view.Cut(i, 2))
+				return p.options.Detail(e.setting)
 			}
 			return []string{lines[i].act.about}
 		},
-		Empty: func() string { return "That webhook is no longer there." },
+		Facts: func(i int) []render.Fact {
+			if i < 0 || i >= len(lines) {
+				return nil
+			}
+			return p.options.Facts(lines[i].setting)
+		},
+		Empty: func() string { return "There is no webhook " + title + " now." },
 		Hints: func(_ *cards.List, i int) []wm.Hint {
 			if i < 0 || i >= len(lines) {
 				return nil
@@ -97,25 +102,6 @@ func (p *page) webhookPage(key string) tea.Cmd {
 	p.options.Watch(view)
 	p.views.Add(view)
 	return p.hub.Push(view)
-}
-
-// The state of a webhook as a sentence: how many events it posts, and whether its posts are signed and why not when a variable was meant to
-// sign them. Then the events of its that nothing fires here
-func (p *page) webhookState(webhook *hooksv1.Webhook) []string {
-	t := p.kit.Env.Theme
-	said := "Posts " + strs.Count(len(webhook.GetEvents()), "event")
-	var lines []string
-	switch {
-	case webhook.GetSigned() && webhook.GetSecretEnv() != "":
-		lines = []string{said + ", each signed with the secret in " + webhook.GetSecretEnv() + "."}
-	case webhook.GetSigned():
-		lines = []string{said + ", each signed with your secret."}
-	case webhook.GetUnsigned() != "":
-		lines = []string{render.Warm("It posts nothing, because "+webhook.GetUnsigned()+". Set it in the profile's .env.", t)}
-	default:
-		lines = []string{said + ". Its posts are not signed."}
-	}
-	return append(lines, p.unfiredLines(webhook.GetUnfired())...)
 }
 
 // Rows of a webhook's page as it stands now: its fields as options, the tools only while one of its events is about a tool, then the test

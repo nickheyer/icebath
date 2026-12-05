@@ -10,10 +10,11 @@ import (
 // Says a page held no text
 const blankPage = "[This page has no text layer: it is a scanned image, or blank.]"
 
-// Text of the pages from first to last of a PDF, each headed by its number: pdftotext's, page by page, where it is on the search path of
-// the read. Otherwise each page asked for taken out of the PDF as a file of its own (split.go) and read by the converter, which reads a PDF
-// whole and marks no page, a page without a text layer going to OCR as a whole document does. A PDF whose structure can't be read is given
-// whole, said so with why. A *Error says why there is none
+// Pages returns the text of a PDF's pages from first to last, each headed by its page number. It uses pdftotext page by page when
+// pdftotext is on the read's search path. Otherwise it splits each requested page into its own PDF file (split.go) and reads that file
+// with the converter, because the converter reads a full PDF without page markers. A page without a text layer goes to OCR, the same as
+// a full document. For a PDF with an unreadable structure, it returns the full text with a note that gives the reason. A *Error gives
+// the reason when there is no text.
 func (r *Reader) Pages(ctx context.Context, data []byte, name string, first, last int, using Using) (string, error) {
 	if !isPDF(data) {
 		return "", fail("%s is not a PDF, so it has no pages", name)
@@ -59,8 +60,8 @@ func (r *Reader) Pages(ctx context.Context, data []byte, name string, first, las
 	return strings.TrimRight(b.String(), "\n") + "\n", nil
 }
 
-// What the converter says of a document it finds no text in
-const noText = "Document contains no extractable text"
+// noText is the error message for a document without extractable text.
+const noText = "Document has no extractable text"
 
 // The whole text of a PDF whose pages can't be told apart, headed by why
 func untold(why, text string) string {

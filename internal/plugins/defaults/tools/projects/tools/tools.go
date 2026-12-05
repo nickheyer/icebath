@@ -196,7 +196,7 @@ func (r registrant) create(ctx context.Context, call *tools.Call, in input) (str
 	if err := steers("The name", in.Name, "Give the project a plain name."); err != nil {
 		return "", err
 	}
-	if err := steers("What the project is for", in.Description, "Say plainly what the project is for."); err != nil {
+	if err := steers("The purpose", in.Description, "Say plainly what the project is for."); err != nil {
 		return "", err
 	}
 	spec := projects.Spec{Name: in.Name, Description: in.Description, Folders: []string{whole(in.Path, call.Env.Cwd)}}
@@ -219,7 +219,7 @@ func (r registrant) create(ctx context.Context, call *tools.Call, in input) (str
 	}
 	if call.SessionID == "" {
 		return tools.JSON(answer{Success: true, ID: made.ID, Slug: made.Slug, Name: made.Name, Made: true,
-			Said: fmt.Sprintf("Made the project %s of %s. This call comes from no session, so none moved into it.", made.Title(),
+			Said: fmt.Sprintf("Made the project %s from %s. This call does not come from a session, so no session moved into it.", made.Title(),
 				fsx.Tilde(made.Main()))}), nil
 	}
 	return r.moved(ctx, call, made, true)
@@ -260,19 +260,19 @@ func within(folder, cwd string) bool {
 // lasts letting it through. An error the model reads when it may not, nothing made
 func approve(ctx context.Context, call *tools.Call, folder string) error {
 	shown := fsx.Tilde(folder)
-	unanswered := "Making a project of " + shown + ", outside the folder this session works in, needs the user's approval, and nobody " +
+	unanswered := "Making a project from " + shown + ", outside this session's working folder, needs the user's approval, and nobody " +
 		"can be asked here, so no project was made."
 	if call.Env.Gate == nil {
 		return errors.New(unanswered)
 	}
-	asked := "The agent wants to make a project of " + shown + ", outside the folder this session works in, and move this session there."
+	asked := "The agent wants to make a project from " + shown + ", outside this session's working folder, and move this session there."
 	err := call.Env.Gate(ctx, tools.Gate{Key: risk, Description: asked, Target: shown, Unanswered: unanswered,
 		Strict: call.Env.Config.GetString(toolsconfig.EditApproval) == toolsconfig.EditsWorkspace})
 	if refusal, ok := errors.AsType[*tools.Refusal](err); ok && refusal.Outcome == "blocked" {
 		return err
 	}
 	if err != nil {
-		return fmt.Errorf("No project was made of %s. %w", shown, err)
+		return fmt.Errorf("No project was made from %s. %w", shown, err)
 	}
 	return nil
 }

@@ -75,7 +75,7 @@ func TestARequestSticksByTheWorkItIsMadeFor(t *testing.T) {
 			t.Errorf("%s sticks by %q, want %q", c.name, got, c.want)
 		}
 		if scope, want := Scope(&c.request), cmp.Or(c.request.CacheScope, c.request.SessionID); c.ctx == task && scope != want {
-			t.Errorf("%s shares the caches of %q, want %q", c.name, scope, want)
+			t.Errorf("%s has cache scope %q, want %q", c.name, scope, want)
 		}
 	}
 }

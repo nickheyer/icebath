@@ -34,7 +34,7 @@ const (
 
 // Choices a task's provider setting holds besides the ids of the profile's providers, each starting with @, which no id does
 const (
-	// Picks one: the main model of the session first
+	// Auto picks a model automatically, starting with the session's main model
 	Auto = "@auto"
 	// The provider of the session the job is for
 	Main = "@session"

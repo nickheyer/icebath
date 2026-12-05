@@ -69,7 +69,7 @@ func (s sections) agent(values *config.Config) config.Section {
 	return config.Section{
 		Key:   Key,
 		Title: "Agent",
-		About: "Models and agent behavior",
+		About: "Default model, reasoning and fallbacks",
 		Group: config.GroupModels,
 		Order: 20,
 		Settings: []config.Setting{
@@ -137,7 +137,7 @@ func (s sections) agent(values *config.Config) config.Section {
 			{Key: QuickCommands, Title: "Quick commands", About: "Custom slash commands that run shell commands or other slash commands.",
 				Help: "Run with /name. Shell output is displayed without being sent to the model.", Default: map[string]any{}, Custom: true,
 				Entry: &config.Entry{Noun: "quick command", Name: "Command name", Fields: []config.Setting{
-					{Key: "type", Title: "Kind", About: "What the command does.", Default: QuickExec, Options: config.Options(
+					{Key: "type", Title: "Kind", About: "The command's action.", Default: QuickExec, Options: config.Options(
 						config.Option{Value: QuickExec, Title: "Shell command", About: "Runs a shell command and shows its output"},
 						config.Option{Value: QuickAlias, Title: "Shortcut", About: "Runs another slash command"},
 					)},

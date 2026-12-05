@@ -96,7 +96,7 @@ var (
 // service.
 type CodexAppServiceClient interface {
 	// How the Codex app stands for the profile: the program and its release, the providers of the profile and which run on it, the app
-	// servers running for its sessions; the program is looked at only when asked
+	// servers running for its sessions. The program is looked at only when asked
 	Status(context.Context, *v1.StatusRequest) (*v1.StatusResponse, error)
 	// Has a provider of the profile run on the Codex app, or on its own request format again, for the profile or for one session
 	Use(context.Context, *v1.UseRequest) (*v1.UseResponse, error)
@@ -104,7 +104,7 @@ type CodexAppServiceClient interface {
 	Install(context.Context, *v1.InstallRequest) (*v1.InstallResponse, error)
 	// What Codex's own sign-in signs in, read from Codex
 	Account(context.Context, *v1.AccountRequest) (*v1.AccountResponse, error)
-	// Starts a sign-in of Codex's own, which the person finishes where the answer says
+	// Starts a sign-in of Codex's own, which the user finishes where the answer says
 	SignIn(context.Context, *v1.SignInRequest) (*v1.SignInResponse, error)
 	// Signs Codex's own sign-in out
 	SignOut(context.Context, *v1.SignOutRequest) (*v1.SignOutResponse, error)
@@ -123,7 +123,7 @@ func NewCodexAppServiceClient(client *connect.Client) CodexAppServiceClient {
 // icebath.plugins.codexappserver.v1.CodexAppService service.
 type CodexAppServiceHandler interface {
 	// How the Codex app stands for the profile: the program and its release, the providers of the profile and which run on it, the app
-	// servers running for its sessions; the program is looked at only when asked
+	// servers running for its sessions. The program is looked at only when asked
 	Status(context.Context, *v1.StatusRequest) (*v1.StatusResponse, error)
 	// Has a provider of the profile run on the Codex app, or on its own request format again, for the profile or for one session
 	Use(context.Context, *v1.UseRequest) (*v1.UseResponse, error)
@@ -131,7 +131,7 @@ type CodexAppServiceHandler interface {
 	Install(context.Context, *v1.InstallRequest) (*v1.InstallResponse, error)
 	// What Codex's own sign-in signs in, read from Codex
 	Account(context.Context, *v1.AccountRequest) (*v1.AccountResponse, error)
-	// Starts a sign-in of Codex's own, which the person finishes where the answer says
+	// Starts a sign-in of Codex's own, which the user finishes where the answer says
 	SignIn(context.Context, *v1.SignInRequest) (*v1.SignInResponse, error)
 	// Signs Codex's own sign-in out
 	SignOut(context.Context, *v1.SignOutRequest) (*v1.SignOutResponse, error)

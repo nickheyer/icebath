@@ -26,11 +26,6 @@ import (
 // Cells of the bar of a usage window
 const usageBar = 10
 
-// Why a list of the provider could not be read, in words
-func unread(err error) string {
-	return strings.TrimSuffix(tui.Reason(err), ".") + "."
-}
-
 // What a page of a provider's models knows: what the provider lists and of each model, and why it gave no list of its own. With the
 // readings asked for and answered so far, so an answer that comes after a later one is dropped and the rows are made again only once
 // another answer came
@@ -39,16 +34,15 @@ type listing struct {
 	details  map[string]*providerv1.Model
 	failed   error
 	loaded   bool
-	fallback bool
 	unlisted string
 	asked    int
 	answered int
 	read     int
 }
 
-// Rows of a page of a provider's models as last made, and what they were made of: the provider as read, the reading of its list and the
-// look. The models in the order they show, then an empty name for the row that asks for one. Those ticked. And the cells, the words a
-// search reads and the lines under the list of each
+// offered has the last made rows for a provider's models page and their sources: the read provider, the list reading and the look. ids has
+// the models in their order, then an empty name for the row that asks for one, ticked has the ticked models, and cells and words have each
+// row's cells and the words a search reads.
 type offered struct {
 	ok     bool
 	entry  *providerv1.Provider
@@ -58,8 +52,6 @@ type offered struct {
 	ticked map[string]bool
 	cells  [][]string
 	words  []string
-	lines  [][]string
-	said   []bool
 }
 
 // Models of the provider the model list offers as its Models setting names them, never the mark of a hidden provider, which is no model
@@ -110,7 +102,7 @@ func (p *providers) models(name string) tea.Cmd {
 			o = offered{ok: true, entry: entry, read: l.read, ids: ids, ticked: ticked, words: words}
 		}
 		if o.cells == nil || o.look != look.ID() {
-			o.look, o.lines, o.said = look.ID(), make([][]string, len(o.ids)), make([]bool, len(o.ids))
+			o.look = look.ID()
 			o.cells = make([][]string, len(o.ids))
 			for i, model := range o.ids {
 				if model == "" {
@@ -133,9 +125,7 @@ func (p *providers) models(name string) tea.Cmd {
 	}
 	var list *cards.List
 	read := func(refresh bool) tea.Cmd {
-		if refresh {
-			p.hub.Busy("Asking " + current().GetDisplayName() + " for its models...")
-		}
+		note := p.hub.Busy("Fetching the models...")
 		l.asked++
 		asked := l.asked
 		return tui.Async(func() func() tea.Cmd {
@@ -152,18 +142,16 @@ func (p *providers) models(name string) tea.Cmd {
 				l.answered = asked
 				l.failed, l.loaded = err, true
 				if err == nil {
-					l.listed, l.fallback, l.unlisted, l.details = response.GetModels(), response.GetFallback(), response.GetUnlisted(), details
+					l.listed, l.unlisted, l.details = response.GetModels(), response.GetUnlisted(), details
 				}
 				l.read++
 				list.Refresh()
+				p.hub.Over(note)
 				switch {
-				case refresh && err == nil && l.unlisted != "" && len(l.listed) == 0:
-					return p.hub.Fail(l.unlisted)
-				case refresh && err == nil:
-					return p.hub.Done("Read the models of " + current().GetDisplayName() + " again: " + strs.Count(len(l.listed), "model") + ".")
+				case err != nil:
+					return p.hub.Fail("The models could not be fetched. " + strs.Full(tui.Reason(err)))
 				case refresh:
-					// Why the list could not be read stands above it
-					p.hub.Quiet()
+					return p.hub.Done("Fetched " + strs.Count(len(l.listed), "model") + ".")
 				}
 				return nil
 			}
@@ -178,7 +166,7 @@ func (p *providers) models(name string) tea.Cmd {
 		}
 		value, err := yaml.Marshal(picked)
 		if err != nil {
-			return p.hub.Fail(err.Error())
+			return p.hub.Fail(tui.Reason(err))
 		}
 		p.hub.Busy("Saving...")
 		return tui.Call(p.hub, func() (*configv1.SetResponse, error) {
@@ -188,7 +176,7 @@ func (p *providers) models(name string) tea.Cmd {
 			done := "The model list offers " + model + "."
 			switch {
 			case !on && len(picked) == 0:
-				done = "The model list offers every model of " + current().GetDisplayName() + " again."
+				done = "The model list offers every " + current().GetDisplayName() + " model again."
 			case !on:
 				done = "The model list no longer offers " + model + "."
 			}
@@ -196,49 +184,24 @@ func (p *providers) models(name string) tea.Cmd {
 		})
 	}
 	list = cards.NewList(p.kit.Env, cards.ListSpec{
-		Title:   "Models offered",
+		Title:   "Models",
 		Glyph:   t.Glyphs.Models,
 		Key:     "providers:" + name + ":models",
 		Context: cards.HubContext,
 		Primary: "hub.use",
 		Pick:    true,
-		Intro: func() []string {
-			return []string{"The models of " + current().GetDisplayName() + " that the model list offers. While none is ticked, it offers them all."}
-		},
+		Intro:   func() []string { return []string{"Leave all unticked to offer every model."} },
 		Columns: []render.Column{{}, {}, {}, {}, {Flex: 1}},
 		// The very rows are handed back while they were not made again, which the list takes as rows that did not change
 		Rows:  rows,
 		Words: func(i int) string { return o.words[i] },
-		Detail: func(i int) []string {
-			if !o.said[i] {
-				o.said[i] = true
-				switch model := o.ids[i]; {
-				case model == "":
-					o.lines[i] = []string{"Type the exact model name that " + current().GetDisplayName() + " uses."}
-				default:
-					o.lines[i] = describeModel(l.details[model], p.kit.Env.Theme)
-				}
+		Facts: func(i int) []render.Fact {
+			if model := o.ids[i]; model != "" {
+				return modelFacts(l.details[model])
 			}
-			return o.lines[i]
+			return nil
 		},
-		Banner: func() string {
-			look := p.kit.Env.Theme
-			switch {
-			case !l.loaded && len(o.ids) > 0:
-				return render.Dim("Asking "+current().GetDisplayName()+" for its models...", look)
-			case l.failed != nil:
-				return render.Warm("The list could not be read: "+unread(l.failed), look)
-			case l.fallback && l.unlisted != "":
-				return render.Warm(l.unlisted+" These are the models icebath knows for it.", look)
-			case l.fallback:
-				return render.Warm(current().GetDisplayName()+" did not return a model list, so these are icebath's known models for it.", look)
-			case l.unlisted != "":
-				return render.Warm(l.unlisted, look)
-			case l.loaded && len(l.listed) == 0:
-				return render.Warm(current().GetDisplayName()+" has no models listed.", look)
-			}
-			return ""
-		},
+		// The reading shows in the foot, and a failed one in a toast
 		Empty: func() string { return tui.Waiting(l.loaded, nil, "") },
 		Free:  map[string]bool{"hub.refresh": true},
 		Hints: func(_ *cards.List, i int) []wm.Hint {
@@ -257,7 +220,7 @@ func (p *providers) models(name string) tea.Cmd {
 				if model := o.ids[i]; model != "" {
 					return tick(model, !o.ticked[model])
 				}
-				field := cards.Field{Label: "Model", Help: "The name of a model that " + current().GetDisplayName() + " serves."}
+				field := cards.Field{Label: "Model", Help: "The exact model name that " + current().GetDisplayName() + " uses."}
 				return p.kit.Ask(p.hub, "Other model", field, "Add", func(typed string) tea.Cmd { return tick(typed, true) })
 			},
 			"hub.refresh": func(*cards.List, int) tea.Cmd { return read(true) },
@@ -280,40 +243,42 @@ func prices(detail *providerv1.Model) string {
 	return strings.Join(parts, " · ")
 }
 
-// What is known of a model: how much it reads and writes at once, its prices and what it can do
-func describeModel(detail *providerv1.Model, t theme.Theme) []string {
+// modelFacts returns a model's labeled values as far as they are known, the same on every screen that shows a model: its context and
+// maximum output, its prices per million tokens, its abilities, its reasoning efforts, and its note.
+func modelFacts(detail *providerv1.Model) []render.Fact {
 	if detail == nil {
 		return nil
 	}
-	var lines []string
-	if detail.GetContext() > 0 {
-		lines = append(lines, "Reads up to "+strs.Thousands(detail.GetContext())+" tokens at once.")
+	context, reply := "", ""
+	if n := detail.GetContext(); n > 0 {
+		context = strs.Thousands(n) + " tokens"
 	}
-	if detail.GetMaxOutput() > 0 {
-		lines = append(lines, "Writes up to "+strs.Thousands(detail.GetMaxOutput())+" tokens in one reply.")
+	if n := detail.GetMaxOutput(); n > 0 {
+		reply = strs.Thousands(n) + " tokens"
 	}
-	if said := prices(detail); said != "" {
-		line := "Price for a million tokens: " + said
-		if cache := models.PerMillion(detail.GetCacheReadPrice()); cache != "" {
-			line += ", " + cache + " read from the cache"
+	var costs []string
+	for _, price := range [][2]string{{detail.GetInputPrice(), " input"}, {detail.GetOutputPrice(), " output"},
+		{detail.GetCacheReadPrice(), " cached input"}} {
+		if said := models.PerMillion(price[0]); said != "" {
+			costs = append(costs, said+price[1])
 		}
-		lines = append(lines, line+".")
 	}
-	if detail.GetAbilities() != "" {
-		lines = append(lines, "Can do: "+detail.GetAbilities()+".")
-	}
+	reasoning := ""
 	switch {
 	case detail.GetMandatoryReasoning():
-		lines = append(lines, render.Dim("It always reasons before it answers.", t))
+		reasoning = "Always on"
 	case detail.Reasoning != nil && !detail.GetReasoning():
-		lines = append(lines, render.Dim("It does not support reasoning effort.", t))
+		reasoning = "Unsupported"
 	case len(detail.GetEfforts()) > 0:
-		lines = append(lines, render.Dim("Reasoning efforts: "+strings.Join(detail.GetEfforts(), ", ")+".", t))
+		efforts := make([]string, len(detail.GetEfforts()))
+		for i, effort := range detail.GetEfforts() {
+			efforts[i] = provider.EffortTitle(effort)
+		}
+		reasoning = strings.Join(efforts, ", ")
 	}
-	if detail.GetNote() != "" {
-		lines = append(lines, render.Dim("Marked "+detail.GetNote()+".", t))
-	}
-	return lines
+	return []render.Fact{{Label: "Context", Value: context}, {Label: "Max output", Value: reply},
+		{Label: "Per million tokens", Value: strings.Join(costs, ", ")}, {Label: "Abilities", Value: strings.TrimSpace(detail.GetAbilities())},
+		{Label: "Reasoning", Value: reasoning}, {Label: "Note", Value: detail.GetNote()}}
 }
 
 // First window of a reading as a few words: its name, its bar and its share used
@@ -327,20 +292,19 @@ func glance(reading *providerv1.AccountUsage) string {
 	return ""
 }
 
-// When a usage window starts over, in words
+// resetWords returns when a usage window resets, in words.
 func resetWords(at time.Time) string {
 	if time.Until(at) <= time.Minute {
-		return "Starts over soon"
+		return "Resets soon"
 	}
-	return "Starts over " + left(at) + ", " + provider.Clock(at)
+	return "Resets " + left(at) + " (" + provider.Clock(at) + ")"
 }
 
-// What the provider says the account in use may still spend, read now, each window a row with its bar and when it starts over. ctrl+r
-// reads it again
+// usage opens the usage page for the provider's account in use: one row per usage window with its bar and reset time. ctrl+r fetches the
+// usage again.
 func (p *providers) usage(name string) tea.Cmd {
 	t := p.kit.Env.Theme
-	entry := p.find(name)
-	if entry == nil {
+	if p.find(name) == nil {
 		return nil
 	}
 	var reading *providerv1.AccountUsage
@@ -349,10 +313,10 @@ func (p *providers) usage(name string) tea.Cmd {
 	// Readings asked for and answered so far, so an answer that comes after a later one is dropped
 	asked, answered := 0, 0
 	var list *cards.List
-	shown := entry.GetDisplayName()
 	read := func(again bool) tea.Cmd {
+		note := 0
 		if again {
-			p.hub.Busy("Asking " + shown + " what the account may still spend...")
+			note = p.hub.Busy("Fetching the usage...")
 		}
 		asked++
 		at := asked
@@ -366,9 +330,11 @@ func (p *providers) usage(name string) tea.Cmd {
 				answered = at
 				failed, loaded, reading = err, true, response.GetUsage()
 				list.Refresh()
-				// What was read, or why it could not be, replaces the rows
 				if again {
-					p.hub.Quiet()
+					p.hub.Over(note)
+				}
+				if err != nil {
+					return p.hub.Fail("The usage could not be fetched. " + strs.Full(tui.Reason(err)))
 				}
 				return nil
 			}
@@ -379,13 +345,8 @@ func (p *providers) usage(name string) tea.Cmd {
 		Glyph:   t.Glyphs.Models,
 		Key:     "providers:" + name + ":usage",
 		Context: cards.HubContext,
-		Intro: func() []string {
-			lines := []string{"What " + shown + " says the account in use may still spend."}
-			if plan := reading.GetPlan(); plan != "" {
-				lines = append(lines, "Plan: "+plan)
-			}
-			return append(lines, reading.GetDetails()...)
-		},
+		// The plan shows in the frame's trailer and the provider's notes under each window, so no row moves when the usage is fetched again
+		Status:  func() string { return reading.GetPlan() },
 		Columns: []render.Column{{}, {}, {}, {Flex: 1}},
 		Rows: func() [][]string {
 			rows := make([][]string, len(reading.GetWindows()))
@@ -407,33 +368,18 @@ func (p *providers) usage(name string) tea.Cmd {
 			window := reading.GetWindows()[i]
 			var lines []string
 			if window.GetModel() {
-				lines = append(lines, "A limit on one family of models, not on the whole account.")
+				lines = append(lines, "This limit applies only to one model family.")
 			}
 			if window.Used != nil {
-				lines = append(lines, strconv.Itoa(int(100-min(max(window.GetUsed(), 0), 100)))+"% is left.")
+				lines = append(lines, strconv.Itoa(int(100-min(max(window.GetUsed(), 0), 100)))+"% left.")
 			}
+			lines = append(lines, reading.GetDetails()...)
 			if fetched := reading.GetFetched(); fetched != nil {
-				lines = append(lines, render.Dim("Read at "+provider.Clock(fetched.AsTime()), t))
+				lines = append(lines, render.Dim("As of "+provider.Clock(fetched.AsTime()), t))
 			}
 			return lines
 		},
-		Banner: func() string {
-			if why := reading.GetUnavailable(); why != "" {
-				return render.Warm(shown+" can't say what this account may spend: "+strings.TrimSuffix(why, ".")+".", t)
-			}
-			return ""
-		},
-		Empty: func() string {
-			switch {
-			case failed != nil:
-				return unread(failed)
-			case !loaded:
-				return cards.Loading
-			case reading.GetUnavailable() != "":
-				return ""
-			}
-			return shown + " did not report this account's limits. " + p.kit.Env.Keys.Display("hub.refresh") + " asks again."
-		},
+		Empty:   func() string { return tui.Waiting(loaded, failed, "No limits yet.") },
 		Free:    map[string]bool{"hub.refresh": true},
 		Hints:   func(*cards.List, int) []wm.Hint { return []wm.Hint{{Action: "hub.refresh", Label: "refresh"}} },
 		Actions: map[string]func(*cards.List, int) tea.Cmd{"hub.refresh": func(*cards.List, int) tea.Cmd { return read(true) }},

@@ -20,7 +20,7 @@ func Register(cfg *config.Config, services func(values *config.Config) []config.
 	cfg.Register(config.Sections{{
 		Key:   Key,
 		Title: "Memory",
-		About: "What the agent remembers between sessions",
+		About: "Agent notes and facts about you",
 		Group: config.GroupAbilities,
 		Order: 55,
 		Settings: []config.Setting{

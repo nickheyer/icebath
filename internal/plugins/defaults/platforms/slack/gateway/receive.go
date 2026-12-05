@@ -32,11 +32,8 @@ const (
 	videoWait    = 750 * time.Millisecond
 )
 
-// Prompts Slack shows a user who opens a talk with the app, and the characters of the title of one that show
-const (
-	mostPrompts = 4
-	promptTitle = 75
-)
+// mostPrompts is Slack's documented limit of four suggested prompts in an assistant thread.
+const mostPrompts = 4
 
 // A file of a message as Slack tells of it
 type attached struct {
@@ -535,8 +532,8 @@ func (a *app) beside(w workspace, person string, e envelope) string {
 	return looking
 }
 
-// Offers the suggested prompts of the profile in a talk with the app, in the thread given or in the whole direct chat, as many as Slack
-// shows, each title as long as Slack shows it
+// suggest offers the profile's suggested prompts in a talk with the app, in the thread given or in the whole direct chat, as many as Slack
+// allows. Slack does not document a limit on a prompt title, so each title is sent in full.
 func (a *app) suggest(w workspace, channel, thread string) {
 	listed, _ := a.link.Config.Get(slackconfig.Prompts).([]any)
 	params := slack.AssistantThreadsSetSuggestedPromptsParameters{Title: strings.TrimSpace(a.link.Config.GetString(slackconfig.PromptsTitle)),
@@ -548,7 +545,7 @@ func (a *app) suggest(w workspace, channel, thread string) {
 		if title, message = strings.TrimSpace(title), strings.TrimSpace(message); title == "" || message == "" {
 			continue
 		}
-		if params.AddPrompt(strs.Head(title, promptTitle), message); len(params.Prompts) == mostPrompts {
+		if params.AddPrompt(title, message); len(params.Prompts) == mostPrompts {
 			break
 		}
 	}
@@ -974,13 +971,14 @@ func (a *app) Menu(_ context.Context, commands []gateway.Command) error {
 	return nil
 }
 
-// What a slash command is answered with at once, which only the one who typed it sees: that it runs. Nil for a payload that is no command
+// running is the immediate answer to a slash command, which only its sender sees: the full command, running. It returns nil when the payload
+// is not a command.
 func running(payload json.RawMessage) map[string]any {
 	var typed slack.SlashCommand
 	if json.Unmarshal(payload, &typed) != nil || typed.Command == "" {
 		return nil
 	}
-	shown := strings.ReplaceAll(strs.Clip(strs.Line(typed.Command+" "+typed.Text), 80), "`", "'")
+	shown := strings.ReplaceAll(strs.Line(typed.Command+" "+typed.Text), "`", "'")
 	return map[string]any{"response_type": "ephemeral", "text": "Running `" + shown + "`..."}
 }
 

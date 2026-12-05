@@ -211,8 +211,8 @@ func (e *errand) Request(_ context.Context, method string, _ json.RawMessage) (a
 	return nil, acp.MethodNotFound(method)
 }
 
-// An app server for an errand of the profile, such as reading what Codex is signed in with: started with Codex's own sign-in and folder,
-// handed no key, its standard error in the profile's log
+// errand starts an app server for a profile task, such as reading Codex's sign-in status. The server uses Codex's own sign-in and folder,
+// does not receive a key, and writes its standard error to the profile's log.
 func (c *Codex) errand(ctx context.Context, cfg *config.Config) (*appserver.Program, *errand, error) {
 	home := ""
 	if strings.TrimSpace(cfg.GetString(codexappconfig.Folder)) != "" {
@@ -445,9 +445,9 @@ func (c *Codex) Stop(cfg *config.Config) int {
 	return stopped
 }
 
-// Removes the Codex threads of sessions of the profile, as Threads read them, from the folders Codex keeps them in, each folder through
-// an app server of its own, and forgets them in the sessions still kept: a release of Codex that deletes no thread archives it, and the
-// file it archived it to goes. How many went, what could not go said in the error
+// Forget removes the given Codex threads for the profile's sessions from their Codex folders, using a separate app server for each
+// folder, and clears them from the saved sessions. A Codex release that does not delete threads archives them, and the archive file
+// is then deleted. It returns the number removed, and the error lists the threads that could not be removed.
 func (c *Codex) Forget(ctx context.Context, cfg *config.Config, threads map[string]Bound) (int, error) {
 	if len(threads) == 0 {
 		return 0, nil

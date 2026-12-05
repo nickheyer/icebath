@@ -204,7 +204,7 @@ func reply(id json.RawMessage, result any, failure *RPCError) *Message {
 	return answer
 }
 
-// Characters of one server log line kept
+// logCap is the most characters of one server log message written to icebath's log.
 const logCap = 2000
 
 func (s *Session) notified(msg *Message) {

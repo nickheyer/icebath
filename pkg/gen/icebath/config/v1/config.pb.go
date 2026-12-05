@@ -338,7 +338,7 @@ type Setting struct {
 	Slash string `protobuf:"bytes,20,opt,name=slash,proto3" json:"slash,omitempty"`
 	// What a number counts, in the plural
 	Counts string `protobuf:"bytes,23,opt,name=counts,proto3" json:"counts,omitempty"`
-	// Least and most a number or a length of time may be, as YAML numbers, a length of time counting its unit; empty for no bound
+	// Least and most a number or a length of time may be, as YAML numbers, a length of time counting its unit. Empty for no bound
 	Least string `protobuf:"bytes,24,opt,name=least,proto3" json:"least,omitempty"`
 	Most  string `protobuf:"bytes,25,opt,name=most,proto3" json:"most,omitempty"`
 	// Bounds in words, such as From 1 to 8, empty for none
@@ -352,21 +352,21 @@ type Setting struct {
 	Skill string `protobuf:"bytes,30,opt,name=skill,proto3" json:"skill,omitempty"`
 	// A field of an entry that the entry is nothing without
 	Need bool `protobuf:"varint,31,opt,name=need,proto3" json:"need,omitempty"`
-	// What text must start with, one of them; any text when empty
+	// What text must start with, one of them. Any text when empty
 	Starts []string `protobuf:"bytes,32,rep,name=starts,proto3" json:"starts,omitempty"`
 	// The page of its area changes it with a view made for it, so no list of settings shows it
 	Custom bool `protobuf:"varint,33,opt,name=custom,proto3" json:"custom,omitempty"`
-	// Kind of thing its value names, by the name a screen registers a picker under; typed text when empty
+	// Kind of thing its value names, by the name a screen registers a picker under. Typed text when empty
 	Picks string `protobuf:"bytes,34,opt,name=picks,proto3" json:"picks,omitempty"`
-	// Things of the profile its value names, each by its name with the title a person knows it by; the value stays free
+	// Things of the profile its value names, each by its name with the title a user knows it by. The value stays free
 	Names []*Option `protobuf:"bytes,35,rep,name=names,proto3" json:"names,omitempty"`
 	// What its text names on this computer, unset for text that names no path
 	Path *Path `protobuf:"bytes,36,opt,name=path,proto3" json:"path,omitempty"`
-	// Key of the table whose entry the setting is a declared field of, keyed below that entry; empty for a setting of its own
+	// Key of the table whose entry the setting is a declared field of, keyed below that entry. Empty for a setting of its own
 	EntryOf string `protobuf:"bytes,37,opt,name=entry_of,json=entryOf,proto3" json:"entry_of,omitempty"`
 	// A list whose order matters, its items moved up and down where it is changed
 	Ordered bool `protobuf:"varint,38,opt,name=ordered,proto3" json:"ordered,omitempty"`
-	// Question asked before a switch is turned on, for one the person should agree to first; empty for one that flips at once
+	// Question asked before a switch is turned on, for one the user should agree to first. Empty for one that flips at once
 	Consent string `protobuf:"bytes,39,opt,name=consent,proto3" json:"consent,omitempty"`
 	// First part of the key an unset value follows, or computer. Empty for a value of its own.
 	From string `protobuf:"bytes,40,opt,name=from,proto3" json:"from,omitempty"`
@@ -750,9 +750,9 @@ type Entry struct {
 	Noun string `protobuf:"bytes,1,opt,name=noun,proto3" json:"noun,omitempty"`
 	// What the name of an entry is called where one is asked for
 	Name string `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
-	// Fields of an entry, each keyed by its name inside the entry; a single field with an empty key for an entry that is one value
+	// Fields of an entry, each keyed by its name inside the entry. A single field with an empty key for an entry that is one value
 	Fields []*Setting `protobuf:"bytes,3,rep,name=fields,proto3" json:"fields,omitempty"`
-	// The names an entry may have, each with what a person calls it; any name when empty
+	// The names an entry may have, each with what a user calls it. Any name when empty
 	Names []*Option `protobuf:"bytes,5,rep,name=names,proto3" json:"names,omitempty"`
 	// The names of the entries ignore case, as HTTP headers do: two names that differ only in case are one entry. Every other table keeps
 	// each name as it is written and two such names as two entries
@@ -2062,7 +2062,7 @@ func (x *ShowRequest) GetProfile() string {
 type Shown struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Label string                 `protobuf:"bytes,1,opt,name=label,proto3" json:"label,omitempty"`
-	// Value as shown, a credential masked; empty when it has none
+	// Value as shown, a credential masked. Empty when it has none
 	Value string `protobuf:"bytes,2,opt,name=value,proto3" json:"value,omitempty"`
 	Set   bool   `protobuf:"varint,3,opt,name=set,proto3" json:"set,omitempty"`
 	// Who it belongs to, such as the skill that declares a value
@@ -2207,7 +2207,7 @@ type CheckResponse struct {
 	Optional []*Variable            `protobuf:"bytes,2,rep,name=optional,proto3" json:"optional,omitempty"`
 	// What the saved settings leave inactive, one line each
 	Diagnostics []string `protobuf:"bytes,3,rep,name=diagnostics,proto3" json:"diagnostics,omitempty"`
-	// Keys Remote Config holds for the profile that no setting reads, which Unset takes away; none for a profile whose settings are in its file
+	// Keys Remote Config holds for the profile that no setting reads, which Unset takes away. None for a profile whose settings are in its file
 	Strays        []string `protobuf:"bytes,4,rep,name=strays,proto3" json:"strays,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

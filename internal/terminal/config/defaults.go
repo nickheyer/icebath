@@ -10,7 +10,7 @@ func Register(cfg *config.Config, backends func(values *config.Config) []config.
 	cfg.Register(config.Sections{{
 		Key:   Key,
 		Title: "Sandbox",
-		About: "Where the agent's commands run",
+		About: "Environment for agent commands",
 		Group: config.GroupAbilities,
 		Order: 20,
 		Settings: []config.Setting{
@@ -46,7 +46,7 @@ func Register(cfg *config.Config, backends func(values *config.Config) []config.
 					"Secrets are filtered out.", Default: []string{}, Apply: config.NewSessions, Advanced: true},
 			{Key: CredentialFiles, Title: "Files", About: "Files in the profile's folder that are copied into remote sandboxes.",
 				Help: "Paths relative to the profile's folder.", Default: []string{}, Split: config.SplitLines, Advanced: true},
-			{Key: Timeout, Title: "Timeout", About: "Time limit for a command when the agent does not set one.",
+			{Key: Timeout, Title: "Timeout", About: "Default time limit for a command.",
 				Default: 3 * time.Minute, Min: config.Bound(time.Second), Env: []string{"TERMINAL_TIMEOUT"}, Advanced: true},
 			{Key: Lifetime, Title: "Idle", About: "How long an unused shell or sandbox is kept before it is shut down.",
 				Default: 5 * time.Minute, Min: config.Bound(0), Env: []string{"TERMINAL_LIFETIME_SECONDS"}, Advanced: true},

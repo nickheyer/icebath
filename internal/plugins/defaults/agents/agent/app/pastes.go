@@ -9,8 +9,9 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
 )
 
-// Rows of a message the user sent with long pastes folded into chips: the message as typed, then a fold for each paste that opens on the
-// text it carried, folded unless the user showed the pastes. false for a message sent as typed, or one its pastes can't be read back from
+// pasted adds the rows for a user's message with long pastes folded into chips: the message as typed, then a fold for each paste, a block
+// apart, that opens to show the paste's text one nest step in. The folds start folded unless the user showed the pastes. It reports false
+// when the message was sent as typed, or when its pastes can't be read back.
 func (d *drawer) pasted(id string, message *sessionsv1.Message) bool {
 	shown := message.GetShown()
 	if shown == "" {
@@ -21,14 +22,18 @@ func (d *drawer) pasted(id string, message *sessionsv1.Message) bool {
 		return false
 	}
 	c := d.c
-	d.quote(c.markup("> "+strings.ReplaceAll(shown, "\n", "\n> "), d.w))
+	d.quote(c.markup("> "+strings.ReplaceAll(shown, "\n", "\n> "), d.span()))
 	for k, paste := range pastes {
 		fold := id + ":paste" + strconv.Itoa(k)
 		open := c.open(fold, c.pastesOpen)
 		lines := strings.Split(paste.Text, "\n")
+		d.gap()
 		d.foldText("Pasted text #"+strconv.Itoa(k+1)+" · "+strs.Count(len(lines), "line"), fold, open)
 		if open {
-			d.block(lines, false)
+			d.nested(func() {
+				d.gap()
+				d.block(lines, false)
+			})
 		}
 	}
 	return true

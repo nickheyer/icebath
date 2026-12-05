@@ -65,11 +65,11 @@ func TestRowOfManyStylesKeepsFewPlansInHand(t *testing.T) {
 	target := wanted(after)
 	plan, ok := pl.planRow(s, 0, target, stateOf(s))
 	if !ok || len(plan.acts) != 2 {
-		t.Fatalf("the plan has %d steps, want one for each cell that changed", len(plan.acts))
+		t.Fatalf("the plan has %d steps, want 2, a step for each changed cell", len(plan.acts))
 	}
 	for i := range pl.chunks {
 		if n := len(pl.states[i]); n > 4 {
-			t.Fatalf("%d plans are in hand at chunk %d of %d, want a few however many styles the row has", n, i, len(pl.chunks))
+			t.Fatalf("%d plans are pending at chunk %d of %d, want a few regardless of the row's style count", n, i, len(pl.chunks))
 		}
 	}
 	pl.emitRow(s, 0, target, plan)

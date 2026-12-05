@@ -35,8 +35,9 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Most a message holds, most a name of a thread, a label of a button and a label of a choice of a menu, how many rows of how many buttons
-// a message carries, how many choices a menu holds, and how many files a message carries
+// Discord's documented limits: 2,000 characters in a message, 100 in a thread name, 80 in a button label and 100 in a select menu option
+// label, 5 action rows of 5 buttons under a message, 25 options in a select menu, and 10 files in a message. The host splits a longer reply
+// into several messages. A thread name or a label can't be split, so a longer one is cut at its limit with "...".
 const (
 	messageLimit = 2000
 	threadName   = 100
@@ -83,8 +84,9 @@ const (
 	threadAgain = 750 * time.Millisecond
 )
 
-// Codes of Discord's refusals no later try mends: the channel, the server, the message or the user is gone, the bot may not read or
-// write there, the user takes no direct messages from it, the channel takes no text, or what was sent is one Discord takes in no form
+// final lists Discord refusal codes that a retry never fixes: the channel, server, message or user is missing, the bot is not allowed
+// to read or write there, the user does not accept direct messages from the bot, the channel does not accept text, or Discord rejects
+// the sent content in any form
 var final = map[int]bool{10003: true, 10004: true, 10008: true, 10013: true, 40005: true, 50001: true, 50006: true, 50007: true,
 	50008: true, 50013: true, 50024: true, 50035: true, 50083: true, 160005: true}
 
@@ -97,17 +99,18 @@ const hint = "You are on Discord. Markdown renders: bold, italic, struck text, h
 // words with in voice channels, and what fetches the library Discord encrypts calls with
 func Register(registry *gateway.Registry, sounds *speech.Speech) {
 	registry.Register(gateway.Platform{
-		Name:        discordconfig.Name,
-		Title:       "Discord",
-		About:       "Your Discord bot",
-		VoiceFormat: "ogg",
-		Limit:       messageLimit,
-		Render:      func(markdown string) string { return markup.Render(markdown, markup.Discord) },
-		Buttons:     true,
-		MostButtons: mostRows * rowButtons,
-		Lists:       true,
-		MostFiles:   mostFiles,
-		Hint:        hint,
+		Name:         discordconfig.Name,
+		Title:        "Discord",
+		About:        "Your Discord bot",
+		VoiceFormat:  "ogg",
+		Limit:        messageLimit,
+		Render:       func(markdown string) string { return markup.Render(markdown, markup.Discord) },
+		Buttons:      true,
+		MostButtons:  mostRows * rowButtons,
+		LongestLabel: labelLimit,
+		Lists:        true,
+		MostFiles:    mostFiles,
+		Hint:         hint,
 		// A link to a channel or to a message of it names that channel. Any other address is the chat, then the thread after a colon
 		Address: func(address string) gateway.Chat {
 			address = strings.TrimSpace(address)
@@ -895,8 +898,8 @@ func (b *bot) reacted(r *discordgo.MessageReaction, member *discordgo.Member, re
 		Removed: removed}})
 }
 
-// Says something to the one who pressed a button, which nobody else in the chat sees. Nothing to say needs nothing more, the press having
-// been answered as it came
+// Acknowledge shows the text to the user who pressed a button, and to nobody else in the chat, in as many ephemeral messages as Discord's
+// message limit needs. The press was already answered when it arrived, so an empty text needs nothing more.
 func (b *bot) Acknowledge(ctx context.Context, press gateway.Press, text string) error {
 	b.mu.Lock()
 	interaction := b.presses[press.Token]
@@ -905,9 +908,21 @@ func (b *bot) Acknowledge(ctx context.Context, press gateway.Press, text string)
 	if interaction == nil || text == "" {
 		return nil
 	}
-	_, err := b.session.FollowupMessageCreate(interaction, false, &discordgo.WebhookParams{Content: strs.Fit(text, messageLimit, "..."),
-		Flags: discordgo.MessageFlagsEphemeral}, discordgo.WithContext(ctx))
-	return err
+	return b.followups(ctx, interaction, gateway.Split(text, messageLimit, plainText, utf8.RuneCountInString))
+}
+
+// plainText renders text unchanged, for text that Discord shows without markup changes.
+func plainText(text string) string { return text }
+
+// followups posts the parts in order as the interaction's ephemeral follow-up messages.
+func (b *bot) followups(ctx context.Context, interaction *discordgo.Interaction, parts []string) error {
+	for _, part := range parts {
+		if _, err := b.session.FollowupMessageCreate(interaction, false, &discordgo.WebhookParams{Content: part,
+			Flags: discordgo.MessageFlagsEphemeral}, discordgo.WithContext(ctx)); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // The code of Discord's refusal, zero for a failure of another kind
@@ -1337,7 +1352,8 @@ func (b *bot) Thread(ctx context.Context, place gateway.Chat, under, name string
 	return place, nil
 }
 
-// Starts a thread as Discord takes one in the channel: a post of a forum, one under the message named, or one on its own
+// begin starts a thread in the channel in the form Discord accepts there: a forum post, a thread under the given message, or a
+// standalone thread
 func (b *bot) begin(ctx context.Context, channel, under, title string, forum bool) (*discordgo.Channel, error) {
 	start := &discordgo.ThreadStart{Name: title, AutoArchiveDuration: 1440}
 	switch {

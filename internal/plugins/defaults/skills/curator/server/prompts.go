@@ -34,7 +34,7 @@ const mergePrompt = "You are the skill curator of icebath, merging the skills th
 	"3. Merge in one of three ways, whichever fits the cluster:\n" +
 	"   a. Into a member broad enough already: patch it with a labeled section for what each other member knows, then archive those " +
 	"members, naming it in absorbed_into.\n" +
-	"   b. Into a new skill: when no member is broad enough, make one with skill_manage action create, its SKILL.md covering the shared " +
+	"   b. Into a new skill: when no member is broad enough, make the new skill with skill_manage action create, its SKILL.md covering the shared " +
 	"workflow in short labeled sections, then archive the absorbed members.\n" +
 	"   c. Into a file of depth: a member with narrow depth needed only sometimes goes into a file of the broad skill. That is " +
 	"references/<topic>.md, merged into one that covers the topic when there is one, templates/<name> for a starting file to copy and " +

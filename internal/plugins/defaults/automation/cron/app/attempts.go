@@ -3,21 +3,23 @@ package app
 import (
 	"cmp"
 	"fmt"
-	"strings"
+	"strconv"
 
 	tea "charm.land/bubbletea/v2"
+	"google.golang.org/protobuf/types/known/timestamppb"
 
 	cronv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/cron/v1"
 	runnerv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/runner/v1"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 	"github.com/nickheyer/icebath/v2/pkg/tui"
+	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
 	"github.com/nickheyer/icebath/v2/pkg/ui/render"
 )
 
-// Each attempt of the job's runs and of the tries of their results, newest first, as the one ledger of the runner keeps them: when, how it
-// ended and why, the tokens and cost it took, where a result went. One opened to read it whole
+// attempts lists every attempt for the job's runs and result deliveries, newest first, from the runner's ledger: when it happened, how and
+// why it ended, its tokens and cost, and where a result went. Opening an attempt shows it in full
 func (j *jobs) attempts(job *cronv1.Job) tea.Cmd {
-	j.hub.Busy("Reading the attempts of " + job.GetTitle() + "...")
+	j.hub.Busy("Reading attempts for " + job.GetTitle() + "...")
 	return tui.Call(j.hub, func() (*runnerv1.AttemptsResponse, error) {
 		return j.runners.Attempts(j.kit.Env.Ctx, &runnerv1.AttemptsRequest{Profile: j.profile, Origin: job.GetId(), Limit: 200})
 	}, func(read *runnerv1.AttemptsResponse) tea.Cmd {
@@ -38,7 +40,7 @@ func (j *jobs) attempts(job *cronv1.Job) tea.Cmd {
 		return j.kit.PickFrom(j.hub, job.GetTitle()+" attempts", nil, "Read", choices, "", func(choice tui.Choice) tea.Cmd {
 			for _, a := range attempts {
 				if a.GetId() == choice.ID {
-					return j.hub.Push(j.output(job.GetTitle()+" · "+choice.Title, attemptText(a)))
+					return j.hub.Push(j.attempt(job.GetTitle()+" · "+choice.Title, a))
 				}
 			}
 			return nil
@@ -46,35 +48,30 @@ func (j *jobs) attempts(job *cronv1.Job) tea.Cmd {
 	})
 }
 
-// An attempt as a user reads it whole
-func attemptText(a *runnerv1.Attempt) string {
-	lines := []string{"Status: " + a.GetStatus()}
-	if a.GetScheduled() != nil {
-		lines = append(lines, "Due: "+a.GetScheduled().AsTime().Local().Format("2006-01-02 15:04:05"))
+// attempt returns a page that shows one attempt in full: its labeled values as kit facts at the page width, then its error.
+func (j *jobs) attempt(title string, a *runnerv1.Attempt) *cards.Page {
+	at := func(stamp *timestamppb.Timestamp) string {
+		if stamp == nil {
+			return ""
+		}
+		return stamp.AsTime().Local().Format("2006-01-02 15:04:05")
 	}
-	if a.GetStarted() != nil {
-		lines = append(lines, "Started: "+a.GetStarted().AsTime().Local().Format("2006-01-02 15:04:05"))
-	}
-	if a.GetFinished() != nil {
-		lines = append(lines, "Ended: "+a.GetFinished().AsTime().Local().Format("2006-01-02 15:04:05"))
-	}
+	exit, tokens := "", ""
 	if a.GetExited() {
-		lines = append(lines, fmt.Sprintf("Exit code: %d", a.GetExit()))
+		exit = strconv.Itoa(int(a.GetExit()))
 	}
 	if a.GetInputTokens()+a.GetOutputTokens() > 0 {
-		lines = append(lines, fmt.Sprintf("Tokens: %d in, %d out, cost %.4f", a.GetInputTokens(), a.GetOutputTokens(), a.GetCost()))
+		tokens = fmt.Sprintf("%d in, %d out, cost %.4f", a.GetInputTokens(), a.GetOutputTokens(), a.GetCost())
 	}
-	if a.GetSession() != "" {
-		lines = append(lines, "Session: "+a.GetSession())
-	}
-	if a.GetAddress() != "" {
-		lines = append(lines, "Place: "+a.GetAddress())
-	}
-	if a.GetOutcome() != "" {
-		lines = append(lines, "Results: "+a.GetOutcome())
-	}
+	facts := []render.Fact{{Label: "Status", Value: a.GetStatus()}, {Label: "Due", Value: at(a.GetScheduled())},
+		{Label: "Started", Value: at(a.GetStarted())}, {Label: "Ended", Value: at(a.GetFinished())},
+		{Label: "Exit code", Value: exit}, {Label: "Tokens", Value: tokens}, {Label: "Session", Value: a.GetSession()},
+		{Label: "Delivered to", Value: a.GetAddress()}, {Label: "Outcome", Value: a.GetOutcome()}}
+	var failed []string
 	if a.GetError() != "" {
-		lines = append(lines, "", strs.Full(a.GetError()))
+		failed = []string{render.Warm(strs.Full(a.GetError()), j.kit.Env.Theme)}
 	}
-	return strings.Join(lines, "\n")
+	return cards.NewPage(j.kit.Env, cards.PageSpec{Title: title, Key: "cron.attempt", Lines: func(w int) []string {
+		return render.Blocks(render.Facts(facts, w, j.kit.Env.Theme), failed)
+	}})
 }

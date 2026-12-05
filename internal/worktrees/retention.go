@@ -26,9 +26,6 @@ var ownRefs = []string{"refs/worktree/", "refs/bisect/", "refs/rewritten/"}
 // Entries walked in one tree before a repository nested in it can no longer be ruled out
 const scanEntries = 200_000
 
-// Parts the list of paths a reason names has at most, the last counting the paths left out
-const listParts = 6
-
 // How a removal blocker keeps a tree
 const (
 	KeepUnarchivable   = "keep-unarchivable"
@@ -237,7 +234,7 @@ func hiddenEdits(ctx context.Context, tree string, env map[string]string) ([]str
 	return edits, nil
 }
 
-// Refs of the worktree's own that hold commits no branch, tag, remote or archive reaches
+// privateRefs returns the worktree's own refs with commits that are unreachable from every branch, tag, remote and archive
 func privateRefs(ctx context.Context, tree string) ([]string, error) {
 	env, err := checkEnv(ctx, tree)
 	if err != nil {
@@ -265,9 +262,9 @@ func privateRefs(ctx context.Context, tree string) ([]string, error) {
 	return private, nil
 }
 
-// Why removing the tree would lose something no branch or archive holds: a submodule's work, a nested repository, a ref of its own, or
-// untracked files too large for its archive. nil when it is safe. Anything that can't be checked keeps the tree, its checks stopped once
-// the context ends among them
+// Blocker returns why removing the tree would lose something that no branch or archive has: a submodule's work, a nested repository, its
+// own ref, or untracked files too large for its archive. It is nil when removal is safe. Anything that can't be checked keeps the tree,
+// including checks stopped when the context ends.
 func Blocker(ctx context.Context, tree string, skipped []Skipped, gitlinks bool) *RemovalBlock {
 	unsure := func(err error) *RemovalBlock {
 		return &RemovalBlock{KeepUnarchivable, "icebath could not check that removing it is safe: " + strings.TrimRight(err.Error(), ".")}
@@ -294,14 +291,14 @@ func Blocker(ctx context.Context, tree string, skipped []Skipped, gitlinks bool)
 		return unsure(err)
 	}
 	if len(refs) > 0 {
-		return &RemovalBlock{KeepWorktreeRefs, fmt.Sprintf("its own ref %s holds commits that no branch has", strs.AndMore(refs, listParts))}
+		return &RemovalBlock{KeepWorktreeRefs, fmt.Sprintf("its own ref %s holds commits that no branch has", strs.And(refs))}
 	}
 	if len(skipped) > 0 {
 		var paths []string
 		for _, s := range skipped {
 			paths = append(paths, s.Path)
 		}
-		return &RemovalBlock{KeepLargeUntracked, "untracked files larger than an archive takes: " + strs.AndMore(paths, listParts)}
+		return &RemovalBlock{KeepLargeUntracked, "untracked files larger than an archive takes: " + strs.And(paths)}
 	}
 	return nil
 }

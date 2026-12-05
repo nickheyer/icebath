@@ -159,8 +159,8 @@ type page struct {
 	views cards.Watched
 }
 
-// Reads the programs and the options, a spinner showing while the programs are read when the user waits on them and no other work of the
-// page shows one, then draws every list of the page again and runs then once both are read, so the rows it goes to are the rows shown
+// load reads the programs and the options, showing a spinner while the user waits for the programs unless other page work already shows a
+// spinner. When both are read, it redraws every list on the page and calls then, so then works on the rows on screen.
 func (p *page) load(busy bool, then func() tea.Cmd) tea.Cmd {
 	waiting := 2
 	done := func() tea.Cmd {
@@ -170,20 +170,26 @@ func (p *page) load(busy bool, then func() tea.Cmd) tea.Cmd {
 		return then()
 	}
 	busy = busy && !p.hub.Waiting()
+	note := 0
 	if busy {
-		p.hub.Busy("Reading the programs...")
+		note = p.hub.Busy("Reading the programs...")
 	}
 	read := tui.Async(func() func() tea.Cmd {
 		listed, err := p.service.List(p.kit.Env.Ctx, &packagesv1.ListRequest{Profile: p.profile})
 		return func() tea.Cmd {
 			if busy {
-				p.hub.Quiet()
+				p.hub.Over(note)
 			}
+			// A failed read raises a toast when the failure is new or the user waits on the read
+			fresh := err != nil && (p.err == nil || tui.Reason(err) != tui.Reason(p.err))
 			p.loaded, p.err = true, err
 			if err == nil {
 				p.programs = sorted(listed.GetPrograms())
 			}
 			p.views.Refresh()
+			if fresh || (err != nil && busy) {
+				return tea.Batch(p.hub.Fail(tui.Reason(err)), done())
+			}
 			return done()
 		}
 	})

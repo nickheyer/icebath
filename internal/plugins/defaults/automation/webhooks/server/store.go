@@ -114,7 +114,7 @@ func (s *Store) Load() (map[string]*Hook, error) {
 	return hooks, nil
 }
 
-// Changes the webhooks under the lock of the file, saved when change returns no error
+// Change edits the webhooks under the file lock and saves them when change returns nil
 func (s *Store) Change(ctx context.Context, change func(hooks map[string]*Hook) error) error {
 	release, err := fsx.Lock(ctx, filepath.Join(s.dir, ".hooks.lock"), lockWait)
 	if err != nil {

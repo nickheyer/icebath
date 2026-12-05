@@ -83,8 +83,8 @@ func refuseRecord(m *keys.Map, chord string) string {
 	return ""
 }
 
-// Voice of this app: one microphone and one speaker. Voice input records into a window. Replies are read aloud by a rule of their own,
-// which needs no window to hold voice input
+// voicing is this app's voice: one microphone and one speaker. Voice input records into a window. Replies are read aloud by a separate
+// rule, which does not need voice input in any window.
 type voicing struct {
 	desk   *desk
 	mode   *voice.Mode
@@ -251,7 +251,7 @@ func (d *desk) voicing(conn *connect.Client, sp *speech.Speech) *voicing {
 		Stopped: func(said string) { apply(func() tea.Cmd { return v.stopped(said) }) },
 		Silent: func() {
 			apply(func() tea.Cmd {
-				return tea.Batch(v.note("Input turned off after three recordings in a row heard no speech."), v.off(true))
+				return tea.Batch(v.note("Voice input turned off after three recordings in a row without speech."), v.off(true))
 			})
 		},
 		Interrupted: func() {
@@ -725,15 +725,15 @@ func (v *voicing) off(persist bool) tea.Cmd {
 	return nil
 }
 
-// Reads aloud the reply to the message you just sent, by one rule that needs no window to hold voice input: the reply that starts in the window
-// the last message of this window was sent from, typed or spoken, while that window is in front, in the voice and by the Speak of
-// that window's own profile, whether voice input is on or off. A reply that starts in a window that is not in front is skipped, not kept to
-// say later: a voice reading another window over the one you are in, or reading a stale reply once you come back to it, is not what a person
-// at the keyboard expects, and the reply waits in its window to be read. Once started, a reply is read to its end unless a new message, the
-// stop key, a recording or talking over it cuts it. A reply starts when the session takes the message, or begins working. A reply nobody
-// here sent a message for, such as a subagent's or a background session's, is not read, and one whose window you sent a message in follows
-// this rule with its own profile's Speak. Only the reply's words are read, cleaned for speech: not its reasoning, its tool calls or
-// their output, nor the notes icebath prints
+// reply reads aloud the reply to the message you just sent, by a rule that does not need voice input in any window. It reads the
+// reply that starts in the window where you sent your last message, typed or spoken, while that window is focused, in the voice and with
+// the Speak setting from that window's profile, whether voice input is on or off. A reply that starts in an unfocused window is skipped,
+// not saved for later: a voice reading another window over the current window, or reading a stale reply when you come back, is not what
+// the user at the keyboard expects, and the reply waits in its window to be read. Once started, a reply is read to its end unless a new
+// message, the stop key, a recording or talking over it cuts it off. A reply starts when the session accepts the message, or begins
+// working. A reply to a message not sent here, such as a subagent reply or a background session reply, is not read, and a reply in
+// another window where you sent a message follows this rule with the Speak setting from that window's profile. Only the reply's words
+// are read, cleaned for speech: not its reasoning, its tool calls, their output, or the notes icebath prints.
 func (v *voicing) reply(c *chat, response *agentv1.WatchResponse, before, after bool) {
 	ctx := v.desk.kit.Env.Ctx
 	took := response.GetMessage().GetRole() == sessionsv1.Role_ROLE_USER || !before && after

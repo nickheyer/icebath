@@ -80,8 +80,14 @@ func (p *page) storePage(name string) tea.Cmd {
 			}
 			return ""
 		},
-		Detail: func(i int) []string { return p.storeDetail(name, shown[i], view.Cut(i, 2)) },
-		Empty:  func() string { return tui.Waiting(p.loaded, p.err, source.GetLabel()+" is no longer there.") },
+		Detail: func(i int) []string { return p.storeDetail(name, shown[i]) },
+		Facts: func(i int) []render.Fact {
+			if source := p.find(name); source != nil && shown[i].act == fetch {
+				return fetchFacts(source)
+			}
+			return p.options.Facts(shown[i].setting)
+		},
+		Empty: func() string { return tui.Waiting(p.loaded, p.err, "There is no secret store "+source.GetLabel()+".") },
 		Hints: func(_ *cards.List, i int) []wm.Hint {
 			if i < 0 || i >= len(shown) {
 				return nil
@@ -154,7 +160,7 @@ func (p *page) storeState(name string) []string {
 	case lacks != "":
 		return []string{render.Warm("On. "+lacks, t)}
 	case source.GetFills() == 0:
-		return []string{render.Good("On.", t) + " It fills no variable yet."}
+		return []string{render.Good("On.", t) + " No variables filled yet."}
 	}
 	return []string{render.Good("On.", t) + " It fills " + strs.Count(int(source.GetFills()), "variable") + "."}
 }
@@ -269,7 +275,7 @@ func (p *page) storeHints(name string, r storeRow) []wm.Hint {
 }
 
 // Lines under the rows of the page of a store about the row in hand
-func (p *page) storeDetail(name string, r storeRow, cut bool) []string {
+func (p *page) storeDetail(name string, r storeRow) []string {
 	source := p.find(name)
 	if source == nil {
 		return nil
@@ -295,36 +301,21 @@ func (p *page) storeDetail(name string, r storeRow, cut bool) []string {
 	case replace:
 		return []string{"Type a new token, kept in your keys file once " + label + " takes it."}
 	case forget:
-		return []string{"Take the token of " + label + " out of your keys file, as " + source.GetTokenEnv() + "."}
+		return []string{"Remove " + source.GetTokenEnv() + ", the " + label + " token, from your keys file."}
 	case part:
 		return []string{strs.Full(p.options.Info(r.part).GetDescription())}
 	}
 	if r.setting != nil {
-		return p.options.Detail(r.setting, cut)
+		return p.options.Detail(r.setting)
 	}
 	return []string{"Advanced " + label + " settings."}
 }
 
-// What the last fetch of a store did, said under the row that fetches it again: the variables it set, those it left and why, and what went
-// wrong
+// fetched returns the lines under the row that fetches a store again: what the row does, and what went wrong at the last fetch. The last
+// fetch's variables are facts.
 func (p *page) fetched(source *secretsv1.Source) []string {
 	t := p.kit.Env.Theme
 	lines := []string{"Ask " + source.GetLabel() + " for its variables again now."}
-	if applied := source.GetApplied(); len(applied) > 0 {
-		lines = append(lines, "Its last fetch set "+strs.Count(len(applied), "variable")+": "+strings.Join(applied, ", ")+".")
-	}
-	if existing := source.GetExisting(); len(existing) > 0 {
-		lines = append(lines, render.Dim("Left as you set them: "+strings.Join(existing, ", ")+".", t))
-	}
-	if claimed := source.GetClaimed(); len(claimed) > 0 {
-		lines = append(lines, render.Dim("Set by a store before it in Order: "+strings.Join(claimed, ", ")+".", t))
-	}
-	if protected := source.GetProtected(); len(protected) > 0 {
-		lines = append(lines, render.Dim("Skipped because they contain a store token: "+strings.Join(protected, ", ")+".", t))
-	}
-	if invalid := source.GetInvalid(); len(invalid) > 0 {
-		lines = append(lines, render.Dim("Not set because they are not variable names: "+strings.Join(invalid, ", ")+".", t))
-	}
 	if failure := source.GetError(); failure != "" && source.GetNeeds() == "" {
 		lines = append(lines, render.Warm("Its last fetch failed. "+strs.Full(failure), t))
 	}
@@ -332,6 +323,16 @@ func (p *page) fetched(source *secretsv1.Source) []string {
 		lines = append(lines, render.Warm(strs.Full(warning), t))
 	}
 	return lines
+}
+
+// fetchFacts returns the last fetch's variables by outcome: set, left as you set them, set by an earlier store in Order, skipped because
+// they contain a store token, and refused because they are not variable names.
+func fetchFacts(source *secretsv1.Source) []render.Fact {
+	return []render.Fact{{Label: "Set", Value: strings.Join(source.GetApplied(), ", ")},
+		{Label: "Left as you set them", Value: strings.Join(source.GetExisting(), ", ")},
+		{Label: "Set by an earlier store", Value: strings.Join(source.GetClaimed(), ", ")},
+		{Label: "Contain a store token", Value: strings.Join(source.GetProtected(), ", ")},
+		{Label: "Not variable names", Value: strings.Join(source.GetInvalid(), ", ")}}
 }
 
 // Fetches every store again, saying what this store set
@@ -359,8 +360,8 @@ func (p *page) fetchNow(source *secretsv1.Source) tea.Cmd {
 // Asks before the token of a store leaves the keys file, then takes it out
 func (p *page) forget(l *cards.List, source *secretsv1.Source) tea.Cmd {
 	name, label := source.GetName(), source.GetLabel()
-	question := cards.Question{Text: "Remove the token of " + label + " from your keys file? " + label + " can't sign in with it again until you " +
-		"set it up again.", Verb: "Remove", Deletes: true}
+	question := cards.Question{Text: "Remove the " + label + " token from your keys file? " + label + " can't sign in until you set it " +
+		"up again.", Verb: "Remove", Deletes: true}
 	l.Confirm(question, func() tea.Cmd {
 		return p.change(func() (*secretsv1.ChangeResponse, error) {
 			return p.service.Forget(p.kit.Env.Ctx, &secretsv1.ForgetRequest{Profile: p.profile, Name: name})
@@ -394,8 +395,9 @@ func (p *page) partPage(name, section string) tea.Cmd {
 			}
 			return cells
 		},
-		Detail: func(i int) []string { return p.options.Detail(shown[i], view.Cut(i, 2)) },
-		Empty:  func() string { return tui.Waiting(p.loaded, p.err, "No settings to show.") },
+		Detail: func(i int) []string { return p.options.Detail(shown[i]) },
+		Facts:  func(i int) []render.Fact { return p.options.Facts(shown[i]) },
+		Empty:  func() string { return tui.Waiting(p.loaded, p.err, "No settings yet.") },
 		Hints: func(_ *cards.List, i int) []wm.Hint {
 			if i < 0 || i >= len(shown) {
 				return nil
@@ -429,27 +431,19 @@ func outcome(action string) string {
 // fetches for real
 func (p *page) previewPage(source *secretsv1.Source) tea.Cmd {
 	name, label := source.GetName(), source.GetLabel()
-	t := p.kit.Env.Theme
 	var found *secretsv1.PreviewResponse
 	var failure error
 	// Rows of the variables, made once the preview answers: a store that fills every variable it holds may list hundreds
 	var rows [][]string
 	var view *cards.List
 	view = cards.NewList(p.kit.Env, cards.ListSpec{
-		Title:   "Preview",
+		Title:   label + " preview",
 		Key:     Screen + ":" + name + ":preview",
 		Context: cards.HubContext,
 		Primary: "hub.use",
-		Intro: func() []string {
-			lines := []string{"What a fetch from " + label + " would do with each variable."}
-			for _, warning := range found.GetWarnings() {
-				lines = append(lines, render.Warm(strs.Full(warning), t))
-			}
-			return lines
-		},
 		Columns: []render.Column{{}, {Flex: 1}},
 		Rows:    func() [][]string { return rows },
-		Empty:   func() string { return tui.Waiting(found != nil, failure, label+" has no variables.") },
+		Empty:   func() string { return tui.Waiting(found != nil, failure, "No variables yet.") },
 		Free:    map[string]bool{"hub.use": true},
 		Hints:   func(*cards.List, int) []wm.Hint { return []wm.Hint{{Action: "hub.use", Label: "fetch"}} },
 		Actions: map[string]func(*cards.List, int) tea.Cmd{
@@ -482,6 +476,9 @@ func (p *page) previewPage(source *secretsv1.Source) tea.Cmd {
 				rows[i] = []string{o.GetName(), outcome(o.GetAction())}
 			}
 			view.Refresh()
+			if err != nil {
+				return p.hub.Fail(label + " could not be read. " + strs.Full(tui.Reason(err)))
+			}
 			return nil
 		}
 	})

@@ -216,7 +216,7 @@ func (r *registrant) sandboxSIF(ctx context.Context, cfg *config.Config, app app
 	}
 	if captured.Code != 0 {
 		os.Remove(target)
-		return "", fmt.Errorf("The sandbox SIF image could not be built: %s", strs.Head(captured.Stderr, 500))
+		return "", fmt.Errorf("The sandbox SIF image could not be built: %s", strings.TrimSpace(captured.Stderr))
 	}
 	log.Info().Str("target", target).Msg("Sandbox SIF image built")
 	return target, nil

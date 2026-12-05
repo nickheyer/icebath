@@ -19,7 +19,7 @@ func (specs) Specs() []provider.Spec {
 		ReservedTools:      []string{"tool_search"},
 		DisplayName:        openaiapiconfig.Title,
 		Rank:               2,
-		Description:        "GPT models, with an OpenAI API key paid by use",
+		Description:        "GPT models",
 		BaseURL:            base,
 		BaseURLEnv:         openaiapiconfig.BaseURLEnv,
 		ModelsURL:          provider.ModelsURL(base),
@@ -36,11 +36,11 @@ func (specs) Specs() []provider.Spec {
 		Billing:            []provider.Billing{{Label: "OpenAI", URL: "https://platform.openai.com/settings/organization/billing"}},
 		HeaderSources:      openaiapiconfig.Headers,
 		Settings: []config.Setting{
-			{Key: openaiapiconfig.Organization, Title: "Organization", About: "The OpenAI organization whose usage the requests count as.",
-				Help: "Empty takes OPENAI_ORG_ID for OpenAI's own address. Find the ID in the settings of your OpenAI dashboard.", Default: ""},
-			{Key: openaiapiconfig.Project, Title: "Project", About: "The OpenAI project whose usage and limits the requests count as.",
-				Help: "Empty takes OPENAI_PROJECT_ID for OpenAI's own address. A project set here goes to any address of the " +
-					"provider.", Default: ""},
+			{Key: openaiapiconfig.Organization, Title: "Organization", About: "OpenAI organization billed for the requests.",
+				Help: "Leave empty to use OPENAI_ORG_ID with OpenAI's own address. The ID is in your OpenAI dashboard settings.", Default: ""},
+			{Key: openaiapiconfig.Project, Title: "Project", About: "OpenAI project billed and limited for the requests.",
+				Help: "Leave empty to use OPENAI_PROJECT_ID with OpenAI's own address. A project set here is sent to every address " +
+					"this provider uses.", Default: ""},
 		},
 		StaticModels: []string{
 			"gpt-6.1-sol", "gpt-6.1-sol-pro", "gpt-6-sol", "gpt-6-sol-pro", "gpt-6-luna", "gpt-6-luna-pro",

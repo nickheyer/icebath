@@ -105,6 +105,7 @@ type page struct {
 type row struct {
 	group, title, value, about string
 	detail                     []string
+	facts                      []render.Fact
 	verb                       string
 	run                        func(l *cards.List) tea.Cmd
 	setting                    *configv1.Setting
@@ -119,10 +120,6 @@ func (p *page) open() tea.Cmd {
 		Key:     Screen,
 		Context: cards.HubContext,
 		Primary: "hub.use",
-		Intro: func() []string {
-			return []string{"Models that run on this computer with llama.cpp: nothing leaves it, and no key is needed. Every profile of " +
-				"this computer shares the models and the server."}
-		},
 		Columns: configapp.Columns,
 		Rows: func() [][]string {
 			rows := p.order()
@@ -141,11 +138,17 @@ func (p *page) open() tea.Cmd {
 		Detail: func(i int) []string {
 			switch r := p.rows[i]; {
 			case r.setting != nil:
-				return p.options.Detail(r.setting, p.list.Cut(i, 2))
+				return p.options.Detail(r.setting)
 			case r.advanced:
 				return nil
 			}
 			return p.rows[i].detail
+		},
+		Facts: func(i int) []render.Fact {
+			if facts := p.rows[i].facts; facts != nil {
+				return facts
+			}
+			return p.options.Facts(p.rows[i].setting)
 		},
 		Empty: func() string { return tui.Waiting(p.loaded, p.err, "") },
 		Free:  map[string]bool{"hub.refresh": true},
@@ -193,7 +196,9 @@ func (p *page) open() tea.Cmd {
 	return tea.Batch(cmd, p.options.Load(nil), p.load(true), p.watch())
 }
 
-// Reads how the local models stand and the catalog, a spinner showing while the user waits on them and no other work shows one
+// load reads the local models' status and the catalog, with a spinner in the hub's foot while the user waits on them and no other work
+// shows a spinner. A failed read raises its reason as a toast when the user waits on it and on the first failure after a good read, so
+// the watch's reads do not repeat it.
 func (p *page) load(busy bool) tea.Cmd {
 	busy = busy && !p.hub.Waiting()
 	if busy {
@@ -213,11 +218,15 @@ func (p *page) load(busy bool) tea.Cmd {
 			if busy {
 				p.hub.Quiet()
 			}
+			told := err != nil && (busy || p.err == nil)
 			p.loaded, p.err = true, err
 			if err == nil {
 				p.overview, p.fits = overview, fits
 			}
 			p.list.Refresh()
+			if told {
+				return p.hub.Fail(tui.Reason(err))
+			}
 			return nil
 		}
 	})
@@ -314,13 +323,13 @@ func (p *page) computer(o *llamacppv1.OverviewResponse) []row {
 	if gpus := o.GetGpus(); len(gpus) > 0 {
 		graphics.value, graphics.about = gpus[0].GetName(), gpuWords(gpus[0])
 		for _, g := range gpus {
-			graphics.detail = append(graphics.detail, g.GetName()+": "+strs.Full(gpuWords(g)))
+			graphics.facts = append(graphics.facts, render.Fact{Label: g.GetName(), Value: strs.Full(gpuWords(g))})
 		}
 	}
-	plan := fmt.Sprintf("The models may plan with %s on the graphics and %s of the computer's memory besides.",
+	plan := fmt.Sprintf("The models can use %s on the graphics card and %s more in the computer's memory.",
 		render.Bytes(o.GetBudgetGpu()), render.Bytes(o.GetBudgetRam()))
 	if o.GetUnified() {
-		plan = fmt.Sprintf("The graphics work in the computer's memory, of which the models may plan with %s.", render.Bytes(o.GetBudgetGpu()))
+		plan = fmt.Sprintf("The graphics card shares the computer's memory, and the models can use %s of it.", render.Bytes(o.GetBudgetGpu()))
 	}
 	graphics.detail = append(graphics.detail, plan)
 	memory := row{group: computerGroup, title: "Memory", value: render.Bytes(o.GetMemoryTotal()),
@@ -387,13 +396,13 @@ func (p *page) engine(o *llamacppv1.OverviewResponse) []row {
 		engine.detail = []string{fmt.Sprintf("The %s build of llama.cpp, %s, runs the local models.", title, o.GetEngineVersion())}
 	}
 	for _, rung := range o.GetLadder() {
-		engine.detail = append(engine.detail, rungLine(rung, t))
+		engine.facts = append(engine.facts, rungFact(rung, t))
 	}
 	server := p.serverRow(o)
 	folder := row{group: engineGroup, title: "Folder", value: render.Bytes(o.GetFolderSize()),
 		about: fmt.Sprintf("%s, %s free", o.GetFolder(), render.Bytes(o.GetFree())), verb: "change",
-		detail: []string{"The folder the models are kept in, which every profile of this computer shares.",
-			fmt.Sprintf("It holds %s, and its disk has %s free.", render.Bytes(o.GetFolderSize()), render.Bytes(o.GetFree()))}}
+		detail: []string{"The folder where the models are kept. All profiles on this computer share it.",
+			fmt.Sprintf("The models in it take %s, and its disk has %s free.", render.Bytes(o.GetFolderSize()), render.Bytes(o.GetFree()))}}
 	folder.run = func(*cards.List) tea.Cmd {
 		everyday, rare := p.options.Own(llamacppconfig.Key)
 		for _, setting := range slices.Concat(everyday, rare) {
@@ -401,25 +410,25 @@ func (p *page) engine(o *llamacppv1.OverviewResponse) []row {
 				return p.options.Change(setting)
 			}
 		}
-		return p.hub.Fail("The options of Local models are still being read. Try again in a moment.")
+		return p.hub.Fail("Local models is still reading its options. Try again in a moment.")
 	}
 	return []row{engine, server, folder}
 }
 
-// A rung of the ladder of engines as a line: its name, whether it is installed, and why it stands where it does or is out
-func rungLine(rung *llamacppv1.Rung, t theme.Theme) string {
-	line := rung.GetTitle()
+// rungFact returns an engine ladder rung as a kit fact: its name as the label, and whether it is installed with its rank reason as the
+// value, in red when it failed to start and dim when it is out.
+func rungFact(rung *llamacppv1.Rung, t theme.Theme) render.Fact {
+	said := strs.Full(rung.GetWhy())
 	if rung.GetInstalled() != "" {
-		line += " (installed, " + rung.GetInstalled() + ")"
+		said = "Installed, " + rung.GetInstalled() + ". " + said
 	}
-	line += ": " + strs.Full(rung.GetWhy())
 	switch {
 	case rung.GetFailed() != "":
-		return render.Bad(line+" It did not start: "+strs.Full(rung.GetFailed()), t)
+		said = render.Bad(said+" It did not start: "+strs.Full(rung.GetFailed()), t)
 	case rung.GetOut():
-		return render.Dim(line, t)
+		said = render.Dim(said, t)
 	}
-	return line
+	return render.Fact{Label: rung.GetTitle(), Value: said}
 }
 
 // Row of the server: running or stopped, and starting or stopping it
@@ -440,8 +449,8 @@ func (p *page) serverRow(o *llamacppv1.OverviewResponse) row {
 			})
 			return nil
 		}
-		r.detail = []string{fmt.Sprintf("It listens at %s on this computer alone, and takes requests with its own key.", s.GetAddress()),
-			fmt.Sprintf("It holds up to %d models at once. Every icebath of this computer shares it.", s.GetMost())}
+		r.detail = []string{fmt.Sprintf("It listens at %s, only on this computer, and accepts requests with its own key.", s.GetAddress()),
+			fmt.Sprintf("It loads up to %d models at once. Every icebath on this computer shares it.", s.GetMost())}
 	} else {
 		r.value = render.Dim("Stopped", t)
 		r.about = "Start it to load models"
@@ -454,7 +463,7 @@ func (p *page) serverRow(o *llamacppv1.OverviewResponse) row {
 		}
 	}
 	if n := s.GetRestarts(); n > 0 {
-		r.detail = append(r.detail, render.Warm(fmt.Sprintf("It ended by itself %s in the last day and was started again. Its log is %s.",
+		r.detail = append(r.detail, render.Warm(fmt.Sprintf("It stopped unexpectedly %s in the last day and was restarted. Its log is %s.",
 			strs.Counted(float64(n), "time"), s.GetLog()), t))
 	} else {
 		r.detail = append(r.detail, render.Dim("Its log is "+s.GetLog()+".", t))
@@ -551,7 +560,7 @@ func (p *page) job(j *llamacppv1.Job) row {
 	return r
 }
 
-// How far a job is in bytes, its speed and the time it has left, empty when it moves no bytes
+// progress returns a job's progress in bytes, its speed and its time left, or an empty string when the job does not transfer any bytes.
 func progress(j *llamacppv1.Job) string {
 	if j.GetTotal() <= 0 || j.GetKind() == "load" {
 		return ""
@@ -632,7 +641,7 @@ func (p *page) modelActions(o *llamacppv1.OverviewResponse, m *llamacppv1.Model)
 		{ID: "choose", Title: "Choose", Detail: "Make it the model of new sessions, loaded when a session asks"},
 	}
 	if inMemory {
-		choices = append(choices, tui.Choice{ID: "unload", Title: "Unload", Detail: "Free the memory it holds"})
+		choices = append(choices, tui.Choice{ID: "unload", Title: "Unload", Detail: "Free the memory it uses"})
 	} else {
 		choices = append(choices, tui.Choice{ID: "load", Title: "Load", Detail: "Load it into memory now, so it answers at once"})
 	}
@@ -713,7 +722,7 @@ func (p *page) fitActions(f *llamacppv1.Fit) tea.Cmd {
 		id = f.GetDownloaded()
 	}
 	ctx := p.kit.Env.Ctx
-	p.hub.Busy("Reading the licence of " + f.GetName() + "...")
+	p.hub.Busy("Reading the " + f.GetName() + " licence...")
 	return tui.AsyncTo(p.hub, func() func() tea.Cmd {
 		license := ""
 		if read, err := p.service.License(ctx, &llamacppv1.LicenseRequest{Profile: p.profile, Repo: f.GetRepo()}); err == nil {
@@ -752,13 +761,13 @@ func (p *page) more() []row {
 			detail: []string{"Searches Hugging Face for models in the GGUF format llama.cpp runs, and shows how each build fits this computer."},
 			run:    func(*cards.List) tea.Cmd { return p.search() }},
 		{group: moreGroup, title: "Other servers", about: "LM Studio, Ollama, vLLM or llama.cpp you run yourself", verb: "find",
-			detail: []string{"Looks for servers of models on this computer and adds one as a provider of the profile."},
+			detail: []string{"Looks for model servers on this computer and adds one as a provider to the profile."},
 			run:    func(*cards.List) tea.Cmd { return p.servers() }},
 		{group: moreGroup, title: "Engines", about: "The builds of llama.cpp for this computer, best first", verb: "open",
 			detail: []string{"Each engine is a program in Programs, where it is installed, updated, pinned and removed."},
 			run:    func(*cards.List) tea.Cmd { return p.engines() }},
 		{group: moreGroup, title: "Catalog", about: "Read the models icebath offers again from icebath.app", verb: "read",
-			detail: []string{"The catalog is read again every few hours by itself."},
+			detail: []string{"The catalog refreshes automatically every few hours."},
 			run: func(*cards.List) tea.Cmd {
 				return p.act("Reading the catalog...", func(ctx context.Context) (*llamacppv1.ActionResponse, error) {
 					return p.service.Refresh(ctx, &llamacppv1.RefreshRequest{Profile: p.profile})
@@ -817,7 +826,7 @@ func (p *page) builds(repo string) tea.Cmd {
 			if license := files.GetLicense(); license != "" {
 				intro = append(intro, "Its licence is "+license+". Read it on huggingface.co/"+repo+" before you use the model.")
 			} else {
-				intro = append(intro, "It names no licence. Read its page on huggingface.co/"+repo+" before you use the model.")
+				intro = append(intro, "It doesn't state a licence. Read its page on huggingface.co/"+repo+" before you use the model.")
 			}
 			var choices []tui.Choice
 			paths := map[string][]string{}
@@ -842,7 +851,7 @@ func (p *page) builds(repo string) tea.Cmd {
 // Other servers of models on this computer, one picked and added to the profile as a provider
 func (p *page) servers() tea.Cmd {
 	ctx := p.kit.Env.Ctx
-	p.hub.Busy("Looking for servers of models...")
+	p.hub.Busy("Looking for model servers...")
 	return tui.AsyncTo(p.hub, func() func() tea.Cmd {
 		found, err := p.service.Servers(ctx, &llamacppv1.ServersRequest{Profile: p.profile})
 		return func() tea.Cmd {
@@ -851,7 +860,7 @@ func (p *page) servers() tea.Cmd {
 			case err != nil:
 				return p.hub.Fail(tui.Reason(err))
 			case len(found.GetServers()) == 0:
-				return p.hub.Fail("No other server of models answers on this computer or where OLLAMA_HOST says. Start LM Studio, Ollama, vLLM " +
+				return p.hub.Fail("No other model server answers on this computer or at the OLLAMA_HOST address. Start LM Studio, Ollama, vLLM " +
 					"or llama.cpp, then look again.")
 			}
 			var choices []tui.Choice
@@ -869,7 +878,7 @@ func (p *page) servers() tea.Cmd {
 						continue
 					}
 					if s.GetProvider() != "" {
-						return p.hub.Done(fmt.Sprintf("%s is the provider %s of the profile already.", s.GetKind(), s.GetProvider()))
+						return p.hub.Done(fmt.Sprintf("%s is already the profile's provider %s.", s.GetKind(), s.GetProvider()))
 					}
 					port := s.GetPort()
 					return p.act("Adding "+s.GetKind()+"...", func(ctx context.Context) (*llamacppv1.ActionResponse, error) {
@@ -896,9 +905,9 @@ func serves(s *llamacppv1.Other) string {
 	case s.GetKeyed():
 		return "It asks for a key, so its models are not listed"
 	case len(s.GetModels()) == 0:
-		return "It serves no model yet"
+		return "It isn't serving a model yet"
 	}
-	line := strs.AndMore(s.GetModels(), 4)
+	line := strs.And(s.GetModels())
 	if n := len(s.GetLoaded()); n > 0 {
 		line += fmt.Sprintf(", %d in memory", n)
 	}
@@ -978,7 +987,7 @@ func follow[R any](p *page, title string, start func(context.Context, *R) (*llam
 			}
 			i := slices.IndexFunc(listed.GetJobs(), func(j *llamacppv1.Job) bool { return j.GetId() == id })
 			if i < 0 {
-				return tui.Outcome{Err: errors.New("The server no longer knows the job, as it started again. Look at Local models for how it stands.")}
+				return tui.Outcome{Err: errors.New("The server restarted and lost the job. Check its status in Local models.")}
 			}
 			j := listed.GetJobs()[i]
 			if j.GetPhase() != phase {

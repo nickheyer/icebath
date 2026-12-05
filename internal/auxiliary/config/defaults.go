@@ -9,7 +9,7 @@ func Register(cfg *config.Config, tasks config.Registrant) {
 	cfg.Register(config.Sections{{
 		Key:   Key,
 		Title: "Helper models",
-		About: "Models for background session tasks",
+		About: "Provider and model per background task",
 		Group: config.GroupModels,
 		Order: 30,
 		Settings: []config.Setting{

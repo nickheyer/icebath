@@ -366,7 +366,7 @@ type lack struct {
 // The lack as a sentence about the servers it holds back: what they need and what to do, the way to install one by hand, or that they could
 // not be installed and why
 func (l lack) text(servers []string) string {
-	names := strs.AndMore(servers, 3)
+	names := strs.And(servers)
 	switch {
 	case l.named:
 		return l.say

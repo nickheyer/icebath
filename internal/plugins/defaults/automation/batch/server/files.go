@@ -502,9 +502,6 @@ func combine(dir string, known map[string]bool, say func(text string)) (kept, fo
 			}
 			if invalid := unknownTool(row, known); invalid != "" {
 				filtered++
-				if len([]rune(invalid)) > 50 {
-					invalid = string([]rune(invalid)[:50]) + "..."
-				}
 				say("Left out an entry of batch " + number + " that names the tool '" + invalid + "', which is not here.")
 				continue
 			}

@@ -137,7 +137,7 @@ func Settle(cfg *config.Config) (int, []string) {
 		given, left, err := give(cfg.Dir(), h.UID, h.GID)
 		switch {
 		case err != nil:
-			problems = append(problems, "What is in "+cfg.Dir()+" was not given to the owner "+h.By+" names: "+err.Error())
+			problems = append(problems, "The files in "+cfg.Dir()+" could not be given to their configured owner ("+h.By+"): "+err.Error())
 		case left != "":
 			problems = append(problems, "In "+cfg.Dir()+", "+left)
 		}
@@ -192,7 +192,7 @@ func (p *Profiles) secureProfile(name string) {
 	}
 	if h.Owned() && os.Geteuid() == 0 {
 		if _, left, err := give(dir, h.UID, h.GID); err != nil || left != "" {
-			log.Warn().Err(err).Str("left", left).Str("folder", dir).Msg("What is in a profile's folder was not all given to its owner")
+			log.Warn().Err(err).Str("left", left).Str("folder", dir).Msg("A profile folder's files could not all be given to its owner")
 		}
 	}
 }

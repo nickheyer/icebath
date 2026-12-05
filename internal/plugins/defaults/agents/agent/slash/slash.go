@@ -304,9 +304,6 @@ func (c commands) profile(_ context.Context, call *slash.Call) (string, error) {
 	return c.agent.Profile(call.SessionID, call.Argument)
 }
 
-// Skill commands /help lists before it points at /help skills for the rest
-const listedSkills = 10
-
 // The command as a user may run it where a chat app limits their commands to those named: by its name, otherwise by the first of its
 // aliases named, false when they may run it by none. With no names they may run every command by its name
 func runnable(command slash.Command, named []string) (slash.Command, bool) {
@@ -383,11 +380,8 @@ func (c commands) help(_ context.Context, call *slash.Call) (string, error) {
 	}
 	if len(skills) > 0 {
 		fmt.Fprintf(&out, "\n**%s**\n\n", strs.Count(len(skills), "skill command"))
-		for _, command := range skills[:min(listedSkills, len(skills))] {
+		for _, command := range skills {
 			out.WriteString(line(command))
-		}
-		if len(skills) > listedSkills {
-			fmt.Fprintf(&out, "\n%s more. Type /help skills to see them all.\n", strs.Number(float64(len(skills)-listedSkills)))
 		}
 	}
 	return out.String(), nil

@@ -83,7 +83,7 @@ func (r *Refused) Unwrap() error { return r.Err }
 
 // Refusals of a request of a seat
 var (
-	errPolicy = &Refused{Code: link.CodePolicy, Err: errors.New("What the profile may do changed since it was seated, so the room has to seat " +
+	errPolicy = &Refused{Code: link.CodePolicy, Err: errors.New("The profile's permissions changed since it was seated, so the room has to seat " +
 		"it again.")}
 	errCatalog = &Refused{Code: link.CodeCatalog, Err: errors.New("This icebath's offer for the profile changed since it was seated. " +
 		"Take the new offer, then ask again.")}

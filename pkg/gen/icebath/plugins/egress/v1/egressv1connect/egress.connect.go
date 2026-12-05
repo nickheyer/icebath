@@ -87,7 +87,7 @@ var (
 type EgressServiceClient interface {
 	// How the proxy stands: settings, program, files, process, token mappings and the providers it can't cover
 	Status(context.Context, *v1.StatusRequest) (*v1.StatusResponse, error)
-	// Turns hiding the keys on, setting the proxy up first when it is not and starting it, or off, stopping it; each step told as it goes
+	// Turns hiding the keys on, setting the proxy up first when it is not and starting it, or off, stopping it. Each step told as it goes
 	// and how it ended last
 	Turn(context.Context, *v1.TurnRequest) (EgressServiceTurnClientStream, error)
 	// Starts the proxy, refusing when the key source can't give it the keys
@@ -130,7 +130,7 @@ func (s EgressServiceTurnClientStream) Close() error {
 type EgressServiceHandler interface {
 	// How the proxy stands: settings, program, files, process, token mappings and the providers it can't cover
 	Status(context.Context, *v1.StatusRequest) (*v1.StatusResponse, error)
-	// Turns hiding the keys on, setting the proxy up first when it is not and starting it, or off, stopping it; each step told as it goes
+	// Turns hiding the keys on, setting the proxy up first when it is not and starting it, or off, stopping it. Each step told as it goes
 	// and how it ended last
 	Turn(context.Context, *v1.TurnRequest, EgressServiceTurnServerStream) error
 	// Starts the proxy, refusing when the key source can't give it the keys

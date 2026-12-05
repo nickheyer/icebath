@@ -18,6 +18,6 @@ func (blank) Steps(*config.Config) []setup.Step { return nil }
 func (blank) Blank(*config.Config) []setup.Blank {
 	return []setup.Blank{
 		{Key: memoryconfig.MemoryEnabled, To: false, Title: "Memory", Said: "off"},
-		{Key: memoryconfig.UserEnabled, To: false, Title: "What the agent keeps of you", Said: "off"},
+		{Key: memoryconfig.UserEnabled, To: false, Title: "Notes about you", Said: "off"},
 	}
 }

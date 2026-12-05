@@ -8,7 +8,7 @@ func Register(cfg *config.Config) {
 		{
 			Key:   Key,
 			Title: "Programs",
-			About: "Programs downloaded for icebath features",
+			About: "Downloads and PATH links",
 			Group: config.GroupApp,
 			Order: 50,
 			Settings: []config.Setting{

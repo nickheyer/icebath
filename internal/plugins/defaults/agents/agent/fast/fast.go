@@ -15,8 +15,9 @@ type Window struct {
 	length time.Duration
 }
 
-// A reply starts: the window closes, then opens for the length from now where the tier opens one, a user waits on the reply, and for
-// cold only where the reply is the session's first. A length below zero opens none. Whether it opened
+// Begin is called when a reply starts. It closes the window, then opens it for length from now when the tier is bounded, a user is
+// waiting on the reply, and, for the cold tier, the reply is the session's first. A length of zero or less leaves the window closed. It
+// reports whether the window opened.
 func (w *Window) Begin(tier string, first, watched bool, length time.Duration, now time.Time) bool {
 	w.mu.Lock()
 	defer w.mu.Unlock()

@@ -68,7 +68,7 @@ var (
 // DebugServiceClient is a client for the icebath.debug.v1.DebugService service.
 type DebugServiceClient interface {
 	// Collects the debug report of the profile as it will leave this computer, every secret in it masked, kept by a token for the share that
-	// uploads it, with what a person is told before it leaves
+	// uploads it, with what a user is told before it leaves
 	Collect(context.Context, *v1.CollectRequest) (*v1.CollectResponse, error)
 	// Uploads exactly what a collect gave, under its token, to the first paste service that takes each part
 	Share(context.Context, *v1.ShareRequest) (*v1.ShareResponse, error)
@@ -87,7 +87,7 @@ func NewDebugServiceClient(client *connect.Client) DebugServiceClient {
 // DebugServiceHandler is an implementation of the icebath.debug.v1.DebugService service.
 type DebugServiceHandler interface {
 	// Collects the debug report of the profile as it will leave this computer, every secret in it masked, kept by a token for the share that
-	// uploads it, with what a person is told before it leaves
+	// uploads it, with what a user is told before it leaves
 	Collect(context.Context, *v1.CollectRequest) (*v1.CollectResponse, error)
 	// Uploads exactly what a collect gave, under its token, to the first paste service that takes each part
 	Share(context.Context, *v1.ShareRequest) (*v1.ShareResponse, error)

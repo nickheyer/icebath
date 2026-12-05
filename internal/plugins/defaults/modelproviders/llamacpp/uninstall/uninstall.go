@@ -2,6 +2,7 @@ package uninstall
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -21,14 +22,17 @@ func Register(registry *uninstall.Registry, e *engine.Engine) {
 	registry.Register(left{engine: e})
 }
 
-// The local model server, which runs apart from icebath and goes when the program goes, and the models folder where Models folder puts it
-// outside the icebath folder, which goes with the data of every profile
+// Leftovers returns the local model server, which runs apart from icebath and is stopped when the program is removed, and the local model
+// files when the Models folder setting puts them outside the settings folder, which are removed with every profile's data.
 func (l left) Leftovers(_ context.Context, cfg *config.Config) []uninstall.Leftover {
 	var out []uninstall.Leftover
 	if r, ok := l.engine.Running(); ok {
-		out = append(out, uninstall.Leftover{Title: "Local model server", Where: fmt.Sprintf("process %d on port %d", r.PID, r.Port),
-			Part: uninstall.Program, Runs: true, Remove: func(context.Context) error {
+		out = append(out, uninstall.Leftover{Title: "Local model server", Where: fmt.Sprintf("127.0.0.1:%d", r.Port), Part: uninstall.Program,
+			Runs: true, Remove: func(context.Context) error {
 				l.engine.Stop(cfg)
+				if _, ok := l.engine.Running(); ok {
+					return errors.New("It was still running after it was asked to stop.")
+				}
 				return nil
 			}})
 	}
@@ -36,11 +40,14 @@ func (l left) Leftovers(_ context.Context, cfg *config.Config) []uninstall.Lefto
 	if !fsx.IsDir(dir) || fsx.Within(dir, cfg.Dir()) {
 		return out
 	}
-	return append(out, uninstall.Leftover{Title: "Local models folder", Where: dir, Part: uninstall.Data, Paths: l.ours(dir)})
+	if paths := l.ours(dir); len(paths) > 0 {
+		out = append(out, uninstall.Leftover{Title: "Local model files", Where: dir, Part: uninstall.Data, Paths: paths})
+	}
+	return out
 }
 
-// What of the models folder icebath put there: the folder itself where it holds nothing else, otherwise the files of the models and the
-// folder of their companions, what a user keeps beside them left as it is
+// ours returns what icebath put in the models folder: the folder itself when it contains nothing else, otherwise the model files and the
+// companion file folder. Anything else the user keeps there stays.
 func (l left) ours(dir string) []string {
 	ours := map[string]bool{l.engine.AssetsDir(): true}
 	for _, m := range l.engine.Models() {

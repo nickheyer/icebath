@@ -615,7 +615,7 @@ func profileLocked(src, source string) bool {
 	return false
 }
 
-// The pinned source profile when set, otherwise the last used one. A pin missing on disk fails closed
+// sourceProfile returns the pinned source profile when set, otherwise the last used profile. A pin missing on disk fails closed.
 func sourceProfile(cfg *config.Config, src string) (string, string) {
 	pin := strings.TrimSpace(cfg.GetString(browserconfig.RealProfilePin))
 	if pin == "" {
@@ -931,7 +931,7 @@ func unsupported(browser string) string {
 	switch browser {
 	case "":
 		return realPrefix + "your default browser is not a supported Chromium browser (Chrome, Edge, Brave, Brave Origin, Chromium). Real-profile " +
-			"browsing requires a Chromium default. Set one, or turn off Profile there."
+			"browsing requires a Chromium default. Make a Chromium browser the default, or turn off Profile there."
 	case preRelease:
 		return realPrefix + "your default browser is a pre-release Chromium channel (Beta / Dev / Canary), which real-profile browsing does not " +
 			"support. Set your default to a stable Chrome / Edge / Brave / Brave Origin / Chromium, or turn off Profile there."

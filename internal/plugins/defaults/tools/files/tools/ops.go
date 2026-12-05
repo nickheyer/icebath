@@ -179,8 +179,8 @@ func (o *ops) rg() string {
 		return keep(found)
 	}
 	if windows && o.host {
-		// The folders of the profile's environment: the home cargo and Scoop install into, Scoop's own when it names one, and the local
-		// application data WinGet links its programs in
+		// Install folders from the profile's environment: the home folder for cargo and Scoop installs, Scoop's own folder when SCOOP
+		// sets it, and the local application data folder for WinGet's program links
 		profile := o.cfg.Getenv("USERPROFILE")
 		if profile == "" {
 			profile, _ = os.UserHomeDir()

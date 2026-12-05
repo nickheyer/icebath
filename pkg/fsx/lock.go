@@ -77,7 +77,7 @@ type lockWait struct {
 	sys lockSys
 }
 
-// idleWaits keeps, by path, the waits no caller wants any more.
+// idleWaits stores, by path, the waits that callers no longer want.
 var idleWaits = struct {
 	sync.Mutex
 	byPath map[string]*lockWait

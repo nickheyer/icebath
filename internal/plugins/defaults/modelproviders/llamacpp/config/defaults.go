@@ -11,7 +11,7 @@ func Register(cfg *config.Config) {
 	cfg.Register(config.Sections{{
 		Key:    Key,
 		Title:  Title,
-		About:  "Local models through llama.cpp",
+		About:  "llama.cpp server and model loading",
 		Group:  config.GroupModels,
 		Order:  60,
 		Global: true,

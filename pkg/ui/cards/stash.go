@@ -25,8 +25,6 @@ import (
 const (
 	// Prompts the stash of a session keeps, the oldest let go of past them, as alpha kept
 	MaxStashed = 20
-	// Characters the one line preview of a prompt put aside takes at most
-	stashPreview = 60
 	// Bytes of the text of the chips the stash keeps over its prompts as it is read, the newest prompts first, older chips going back to
 	// their labels alone
 	stashChipBytes = 4 << 20
@@ -56,11 +54,13 @@ func (s Stashed) blank() bool {
 	return strings.TrimSpace(s.Text) == "" && len(s.Files) == 0
 }
 
-// Prompts put aside, the newest first, and the panel that browses them with the one it highlights
+// Stash has the stashed prompts, newest first, and the panel that browses them with its highlighted prompt. rev counts the entry changes,
+// so the panel is laid out again only after a change.
 type Stash struct {
 	entries []Stashed
 	open    bool
 	at      int
+	rev     int
 }
 
 // What one press of the stash key did
@@ -91,7 +91,7 @@ func (s *Stash) Push(entry Stashed) bool {
 		return false
 	}
 	entry.Chips, entry.Files = slices.Clone(entry.Chips), slices.Clone(entry.Files)
-	s.entries = append([]Stashed{entry}, s.entries...)
+	s.entries, s.rev = append([]Stashed{entry}, s.entries...), s.rev+1
 	if len(s.entries) > MaxStashed {
 		clear(s.entries[MaxStashed:])
 		s.entries = s.entries[:MaxStashed]
@@ -106,7 +106,7 @@ func (s *Stash) Pop(i int) (Stashed, bool) {
 		return Stashed{}, false
 	}
 	entry := s.entries[i]
-	s.entries = slices.Delete(s.entries, i, i+1)
+	s.entries, s.rev = slices.Delete(s.entries, i, i+1), s.rev+1
 	if len(s.entries) == 0 {
 		s.open = false
 	}
@@ -116,7 +116,7 @@ func (s *Stash) Pop(i int) (Stashed, bool) {
 
 // Lets go of every prompt put aside, the panel closed
 func (s *Stash) Clear() {
-	s.entries = nil
+	s.entries, s.rev = nil, s.rev+1
 	s.Close()
 }
 
@@ -127,7 +127,7 @@ func (s *Stash) under(older []Stashed) {
 			return
 		}
 		if !entry.blank() {
-			s.entries = append(s.entries, entry)
+			s.entries, s.rev = append(s.entries, entry), s.rev+1
 		}
 	}
 }
@@ -172,7 +172,7 @@ func (s *Stash) Delete() bool {
 		return false
 	}
 	at := s.clamp(s.at)
-	s.entries = slices.Delete(s.entries, at, at+1)
+	s.entries, s.rev = slices.Delete(s.entries, at, at+1), s.rev+1
 	if len(s.entries) == 0 {
 		s.Close()
 		return true
@@ -212,21 +212,6 @@ func (s *Stash) Step(draft Stashed) (StashStep, Stashed) {
 	}
 	s.Open()
 	return StashBrowse, Stashed{}
-}
-
-// Prompt as one line of at most width characters: its line breaks shown as ⏎, tabs and runs of white space one space, an ellipsis where
-// it is cut
-func StashPreview(text string, width int) string {
-	if text == "" {
-		return ""
-	}
-	flat := strings.NewReplacer("\r\n", "\n", "\r", "\n").Replace(text)
-	flat = strings.NewReplacer("\n", " ⏎ ", "\t", " ").Replace(flat)
-	flat = strings.Join(strings.Fields(flat), " ")
-	if runes := []rune(flat); width > 3 && len(runes) > width {
-		return string(runes[:width-3]) + "..."
-	}
-	return flat
 }
 
 // How long ago a prompt was put aside, in alpha's words said in the window's language, days past two of them
@@ -316,9 +301,9 @@ func (c *Composer) draftStashed() Stashed {
 	return entry
 }
 
-// Binds the stash to the file of the session under dir, either empty keeping it in memory alone. What was put aside while no file was
-// bound moves to the session. The session's own prompts are read off the UI loop and put under them, and the stashes of sessions no window
-// bound for three months are let go of. A ghost session keeps its stash in memory
+// StashIn binds the stash to the session's file under dir, or keeps it only in memory when either is empty. Prompts stashed while no file
+// was bound move to the session. The session's own prompts are read off the UI loop and added under them, and the stashes of sessions
+// without a window binding in three months are deleted. A ghost session keeps its stash in memory
 func (c *Composer) StashIn(dir, session string) tea.Cmd {
 	path := ""
 	if dir != "" && session != "" {
@@ -440,7 +425,7 @@ func (c *Composer) DropStashed(i int) tea.Cmd {
 	if !ok {
 		return c.missing(i)
 	}
-	said := lang.T("Deleted the stashed message: %s", StashPreview(entry.Text, stashPreview))
+	said := lang.T("Deleted the stashed message: %s", entry.Text)
 	return tea.Batch(c.keepStash(), wm.Notify(said, wm.Info))
 }
 
@@ -529,8 +514,9 @@ func (c *Composer) returning() bool {
 	return err == nil && on
 }
 
-// What the empty prompt says of the prompts put aside while nothing runs: the key that brings the only one back with its preview, or that
-// it browses several. Empty while nothing is put aside or a reply runs
+// stashHint returns the empty prompt's hint about the stashed prompts while nothing runs: the key that restores the only stashed prompt, or
+// that browses several. The prompt's text shows in full in the stash panel and once it is restored, so the hint leaves it out. It is
+// empty while the stash is empty or a reply runs.
 func (c *Composer) stashHint() string {
 	if c.busy {
 		return ""
@@ -540,60 +526,126 @@ func (c *Composer) stashHint() string {
 	case 0:
 		return ""
 	case 1:
-		return lang.T("%s brings back: %s", key, StashPreview(c.stash.entries[0].Text, stashPreview))
+		return lang.T("%s brings back the stashed message", key)
 	default:
 		return lang.N(n, "%[1]s browses %[2]s stashed message", "%[1]s browses %[2]s stashed messages", key, lang.Window().Number(n))
 	}
 }
 
-// Rows of the panel of the prompts put aside at the width: a heading, each prompt with its place, how long ago it was put aside and its
-// preview, the highlighted one lit, then the keys of the panel. The rows around the highlighted one where there are more than it shows
-func (c *Composer) stashRows(w int) []string {
+// stashShot is the stash panel's last drawing with its inputs: the stash revision and highlight, the first visible line, the size, the
+// theme, the keys, the language, the clock second for its ages, and the pointer on its scrollbar.
+type stashShot struct {
+	ok           bool
+	rev, at, top int
+	w, h         int
+	themed, keys uint64
+	language     uint64
+	second       int64
+	grip         Grip
+	rows         []string
+	items        []int
+	bar          panelBar
+}
+
+// stashLines is the most lines of drafts that the stash panel shows at once before they scroll.
+const stashLines = 2 * popupRows
+
+// stashRows returns the stash panel's rows in a panel w columns wide and at most h rows tall, and the prompt that each row shows (-1 for
+// any other row): a heading, every prompt in full with its place and its stash age and its text wrapped, with the highlighted prompt lit,
+// then the panel's keys. The blocks are space.Gap rows apart on the panel's surface, in the panel that panelled sets off from the window's
+// rows. The prompts scroll beside the shared scrollbar when they run past the panel's rows, and a highlight that moved brings its prompt
+// into sight.
+// The panel is laid out again only once what it shows changed.
+func (c *Composer) stashRows(w, h int) ([]string, []int) {
+	now := time.Now()
+	key := stashShot{ok: true, rev: c.stash.rev, at: c.stash.Highlighted(), top: c.stashTop, w: w, h: h, themed: c.themed, keys: c.keys.Version(),
+		language: lang.Version(), second: now.Unix(), grip: c.popGrip}
+	if s := c.stashed; s.ok && s.rev == key.rev && s.at == key.at && s.top == key.top && s.w == key.w && s.h == key.h && s.themed == key.themed &&
+		s.keys == key.keys && s.language == key.language && s.second == key.second && s.grip == key.grip {
+		return s.rows, s.items
+	}
+	key.rows, key.items, key.bar = c.stashDrawn(w, h, now)
+	key.top = c.stashTop
+	c.stashed = key
+	return key.rows, key.items
+}
+
+// stashDrawn lays the stash panel's rows out again, and the scrollbar beside the prompts.
+func (c *Composer) stashDrawn(w, h int, now time.Time) ([]string, []int, panelBar) {
 	t := c.theme
 	base := lipgloss.NewStyle().Foreground(t.Text).Background(t.Surface)
 	dim := lipgloss.NewStyle().Foreground(t.TextDim).Background(t.Surface)
-	lit := lipgloss.NewStyle().Foreground(t.Bg).Background(t.Ice).Bold(true)
 	items := c.stash.entries
 	at := c.stash.Highlighted()
-	lead := strings.Repeat(" ", space.Lead)
+	lead, text := panelText(w)
+	room := max(text-len(lead), 1)
+	fill := func(row string) string { return render.Fit(row, w) }
 	heading := lang.N(len(items), "%[1]s draft · %[2]s closes", "%[1]s drafts · %[2]s closes",
 		lang.Window().Number(len(items)), c.keyOr("composer.stash", "/stash"))
-	var rows []string
-	for _, line := range strings.Split(render.Wrap(heading, max(w-space.Lead, 1)), "\n") {
-		rows = append(rows, dim.Bold(true).Render(render.Fit(lead+line, w, t)))
+	var head []string
+	for _, line := range strings.Split(render.Wrap(heading, room), "\n") {
+		head = append(head, dim.Bold(true).Render(fill(lead+line)))
 	}
-	from := 0
-	if at >= popupRows {
-		from = at - popupRows + 1
+	for range space.Gap {
+		head = append(head, base.Render(strings.Repeat(" ", w)))
 	}
-	now := time.Now()
-	// The place and time columns are as wide as their widest shown value, so every preview starts on one column
-	shown := items[from:min(from+popupRows, len(items))]
-	agos := make([]string, len(shown))
+	// The place and time columns are as wide as their widest value, so every prompt's text starts on one column
+	agos := make([]string, len(items))
 	places, times := 0, 0
-	for k, entry := range shown {
-		agos[k] = stashedAgo(entry.At, now)
-		places = max(places, lipgloss.Width(lang.Window().Number(from+k+1)))
-		times = max(times, lipgloss.Width(agos[k]))
+	for i, entry := range items {
+		agos[i] = stashedAgo(entry.At, now)
+		places = max(places, lipgloss.Width(lang.Window().Number(i+1)))
+		times = max(times, lipgloss.Width(agos[i]))
 	}
-	for k, entry := range shown {
-		i := from + k
-		mark := ""
-		if i == at {
-			mark = t.Glyphs.Cursor
-		}
-		preview := StashPreview(entry.Text, stashPreview)
-		if preview == "" {
-			preview = lang.T("(images only)")
+	gap := strings.Repeat(" ", render.ColumnGap)
+	indent := places + render.ColumnGap + times + render.ColumnGap
+	var body []panelLine
+	first, last := 0, 0
+	for i, entry := range items {
+		// The highlighted prompt's mark sits in the mark column, which a panel too narrow for it leaves out with its blank
+		mark := lead
+		if i == at && mark != "" {
+			mark = t.Glyphs.Cursor + strings.Repeat(" ", max(space.Lead-lipgloss.Width(t.Glyphs.Cursor), 1))
 		}
 		place := lang.Window().Number(i + 1)
-		row := render.Fit(mark+strings.Repeat(" ", max(space.Lead-lipgloss.Width(mark), 1))+strings.Repeat(" ", places-lipgloss.Width(place))+place+"  "+
-			agos[k]+strings.Repeat(" ", times-lipgloss.Width(agos[k])+2)+preview, w, t)
-		if i == at {
-			rows = append(rows, lit.Render(row))
-			continue
+		said := strings.NewReplacer("\r\n", "\n", "\r", "\n").Replace(render.Untab(entry.Text))
+		if strings.TrimSpace(said) == "" {
+			said = lang.T("(images only)")
 		}
-		rows = append(rows, base.Render(row))
+		// The text wraps beside the place and time columns, and a panel too narrow for them puts it under them at the text column
+		wrapAt, under := room-indent, strings.Repeat(" ", indent)
+		if wrapAt < textLeast {
+			wrapAt, under = room, ""
+		}
+		var lines []string
+		for _, line := range strings.Split(said, "\n") {
+			lines = append(lines, strings.Split(render.Wrap(line, wrapAt), "\n")...)
+		}
+		stamp := strings.Repeat(" ", places-lipgloss.Width(place)) + place + gap + agos[i] + strings.Repeat(" ", times-lipgloss.Width(agos[i])) + gap
+		rows := []string{mark + stamp + lines[0]}
+		if under == "" {
+			rows = []string{mark + strings.TrimRight(stamp, " ")}
+			for _, line := range lines {
+				rows = append(rows, lead+line)
+			}
+		} else {
+			for _, line := range lines[1:] {
+				rows = append(rows, lead+under+line)
+			}
+		}
+		if i == at {
+			first = len(body)
+		}
+		for _, row := range rows {
+			body = append(body, panelLine{text: base.Render(row), plain: row, item: i, lit: i == at})
+		}
+		if i == at {
+			last = len(body) - 1
+		}
+		// Prompts are set apart by a blank line, so where one prompt's lines end shows
+		if i < len(items)-1 {
+			body = append(body, panelLine{item: -1})
+		}
 	}
 	var legend []string
 	for _, id := range []string{"stash.up", "stash.down", "stash.restore", "stash.delete", "stash.close"} {
@@ -601,10 +653,30 @@ func (c *Composer) stashRows(w int) []string {
 			legend = append(legend, stashStep(id, key))
 		}
 	}
-	for _, line := range strings.Split(render.Wrap(strings.Join(legend, " · "), max(w-space.Lead, 1)), "\n") {
-		rows = append(rows, dim.Render(render.Fit(lead+line, w, t)))
+	var foot []string
+	if len(legend) > 0 {
+		for range space.Gap {
+			foot = append(foot, base.Render(strings.Repeat(" ", w)))
+		}
+		for _, line := range strings.Split(render.Wrap(strings.Join(legend, " · "), room), "\n") {
+			foot = append(foot, dim.Render(fill(lead+line)))
+		}
 	}
-	return rows
+	// A highlight that moved, or a stash that changed, scrolls the highlighted prompt into sight: all of its lines, or its first lines when
+	// it is taller than the visible lines. Any other drawing keeps the scroll position from the wheel or the scrollbar
+	if seen := [2]int{c.stash.rev, at}; seen != c.stashSeen {
+		c.stashSeen = seen
+		rows := min(len(body), stashLines, max(h-space.Gap-2*space.InsetY-len(head)-len(foot), 1))
+		if last >= c.stashTop+rows {
+			c.stashTop = last - rows + 1
+		}
+		if first < c.stashTop {
+			c.stashTop = first
+		}
+	}
+	out, shows, top, bar := c.panel(head, body, foot, w, h, stashLines, c.stashTop)
+	c.stashTop = top
+	return out, shows, bar
 }
 
 // What a key of the panel of the prompts put aside does, said with the key in the window's language

@@ -1,47 +1,41 @@
 package uninstall
 
 import (
-	"fmt"
 	"os"
 	"path/filepath"
 	"time"
-
-	"github.com/nickheyer/icebath/v2/pkg/proc"
 )
 
-// What is left of an uninstall once this process ended, done then by a program the system has: files and folders removed, folders removed
-// once empty, after the window that asked ended too
+// finish is the work left for after this process exits, done by a program the operating system provides, never by icebath: paths
+// removed, then empty folders removed, after the window that asked has exited too.
 type finish struct {
-	// Files and folders removed whole, then folders removed while they are empty, nearest first
+	// paths are removed with everything in them, then prune's folders are removed while they are empty, nearest first.
 	paths, prune []string
-	// Process of the window that asked, on this computer, waited for besides this one. Zero for none
+	// wait is the asking window's process id on this computer, which the cleanup waits for too. It is zero when there is no such window.
 	wait int
-	// File what was done is written to
+	// log is the file the cleanup writes what it did to.
 	log string
 }
 
-// File of the temporary folder the program that finishes writes what it did to, named for the time the uninstall ran
+// finishLog returns the cleanup's log file in the temporary folder, named for the time the uninstall ran.
 func finishLog(at time.Time) string {
 	return filepath.Join(os.TempDir(), "icebath-uninstall-"+at.Format("20060102-150405")+".log")
 }
 
-// Starts the program that finishes once this process ended. It waits on a pipe whose write end this process alone holds until it ends,
-// however it ends, then for the window that asked, then removes what is left and writes what it did to the log
+// finish starts the cleanup that runs after this process exits. The cleanup reads a pipe, and only this process keeps the pipe's write end
+// open, so the cleanup waits until this process exits, however it exits. Then it waits for the window that asked, removes what is left,
+// and writes what it did to the log.
 func (u *Uninstall) finish(work finish) error {
 	read, write, err := os.Pipe()
 	if err != nil {
 		return err
 	}
-	cmd := finisher(work)
-	cmd.Env = proc.Environ(proc.Machine())
-	cmd.Stdin = read
-	if err := cmd.Start(); err != nil {
-		read.Close()
-		write.Close()
-		return fmt.Errorf("the program that finishes the uninstall could not start: %w", err)
-	}
+	err = launch(work, read)
 	read.Close()
-	cmd.Process.Release()
+	if err != nil {
+		write.Close()
+		return err
+	}
 	u.mu.Lock()
 	u.held = append(u.held, write)
 	u.mu.Unlock()

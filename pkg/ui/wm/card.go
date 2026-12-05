@@ -7,6 +7,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	uv "github.com/charmbracelet/ultraviolet"
 
+	"github.com/nickheyer/icebath/v2/pkg/ui/keys"
 	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
 )
 
@@ -33,18 +34,52 @@ type Statuser interface {
 	Status() string
 }
 
+// Titled is a card that offers its title in shorter whole forms too, such as a dialog's trail of views without its first views. The frame
+// shows the longest form that fits beside the pieces that outrank the title, and no title when none fits, so a title never shows cut.
+type Titled interface {
+	// Titles returns the title's forms, longest first. The first form is the card's Title.
+	Titles() []string
+}
+
+// titleForms returns a card's title forms, longest first: the forms that a Titled card offers, or its title alone. A card without a title
+// has an empty list.
+func titleForms(c Card) []string {
+	if t, ok := c.(Titled); ok {
+		if forms := t.Titles(); len(forms) > 0 && forms[0] != "" {
+			return forms
+		}
+		return nil
+	}
+	if title := c.Title(); title != "" {
+		return []string{title}
+	}
+	return nil
+}
+
 // Card whose top edge carries a line beside its title: what it does now, then its facts, most important first
 type Liner interface {
 	Line() Line
 }
 
-// Line of a card's top edge. Doing always shows. Whole facts are left out from the least important end when the edge is narrow, never cut,
-// and the title gives way before the first Keep facts do. The line then ends in "...". A click on the line fires Action
+// Line is a card's top edge line: Doing, what the card does now, then Facts, most important first. Doing outranks the title and shows
+// whenever it fits the edge with its blanks. The facts show on the edge all together or not at all: they sit there only when Doing, every
+// fact and the title's longest form fit the edge whole together, and otherwise the edge shows Doing beside the longest title form that fits
+// and no fact. A card that holds its facts (FactsHolder) then shows them in its content, so a fact never leaves the screen for want of
+// room on the edge. A click on the facts fires Action, which opens every fact.
 type Line struct {
 	Doing  string
 	Facts  []string
-	Keep   int
 	Action string
+}
+
+// FactsHolder is a Liner that shows its line's facts in its content when they do not all fit on its top edge. Before the manager draws the
+// card's content w columns wide, it calls FactsInside and passes fit: true when the line's doing text, all the line's facts and the
+// title's longest form fit the edge whole together. The card answers whether its facts show in its content now, and whether its content
+// changed for that, and the manager then draws the content again in the same frame. The edge shows the facts only while the card keeps
+// them out of its content.
+type FactsHolder interface {
+	Liner
+	FactsInside(w int, fit bool) (inside, changed bool)
 }
 
 // Card that places the terminal cursor relative to its content origin
@@ -72,9 +107,39 @@ type SweepScroller interface {
 	SweepRows(from, to int) []string
 }
 
-// Card with controls a press takes hold of, such as a scrollbar, the drag then following the pointer instead of sweeping text
+// Grabber is a card with controls that a press grabs, such as a scrollbar's thumb. Grabs reports whether a press at the content cell grabs
+// one. The press then goes to the card, and so does every move until the button comes up anywhere, inside the card or outside it, instead
+// of starting a text sweep. A card that holds others passes the question to the card under the cell.
 type Grabber interface {
 	Grabs(x, y int) bool
+}
+
+// Hoverer is a card that lights a control under the pointer, such as a scrollbar's thumb. Hover gets the pointer's content cell on every
+// move over the card's content with no button held, and -1, -1 once the pointer leaves the content. It reports whether the card's look
+// changed, and the card is drawn again only then, so a pointer moving over nothing that lights draws nothing. A card that holds others
+// passes the pointer to the card under it, and -1, -1 to the card it left.
+type Hoverer interface {
+	Hover(x, y int) bool
+}
+
+// hover tells the card where the pointer is and reports whether its look changed.
+func hover(c Card, x, y int) bool {
+	h, ok := c.(Hoverer)
+	return ok && h.Hover(x, y)
+}
+
+// Wheeler is a card with panes that scroll on their own, such as a list's rows beside its intro. Wheels reports whether a wheel turn at the
+// content cell scrolls one of those panes. While the manager scrolls a card's view because it draws more rows than its content box, the
+// turn goes to the card where Wheels reports true, and scrolls the view everywhere else. A card that holds others passes the question to
+// the card under the cell.
+type Wheeler interface {
+	Wheels(x, y int) bool
+}
+
+// wheels reports whether a wheel turn at the content cell scrolls one of the card's own panes.
+func wheels(c Card, x, y int) bool {
+	w, ok := c.(Wheeler)
+	return ok && w.Wheels(x, y)
 }
 
 func grabs(c Card, x, y int) bool {
@@ -187,7 +252,9 @@ func wakes(c Card) bool {
 	return ok && w.Awake()
 }
 
-// Card told the screen cell its content starts at before it paints, for images placed by screen position
+// Positioned is a card told the screen cell where its content starts before it paints, in the composed frame's columns, which the
+// pointer and ToastRegion use too. Pictures placed by screen position do not need it: the kit finds them in each composed frame by their
+// cell marks.
 type Positioned interface {
 	Origin(x, y int)
 }
@@ -244,16 +311,49 @@ func minSize(c Card) (int, int) {
 	return 0, 0
 }
 
-// A button on the bottom edge of the focused card. Enter presses the first one, tab moves to the next, a click presses any
+// Hint is a button on the bottom edge of the focused card. Enter presses the first button, tab moves to the next, and a click presses any.
+// A button shows the one key that presses it, and that key is enter, esc, y, n or a number: the key among those four that its action is
+// bound to, otherwise the next free number, 1 to 9 and then 0. While the card takes text, a number types, so the numbered buttons show no
+// key and answer tab and a click. A button never shows a key that does something else at the card now (buttonKeys).
 type Hint struct {
 	Action string
-	// Word on the button, the label of the action when empty
+	// Label is the word on the button. When empty, the button shows its action's label
 	Label string
+	// Key is a key that the card gives the button: y, n or a number. The manager presses the button on that key itself, ahead of the keymap
+	Key string
+	By  string
 }
 
 // Card with buttons: the things to do with what it shows now, the one enter does first
 type Hinter interface {
 	Hints() []Hint
+}
+
+// Typer is a card that says whether letters and numbers typed now go into its text, such as a field with the cursor in it. A card that is
+// not a Typer takes text while one of its keymap contexts is a text field's.
+type Typer interface {
+	Typing() bool
+}
+
+// TakesText reports whether letters and numbers typed now go into the card's text, so a number key types there instead of pressing a
+// button. A card that takes every key as typed takes text. A tab group answers for its shown tab.
+func TakesText(c Card) bool {
+	if g, grouped := c.(*Tabs); grouped {
+		return TakesText(g.current())
+	}
+	if raw(c) {
+		return true
+	}
+	if t, ok := c.(Typer); ok {
+		return t.Typing()
+	}
+	for _, ctx := range contextsOf(c) {
+		switch ctx {
+		case keys.Text, keys.Search, keys.Edit, keys.Capture:
+			return true
+		}
+	}
+	return false
 }
 
 // Card that names its kind, such as Session or Terminal, for the commands the palette lists for it

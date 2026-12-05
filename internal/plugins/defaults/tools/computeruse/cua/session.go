@@ -19,7 +19,6 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/terminal"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // A driver call that ran past its deadline, whose effect on the screen is unknown
@@ -552,7 +551,7 @@ func cliJSON(ctx context.Context, argv []string, env map[string]string, name str
 			return nil, fmt.Errorf("cua-driver CLI fallback for %s failed to spawn: %v", name, err)
 		}
 		text := strings.TrimSpace(out.stdout)
-		last = cmp.Or(strs.Head(text, 200), strs.Head(out.stderr, 200))
+		last = cmp.Or(text, strings.TrimSpace(out.stderr))
 		if strings.Contains(text, "daemon is not running") || strings.Contains(out.stderr, "daemon is not running") {
 			return nil, fmt.Errorf("cua-driver CLI fallback for %s unavailable: the machine-wide cua-driver daemon is not running. The CLI transport "+
 				"needs it, while the MCP runtime does not.", name)
@@ -580,7 +579,7 @@ func cliJSON(ctx context.Context, argv []string, env map[string]string, name str
 			backoff *= 2
 		}
 	}
-	return nil, fmt.Errorf("cua-driver CLI fallback for %s returned no JSON after %d attempts: %s", name, cliAttempts, last)
+	return nil, fmt.Errorf("cua-driver CLI fallback for %s did not return JSON after %d attempts: %s", name, cliAttempts, last)
 }
 
 // A `cua-driver call` reply as an envelope, its screenshot read from the file it was asked to write when it inlined none

@@ -23,8 +23,9 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Lock of a tree icebath made: by the process using it, named by its record where it has one, or kept for the session working in it.
-// A db= folder is the icebath whose sessions say whether the tree is still worked in. An at= folder only holds the record of the process
+// icebathLock matches the lock reason on a tree that icebath created: the process using the tree, with the process name from its record
+// when the record has a name, or the session working in it. A db= folder is the icebath whose sessions show whether the tree is still in
+// use. An at= folder only has the process record
 var icebathLock = regexp.MustCompile(`(?s)^icebath (?:pid=(\d+)(?: process=(\S+))?|session=\S+)(?: (db|at)=(.+))?$`)
 
 // Lock reason of a tree the process of the pid uses. A launch's tree names the folder whose sessions keep it after the process ends
@@ -297,10 +298,10 @@ func StillInUse(tree string, grace time.Duration, exclude ...int) bool {
 	return false
 }
 
-// First processes of a list, as a reason names them
+// pids returns every process id in the list, for a reason.
 func pids(found []int) string {
-	parts := make([]string, 0, 5)
-	for _, pid := range found[:min(5, len(found))] {
+	parts := make([]string, 0, len(found))
+	for _, pid := range found {
 		parts = append(parts, strconv.Itoa(pid))
 	}
 	return strings.Join(parts, ", ")

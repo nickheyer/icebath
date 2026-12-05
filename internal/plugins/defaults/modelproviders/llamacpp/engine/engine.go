@@ -176,7 +176,7 @@ func (e *Engine) Prepare(ctx context.Context, cfg *config.Config, route provider
 	found, ok := e.Model(model)
 	switch {
 	case !ok:
-		return route, refused(model, fmt.Sprintf("The local model %s is not on this computer. Download it in /local, or pick one that is.", model),
+		return route, refused(model, fmt.Sprintf("The local model %s is not on this computer. Download it in /local, or pick a downloaded model.", model),
 			provider.ErrModelNotFound)
 	case found.Problem != "":
 		return route, refused(model, fmt.Sprintf("The local model %s can't be loaded: %s Download it again in /local.", model, found.Problem),

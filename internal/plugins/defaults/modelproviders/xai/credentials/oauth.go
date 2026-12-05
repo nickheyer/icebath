@@ -207,7 +207,7 @@ func Refresh(ctx context.Context, env httpx.Env, refresh, tokenEndpoint string, 
 	}
 	if reply.Status != 200 {
 		suffix := ""
-		if detail := reply.Text(500); detail != "" {
+		if detail := reply.Text(); detail != "" {
 			suffix = " xAI said: " + strs.Sentence(detail)
 		}
 		if reply.Status == 403 {
@@ -254,7 +254,7 @@ func signIn(p *credentials.Prompter) (credentials.Signed, error) {
 	}
 	if reply.Status != 200 {
 		detail := ""
-		if text := reply.Text(500); text != "" {
+		if text := reply.Text(); text != "" {
 			detail = " xAI said: " + strs.Sentence(text)
 		}
 		return credentials.Signed{}, failed(fmt.Sprintf("xAI refused to hand out a sign-in code, with HTTP status %d.%s", reply.Status, detail),

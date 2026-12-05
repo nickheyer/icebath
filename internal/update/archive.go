@@ -312,7 +312,7 @@ func (a *archive) resolve(ctx context.Context, name string, seen int64) (resolve
 			return resolved{}, err
 		}
 		if terminal.State != "active" || terminal.Policy != policyRelease || terminal.Head == nil {
-			return resolved{}, fmt.Errorf("The channel %s is retired into %s, which delivers no release.", name, destination)
+			return resolved{}, fmt.Errorf("The channel %s is retired into %s, which does not deliver releases.", name, destination)
 		}
 		h = asked.Retired.Head
 		if h.Sequence > terminal.Head.Sequence {
@@ -328,7 +328,7 @@ func (a *archive) resolve(ctx context.Context, name string, seen int64) (resolve
 		return out, nil
 	}
 	if h == nil {
-		return resolved{}, fmt.Errorf("The channel %s has published no build yet.", out.Channel)
+		return resolved{}, fmt.Errorf("The channel %s has not published a build yet.", out.Channel)
 	}
 	built, signed, err := a.manifest(ctx, out.Channel, h)
 	if err != nil {

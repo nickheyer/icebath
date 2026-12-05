@@ -394,8 +394,8 @@ func (d *Dispatcher) pressured(slug, level string) {
 	}
 }
 
-// Keeps the cap on running tasks the memory of this computer gives where no setting gives one, zero for none, and logs it when it
-// becomes another while icebath runs, as when the memory this process may use changed. The cap it starts with is no news
+// sized saves the memory-based cap on running tasks for when no setting sets a cap. The cap is zero when there is no memory-based cap. It
+// logs the cap when it changes while icebath runs, such as after a change in the memory this process can use, but not the first cap
 func (d *Dispatcher) sized(most int) {
 	d.mu.Lock()
 	was := d.derived

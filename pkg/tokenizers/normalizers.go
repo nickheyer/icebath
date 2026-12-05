@@ -5,6 +5,8 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -25,16 +27,9 @@ func component(raw json.RawMessage) (string, map[string]json.RawMessage, error) 
 	}
 	var kind string
 	if err := json.Unmarshal(fields["type"], &kind); err != nil {
-		return "", nil, fmt.Errorf("tokenizers: a component without a type: %s", truncate(raw))
+		return "", nil, fmt.Errorf("tokenizers: a component without a type, with the fields %s", strings.Join(slices.Sorted(maps.Keys(fields)), ", "))
 	}
 	return kind, fields, nil
-}
-
-func truncate(raw []byte) string {
-	if len(raw) > 80 {
-		return string(raw[:80]) + "..."
-	}
-	return string(raw)
 }
 
 func isNull(raw json.RawMessage) bool { return len(raw) == 0 || string(raw) == "null" }
@@ -72,7 +67,7 @@ func (p parser) pattern(raw json.RawMessage) (finder, error) {
 		Regex  *string
 	}
 	if err := json.Unmarshal(raw, &spelled); err != nil {
-		return nil, fmt.Errorf("tokenizers: pattern %s: %w", truncate(raw), err)
+		return nil, fmt.Errorf("tokenizers: pattern %s: %w", raw, err)
 	}
 	switch {
 	case spelled.Regex != nil:
@@ -80,7 +75,7 @@ func (p parser) pattern(raw json.RawMessage) (finder, error) {
 	case spelled.String != nil:
 		return literalPattern(*spelled.String), nil
 	}
-	return nil, fmt.Errorf("tokenizers: pattern %s is neither String nor Regex", truncate(raw))
+	return nil, fmt.Errorf("tokenizers: pattern %s is neither String nor Regex", raw)
 }
 
 func sequenceOf[T any](raw json.RawMessage, parse func(json.RawMessage) (T, error)) ([]T, error) {

@@ -599,7 +599,7 @@ func (r *renderer) builtins() map[string]any {
 			case 3:
 				start, stop, step = intOf(c.args[0]), intOf(c.args[1]), intOf(c.args[2])
 			default:
-				return nil, errors.New("chat: range takes one to three numbers")
+				return nil, errors.New("chat: range accepts 1 to 3 numbers")
 			}
 			if step == 0 {
 				return nil, errors.New("chat: the range step can't be zero")

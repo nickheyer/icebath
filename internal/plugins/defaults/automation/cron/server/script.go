@@ -46,6 +46,9 @@ func asleep(output string) bool {
 	return strings.HasPrefix(last, "{") && json.Unmarshal([]byte(last), &gate) == nil && gate.Wake != nil && !*gate.Wake
 }
 
+// maxMonitorBytes is the read limit for a monitor's source. maxMonitorShown and maxMonitorDiff are the model's context budgets, in
+// characters, for the source's output and for its changes in a job's prompt: longer text is cut and ends with the "... [output cut]" or
+// "... [diff cut]" marker.
 const (
 	maxMonitorBytes = 256 << 10
 	maxMonitorShown = 8000
@@ -105,7 +108,7 @@ func (s *Scheduler) monitor(ctx context.Context, cfg *config.Config, store *Stor
 	if utf8.RuneCountInString(shown) > maxMonitorShown {
 		shown = strs.Head(shown, maxMonitorShown) + "\n... [output cut]"
 	}
-	current := "### What it gives now\n\n```\n" + shown + "\n```"
+	current := "### Current output\n\n```\n" + shown + "\n```"
 	block := "## First monitor check\n\nThis is the first check on the job's source, so there is nothing earlier to compare " +
 		"it with.\n\n" + current
 	if last != "" {
@@ -114,7 +117,7 @@ func (s *Scheduler) monitor(ctx context.Context, cfg *config.Config, store *Stor
 		if utf8.RuneCountInString(changes) > maxMonitorDiff {
 			changes = strs.Head(changes, maxMonitorDiff) + "\n... [diff cut]"
 		}
-		block = "## The monitor saw a change\n\nWhat the watched source gives changed since the last run.\n\n### What changed\n\n```diff\n" +
+		block = "## The monitor saw a change\n\nThe watched source's output changed since the last run.\n\n### Changes\n\n```diff\n" +
 			changes + "\n```\n\n" + current
 	}
 	if err := fsx.Write(store.snapshot(job.ID), []byte(output), 0o600); err != nil {

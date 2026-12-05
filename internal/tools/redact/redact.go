@@ -138,8 +138,9 @@ func Short(value string) string {
 	return mask(value, 4, 4, 12)
 }
 
-// Text as a log file keeps it: every secret in it masked by its ends, the values of secret named assignments too, so whoever reads the log
-// can still tell which key was used and never use one. Then every value the logs learned as a secret, once they are open
+// Logged returns the text as a log file stores it: every secret masked except its ends, including the values of assignments with secret
+// names, so a log reader can tell which key was used but can't use the key. When the logs are open, it also masks every value that the
+// logs learned as a secret.
 func Logged(text string) string {
 	text = Text(text, true, Ends)
 	if mask := learned.Load(); mask != nil {

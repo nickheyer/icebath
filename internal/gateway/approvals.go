@@ -155,8 +155,8 @@ func (g *Gateway) closed(ctx context.Context, link *Link, r *route, id, outcome 
 	g.shut(ctx, link, r, shown, outcome)
 }
 
-// Closes a prompt where the chat shows it: its buttons go and what became of it is said under it, on an app whose messages can be
-// changed, so nobody presses an answer that no longer counts
+// shut closes a prompt where the chat shows it, on an app that can edit messages: its buttons are removed and its outcome is added under
+// it, so nobody presses an answer that no longer counts.
 func (g *Gateway) shut(ctx context.Context, link *Link, r *route, shown *shownPrompt, outcome string) {
 	if shown == nil || shown.message == "" {
 		return
@@ -171,16 +171,28 @@ func (g *Gateway) shut(ctx context.Context, link *Link, r *route, shown *shownPr
 	if !ok {
 		return
 	}
-	parts := link.split(shown.text + "\n\n" + outcome)
-	if len(parts) == 0 {
+	before, after := link.split(shown.text), link.split(shown.text+"\n\n"+outcome)
+	if len(before) == 0 || len(after) == 0 {
 		return
 	}
 	r.posting.Lock()
 	defer r.posting.Unlock()
 	chat := r.chat()
-	// The message with the buttons holds the end of the prompt, so it takes the end of what it says now
-	if err := editor.Edit(ctx, chat, shown.message, Outgoing{Text: parts[len(parts)-1]}); err != nil {
+	// The message with the buttons shows the prompt's last part. When the outcome fits after it, so the earlier parts stay as posted, that
+	// message shows its part with the outcome. Otherwise it keeps its part without the buttons, and the outcome goes in a new message, so
+	// none of the prompt is lost.
+	last, extra := before[len(before)-1], link.split(outcome)
+	if len(after) == len(before) && slices.Equal(after[:len(after)-1], before[:len(before)-1]) {
+		last, extra = after[len(after)-1], nil
+	}
+	if err := editor.Edit(ctx, chat, shown.message, Outgoing{Text: last}); err != nil {
 		link.Log().Debug().Str("chat", chat.ID).Err(err).Msg("An answered prompt could not be closed in its chat")
+	}
+	for _, part := range extra {
+		if _, err := conn.Send(ctx, chat, Outgoing{Text: part, Silent: true}); err != nil {
+			link.Log().Debug().Str("chat", chat.ID).Err(err).Msg("An answered prompt's outcome could not be posted in its chat")
+			return
+		}
 	}
 }
 

@@ -13,7 +13,6 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/peers"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/rooms/room"
 	"github.com/nickheyer/icebath/v2/pkg/httpx"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // Codes an icebath refuses a request of a seat with, which say what the icebath that asked does next
@@ -257,7 +256,7 @@ func (s Seat) Try(ctx context.Context, task string, generation int64) (Standing,
 func (s Seat) Stop(ctx context.Context, run, why string) (Standing, error) {
 	var standing Standing
 	err := s.call(ctx, peers.Call{Method: http.MethodPost, Path: "/v1/room-members/runs/" + url.PathEscape(run) + "/stop",
-		Body: map[string]any{"reason": strs.Clip(why, 1000)}}, &standing)
+		Body: map[string]any{"reason": why}}, &standing)
 	return standing, err
 }
 

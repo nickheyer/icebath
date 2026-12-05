@@ -49,10 +49,9 @@ const mostTries = 2
 // Times the icebath that answered a delivery may go away under it before its reply began, after which it is given up as not delivered
 const mostCuts = 3
 
-// What has the deliveries into Bot Sessions answered: each one, once it is first in its line, is claimed by one icebath, answered as a run of
-// the runner host in the Bot Session it goes into, or carried to the icebath of a peer, followed to its end and settled, its answer going back
-// to the bot that sent it as a delivery of its own. Deliveries no icebath follows any more, as theirs went away, are taken up by the next
-// that looks
+// Relay answers deliveries into Bot Sessions. One icebath claims each delivery when it is first in line, and either runs it on the
+// runner host in its Bot Session or forwards it to a peer's icebath. It follows the delivery to its end, settles it, and sends the answer
+// back to the sender bot as a new delivery. When the icebath following a delivery stops, the next icebath to check takes it over
 type Relay struct {
 	config *config.Config
 	store  *mail.Store

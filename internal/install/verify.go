@@ -90,7 +90,7 @@ func parseKey(text string) (any, error) {
 	switch k := public.(type) {
 	case *ecdsa.PublicKey:
 		if k.Curve.Params().Name != "P-256" {
-			return nil, fmt.Errorf("an ECDSA key of %s rather than P-256", k.Curve.Params().Name)
+			return nil, fmt.Errorf("an ECDSA key on the %s curve rather than P-256", k.Curve.Params().Name)
 		}
 		return k, nil
 	case ed25519.PublicKey:

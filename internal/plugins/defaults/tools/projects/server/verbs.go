@@ -187,8 +187,8 @@ func (v *Verbs) session(ctx context.Context, cfg *config.Config, id string) (*se
 	case err != nil && !errors.Is(err, sessions.ErrNotFound):
 		return nil, err
 	case err != nil || session.GetProfile() != cfg.Profile():
-		return nil, connect.NewError(connect.CodeNotFound, fmt.Sprintf("There is no session %s of %s. Your sessions are in /sessions.", id,
-			cfg.Profile()))
+		return nil, connect.NewError(connect.CodeNotFound, fmt.Sprintf("There is no session %s on the %s profile. Your sessions are in /sessions.",
+			id, cfg.Profile()))
 	}
 	return session, nil
 }
@@ -212,7 +212,7 @@ func (v *Verbs) Cd(ctx context.Context, from From, text string) (string, error) 
 		case err != nil:
 			return "", err
 		case folder == "":
-			return "This session has no working folder. Give one, such as /cd ~/code/site.", nil
+			return "This session has no working folder. Give a folder, such as /cd ~/code/site.", nil
 		}
 		return "This session works in " + fsx.Tilde(folder) + ".", nil
 	}
@@ -361,7 +361,7 @@ func (v *Verbs) entering(c *call, project projects.Project) ([]string, string) {
 
 // Why new sessions of the profile still start where they did, as a sentence after what was done
 func unused(profile string, err error) string {
-	return fmt.Sprintf("New sessions of %s still start where they did. %s", profile, strs.Full(reason(err)))
+	return fmt.Sprintf("New sessions on the %s profile still start in the same folder. %s", profile, strs.Full(reason(err)))
 }
 
 // gone returns where new sessions start when the project's main folder is missing, otherwise empty.
@@ -390,7 +390,11 @@ func archival(done projects.Archived, err error) []string {
 		said = append(said, fmt.Sprintf("The boards %s were bound to it and are bound to none now.", strs.And(done.Boards)))
 	}
 	if len(done.Profiles) > 0 {
-		said = append(said, fmt.Sprintf("New sessions of %s start in the home folder again.", strs.And(done.Profiles)))
+		noun := "profile"
+		if len(done.Profiles) > 1 {
+			noun = "profiles"
+		}
+		said = append(said, fmt.Sprintf("New sessions on the %s %s start in the home folder again.", strs.And(done.Profiles), noun))
 	}
 	if err != nil {
 		said = append(said, strs.Full(reason(err)))
@@ -475,11 +479,9 @@ func (v *Verbs) list(c *call) (Answer, error) {
 	}
 	if len(kept) == 0 {
 		if every, err := v.projects.List(true); err == nil && len(every) > 0 {
-			return Answer{Text: "Every project is archived. /projects list --all shows them, and /projects create <name> [folder] creates " +
-				"one from a folder (default: this session's folder)."}, nil
+			return Answer{Text: "Every project is archived. /projects list --all shows archived projects."}, nil
 		}
-		return Answer{Text: "No projects yet. /projects create <name> [folder] creates one from a folder (default: this session's " +
-			"folder)."}, nil
+		return Answer{Text: "No projects yet."}, nil
 	}
 	folder, err := v.folder(c.ctx, c.cfg, c.from)
 	if err != nil {
@@ -563,10 +565,10 @@ func (v *Verbs) show(c *call) (Answer, error) {
 	}
 	if active, ok := v.projects.Active(c.cfg); ok && active.ID == project.ID {
 		if fsx.IsDir(project.Main()) {
-			lines = append(lines, fmt.Sprintf("New sessions of %s start here.", c.cfg.Profile()))
+			lines = append(lines, fmt.Sprintf("New sessions on the %s profile start here.", c.cfg.Profile()))
 		} else {
-			lines = append(lines, fmt.Sprintf("New sessions of %s start here once its main folder is back, in your home folder until then.",
-				c.cfg.Profile()))
+			lines = append(lines, fmt.Sprintf("New sessions on the %s profile start here when its main folder is back, and in your home "+
+				"folder until then.", c.cfg.Profile()))
 		}
 	}
 	if in, ok := v.projects.Of(folder); ok && in.ID == project.ID {
@@ -610,7 +612,7 @@ func (v *Verbs) create(c *call) (Answer, error) {
 	if made.ID == "" {
 		return Answer{}, err
 	}
-	first := fmt.Sprintf("Made the project **%s** (`%s`) of %s", made.Title(), made.Slug, fsx.Tilde(made.Main()))
+	first := fmt.Sprintf("Made the project **%s** (`%s`) from %s", made.Title(), made.Slug, fsx.Tilde(made.Main()))
 	if more := len(made.Folders) - 1; more > 0 {
 		first += " and " + strs.Count(more, "more folder")
 	}
@@ -619,7 +621,7 @@ func (v *Verbs) create(c *call) (Answer, error) {
 		if err := v.projects.Use(c.cfg, made.ID); err != nil {
 			lines = append(lines, unused(c.cfg.Profile(), err))
 		} else {
-			lines = append(lines, fmt.Sprintf("New sessions of %s start in it.", c.cfg.Profile()))
+			lines = append(lines, fmt.Sprintf("New sessions on the %s profile start in it.", c.cfg.Profile()))
 		}
 	}
 	if board != "" {
@@ -673,7 +675,7 @@ func (v *Verbs) use(c *call) (Answer, error) {
 		if err := v.projects.Use(c.cfg, ""); err != nil {
 			return Answer{}, err
 		}
-		return Answer{Text: fmt.Sprintf("New sessions of %s start in your home folder again.", profile)}, nil
+		return Answer{Text: fmt.Sprintf("New sessions on the %s profile start in your home folder again.", profile)}, nil
 	}
 	project, err := v.projects.Get(text)
 	if err != nil {
@@ -685,10 +687,10 @@ func (v *Verbs) use(c *call) (Answer, error) {
 	if err := v.projects.Use(c.cfg, project.ID); err != nil {
 		return Answer{}, err
 	}
-	said := fmt.Sprintf("New sessions of %s start in **%s**, in %s.", profile, project.Title(), fsx.Tilde(project.Main()))
+	said := fmt.Sprintf("New sessions on the %s profile start in **%s**, in %s.", profile, project.Title(), fsx.Tilde(project.Main()))
 	if !fsx.IsDir(project.Main()) {
-		said = fmt.Sprintf("New sessions of %s start in **%s** once its main folder %s is back, in your home folder until then.", profile,
-			project.Title(), fsx.Tilde(project.Main()))
+		said = fmt.Sprintf("New sessions on the %s profile start in **%s** when its main folder %s is back, and in your home folder until "+
+			"then.", profile, project.Title(), fsx.Tilde(project.Main()))
 	}
 	lines := []string{said}
 	answer := Answer{}

@@ -25,7 +25,8 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Most a message holds before iMessage folds it
+// messageLimit is the most characters icebath puts in one iMessage, past which iMessage folds a message. The host splits a longer reply
+// into several messages.
 const messageLimit = 4000
 
 // Longest a call of the server's API may take, and the upload of a file
@@ -573,7 +574,8 @@ func (s *server) Fetch(ctx context.Context, file gateway.File) (io.ReadCloser, e
 	return response.Body, nil
 }
 
-// How the server is to send: through its helper when it runs one, which alone answers one message in particular
+// method returns the server's send method: its private API helper when the helper is running, because only the helper can reply to a
+// specific message, otherwise AppleScript.
 func (s *server) method() string {
 	if s.private {
 		return "private-api"
@@ -728,7 +730,7 @@ func (s *server) Typing(ctx context.Context, place gateway.Chat) error {
 	return nil
 }
 
-// Puts a tapback on a message, for the emoji iMessage has one for and on a server that runs its helper
+// React puts a tapback on a message, for an emoji with a matching iMessage tapback, on a server that runs its helper.
 func (s *server) React(ctx context.Context, place gateway.Chat, id, emoji string) error {
 	return s.tapback(ctx, place, id, emoji, "")
 }

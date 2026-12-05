@@ -276,7 +276,7 @@ func addList(parent *cobra.Command, at func(*cobra.Command) *run) {
 				if sourceFlag != "" || workspaceFlag != "" {
 					r.print("No session matches. Run icebath sessions list without --source and --workspace to see every session.")
 				} else {
-					r.print("You have no sessions yet. Run icebath to start one.")
+					r.print("No sessions yet.")
 				}
 				return nil
 			}
@@ -398,7 +398,7 @@ func addStats(parent *cobra.Command, at func(*cobra.Command) *run) {
 				return fmt.Errorf("icebath can't open your saved sessions. Run icebath sessions repair to fix them, which makes a backup first.\n%s",
 					strs.Sentence(tui.Reason(err)))
 			}
-			r.printf("The saved sessions of %s\n", stats.GetProfile())
+			r.printf("Saved sessions for %s\n", stats.GetProfile())
 			pairs := [][2]string{{"Sessions", strs.Number(float64(stats.GetSessions()))}, {"Messages", strs.Number(float64(stats.GetMessages()))}}
 			for _, count := range stats.GetSources() {
 				if count.GetSessions() > 0 {

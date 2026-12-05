@@ -24,7 +24,7 @@ import (
 // How long a certificate of resource data is used for new subscriptions before a new one takes its place
 const certificateTurn = 180 * 24 * time.Hour
 
-// Graph asks that a subscription be renewed and reauthorized no closer than this to each other
+// reauthorizeGap is the minimum time Graph requires between a subscription's renewal and its reauthorization
 const reauthorizeGap = 10 * time.Minute
 
 // A subscription as Graph answers it
@@ -248,7 +248,7 @@ func (g *Graph) keep(ctx context.Context, cfg *config.Config, dry bool) (Upkeep,
 				continue
 			}
 			if _, err := g.Renew(ctx, cfg, current.ID, time.Time{}); err != nil {
-				out.Problems = append(out.Problems, "Renewing the subscription of "+want.Title+" failed: "+err.Error())
+				out.Problems = append(out.Problems, "Renewing the subscription for "+want.Title+" failed: "+err.Error())
 				refused[want.Owner] = Refusal{Owner: want.Owner, Title: want.Title, Resource: want.Resource, Problem: err.Error(),
 					At: time.Now()}
 				continue
@@ -466,7 +466,7 @@ func (g *Graph) forget(ctx context.Context, cfg *config.Config, id string) error
 	})
 }
 
-// Lets go of the certificates no subscription names but the newest
+// prune deletes the certificates that subscriptions do not use, but always keeps the newest certificate
 func (g *Graph) prune(ctx context.Context, cfg *config.Config) error {
 	return update(ctx, cfg, func(state *State) error {
 		named := map[string]bool{}

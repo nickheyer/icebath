@@ -72,8 +72,8 @@ type Taken func(name string) bool
 // Names taken in the profile of the settings, whose quick commands and plugins add commands of their own
 type TakenIn func(cfg *config.Config) Taken
 
-// Slash commands of the skills of the scope: every loadable skill by its slug, then each namespaced one by its qualified name, a
-// skill whose slug a command of icebath's own has left out
+// Commands returns the slash commands for the scope's skills: every loadable skill by its slug, then each namespaced skill by its qualified
+// name, except a skill with a slug that one of icebath's own commands already uses.
 func (s *Scope) Commands(taken Taken) map[string]Command {
 	commands := map[string]Command{}
 	disabled := s.Disabled()
@@ -103,7 +103,7 @@ func (s *Scope) Commands(taken Taken) map[string]Command {
 		seen[name] = true
 		description := fm["description"]
 		if !config.Truthy(description) {
-			description = strs.Head(file.first, 80)
+			description = file.first
 		}
 		slug := Slug(name)
 		if slug == "" {
@@ -284,7 +284,7 @@ func (s *Scope) message(ctx context.Context, l loaded, note, instruction, runtim
 	fm, _ := Parse(cmp.Or(l.view.Text("raw_content"), l.view.Text("content")))
 	if vars := configVars(fm); len(vars) > 0 {
 		resolved := s.resolved(vars)
-		parts = append(parts, "", fmt.Sprintf("[Skill config (from %s/config.yaml):", fsx.Tilde(s.Home())))
+		parts = append(parts, "", fmt.Sprintf("[Skill config (from %s/config.yaml):", filepath.Clean(s.Home())))
 		for _, v := range vars {
 			shown := "(not set)"
 			if value := resolved[v.Key]; config.Truthy(value) {

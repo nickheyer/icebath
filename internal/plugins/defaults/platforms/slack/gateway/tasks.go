@@ -10,7 +10,8 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Most characters of the title of a card and of a task Slack shows
+// cardTitle is Slack's documented 256 character limit for a plan_update or task_update chunk. A title can't be split, so a longer one is
+// cut at the limit with "...".
 const cardTitle = 256
 
 // How a task of a card shows in Slack, by how the host says it stands
@@ -27,9 +28,9 @@ func (a *app) Tasks(ctx context.Context, place gateway.Chat, title string, tasks
 	if a.unstreamed.Load() {
 		return errors.New("Slack streaming is unavailable for the app, and task cards need it.")
 	}
-	chunks := []slack.StreamChunk{slack.NewPlanUpdateChunk(strs.Head(strs.Line(title), cardTitle))}
+	chunks := []slack.StreamChunk{slack.NewPlanUpdateChunk(strs.Fit(strs.Line(title), cardTitle, "..."))}
 	for _, task := range tasks {
-		chunk := slack.NewTaskUpdateChunk(strs.Filled(task.ID, "task"), strs.Head(strs.Filled(strs.Line(task.Title), task.ID, "task"), cardTitle))
+		chunk := slack.NewTaskUpdateChunk(strs.Filled(task.ID, "task"), strs.Fit(strs.Filled(strs.Line(task.Title), task.ID, "task"), cardTitle, "..."))
 		status, known := taskStatus[task.Status]
 		if !known {
 			status = slack.TaskCardStatusInProgress

@@ -4,8 +4,8 @@ import (
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
-// What counts tokens for the session's model with the model's own tokenizer, each count saying whether the tokenizer made it or it is
-// the estimate of this package, as the tokenizers host gives one for a route
+// Counter counts tokens for the session's model with the model's own tokenizer, when the tokenizers host provides a tokenizer for the
+// route. Each count reports whether the tokenizer made it or it is this package's estimate.
 type Counter interface {
 	// Tokens of a text as the model reads it inside a message
 	Text(text string) (int, bool)

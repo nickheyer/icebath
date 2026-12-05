@@ -486,7 +486,7 @@ func connectIPs(ctx context.Context, cfg *config.Config, host, scheme string) ([
 		}
 	}
 	if len(safe) == 0 {
-		return nil, &BlockedError{"Blocked request: DNS returned no results for: " + hostname}
+		return nil, &BlockedError{"Blocked request: DNS did not return any results for: " + hostname}
 	}
 	return safe, nil
 }

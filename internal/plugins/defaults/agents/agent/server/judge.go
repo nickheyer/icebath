@@ -281,6 +281,7 @@ func (a *Agent) backgroundBlock(r *run) string {
 		if p.Status != "running" || p.Pid == 0 {
 			continue
 		}
+		// Each process field is cut to 120 characters with "..." for the judge's prompt budget, enough to identify the process
 		field := func(text string) string {
 			return strs.Clip(strings.TrimSpace(strings.ReplaceAll(text, "\n", " ")), 120)
 		}
@@ -333,6 +334,7 @@ func (a *Agent) judge(ctx context.Context, r *run, g *goalState, response string
 	if n := a.async.liveFor(r.sessionID()); n > 0 {
 		background += fill(judgeDelegations, map[string]string{"count": strconv.Itoa(n)})
 	}
+	// The judge is a helper model without tools, so each part of its prompt has a budget in its context, and a cut part ends in "..."
 	values := map[string]string{"goal": strs.Clip(g.Goal, 2000), "response": strs.Clip(response, judgeResponseChars), "background_block": background,
 		"current_time": time.Now().Format("2006-01-02 15:04:05 MST")}
 	template := judgeUser
@@ -363,6 +365,7 @@ func (a *Agent) judge(ctx context.Context, r *run, g *goalState, response string
 
 // A completion contract the judge's model drafts from a plain objective, nil when it can't
 func (a *Agent) draftContract(ctx context.Context, r *run, objective string) *goalContract {
+	// The objective is cut to 4000 characters with "..." for the drafting helper's prompt budget
 	raw, err := a.askJudge(ctx, r, draftSystem, "Objective:\n"+strs.Clip(objective, 4000))
 	if err != nil {
 		log.Info().Str("session", r.sessionID()).Err(err).Msg("A goal's contract could not be drafted")

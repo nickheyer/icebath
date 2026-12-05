@@ -102,9 +102,9 @@ func effortChoices(detail *providerv1.Model) []tui.Choice {
 	return choices
 }
 
-// Lists how hard the model can think over the hub, to pick one, the current effort marked. Done is handed the effort. While an effort is
-// held the empty key runs the ask's Empty. The model is looked up by the name it is used by, and named by shown, as its setting writes it.
-// The note under the hub says the model is being looked up until the list shows
+// chooseEffort lists the model's reasoning effort levels on the hub for the user to pick, with the current effort marked, and passes the
+// picked effort to done. While an effort is set, the empty key runs the ask's Empty. The model is looked up by its name, and shown is the
+// model name from its setting. The note under the hub says the model is being looked up until the list appears.
 func (d *desk) chooseEffort(kit *tui.Kit, hub *cards.Hub, ask tui.Ask, name, model, shown string, current string,
 	done func(effort string) tea.Cmd) tea.Cmd {
 	lookingUp(hub)

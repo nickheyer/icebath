@@ -46,7 +46,7 @@ func (c checks) unfinished(ctx context.Context, cfg *config.Config) ([]doctor.Fi
 				landed++
 			}
 		}
-		out = append(out, doctor.Finding{Status: doctor.Warn, Text: "The import of " + imp.Title + " was cut short",
+		out = append(out, doctor.Finding{Status: doctor.Warn, Text: "The " + imp.Title + " import was cut short",
 			Detail: strs.Count(landed, "thing") + " came in, " + imp.At.Local().Format(time.DateTime),
 			Fix:    "/migrate again " + imp.Source + " brings in the rest; /migrate undo " + imp.Source + " takes back what came.",
 			Key:    imp.ID, Repair: c.again(cfg, imp)})

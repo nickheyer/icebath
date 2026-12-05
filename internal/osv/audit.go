@@ -322,16 +322,13 @@ type affectedRecord struct {
 	} `json:"ranges"`
 }
 
-// The advisory of the id as OSV's record of it says
+// record returns the advisory with the id, from OSV's record.
 func record(ctx context.Context, cfg *config.Config, id string) (Advisory, error) {
 	var r osvRecord
 	if err := ask(ctx, cfg, http.MethodGet, base(cfg)+"/vulns/"+url.PathEscape(id), nil, &r); err != nil {
 		return Advisory{}, err
 	}
-	summary := strings.TrimSpace(r.Summary)
-	if summary == "" {
-		summary, _, _ = strings.Cut(strings.TrimSpace(r.Details), "\n")
-	}
+	summary := cmp.Or(strings.TrimSpace(r.Summary), strings.TrimSpace(r.Details))
 	named := cmp.Or(r.ID, id)
 	advisory := Advisory{ID: named, Aliases: r.Aliases, Severity: graded(r), Summary: strings.TrimSpace(summary), Fixed: fixed(r),
 		Malware: strings.HasPrefix(named, "MAL-")}

@@ -113,7 +113,7 @@ func status(cmd *cobra.Command, service curatorv1connect.CuratorServiceClient) e
 	history := state.GetHistory()
 	if len(history) == 0 {
 		c.Blank()
-		c.Say("No runs yet. Start one with icebath curator run, or see what one would do with icebath curator run --preview.")
+		c.Say("No runs yet.")
 		return nil
 	}
 	var rows [][]string
@@ -121,7 +121,7 @@ func status(cmd *cobra.Command, service curatorv1connect.CuratorServiceClient) e
 		rows = append(rows, []string{r.GetId(), render.When(r.GetStarted().AsTime()), kind(r), r.GetSummary()})
 	}
 	c.Blank()
-	c.Table([]string{"Run", "When", "Kind", "What it did"}, rows)
+	c.Table([]string{"Run", "When", "Kind", "Summary"}, rows)
 	if hidden := len(history) - shownRuns; hidden > 0 {
 		c.Say("  " + strs.Count(hidden, "older run") + " not shown.")
 	}
@@ -212,7 +212,7 @@ func run(service curatorv1connect.CuratorServiceClient) *cobra.Command {
 					}
 					if words := strings.TrimSpace(done.GetWords()); words != "" {
 						c.Blank()
-						c.Say("What the merge pass said:", cli.Dim)
+						c.Say("Merge pass output:", cli.Dim)
 						c.Say(words)
 					}
 					if failure := done.GetFailure(); failure != "" {
@@ -483,9 +483,8 @@ func revert(service curatorv1connect.CuratorServiceClient) *cobra.Command {
 	command := &cobra.Command{
 		Use:   "revert <change>",
 		Short: "Revert a skill change",
-		Long: "Takes back the change the id names, as icebath curator changes lists them. What was there is kept as a change of its own, " +
-			"so this can be taken back too.",
-		Args: cobra.ExactArgs(1),
+		Long:  "Reverts a change by its id from icebath curator changes. The revert is recorded as a new change, so you can revert it too.",
+		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			c := cli.NewConsole(cmd)
 			if !confirmed(c, force, "Take back the change "+args[0]+"?") {

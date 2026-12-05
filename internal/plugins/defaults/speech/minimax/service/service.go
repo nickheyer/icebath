@@ -156,7 +156,7 @@ func synthesize(ctx context.Context, job *speech.Job, request speech.Request) (s
 	if err := refused(decoded); err != nil {
 		return "", err
 	}
-	return "", errors.New("MiniMax TTS returned no audio data")
+	return "", errors.New("MiniMax TTS did not return any audio data")
 }
 
 // Failure of a reply that is neither audio nor a JSON object: its status when it failed, otherwise what it held

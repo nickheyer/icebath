@@ -170,7 +170,7 @@ type KanbanServiceClient interface {
 	Assign(context.Context, *v1.AssignRequest) (*v1.TaskResponse, error)
 	// Archives the task, or deletes an archived one for good
 	Remove(context.Context, *v1.RemoveRequest) (*v1.RemoveResponse, error)
-	// Events of a board or of one task after a cursor, oldest first; the newest page for no cursor
+	// Events of a board or of one task after a cursor, oldest first. The newest page for no cursor
 	Events(context.Context, *v1.EventsRequest) (*v1.EventsResponse, error)
 	// Runs words of /kanban and gives what they answered
 	Command(context.Context, *v1.CommandRequest) (*v1.CommandResponse, error)
@@ -206,7 +206,7 @@ type KanbanServiceHandler interface {
 	Assign(context.Context, *v1.AssignRequest) (*v1.TaskResponse, error)
 	// Archives the task, or deletes an archived one for good
 	Remove(context.Context, *v1.RemoveRequest) (*v1.RemoveResponse, error)
-	// Events of a board or of one task after a cursor, oldest first; the newest page for no cursor
+	// Events of a board or of one task after a cursor, oldest first. The newest page for no cursor
 	Events(context.Context, *v1.EventsRequest) (*v1.EventsResponse, error)
 	// Runs words of /kanban and gives what they answered
 	Command(context.Context, *v1.CommandRequest) (*v1.CommandResponse, error)

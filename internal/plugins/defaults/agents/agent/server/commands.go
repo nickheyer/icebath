@@ -110,9 +110,6 @@ var errNothingToRetry = errors.New("You haven't sent a message in this session y
 // Refusal of a command that needs the session idle
 const replyRunning = "A reply is still running. Stop it first, then try again."
 
-// Files an undo hint names before it counts the rest
-const undoHintFiles = 8
-
 // Takes back the last messages the user sent and the replies to them: the line naming the files the undone turns changed, which /rollback
 // restores, empty when they changed none or snapshots don't serve the session
 func (a *Agent) Undo(id string, count int) (string, error) {
@@ -200,7 +197,7 @@ func (a *Agent) undoHint(r *run, since time.Time) string {
 	if len(files) == 0 {
 		return ""
 	}
-	return "Your files keep the changes those replies made: " + strs.AndMore(files, undoHintFiles+1) + ". To undo them, type /rollback and restore a checkpoint."
+	return "Your files keep the changes those replies made: " + strs.And(files) + ". To undo them, type /rollback and restore a checkpoint."
 }
 
 // Messages the user sent in the session that the model sees, oldest first, read outside the run's lock
@@ -265,13 +262,13 @@ func (a *Agent) Approve(id string, answer approvals.Answer) (int, error) {
 	return count, nil
 }
 
-// Answers the session's approval prompts no, with the reason the user gave cut to a line the agent reads
+// Deny answers the session's approval prompts no, with the full reason the user gave for the agent to read.
 func (a *Agent) Deny(id string, answer approvals.Answer) (int, error) {
 	if _, err := a.run(id); err != nil {
 		return 0, err
 	}
 	answer.Choice = approvals.Deny
-	answer.Reason = strings.TrimSpace(strs.Head(strings.TrimSpace(answer.Reason), 280))
+	answer.Reason = strings.TrimSpace(answer.Reason)
 	count := a.approvals.Resolve(id, answer)
 	if count == 0 {
 		return 0, errors.New("No command is waiting for your answer.")
@@ -490,7 +487,7 @@ func (a *Agent) Status(id string) (string, error) {
 		fmt.Fprintf(&out, "- **Mixture** %s\n", mixture)
 	}
 	if g := goalOf(session); g.held() {
-		fmt.Fprintf(&out, "- **Goal** %s, %s: %s\n", strs.Capital(g.Status), goalMeta(g), strs.Head(g.Goal, 120))
+		fmt.Fprintf(&out, "- **Goal** %s, %s: %s\n", strs.Capital(g.Status), goalMeta(g), strs.Line(g.Goal))
 	}
 	if busy {
 		fmt.Fprintf(&out, "- **Replying** Yes, %s queued\n", strs.Count(waiting, "message"))

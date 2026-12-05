@@ -754,28 +754,49 @@ func stackedOn(mark *image.NRGBA, surface color.Color) *image.NRGBA {
 	return out
 }
 
-// Writes the name into the row of cells from the cell on, in the inks the surface takes: over cells that hold nothing of the art, and,
-// when over says so, as on a picture of a user's own that may leave no cell empty, over cells of the art too, each letter on the color
-// its cell held
+// nameForms are the name's whole forms, longest first: its letters set apart the way the wordmark sets them, then close together.
+var nameForms = []string{Name, "ice" + Stroke + "bath"}
+
+// write writes the name into row y from column x in the surface's inks, over cells without art: the longest of its forms that fits the row
+// whole from x, and nothing in a row too narrow for every form. With over set, such as on a user's own picture, which may fill every cell,
+// it writes over the art's cells too, each letter on its cell's color, and the blanks between the letters and one cell before and after
+// the name keep only the picture's color.
 func write(cells [][]mosaic.Cell, x, y int, surface color.RGBA, over bool) {
-	if y < 0 || y >= len(cells) {
+	if y < 0 || y >= len(cells) || x < 0 {
 		return
 	}
 	letters, stroke := Inks(surface)
-	for i, r := range []rune(Name) {
+	var name []rune
+	for _, form := range nameForms {
+		if runes := []rune(form); x+len(runes) <= len(cells[y]) {
+			name = runes
+			break
+		}
+	}
+	if name == nil {
+		return
+	}
+	// Blanks over a picture drop its block marks, so no letter sits beside a picture block
+	for i := -1; i <= len(name); i++ {
 		at := x + i
-		if r == ' ' || at < 0 || at >= len(cells[y]) {
+		if at < 0 || at >= len(cells[y]) {
 			continue
 		}
 		was := cells[y][at]
+		if i < 0 || i == len(name) || name[i] == ' ' {
+			if over && !was.Clear() {
+				cells[y][at] = mosaic.Cell{Glyph: " ", Bg: ground(was)}
+			}
+			continue
+		}
 		if !was.Clear() && !over {
 			continue
 		}
 		ink := letters
-		if string(r) == Stroke {
+		if string(name[i]) == Stroke {
 			ink = stroke
 		}
-		cells[y][at] = mosaic.Cell{Glyph: string(r), Fg: ink, Bg: ground(was)}
+		cells[y][at] = mosaic.Cell{Glyph: string(name[i]), Fg: ink, Bg: ground(was)}
 	}
 }
 

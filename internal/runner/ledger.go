@@ -297,8 +297,8 @@ func connectLedger(path string) (*sql.DB, error) {
 	return db, nil
 }
 
-// Readies an open ledger: one another program made refused, one of another layout found before anything of it changes, its journal a
-// write-ahead log where the file system keeps one, then its shape and its mark given in one transaction
+// shapeLedger readies an open ledger. It refuses a file that another program created, inspects the layout before it changes anything, uses
+// a write-ahead log journal when the file system supports write-ahead logs, then sets the schema and the application id in one transaction
 func shapeLedger(ctx context.Context, db *sql.DB, path string) error {
 	var id int64
 	if err := db.QueryRowContext(ctx, "PRAGMA application_id").Scan(&id); err != nil {

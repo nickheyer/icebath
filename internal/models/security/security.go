@@ -34,8 +34,8 @@ func (c checks) training(ctx context.Context, cfg *config.Config) ([]security.Fi
 			}
 			finding := security.Finding{Key: picked.Key + ":" + picked.Route.Model, Severity: security.Medium,
 				Title: picked.Route.Model + ", picked as " + picked.Where + ", may train on what you send",
-				About: "What is sent to it, your prompts, the files the agent reads and the answers, may be used to train the provider's " +
-					"future models, where others could come to see it. " + w.Text,
+				About: "Your prompts, the agent's file reads and the replies can be used to train the provider's future models, where " +
+					"others could see them. " + w.Text,
 				Fix: "Pick the same model on a tier that does not train in " + picked.Where + " in /settings, or set Data-training tiers to " +
 					"Never use them under Model guards in /settings."}
 			if cfg.GetString(modelsconfig.GuardTraining) != modelsconfig.TrainingRefuse {

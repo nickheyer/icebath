@@ -163,7 +163,7 @@ func (w *worktree) open() tea.Cmd {
 		Context: worktreeContext,
 		Shared:  []string{cards.HubContext},
 		Primary: "worktree.restore",
-		Intro:   w.intro,
+		Status:  w.status,
 		Columns: []render.Column{{}, {}, {}},
 		Rows: func() [][]string {
 			active := w.trees.Active()
@@ -184,7 +184,6 @@ func (w *worktree) open() tea.Cmd {
 		},
 		Detail: func(i int) []string { return w.detail(w.rows[i]) },
 		Empty:  w.empty,
-		Banner: w.banner,
 		Free:   map[string]bool{"hub.add": true, "worktree.preview": true, "worktree.prune": true, "hub.refresh": true},
 		Hints: func(_ *cards.List, i int) []wm.Hint {
 			if !w.repo {
@@ -245,44 +244,29 @@ func (w *worktree) back() tea.Cmd {
 	return w.load(nil, nil)
 }
 
-// Lines above the rows: the repository, and the worktree the session works in
-func (w *worktree) intro() []string {
-	if !w.repo {
-		return nil
-	}
-	lines := []string{"Worktrees in " + w.audit.GetRepo() + "."}
-	if active := w.trees.Active(); active != nil {
-		said := "This session works in " + active.GetPath()
-		if branch := active.GetBranch(); branch != "" {
-			said += ", on the branch " + branch
-		}
-		lines = append(lines, said+".")
-	} else {
-		lines = append(lines, "This session works in the repository itself, in no worktree.")
-	}
-	return lines
-}
-
-// What the list says while it has no rows: that it reads them, beside a spinner, what failed and how to try again, or why there are none
-func (w *worktree) empty() string {
+// status returns the list's trailer: the repository and the worktree the session works in, or that the folder is not in a repository.
+func (w *worktree) status() string {
 	switch {
-	case w.err != nil:
-		return "Could not read the worktrees. " + strs.Full(tui.Reason(w.err)) + " " + w.kit.Env.Keys.Display("hub.refresh") + " tries again."
-	case !w.loaded:
-		return cards.Loading
+	case !w.loaded || w.err != nil:
+		return ""
 	case !w.repo:
-		return "This folder is not inside a git repository, so it has no worktrees."
+		return "Not inside a git repository"
 	}
-	return "No worktrees yet. " + w.kit.Env.Keys.Reach("hub.add") + " adds one and moves this session into it."
+	status := w.audit.GetRepo() + " · this session works in "
+	active := w.trees.Active()
+	if active == nil {
+		return status + "the repository"
+	}
+	status += filepath.Base(active.GetPath())
+	if branch := active.GetBranch(); branch != "" {
+		status += " on " + branch
+	}
+	return status
 }
 
-// Line above the rows while the worktrees could not be read again and the rows are those the list held before
-func (w *worktree) banner() string {
-	if w.err == nil || len(w.rows) == 0 {
-		return ""
-	}
-	said := "The worktrees could not be read again, so the list shows what it held before. " + strs.Full(tui.Reason(w.err))
-	return render.Warm(said, w.kit.Env.Theme)
+// empty returns the list's static text while it has no rows: the loading text beside a spinner, the kit's failed text, or its empty text.
+func (w *worktree) empty() string {
+	return tui.Waiting(w.loaded, w.err, "No worktrees yet.")
 }
 
 // Says under the list that work is in flight, beside a spinner until its answer says how it went
@@ -291,8 +275,8 @@ func (w *worktree) busy(text string) {
 	w.hub.Busy(text)
 }
 
-// Reads the worktrees again on the user's word, saying so under the list until they come unless other work in flight says something
-// there already. Why they could not be read shows above the rows
+// reread reads the worktrees again because the user asked, with a spinner in the hub's foot until they arrive unless other work in flight
+// already shows a spinner. A failed read raises its reason as a toast.
 func (w *worktree) reread() tea.Cmd {
 	if w.hub.Waiting() {
 		return w.load(nil, nil)
@@ -378,9 +362,10 @@ func (w *worktree) detail(e entry) []string {
 // Checks the folder, then reads its worktrees. First runs before the read when given, then after it once the worktrees are in
 func (w *worktree) load(first tea.Cmd, then func() tea.Cmd) tea.Cmd { return w.read(first, then, nil) }
 
-// Checks the folder, then reads its worktrees. First runs before the read when given, settled on the UI loop once the read answered
-// whatever came of it, then after it once the worktrees are in. The folder read before, otherwise the terminal's to fall back on, is taken
-// on the UI loop as the read starts
+// read checks the folder, then reads its worktrees. First runs before the read when given, settled runs on the UI loop once the read
+// answered for any outcome, and then runs after it once the worktrees are in. The folder read before, otherwise the terminal's
+// folder, is taken on the UI loop as the read starts. A failed read raises its reason as a toast on a read the user asked for, which
+// passes settled, and on the first failure after a good read.
 func (w *worktree) read(first tea.Cmd, then func() tea.Cmd, settled func()) tea.Cmd {
 	cwd, window := w.cwd, w.kit.Env.WorkDir()
 	// A read for the list ends with the list leaving the screen. One made before the list is there runs with the app
@@ -407,6 +392,7 @@ func (w *worktree) read(first tea.Cmd, then func() tea.Cmd, settled func()) tea.
 				}
 				return nil
 			}
+			told := err != nil && (w.err == nil || settled != nil)
 			w.cwd, w.err, w.loaded = cwd, err, true
 			if err == nil {
 				w.repo, w.audit = status.GetRepo() != "", audit
@@ -425,7 +411,10 @@ func (w *worktree) read(first tea.Cmd, then func() tea.Cmd, settled func()) tea.
 			if settled != nil {
 				settled()
 			}
-			if then != nil && err == nil {
+			switch {
+			case told:
+				return w.hub.Fail(tui.Reason(err))
+			case then != nil && err == nil:
 				return then()
 			}
 			return nil
@@ -449,20 +438,10 @@ func (w *worktree) folder(window string) string {
 var prunes = cards.Question{Text: "Delete the worktrees and merged branches without unsaved work? Worktrees with unsaved work are kept.", Verb: "Prune",
 	Deletes: true}
 
-// Pushes a page of lines over the list
+// page pushes a page of lines over the list, which the page wraps to its width.
 func (w *worktree) page(title string, lines []string) tea.Cmd {
-	return w.hub.Push(cards.NewPage(w.kit.Env, cards.PageSpec{Title: title, Key: "worktree:" + w.session + ":" + title, Lines: wrapped(lines)}))
-}
-
-// Lines of a page wrapped to its width
-func wrapped(lines []string) func(width int) []string {
-	return func(width int) []string {
-		var out []string
-		for _, line := range lines {
-			out = append(out, strings.Split(render.Wrap(line, max(width, 1)), "\n")...)
-		}
-		return out
-	}
+	return w.hub.Push(cards.NewPage(w.kit.Env, cards.PageSpec{Title: title, Key: "worktree:" + w.session + ":" + title,
+		Lines: func(int) []string { return lines }}))
 }
 
 // Pushes the page of what a prune would do over the list, the prune itself on its key there
@@ -471,7 +450,7 @@ func (w *worktree) preview(lines []string) tea.Cmd {
 	return w.hub.Push(cards.NewPage(w.kit.Env, cards.PageSpec{
 		Title:   title,
 		Key:     "worktree:" + w.session + ":" + title,
-		Lines:   wrapped(lines),
+		Lines:   func(int) []string { return lines },
 		Context: worktreeContext,
 		Hints:   func(*cards.Page) []wm.Hint { return []wm.Hint{{Action: "worktree.prune"}} },
 		Actions: map[string]func(*cards.Page) tea.Cmd{
@@ -541,18 +520,19 @@ func (w *worktree) create(name string) tea.Cmd {
 		}
 		entered, err := w.service.Enter(ctx, &worktreesv1.EnterRequest{SessionId: w.session, Tree: tree, Profile: w.profile})
 		if err != nil {
-			lines = append(lines, "", "The worktree was made, but this session could not move into it. "+strs.Full(tui.Reason(err)))
+			// The failure is a toast, and the page shows what git and the tidying up printed
+			said := "The worktree was made, but this session could not move into it. " + strs.Full(tui.Reason(err))
 			// A worktree the tidying up left there is put in hand on the list, where it can be pruned
 			kept := true
 			if settled, err := w.service.Settle(ctx, &worktreesv1.SettleRequest{Tree: tree, Pid: int64(os.Getpid()), Profile: w.profile}); err == nil {
 				lines = append(lines, settled.GetLines()...)
 				kept = !settled.GetGone()
 			} else {
-				lines = append(lines, "Could not tidy the worktree up. "+strs.Full(tui.Reason(err)))
+				said += " The worktree was not tidied up. " + strs.Full(tui.Reason(err))
 			}
 			return func() tea.Cmd {
 				w.hub.Quiet()
-				return tea.Batch(w.page("Add a worktree", lines), w.load(nil, func() tea.Cmd {
+				return tea.Batch(w.page("Add a worktree", lines), w.hub.Fail(said), w.load(nil, func() tea.Cmd {
 					for i, row := range w.rows {
 						if kept && row.tree != nil && row.tree.GetPath() == tree.GetPath() {
 							w.list.Select(i)
@@ -566,10 +546,14 @@ func (w *worktree) create(name string) tea.Cmd {
 		return func() tea.Cmd {
 			w.trees.Made(tree)
 			path := tree.GetPath()
+			var said tea.Cmd
 			if err := w.kit.Move(path); err != nil {
-				lines = append(lines, "", "This terminal could not move into "+path+". "+strs.Full(err.Error()))
+				said = w.hub.Fail("This session now works in the worktree " + filepath.Base(path) + ", but this terminal could not move into it. " +
+					strs.Full(err.Error()))
+			} else {
+				said = w.hub.Done("This session now works in the worktree " + filepath.Base(path) + ".")
 			}
-			return tea.Batch(w.page("Add a worktree", lines), w.hub.Done("This session now works in the worktree "+filepath.Base(path)+"."), w.load(nil, nil))
+			return tea.Batch(w.page("Add a worktree", lines), said, w.load(nil, nil))
 		}
 	})
 }
@@ -618,22 +602,22 @@ func (w *worktree) prune(dryRun bool) tea.Cmd {
 				return w.hub.Fail("Could not prune. " + strs.Full(tui.Reason(err)))
 			}
 			w.hub.Quiet()
-			lines := append([]string{}, pruned.GetActions()...)
-			n := len(lines)
+			actions := pruned.GetActions()
+			n := len(actions)
+			var count []string
 			switch {
 			case n > 0 && dryRun:
-				lines = append(lines, "", strs.Count(n, "change")+" would be made.")
+				count = []string{strs.Count(n, "change") + " would be made."}
 			case n > 0:
-				lines = append(lines, "", strs.Count(n, "change")+" made.")
+				count = []string{strs.Count(n, "change") + " made."}
 			default:
-				lines = append(lines, "Nothing to delete: every worktree and branch left holds work.")
+				count = []string{"Nothing to delete: every remaining worktree and branch has work."}
 			}
-			if preserved := pruned.GetPreserved(); len(preserved) > 0 {
-				lines = append(lines, "", "Kept "+strs.Count(len(preserved), "worktree")+" that hold work:")
-				for _, kept := range preserved {
-					lines = append(lines, kept.GetName()+": "+kept.GetReason())
-				}
+			var kept []string
+			for _, each := range pruned.GetPreserved() {
+				kept = append(kept, each.GetName()+": "+each.GetReason())
 			}
+			lines := render.Blocks(actions, count, render.Section("Kept with work", kept, w.kit.Env.Theme))
 			if dryRun && n > 0 {
 				return tea.Batch(w.preview(lines), w.load(nil, nil))
 			}

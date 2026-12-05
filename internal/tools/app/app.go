@@ -104,10 +104,9 @@ type catalog struct {
 	tools    []*toolsv1.Tool
 	// How tool search stands for a new session of the profile
 	searching *toolsv1.Searching
-	// Every toolset of the profile and every place with what it gets, and what is wrong with the toolsets, as last read
-	sets     []*toolsv1.Set
-	places   []*toolsv1.Place
-	problems []string
+	// Every toolset of the profile and every place with what it gets, as last read
+	sets   []*toolsv1.Set
+	places []*toolsv1.Place
 	// The groups by title, the tools of each group by its title with their titles, and what a search reads of each tool in lower case,
 	// made as the tools are read so the rows and the panes under them look nothing up by a scan
 	byTitle map[string]*toolsv1.Group
@@ -143,13 +142,7 @@ func (c *catalog) open(argument string) tea.Cmd {
 		Context: cards.HubContext,
 		Primary: "hub.use",
 		Pick:    true,
-		Intro: func() []string {
-			lines := []string{"Turn tools on or off and limit what they return."}
-			for _, problem := range c.unlisted() {
-				lines = append(lines, render.Warm(problem, t))
-			}
-			return lines
-		},
+		Intro:   func() []string { return []string{"Turn tools on or off and limit what they return."} },
 		Columns: configapp.Columns,
 		Rows: func() [][]string {
 			searching := c.list.Query() != ""
@@ -162,17 +155,19 @@ func (c *catalog) open(argument string) tea.Cmd {
 			c.rows = rows
 			return c.shown
 		},
-		Group: func(i int) string { return c.heading(c.rows[i]) },
-		Words: func(i int) string { return c.words(c.rows[i]) },
-		Detail: func(i int) []string {
-			return c.detail(c.rows[i], c.list.Cut(i, 2))
-		},
-		Empty: func() string {
-			if c.list.Query() != "" {
-				return "No tool matches “" + c.list.Query() + "”."
+		Group:  func(i int) string { return c.heading(c.rows[i]) },
+		Words:  func(i int) string { return c.words(c.rows[i]) },
+		Detail: func(i int) []string { return c.detail(c.rows[i]) },
+		Facts: func(i int) []render.Fact {
+			switch r := c.rows[i]; {
+			case r.place != nil:
+				return placeFacts(r.place)
+			case r.set != nil:
+				return []render.Fact{{Label: "Made of", Value: strings.Join(r.set.GetMembers(), ", ")}}
 			}
-			return tui.Waiting(c.loaded, c.err, "No tools are installed.")
+			return c.options.Facts(c.rows[i].setting)
 		},
+		Empty: func() string { return tui.Waiting(c.loaded, c.err, "No tools yet.") },
 		Free:  map[string]bool{"hub.refresh": true},
 		Hints: func(_ *cards.List, i int) []wm.Hint { return c.hints(i) },
 		Actions: map[string]func(*cards.List, int) tea.Cmd{
@@ -202,12 +197,12 @@ func (c *catalog) open(argument string) tea.Cmd {
 					return c.enter(group, name)
 				}
 			}
-			return c.hub.Fail("No tool is called " + name + ".")
+			return c.hub.Fail("There is no tool " + name + ".")
 		}
 		// One place opens its page, where the toolsets it gets are turned on and off
 		if name, ok := strings.CutPrefix(argument, PlaceOf); ok {
 			if c.spot(name) == nil {
-				return c.hub.Fail("No place is called " + name + ".")
+				return c.hub.Fail("There is no place " + name + ".")
 			}
 			return c.placePage(name)
 		}
@@ -216,35 +211,41 @@ func (c *catalog) open(argument string) tea.Cmd {
 				return c.enter(group, "")
 			}
 		}
-		return c.hub.Fail("No group of tools is called " + argument + ".")
+		return c.hub.Fail("There is no tool group " + argument + ".")
 	}))
 }
 
 func (c *catalog) load() tea.Cmd { return c.read(false, nil) }
 
-// Reads the tools and their groups again, then runs then. A read the user asked for shows a spinner under the rows it reads again
+// read reads the tools and their groups again, then runs then. A read the user asked for shows a busy note in the foot. A failed read
+// raises a toast with the reason when the failure is new or the user asked for the read.
 func (c *catalog) read(busy bool, then func() tea.Cmd) tea.Cmd {
+	note := 0
 	if busy {
-		c.hub.Busy("Reading the tools...")
+		note = c.hub.Busy("Reading the tools...")
 	}
 	return tui.Async(func() func() tea.Cmd {
 		response, err := c.service.List(c.kit.Env.Ctx, &toolsv1.ListRequest{Profile: c.profile})
 		return func() tea.Cmd {
-			if busy && c.hub.Waiting() {
-				c.hub.Quiet()
+			if busy {
+				c.hub.Over(note)
+			}
+			var failed tea.Cmd
+			if err != nil && (busy || c.err == nil || tui.Reason(err) != tui.Reason(c.err)) {
+				failed = c.hub.Fail(tui.Reason(err))
 			}
 			c.err, c.loaded = err, true
 			if err == nil {
 				c.groups, c.tools, c.searching = response.GetGroups(), response.GetTools(), response.GetSearching()
-				c.sets, c.places, c.problems = response.GetSets(), response.GetPlaces(), response.GetProblems()
+				c.sets, c.places = response.GetSets(), response.GetPlaces()
 				c.index()
 			}
 			c.list.Refresh()
 			c.views.Refresh()
 			if then != nil {
-				return then()
+				return tea.Batch(failed, then())
 			}
-			return nil
+			return failed
 		}
 	})
 }
@@ -300,18 +301,6 @@ func (c *catalog) order(searching bool) []row {
 		rows = append(rows, row{advanced: true})
 	}
 	return rows
-}
-
-// What is wrong with the toolsets that the row of no toolset says, such as a toolset of the user's own left out for the name of one
-// icebath has, which is listed nowhere else on the page
-func (c *catalog) unlisted() []string {
-	var out []string
-	for _, problem := range c.problems {
-		if !slices.ContainsFunc(c.sets, func(set *toolsv1.Set) bool { return slices.Contains(set.GetProblems(), problem) }) {
-			out = append(out, problem)
-		}
-	}
-	return out
 }
 
 // Group of the title as last read, nil for none
@@ -411,7 +400,7 @@ func (c *catalog) words(r row) string {
 }
 
 // Lines under the list about the row in hand, never what the row or the first line says
-func (c *catalog) detail(r row, cut bool) []string {
+func (c *catalog) detail(r row) []string {
 	t := c.kit.Env.Theme
 	switch {
 	case r.group != nil:
@@ -437,7 +426,7 @@ func (c *catalog) detail(r row, cut bool) []string {
 		}
 		return lines
 	case r.setting != nil:
-		return c.options.Detail(r.setting, cut)
+		return c.options.Detail(r.setting)
 	case r.search:
 		return c.searchDetail()
 	}

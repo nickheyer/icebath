@@ -17,18 +17,18 @@ func Register(registry *security.Registry) {
 }
 
 func (checks) Checks(*config.Config) []security.Check {
-	return []security.Check{{Name: "pet.index", Title: "Where pets are downloaded from", Run: index}}
+	return []security.Check{{Name: "pet.index", Title: "Pet download source", Run: index}}
 }
 
-// Whether the index of pets is read over plain HTTP, so someone on the network could hand over pets of their own making
+// index finds a pet index read over plain HTTP, which lets someone on the network swap in pets they made.
 func index(_ context.Context, cfg *config.Config) ([]security.Finding, error) {
 	address := store.IndexOf(cfg)
 	if !security.Cleartext(address) {
 		return nil, nil
 	}
-	return []security.Finding{{Severity: security.Low, Title: "The index of pets is read over plain HTTP",
+	return []security.Finding{{Severity: security.Low, Title: "The pet index is read over plain HTTP",
 		About: "Someone on the network between this computer and " + security.Shown(address) + " could change the list and the pets it " +
-			"names, and have icebath download and draw pictures of their choosing.",
+			"lists, and have icebath download and draw pictures of their choosing.",
 		Fix:     "Set Index to an https address in /settings, under Pet.",
 		Repairs: "Sets Index back to " + pet.Index + ".",
 		Repair: func(context.Context) (string, error) {

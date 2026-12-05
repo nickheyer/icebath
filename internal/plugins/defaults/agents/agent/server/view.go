@@ -19,10 +19,12 @@ import (
 // How often a window that shows a session another process runs reads its owner again, to learn when that process is gone
 const ownerRecheck = 5 * time.Second
 
-// Shows the window a session this process does not run as the store keeps it: how it stands, its committed messages, and each change of
-// them written from then on, by whatever process writes it. Nothing is taken: the window may write it when no live process runs it, and
-// its first write takes it. Once this process runs the session, the window joins its run from the last message it was shown
-func (a *Agent) view(ctx context.Context, session *sessionsv1.Session, client string, deliver func(*agentv1.WatchResponse) error) error {
+// view shows the window a session that this process does not run, from the store: its current state, its committed messages with its
+// stored notices in their places, and each change written after that, by whatever process writes it. The window joins the session's run,
+// from the last message and notice it was shown, once this process runs the session: when another window in this process takes it, and,
+// for a session in the window's scope (scoped), as soon as no live process runs it and it may be taken up for the window (shown), such as
+// when the process that ran it releases it or ends.
+func (a *Agent) view(ctx context.Context, session *sessionsv1.Session, client string, scoped bool, deliver func(*agentv1.WatchResponse) error) error {
 	store, err := a.store()
 	if err != nil {
 		return err
@@ -48,6 +50,8 @@ func (a *Agent) view(ctx context.Context, session *sessionsv1.Session, client st
 	}
 	id := session.GetId()
 	var shown []*sessionsv1.Message
+	// Notices shown so far, the first of those the store keeps for the session in its order
+	noted := 0
 	var told *agentv1.State
 	title, activity := session.GetTitle(), session.GetActivity()
 	tellState := func(session *sessionsv1.Session) error {
@@ -61,8 +65,9 @@ func (a *Agent) view(ctx context.Context, session *sessionsv1.Session, client st
 		told = state
 		return deliver(&agentv1.WatchResponse{Event: &agentv1.WatchResponse_State{State: state}})
 	}
-	// The messages as the store keeps them now against those the window was shown: what was taken back, changed and added since
-	tellMessages := func(messages []*sessionsv1.Message) error {
+	// The messages in the store now, compared with the messages the window was shown: what was taken back, changed and added since. The
+	// notices stored since the last look follow the added messages
+	tellMessages := func(messages []*sessionsv1.Message, notes []sessions.Note) error {
 		kept := 0
 		for kept < len(shown) && kept < len(messages) && shown[kept].GetId() == messages[kept].GetId() {
 			kept++
@@ -82,12 +87,50 @@ func (a *Agent) view(ctx context.Context, session *sessionsv1.Session, client st
 			}
 		}
 		for _, message := range messages[kept:] {
+			// A notice given before the message, which the window was not shown yet, goes in its place before it
+			for ; noted < len(notes) && notes[noted].After < message.GetId(); noted++ {
+				if err := deliver(noticeEvent(notes[noted].Text)); err != nil {
+					return err
+				}
+			}
 			if err := deliver(messageEvent(message)); err != nil {
 				return err
 			}
 			shown = append(shown, message)
 		}
+		for ; noted < len(notes); noted++ {
+			if err := deliver(noticeEvent(notes[noted].Text)); err != nil {
+				return err
+			}
+		}
 		return nil
+	}
+	// The notices the store keeps for the session, none while it can't be read, in which case the window is shown them at the next look
+	notesOf := func() []sessions.Note {
+		notes, err := store.Notes(ctx, id)
+		if err != nil || len(notes) < noted {
+			return nil
+		}
+		return notes
+	}
+	// The window joins the session's run once this process runs it, and the session is taken up for the window when that is allowed. It
+	// reports whether the window joined, and the error that ended its watch
+	join := func(read *sessionsv1.Session) (bool, error) {
+		r := a.here(id)
+		if r == nil && scoped && read != nil {
+			r, _ = a.shown(read, client)
+		}
+		if r == nil {
+			return false, nil
+		}
+		var after int64
+		if n := len(shown); n > 0 {
+			after = shown[n-1].GetId()
+		}
+		if err := a.watch(ctx, r, client, after, noted, deliver); !errors.Is(err, errUnwatched) {
+			return true, err
+		}
+		return false, nil
 	}
 	if err := tellState(session); err != nil {
 		return err
@@ -100,7 +143,7 @@ func (a *Agent) view(ctx context.Context, session *sessionsv1.Session, client st
 	if err != nil {
 		return err
 	}
-	if err := tellMessages(messages); err != nil {
+	if err := tellMessages(messages, notesOf()); err != nil {
 		return err
 	}
 	if activity != "" {
@@ -125,9 +168,13 @@ func (a *Agent) view(ctx context.Context, session *sessionsv1.Session, client st
 			return connect.NewError(connect.CodeUnavailable, "icebath is shutting down.")
 		case <-wake:
 		case <-due:
-			// One test of the owner's lock. The session is read again, and only its state told, once that process is gone
+			// The owner's lock is tested once. Once that process is gone, the session is read again, and the window takes it up or gets its new
+			// state
 			if owner := told.GetOwner(); owner != nil && !owner.GetHere() && !running.Live(a.config.Dir(), owner.GetProcess()) {
 				if read, err := store.Get(ctx, id); err == nil {
+					if joined, err := join(read); joined {
+						return err
+					}
 					if err := tellState(read); err != nil {
 						return err
 					}
@@ -144,14 +191,8 @@ func (a *Agent) view(ctx context.Context, session *sessionsv1.Session, client st
 		}
 		// This process runs the session now: the window joins its run past what it was shown, and goes on viewing it when the run was let go
 		// of before the window could join it
-		if r := a.here(id); r != nil {
-			var after int64
-			if n := len(shown); n > 0 {
-				after = shown[n-1].GetId()
-			}
-			if err := a.watch(ctx, r, client, after, deliver); !errors.Is(err, errUnwatched) {
-				return err
-			}
+		if joined, err := join(nil); joined {
+			return err
 		}
 		read, err := store.Get(ctx, id)
 		if errors.Is(err, sessions.ErrNotFound) {
@@ -173,7 +214,12 @@ func (a *Agent) view(ctx context.Context, session *sessionsv1.Session, client st
 				if shown, err = store.Messages(ctx, id, sessions.Display); err != nil {
 					shown = nil
 				}
+				noted = len(notesOf())
 			}
+		}
+		// A session that no live process runs any more, such as one its process released, is taken up for the window when that is allowed
+		if joined, err := join(read); joined {
+			return err
 		}
 		if read.GetTitle() != title {
 			title = read.GetTitle()
@@ -191,7 +237,7 @@ func (a *Agent) view(ctx context.Context, session *sessionsv1.Session, client st
 			return err
 		}
 		if messages, err := store.Messages(ctx, id, sessions.Display); err == nil {
-			if err := tellMessages(messages); err != nil {
+			if err := tellMessages(messages, notesOf()); err != nil {
 				return err
 			}
 		}

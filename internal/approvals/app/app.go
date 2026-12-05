@@ -8,7 +8,6 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"connectrpc.com/connect/v2"
-	"github.com/charmbracelet/x/ansi"
 
 	"github.com/nickheyer/icebath/v2/internal/app"
 	approvalsconfig "github.com/nickheyer/icebath/v2/internal/approvals/config"
@@ -44,8 +43,8 @@ const (
 // allowedHeading is the heading over the allowlist.
 const allowedHeading = "Allowed"
 
-// Cells an allowed command or kind takes in its row before it is cut
-const entryRoom = 40
+// entryColumns are the first view's columns: an option row's columns, an allowed command or kind in the first column.
+var entryColumns = []render.Column{{}, {}, {Flex: 1}}
 
 type screens struct{}
 
@@ -115,7 +114,8 @@ func command(kit *tui.Kit, service approvalsv1connect.ApprovalsServiceClient, ar
 		case approvalsconfig.Manual, approvalsconfig.Smart, approvalsconfig.Off:
 			mode = word
 		default:
-			return kit.WM.Toast("/approvals takes manual, smart or off. Add --session to change only this session.", wm.Warn, wm.DefaultToastTTL)
+			return kit.WM.Toast(word+" is not an approval mode. Give manual, smart or off, and --session to change only this session.", wm.Warn,
+				wm.DefaultToastTTL)
 		}
 	}
 	say := func(note string, err error) tea.Cmd {
@@ -158,7 +158,7 @@ type page struct {
 	kit      *tui.Kit
 	service  approvalsv1connect.ApprovalsServiceClient
 	settings configv1connect.ConfigServiceClient
-	// backends lists where commands run. The command check picks one.
+	// backends lists the places where commands run, for the command check's Where field.
 	backends terminalv1connect.BackendServiceClient
 	// profile is the page's profile. Empty means the active profile.
 	profile string
@@ -173,6 +173,8 @@ type page struct {
 	err     error
 	// asked counts page reads requested, heard is the last read answered, and told is the read the hub is waiting on (0 when idle).
 	asked, heard, told uint64
+	// note is the number of the busy note that a reread shows until told answers.
+	note int
 }
 
 // row is one page row: an option, the focused session's switch, an allowlist entry, an action row, or the advanced-options row with its
@@ -197,8 +199,7 @@ func (p *page) open(target string) tea.Cmd {
 		Key:     Screen,
 		Context: cards.HubContext,
 		Primary: "hub.use",
-		Intro:   p.intro,
-		Columns: configapp.Columns,
+		Columns: entryColumns,
 		Rows: func() [][]string {
 			shown = p.rows()
 			cells := make([][]string, len(shown))
@@ -208,7 +209,8 @@ func (p *page) open(target string) tea.Cmd {
 			return cells
 		},
 		Group:  func(i int) string { return group(shown[i]) },
-		Detail: func(i int) []string { return p.detail(shown[i], p.root.Cut(i, 2)) },
+		Detail: func(i int) []string { return p.detail(shown[i]) },
+		Facts:  func(i int) []render.Fact { return p.facts(shown[i]) },
 		Empty:  func() string { return tui.Waiting(p.loaded, p.err, "") },
 		Free:   map[string]bool{"hub.add": true, "hub.refresh": true},
 		Hints: func(_ *cards.List, i int) []wm.Hint {
@@ -238,15 +240,6 @@ func (p *page) open(target string) tea.Cmd {
 	p.options = configapp.NewRows(p.kit, hub, p.settings, p.profile)
 	p.watch(p.root)
 	return tea.Batch(cmd, p.load(func() tea.Cmd { return p.reach(target) }))
-}
-
-// Lines over the rows: what Approvals is for, then while something wins over Mode what it is
-func (p *page) intro() []string {
-	lines := []string{"When the agent must ask before it runs a command."}
-	if winning := p.listed.GetWinning(); p.loaded && p.err == nil && winning != "" {
-		lines = append(lines, render.Warm(winning, p.kit.Env.Theme))
-	}
-	return lines
 }
 
 // rows returns the first view's rows.
@@ -312,8 +305,7 @@ func (p *page) cells(r row) []string {
 	case r.skip:
 		return []string{approvalsconfig.SkipTitle, "", strs.OnOff(p.listed.GetSkipped())}
 	case r.entry != nil:
-		// A long command or kind is truncated in its row and shown in full below.
-		return []string{ansi.Truncate(r.entry.GetTitle(), entryRoom, t.Glyphs.Ellipsis), "", render.Dim(r.entry.GetThrough(), t)}
+		return []string{r.entry.GetTitle(), "", render.Dim(r.entry.GetThrough(), t)}
 	case r.act == actCommand:
 		return []string{"Command", opens, ""}
 	case r.act == actKind:
@@ -331,13 +323,16 @@ func (p *page) cells(r row) []string {
 }
 
 // detail returns the lines shown under the list for the selected row.
-func (p *page) detail(r row, cut bool) []string {
+func (p *page) detail(r row) []string {
 	t := p.kit.Env.Theme
 	switch {
+	case r.setting != nil && r.setting.GetKey() == approvalsconfig.Mode && p.listed.GetWinning() != "":
+		// The setting that overrides Mode shows with the Mode row's own lines
+		return append(slices.Clone(p.options.Detail(r.setting)), render.Warm(p.listed.GetWinning(), t))
 	case r.setting != nil:
-		return p.options.Detail(r.setting, cut)
+		return p.options.Detail(r.setting)
 	case r.skip:
-		lines := []string{"Run every command in this session without asking until you turn this off.", render.Dim("Also /yolo", t)}
+		lines := []string{"Run every command in this session without asking until you turn this off."}
 		if p.listed.GetLaunched() {
 			lines = append(lines, render.Warm("Locked. icebath started with ICEBATH_YOLO_MODE set.", t))
 		}
@@ -356,6 +351,14 @@ func (p *page) detail(r row, cut bool) []string {
 	return nil
 }
 
+// facts returns the labeled values for the selected row: a setting's facts, or the session switch's slash command.
+func (p *page) facts(r row) []render.Fact {
+	if r.skip {
+		return []render.Fact{{Label: "Command", Value: "/yolo"}}
+	}
+	return p.options.Facts(r.setting)
+}
+
 // entryDetail describes what an entry allows and what still asks. An entry that references a variable is shown as written, never expanded,
 // along with any of its variables that are unset.
 func (p *page) entryDetail(entry *approvalsv1.Entry) []string {
@@ -364,11 +367,11 @@ func (p *page) entryDetail(entry *approvalsv1.Entry) []string {
 	var lines []string
 	switch referring := config.Referencing(value); {
 	case entry.GetKind() == "kind" && referring:
-		lines = []string{"The agent may do the kind of action " + value + " names without asking."}
+		lines = []string{"The agent can do the kind of action that " + value + " expands to without asking."}
 	case entry.GetKind() == "kind":
-		lines = []string{"The agent may " + value + " without asking."}
+		lines = []string{"The agent can " + value + " without asking."}
 	case entry.GetKind() == "pattern" && referring:
-		lines = []string{"The agent runs every command that matches the pattern " + value + " reads as, without asking.",
+		lines = []string{"The agent runs every command matching the expanded pattern " + value + " without asking.",
 			render.Dim("* stands for anything, ? for one character.", t)}
 	case entry.GetKind() == "pattern":
 		lines = []string{"The agent runs every command that matches " + value + " without asking.",
@@ -456,12 +459,10 @@ func (p *page) load(then func() tea.Cmd) tea.Cmd {
 		response, err := p.service.List(p.kit.Env.Ctx, &approvalsv1.ListRequest{Profile: p.profile, Session: p.session})
 		return func() tea.Cmd {
 			return p.options.Load(func() tea.Cmd {
-				// The "reading again" note clears once this read answers. A note from other work in the meantime is kept.
+				// A reread's busy note ends when this read answers, and a note from other work in the meantime stays.
 				if p.told > 0 && at >= p.told {
 					p.told = 0
-					if p.hub.Waiting() {
-						p.hub.Quiet()
-					}
+					p.hub.Over(p.note)
 				}
 				if at <= p.heard {
 					if then == nil || err != nil || !p.loaded || p.err != nil {
@@ -476,8 +477,8 @@ func (p *page) load(then func() tea.Cmd) tea.Cmd {
 				}
 				p.refresh()
 				switch {
-				case err != nil && p.hub.Top() != p.root:
-					// The first view shows the reason instead of its rows. A view on top of it shows the reason below itself.
+				case err != nil && p.options.Err() == nil:
+					// One toast says why the read failed, and the failed option rows already raised it when they failed too
 					return p.hub.Fail(tui.Reason(err))
 				case then == nil || err != nil:
 					return nil
@@ -490,7 +491,7 @@ func (p *page) load(then func() tea.Cmd) tea.Cmd {
 
 // again rereads the page on request. The hub shows a busy note until the answer arrives.
 func (p *page) again() tea.Cmd {
-	p.hub.Busy("Reading the approvals again...")
+	p.note = p.hub.Busy("Reading the approvals again...")
 	cmd := p.load(nil)
 	p.told = p.asked
 	return cmd
@@ -623,9 +624,6 @@ func (p *page) allowKind() tea.Cmd {
 		Words: func(i int) string { return kinds[i].GetAbout() },
 		Detail: func(i int) []string {
 			var lines []string
-			if list.Cut(i, 0) {
-				lines = append(lines, strs.Capital(kinds[i].GetValue()))
-			}
 			if about := kinds[i].GetAbout(); about != "" {
 				lines = append(lines, render.Dim(strings.TrimSuffix(about, ".")+".", t))
 			}

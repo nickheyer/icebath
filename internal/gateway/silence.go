@@ -21,7 +21,7 @@ const unexpectedSilence = "The agent chose to say nothing, though this message w
 // What the agent is told of staying silent in a chat where it may leave any message alone, and in a chat of several people
 const (
 	silenceAny  = "You may leave a message in this chat unanswered: reply with only " + silenceWord + ", and nothing is posted."
-	silenceSome = "Not every message in this chat is meant for you. When a message that does not mention you needs no answer, reply with " +
+	silenceSome = "Not every message in this chat is meant for you. When a message that does not mention you does not need an answer, reply with " +
 		"only " + silenceWord + ", and nothing is posted."
 )
 

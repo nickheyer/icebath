@@ -22,7 +22,7 @@ func (s specs) Specs() []provider.Spec {
 		Shape:              shape,
 		Carriers:           []string{"reasoning_content", "reasoning"},
 		DisplayName:        lmstudioconfig.Title,
-		Description:        "Models that run on this computer in LM Studio",
+		Description:        "Models run on this computer",
 		BaseURL:            lmstudioconfig.BaseURL,
 		BaseURLEnv:         lmstudioconfig.BaseURLEnv,
 		Mode:               provider.ModeChatCompletions,

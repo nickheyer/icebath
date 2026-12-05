@@ -25,7 +25,7 @@ const usage = "[status|run|preview|stop|pause|resume|runs|undo <run>|changes [sk
 const guide = "/curator maintains agent-written skills: it marks idle skills as stale, archives unused skills and optionally merges overlapping skills. With no arguments, it shows status.\n" +
 	"Use run to start cleanup or preview to see planned changes. stop, pause and resume control the curator. runs shows run history, undo <run> reverses a run, changes [skill] shows edits, and revert <change> reverses one edit.\n" +
 	"pin, unpin, lock, unlock, adopt, archive and restore each act on one skill. prune <days> archives skills unused for that many days; purge <days> deletes skills archived that long ago.\n" +
-	"snapshots lists backups taken before runs. backup [reason] creates one. rollback [snapshot] [folder] restores all skills or a selected skill folder, using the latest snapshot when none is specified."
+	"snapshots lists backups taken before runs. backup [reason] creates a backup. rollback [snapshot] [folder] restores all skills or a selected skill folder, using the latest snapshot by default."
 
 // Runs and changes the lists of the command show, newest first
 const shown = 10
@@ -56,7 +56,7 @@ func (c commands) answer(ctx context.Context, call *slash.Call) (string, error) 
 		return guide, nil
 	}
 	if call.Config == nil {
-		return "", errors.New("/curator runs in a session, and this one has none.")
+		return "", errors.New("/curator needs a session, and there isn't one here.")
 	}
 	cfg := call.Config
 	verb := ""
@@ -90,7 +90,7 @@ func (c commands) answer(ctx context.Context, call *slash.Call) (string, error) 
 	case "runs":
 		return c.runs(cfg), nil
 	case "undo":
-		id, err := given.One("Name the run by its id, which /curator runs gives.")
+		id, err := given.One("Give the run's id, which /curator runs lists.")
 		if err != nil {
 			return "", err
 		}
@@ -98,16 +98,16 @@ func (c commands) answer(ctx context.Context, call *slash.Call) (string, error) 
 	case "changes":
 		return c.changes(cfg, given.Rest(0))
 	case "revert":
-		id, err := given.One("Name the change by its id, which /curator changes gives.")
+		id, err := given.One("Give the change's id, which /curator changes lists.")
 		if err != nil {
 			return "", err
 		}
 		if err := c.curator.Revert(ctx, cfg, id); err != nil {
 			return "", fmt.Errorf("The change could not be taken back. %s", strs.Full(err.Error()))
 		}
-		return "The change is taken back. What was there is kept as a change of its own, so this can be taken back too.", nil
+		return "The change was reverted. The revert is recorded as a new change, so you can revert it too.", nil
 	case "pin", "unpin", "lock", "unlock", "adopt", "archive", "restore":
-		name, err := given.One("Name the skill.")
+		name, err := given.One("Give the skill's name.")
 		if err != nil {
 			return "", err
 		}
@@ -189,17 +189,22 @@ func (c commands) preview(ctx context.Context, cfg *config.Config) (string, erro
 	for _, merge := range run.Merges {
 		merges = append(merges, merge.From+" into "+merge.Into)
 	}
+	// Each part is a Markdown list item, so the chat shows one per line instead of folding them into one paragraph
+	var parts []string
 	for _, part := range []struct {
 		title string
 		names []string
 	}{{"To mark stale", run.Stale}, {"Back in use", run.Revived}, {"To archive", run.Archived}, {"To delete from the archive", run.Deleted},
-		{"To merge", merges}, {"To make", run.Created}, {"To change", run.Changed}} {
+		{"To merge", merges}, {"To create", run.Created}, {"To change", run.Changed}} {
 		if len(part.names) > 0 {
-			lines = append(lines, part.title+": "+strs.And(part.names)+".")
+			parts = append(parts, "- "+part.title+": "+strs.And(part.names)+".")
 		}
 	}
+	if len(parts) > 0 {
+		lines = append(append(lines, ""), parts...)
+	}
 	if words := strings.TrimSpace(run.Words); words != "" {
-		lines = append(lines, "", "What the merge pass would do:", words)
+		lines = append(lines, "", "**What the merge pass would do**", "", words)
 	}
 	return strings.Join(lines, "\n"), nil
 }
@@ -210,7 +215,7 @@ func (c commands) runs(cfg *config.Config) string {
 	if len(history) == 0 {
 		return "The curator has no runs yet."
 	}
-	lines := []string{"**Runs of the curator, newest first:**"}
+	lines := []string{"**Curator runs, newest first:**"}
 	for _, run := range history[:min(len(history), shown)] {
 		kind := "Run"
 		switch {
@@ -221,7 +226,7 @@ func (c commands) runs(cfg *config.Config) string {
 		}
 		lines = append(lines, fmt.Sprintf("- `%s` %s, %s: %s", run.ID, kind, render.Relative(run.Started), run.Summary()))
 	}
-	return strings.Join(append(lines, "", "/curator undo <run> puts every change of a run back."), "\n")
+	return strings.Join(append(lines, "", "/curator undo <run> reverts every change a run made."), "\n")
 }
 
 // The newest changes to the skills, or to one skill, each with its id, who made it and what it did
@@ -271,21 +276,21 @@ func (c commands) snapshots(cfg *config.Config) (string, error) {
 		return "", err
 	}
 	if len(snaps) == 0 {
-		return "No snapshots of the skills yet. A run that changes them takes one first, and /curator backup takes one now.", nil
+		return "No skill snapshots yet.", nil
 	}
-	lines := []string{"**Snapshots of the skills, newest first:**"}
+	lines := []string{"**Skill snapshots, newest first:**"}
 	for _, snap := range snaps {
 		lines = append(lines, fmt.Sprintf("- `%s` %s: %s, %s in %s.", snap.ID, render.Relative(snap.Created), cmp.Or(snap.Reason, "Taken by hand"),
 			strs.Count(snap.SkillFiles, "skill"), render.Bytes(snap.Bytes)))
 	}
-	return strings.Join(append(lines, "", "/curator rollback <snapshot> [folder] puts every skill, or the skill of the folder, back."),
+	return strings.Join(append(lines, "", "/curator rollback <snapshot> [folder] restores every skill, or only the skill in that folder."),
 		"\n"), nil
 }
 
 // Puts the skills back as the snapshot named holds them, the newest when none is, or the one skill of the folder
 func (c commands) rollback(ctx context.Context, cfg *config.Config, given slash.Given) (string, error) {
 	if len(given.Words) > 2 {
-		return "", given.Wrong("Name the snapshot, and the folder of one skill if only it goes back.")
+		return "", given.Wrong("Give the snapshot, and a skill's folder to restore only that skill.")
 	}
 	id, folder := "", ""
 	if len(given.Words) > 0 {
@@ -300,7 +305,7 @@ func (c commands) rollback(ctx context.Context, cfg *config.Config, given slash.
 			return "", err
 		}
 		if len(snaps) == 0 {
-			return "", errors.New("There is no snapshot of the skills to put back. /curator backup takes one.")
+			return "", errors.New("There is no skill snapshot to restore. Create a snapshot with /curator backup.")
 		}
 		id = snaps[0].ID
 	}

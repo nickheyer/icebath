@@ -73,7 +73,7 @@ func TestRendererBringsTheTerminalToEveryFrame(t *testing.T) {
 	rng := rand.New(rand.NewPCG(3, 5))
 	texts := []string{" ", " ", " ", "a", "b", "x", "▀", "▄", "▌", "│"}
 	tones := []Color{0, 0, RGB(200, 30, 30), RGB(20, 40, 200)}
-	// A cell of ordinary text in a few colors, and one of a picture, in colors no other cell has
+	// plain draws a cell of ordinary text in a few colors, and pictured draws a picture cell in random colors that other cells do not share
 	plain := func() drawn {
 		return drawn{text: texts[rng.IntN(len(texts))], fg: tones[rng.IntN(len(tones))], bg: tones[rng.IntN(len(tones))]}
 	}

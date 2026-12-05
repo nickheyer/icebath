@@ -14,7 +14,8 @@ const (
 	// Fewest and most members a room seats for its discussions
 	MinMembers = 2
 	MaxMembers = 6
-	// Most bytes of the text of a message of the user and of a reply
+	// MaxTextBytes is the byte limit for a user's message text and a reply's text, which keeps every event within the room log's event limit
+	// that each icebath keeping the room enforces
 	MaxTextBytes = 64 << 10
 	// Thread of a message that names none
 	Thread = "main"

@@ -75,7 +75,7 @@ func (commands) Commands(conn *connect.Client) []*cobra.Command {
 	setup := &cobra.Command{
 		Use:   "setup",
 		Short: "Save your Camofox server's address",
-		Long: "Saves your Camofox server's address, and an API key when it needs one, in this profile. icebath does not install or " +
+		Long: "Saves your Camofox server's address and optional API key in this profile. icebath does not install or " +
 			"start Camofox. The agent can use the Camofox browser tools from its next reply.",
 		Example: "  icebath camofox setup --url http://localhost:9377",
 		Args:    cobra.NoArgs,

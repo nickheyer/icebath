@@ -39,9 +39,9 @@ func listen(setting config.Setting) bool {
 	return name == "listen" || strings.HasSuffix(name, "_listen")
 }
 
-// Every chat app of the profile that is on, walked setting by setting: an address of its service it has by default that is plain on
-// another computer sends what the app sends, its token or key with it where it keeps one, where others on the network read it. A port it
-// takes posts on that other computers reach takes them unencrypted
+// connections checks each enabled chat app in the profile, setting by setting. A default service address that uses plain HTTP or
+// WebSocket to another computer exposes the app's traffic, including its token or key, to the network. A listening port that other
+// computers reach accepts posts unencrypted.
 func (c checks) connections(_ context.Context, cfg *config.Config) ([]security.Finding, error) {
 	var out []security.Finding
 	for _, app := range c.gateway.Access(cfg) {
@@ -67,7 +67,7 @@ func (c checks) connections(_ context.Context, cfg *config.Config) ([]security.F
 					Title: app.Title + " is reached unencrypted at " + security.Shown(value),
 					About: "The " + app.Title + " " + setting.Title + " setting uses plain HTTP or WebSocket to another computer, so chat messages " +
 						"cross the network unencrypted.",
-					Fix: "Give " + setting.Title + " an address that starts with https or wss in the settings of " + app.Title + ", or reach " +
+					Fix: "Give " + setting.Title + " an address that starts with https or wss in the " + app.Title + " settings, or reach " +
 						"the service through an SSH tunnel to its own 127.0.0.1."}
 				if keyed {
 					finding.Severity = security.High
@@ -86,7 +86,7 @@ func (c checks) connections(_ context.Context, cfg *config.Config) ([]security.F
 					Title: app.Title + " takes posts from other computers over plain HTTP",
 					About: "The " + app.Title + " " + title + " setting is " + written + ", so the service's posts, and anything else sent from the " +
 						"network, arrive unencrypted on an exposed port.",
-					Fix: "Set " + title + " to " + local + " in the settings of " + app.Title + ", and forward the posts to it with a tunnel " +
+					Fix: "Set " + title + " to " + local + " in the " + app.Title + " settings, and forward the posts to it with a tunnel " +
 						"or a proxy that adds HTTPS.",
 					Repairs: "Sets " + title + " to " + local + ".",
 					Repair: func(context.Context) (string, error) {

@@ -29,9 +29,9 @@ type (
 	EngineOutcome = protocolv1.EngineOutcome
 )
 
-// Engine of one session, made by the New of a ContextEngine as icebath opens one. Embed EngineBase for every method an engine leaves to
-// the defaults, and write Due, Compress and State, which every engine answers. Each method returning an error that icebath does not get in
-// time is answered by icebath's own compressor, which the user is told of
+// Engine is the context engine for one session, created by a ContextEngine's New when icebath opens the session. An engine embeds
+// EngineBase for every method that keeps the default behavior, and implements Due, Compress and State, which every engine must answer.
+// When a method returns an error or does not answer in time, icebath's built-in compressor handles the call and the user is notified
 type Engine interface {
 	// Takes the session's model, window and settings as they change
 	Bind(ctx context.Context, env *EngineEnv) error

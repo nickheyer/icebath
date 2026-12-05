@@ -26,7 +26,7 @@ func (c *compressor) feasibility(ctx context.Context, env *contexts.Env) error {
 	if err != nil {
 		configured := strings.TrimSpace(env.Config.GetString("auxiliary." + Task + ".provider"))
 		message := "⚠ No helper model can summarize long sessions, so their older messages are cut without a summary. Connect a provider " +
-			"with /providers, or set one in /settings under Helper models › Summaries."
+			"with /providers, or set a summary model in /settings under Helper models › Summaries."
 		if configured != "" && configured != "auto" {
 			// The provider is named as the settings write it, never with the value of a variable it names
 			named := strings.TrimSpace(cast.ToString(env.Config.Written("auxiliary." + Task + ".provider")))

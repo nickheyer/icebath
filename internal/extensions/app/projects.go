@@ -44,8 +44,12 @@ func (s *extensions) projectsPage() tea.Cmd {
 		return tui.Async(func() func() tea.Cmd {
 			got, err := s.service.Projects(ctx, &extensionsv1.ProjectsRequest{Profile: s.profile, Folder: folder})
 			return func() tea.Cmd {
-				loaded, failed, response = true, err, got
-				rows = nil
+				loaded, failed = true, err
+				if err != nil {
+					view.Refresh()
+					return s.hub.Fail(tui.Reason(err))
+				}
+				response, rows = got, nil
 				for _, e := range got.GetExtensions() {
 					rows = append(rows, placeRow{extension: e, here: true})
 				}
@@ -74,16 +78,10 @@ func (s *extensions) projectsPage() tea.Cmd {
 		Shared:  []string{extensionsContext},
 		Primary: "hub.use",
 		Intro: func() []string {
-			lines := []string{"A project can keep extensions in its " + projectplaces.Holder + " folder. Each runs only in that project's " +
-				"sessions once you allow it, and asks again whenever its files change."}
-			if response != nil && !response.GetOn() {
-				lines = append(lines, render.Warm("Project extensions is off in the Extensions settings, so none are loaded.", s.kit.Env.Theme))
-			}
-			if root := response.GetRoot(); root != "" {
-				lines = append(lines, render.Dim("This window works in the project at "+root+".", s.kit.Env.Theme))
-			}
-			return lines
+			return []string{"Extensions in a project's " + projectplaces.Holder + " folder run in its sessions after you allow them."}
 		},
+		// The window's project sits in the frame's trailer, so it moves no row when the page learns it
+		Status:  func() string { return response.GetRoot() },
 		Columns: configapp.Columns,
 		Rows: func() [][]string {
 			t := s.kit.Env.Theme
@@ -114,24 +112,34 @@ func (s *extensions) projectsPage() tea.Cmd {
 				return nil
 			}
 			if r := rows[i].refused; r != nil {
-				return []string{r.GetDir(), strs.Full(r.GetWhy())}
+				return []string{strs.Full(r.GetWhy())}
 			}
 			e := rows[i].extension
-			lines := []string{e.GetDir()}
+			var lines []string
 			if why := e.GetWhy(); why != "" {
 				lines = append(lines, strs.Full(why))
 			}
 			if d := e.GetDescription(); d != "" {
 				lines = append(lines, strs.Full(d))
 			}
-			lines = append(lines, e.GetReview()...)
-			for _, setting := range e.GetSettings() {
-				lines = append(lines, setting.GetTitle()+": "+setting.GetValue())
+			return append(lines, e.GetReview()...)
+		},
+		Facts: func(i int) []render.Fact {
+			if i < 0 || i >= len(rows) {
+				return nil
 			}
-			return lines
+			if r := rows[i].refused; r != nil {
+				return []render.Fact{{Label: "Folder", Value: r.GetDir()}}
+			}
+			e := rows[i].extension
+			facts := []render.Fact{{Label: "Folder", Value: e.GetDir()}}
+			for _, setting := range e.GetSettings() {
+				facts = append(facts, render.Fact{Label: setting.GetTitle(), Value: setting.GetValue()})
+			}
+			return facts
 		},
 		Empty: func() string {
-			return tui.Waiting(loaded, failed, "No project has extensions awaiting or holding a decision.")
+			return tui.Waiting(loaded, failed, "No project extensions yet.")
 		},
 		Free: map[string]bool{"hub.refresh": true},
 		Hints: func(_ *cards.List, i int) []wm.Hint {
@@ -180,7 +188,7 @@ func (s *extensions) projectsPage() tea.Cmd {
 				if on {
 					word = "on"
 				}
-				return act("Turning "+e.GetName()+" "+word+"...", e.GetName()+" is "+word+" in its project.", func() error {
+				return act("Turning "+e.GetName()+" "+word+"...", "Turned "+e.GetName()+" "+word+" in its project.", func() error {
 					_, err := s.service.TurnProject(s.kit.Env.Ctx, &extensionsv1.TurnProjectRequest{Profile: s.profile, Dir: e.GetDir(), On: on})
 					return err
 				})
@@ -190,7 +198,7 @@ func (s *extensions) projectsPage() tea.Cmd {
 					return nil
 				}
 				e := rows[i].extension
-				return act("Forgetting "+e.GetName()+"...", "Forgot what you said of "+e.GetName()+". A session working in its project asks again.",
+				return act("Forgetting "+e.GetName()+"...", "Forgot your decision for "+e.GetName()+", so its project's sessions ask again.",
 					func() error {
 						_, err := s.service.ForgetProject(s.kit.Env.Ctx, &extensionsv1.ProjectExtensionRequest{Profile: s.profile, Folder: folder,
 							Dir: e.GetDir()})
@@ -229,10 +237,10 @@ func (s *extensions) allowPlace(folder string, e *extensionsv1.ProjectExtension,
 		{ID: "allow", Title: "Allow it", Detail: "For its current files. It asks again when they change", Verb: "Allow"},
 		{ID: "off", Title: "Disable", Detail: "It stays off until you turn it on here", Verb: "Disable"},
 	}
-	question := strings.Join(append([]string{"The project at " + e.GetRoot() + " keeps this extension."}, e.GetReview()...), "\n")
+	question := strings.Join(append([]string{"The project at " + e.GetRoot() + " contains this extension."}, e.GetReview()...), "\n")
 	return f.PickVerb(question, choices, "off", "Allow", func(choice tui.Choice) tea.Cmd {
 		on := choice.ID == "allow"
-		s.hub.Busy("Saving your word...")
+		s.hub.Busy("Saving your decision...")
 		return tui.Call(s.hub, func() (*extensionsv1.ProjectExtensionResponse, error) {
 			return s.service.AllowProject(s.kit.Env.Ctx, &extensionsv1.ProjectExtensionRequest{Profile: s.profile, Folder: folder, Dir: e.GetDir(),
 				On: on})
@@ -274,7 +282,7 @@ func (s *extensions) placeSettings(folder string, e *extensionsv1.ProjectExtensi
 				}
 				return struct{}{}, nil
 			}, func(struct{}) tea.Cmd {
-				return tea.Batch(f.End(), s.hub.Done("Saved the settings of "+e.GetName()+"."), reload())
+				return tea.Batch(f.End(), s.hub.Done("Saved "+e.GetName()+"'s settings."), reload())
 			})
 		})
 }

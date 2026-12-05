@@ -76,27 +76,28 @@ func changed(place *toolsv1.Place) bool {
 	return place.GetBase() != place.GetBundle() || len(place.GetOn()) > 0 || len(place.GetOff()) > 0
 }
 
-// Lines under the list about a place
+// placeDetail returns the lines under the list about a place: what it is, whether it accepts other toolsets, and its problems. Its facts
+// follow.
 func (c *catalog) placeDetail(place *toolsv1.Place) []string {
 	t := c.kit.Env.Theme
 	lines := []string{strs.Full(place.GetAbout())}
-	lines = append(lines, "Starts from "+place.GetBase()+".")
-	if place.GetBase() != place.GetBundle() {
-		lines[len(lines)-1] = fmt.Sprintf("Starts from %s, in place of %s, which it comes with.", place.GetBase(), place.GetBundle())
-	}
 	if !place.GetOpen() {
-		lines = append(lines, "Nothing else is added, including plugin and server toolsets.")
-	}
-	if on := place.GetOn(); len(on) > 0 {
-		lines = append(lines, "Turned on here: "+strings.Join(on, ", ")+".")
-	}
-	if off := place.GetOff(); len(off) > 0 {
-		lines = append(lines, "Turned off here: "+strings.Join(off, ", ")+".")
+		lines = append(lines, "No other toolsets are added, including plugin and server toolsets.")
 	}
 	for _, problem := range place.GetProblems() {
 		lines = append(lines, render.Warm(problem, t))
 	}
 	return lines
+}
+
+// placeFacts returns a place's labeled values: its starting toolset, and the toolsets turned on and off there.
+func placeFacts(place *toolsv1.Place) []render.Fact {
+	base := place.GetBase()
+	if base != place.GetBundle() {
+		base += ", instead of its own " + place.GetBundle()
+	}
+	return []render.Fact{{Label: "Starts from", Value: base}, {Label: "Turned on", Value: strings.Join(place.GetOn(), ", ")},
+		{Label: "Turned off", Value: strings.Join(place.GetOff(), ", ")}}
 }
 
 // Cells of a toolset's row: its name, and how many tools it comes to or what is wrong with it
@@ -112,15 +113,12 @@ func (c *catalog) setCells(set *toolsv1.Set) []string {
 	return []string{set.GetName(), "", said}
 }
 
-// Lines under the list about a toolset: what it is for, what it is made of and what is wrong with it
+// setDetail returns the lines under the list about a toolset: its purpose, where it is on, and its problems. Its members are a fact.
 func (c *catalog) setDetail(set *toolsv1.Set) []string {
 	t := c.kit.Env.Theme
 	var lines []string
 	if about := set.GetAbout(); about != "" {
 		lines = append(lines, strs.Full(about))
-	}
-	if members := set.GetMembers(); len(members) > 0 {
-		lines = append(lines, "Made of "+strings.Join(members, ", ")+".")
 	}
 	switch {
 	case set.GetOff():
@@ -159,9 +157,10 @@ func (c *catalog) placePage(name string) tea.Cmd {
 		Context: cards.HubContext,
 		Primary: "hub.use",
 		Pick:    true,
+		// The place's description sits over the rows, so no row moves when the tools are read
 		Intro: func() []string {
 			if place := c.spot(name); place != nil {
-				return c.placeDetail(place)
+				return []string{strs.Full(place.GetAbout())}
 			}
 			return nil
 		},
@@ -190,7 +189,7 @@ func (c *catalog) placePage(name string) tea.Cmd {
 			}
 			return []string{lines[i].tool.GetFrom() + "."}
 		},
-		Empty: func() string { return "No place is called " + name + " now." },
+		Empty: func() string { return "There is no place " + name + "." },
 		Hints: func(_ *cards.List, i int) []wm.Hint {
 			if i < 0 || i >= len(lines) {
 				return nil
@@ -308,7 +307,7 @@ func (c *catalog) spotCells(name string, l spotLine) []string {
 // Changes the tools of the place through the one function that does it, saying what it said, then reads the tools again
 func (c *catalog) arrange(name string, request *toolsv1.ArrangeRequest) tea.Cmd {
 	request.Profile, request.Place = c.profile, name
-	c.hub.Busy("Changing the tools of " + c.placeTitle(name) + "...")
+	c.hub.Busy("Changing the tools for " + c.placeTitle(name) + "...")
 	return tui.Call(c.hub, func() (*toolsv1.ArrangeResponse, error) {
 		return c.service.Arrange(c.kit.Env.Ctx, request)
 	}, func(r *toolsv1.ArrangeResponse) tea.Cmd {

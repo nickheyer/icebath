@@ -194,7 +194,7 @@ func (x *StatusResponse) GetLeast() string {
 // A provider of the profile
 type Provider struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Name in the profile, and the title a person knows it by
+	// Name in the profile, and the title a user knows it by
 	Name  string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
 	Title string `protobuf:"bytes,2,opt,name=title,proto3" json:"title,omitempty"`
 	// Its request format is the Codex app
@@ -820,7 +820,7 @@ func (x *SignInRequest) GetDevice() bool {
 
 type SignInResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Where the person signs in, and the code they type there for a sign-in by code
+	// Where the user signs in, and the code they type there for a sign-in by code
 	Url           string `protobuf:"bytes,1,opt,name=url,proto3" json:"url,omitempty"`
 	Code          string `protobuf:"bytes,2,opt,name=code,proto3" json:"code,omitempty"`
 	unknownFields protoimpl.UnknownFields

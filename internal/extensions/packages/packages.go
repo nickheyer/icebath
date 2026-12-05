@@ -68,7 +68,7 @@ func toolchain(pin packages.Pin) packages.Package {
 					}
 				}
 			}
-			return "", fmt.Errorf("Go publishes no digest of %s.", path.Base(url))
+			return "", fmt.Errorf("Go does not publish a digest for %s.", path.Base(url))
 		},
 	}
 }

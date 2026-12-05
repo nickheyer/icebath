@@ -148,7 +148,7 @@ var (
 	errStopped = errors.New("You stopped the curator.")
 	errMoved   = errors.New("The profile's folder moved or went, so the curator stopped.")
 	// The profile is no longer there, so nothing of it is written where its folder was
-	errGone = errors.New("The profile is no longer there, so nothing of the curator was saved.")
+	errGone = errors.New("The profile no longer exists, so the curator's work was not saved.")
 )
 
 // The curator of every profile, its merge pass a run of the runner host on the model its helper task names
@@ -177,7 +177,7 @@ func (*Curator) Sources() []runner.Source {
 
 // The curator as a service of this icebath
 func (c *Curator) Service() runner.Service {
-	return runner.Service{Name: "curator", Title: "Curator", About: "Tidies the skills of the profiles this icebath runs when a run is due",
+	return runner.Service{Name: "curator", Title: "Curator", About: "Tidies the skills in this icebath's profiles when a run is due",
 		Claims: true}
 }
 
@@ -222,7 +222,7 @@ func (c *Curator) Stop(name string) error {
 	case <-g.done:
 		return nil
 	case <-time.After(stopWait):
-		return errors.New("The curator's run of the profile did not stop in time.")
+		return errors.New("The curator's run on the profile did not stop in time.")
 	}
 }
 
@@ -232,7 +232,7 @@ func (c *Curator) Holds(name string) string {
 	if err != nil || !c.running(cfg) {
 		return ""
 	}
-	return "The curator is tidying the skills of the profile. Stop it in Curator, or wait for it to end."
+	return "The curator is tidying the profile's skills. Stop it in Curator, or wait for it to end."
 }
 
 func (c *Curator) scope(cfg *config.Config) *skills.Scope { return c.skills.Scope(cfg, "") }
@@ -356,7 +356,7 @@ func (c *Curator) due(ctx context.Context, cfg *config.Config, now time.Time) bo
 		return false
 	}
 	// A run calls models through every cluster of skills, so it waits for the wall as On battery says of upkeep
-	return !power.Held(cfg, power.Upkeep, "The curator's run of "+cfg.Profile())
+	return !power.Held(cfg, power.Upkeep, "The curator run for "+cfg.Profile())
 }
 
 // Starts a run of the profile in the background, or a preview that changes nothing: emit hears each step as it goes and ended the run once
@@ -387,7 +387,7 @@ func (c *Curator) Begin(cfg *config.Config, preview bool, emit func(Event), ende
 	c.mu.Unlock()
 	host.Go(name, func(context.Context) {
 		run, err := c.run(ctx, cfg, preview, emit)
-		// A run that icebath, the user or a move of the profile stopped needs no telling
+		// A run stopped by icebath, the user or a profile move does not need a notification
 		interrupted := ctx.Err() != nil
 		c.mu.Lock()
 		if c.going[name] == g {
@@ -437,7 +437,7 @@ func (c *Curator) Halt(cfg *config.Config) (string, error) {
 	c.mu.Unlock()
 	if g != nil {
 		g.stop(errStopped)
-		return "The curator stops. What it did so far is kept in Runs.", nil
+		return "The curator is stopping. Its changes so far are saved in Runs.", nil
 	}
 	host := c.runner.Host()
 	asked := 0
@@ -448,9 +448,9 @@ func (c *Curator) Halt(cfg *config.Config) (string, error) {
 	}
 	switch {
 	case asked > 0:
-		return "The curator stops in the icebath that runs it. What it did so far is kept in Runs.", nil
+		return "The curator is stopping in the icebath running it. Its changes so far are saved in Runs.", nil
 	case c.running(cfg):
-		return "", errors.New("Another icebath is looking over the skills of the profile, which takes only a moment.")
+		return "", errors.New("Another icebath is checking the profile's skills, which takes only a moment.")
 	}
 	return "", ErrIdle
 }
@@ -603,7 +603,7 @@ func (c *Curator) transitions(ctx context.Context, cfg *config.Config, scope *sk
 		if record == nil {
 			if !run.Preview {
 				if err := origins.Seen(ctx, name); err != nil {
-					warn("The clock of "+name+" did not start.", err)
+					warn("The stale timer for "+name+" did not start.", err)
 				}
 			}
 			continue
@@ -616,7 +616,7 @@ func (c *Curator) transitions(ctx context.Context, cfg *config.Config, scope *sk
 		if bundled && record.UseCount == 0 && record.Activity() == "" && record.FirstSeenAt == "" {
 			if !run.Preview {
 				if err := scope.Reanchor(ctx, name); err != nil {
-					warn("The clock of "+name+" did not start.", err)
+					warn("The stale timer for "+name+" did not start.", err)
 				}
 			}
 			continue
@@ -713,7 +713,7 @@ func (c *Curator) candidates(scope *skills.Scope, needed needs) []string {
 		}
 		lines = append(lines, fmt.Sprintf("- %s (%s): used %s, viewed %d, patched %d, last active %s. %s", entry.Name,
 			cmp.Or(record.State, skills.StateActive), strs.Count(int(record.UseCount), "time"), record.ViewCount, record.PatchCount, last,
-			strs.Clip(strs.Line(entry.Description), 160)))
+			strs.Line(entry.Description)))
 	}
 	slices.Sort(lines)
 	return lines
@@ -730,7 +730,7 @@ type route struct {
 func (c *Curator) route(cfg *config.Config) (route, string) {
 	held := auxiliary.Held(cfg, c.providers, curatorconfig.Task)
 	if held.Missing != "" {
-		return route{effort: held.Effort, speed: held.Speed}, "The helper model of the curator names " + held.Missing + ", which this " +
+		return route{effort: held.Effort, speed: held.Speed}, "The curator's helper model is set to " + held.Missing + ", which this " +
 			"profile no longer has, so the merge pass runs on the profile's own model."
 	}
 	return route{provider: held.Provider, model: held.Model, effort: held.Effort, speed: held.Speed}, ""
@@ -788,7 +788,7 @@ func (c *Curator) merge(ctx context.Context, cfg *config.Config, scope *skills.S
 				if store, err := c.sessions.Of(cfg); err == nil {
 					if _, err := store.Delete(context.WithoutCancel(ctx), session); err != nil {
 						log.Debug().Str("profile", cfg.Profile()).Str("session", session).Err(err).
-							Msg("the session of the merge pass was not deleted")
+							Msg("A merge pass's session was not deleted")
 					}
 				}
 			}
@@ -863,7 +863,7 @@ func (c *Curator) Undo(ctx context.Context, cfg *config.Config, id string) (stri
 	case run.Undone:
 		return "", errors.New("That run was put back already.")
 	case !cfg.GetBool(skillsconfig.Ledger):
-		return "", errors.New("Changes to skills are not recorded, so the run can't be put back. Turn on History in the options of Skills.")
+		return "", errors.New("Changes to skills are not recorded, so the run can't be undone. Turn on History in the Skills options.")
 	}
 	scope := c.scope(cfg)
 	entries, err := scope.Entries("", -1)

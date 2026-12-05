@@ -86,7 +86,7 @@ func TestTheTotalsOfAStretch(t *testing.T) {
 		delete(want, n.What)
 	}
 	if len(want) > 0 {
-		t.Fatalf("no notable session of %v", want)
+		t.Fatalf("no notable session for %v", want)
 	}
 }
 

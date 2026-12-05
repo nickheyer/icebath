@@ -61,12 +61,13 @@ func taken(name string) error {
 	return &ExistsError{fmt.Sprintf("A profile named %s already exists. Pick another name, or switch to it in /profiles.", name)}
 }
 
-// Whether the text has the shape of a profile name, reserved ones included
+// Shaped reports whether the text has a profile name's shape, reserved names included.
 func Shaped(name string) bool {
 	return id.MatchString(name)
 }
 
-// Valid name made of a typed one, my-work when nothing usable is left
+// Suggest returns a valid profile name made from a typed one, or my-work when nothing usable is left. The cut to 64 characters keeps the
+// name within the profile name pattern's limit.
 func Suggest(name string) string {
 	candidate := strs.Head(strings.Trim(unsuggested.ReplaceAllString(strings.ToLower(strings.TrimSpace(name)), "-"), "-_"), 64)
 	if id.MatchString(candidate) {

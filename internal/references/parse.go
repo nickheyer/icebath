@@ -103,8 +103,8 @@ func bareEnd(text string, at int) bool {
 	return !word(next)
 }
 
-// A value between quotes from the place, the line range after it for a prefix that takes one. false when the quote does not close on
-// its line or closes on nothing
+// quoted reads a quoted value at the position, and the line range after it for a prefix that accepts line ranges. It returns false when
+// the quote does not close on its line or the value is empty
 func quoted(text string, at, start int, prefix Prefix) (Reference, bool) {
 	mark := text[start]
 	closing := strings.IndexByte(text[start+1:], mark)
@@ -127,8 +127,9 @@ func quoted(text string, at, start int, prefix Prefix) (Reference, bool) {
 	return ref, true
 }
 
-// A bare value from the place: what is no space, a space after a backslash taken into it, without the punctuation a sentence puts after
-// it. The line range at its end for a prefix that takes one. False for a value that is empty once that is left out
+// bare reads an unquoted value at the position: the characters up to a space, with a backslash-escaped space included, and without
+// trailing sentence punctuation. A prefix that accepts line ranges also reads the range at its end. It returns false when the value is
+// empty without that punctuation
 func bare(text string, at, start int, prefix Prefix) (Reference, bool) {
 	var value strings.Builder
 	end := start

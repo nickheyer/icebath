@@ -428,7 +428,7 @@ func (r *Resolver) Install(ctx context.Context) (Engine, error) {
 	}
 	own, x64 := r.digests()
 	if own == "" && x64 == "" {
-		return Engine{}, &Error{Lines: []string{fmt.Sprintf("The skill pins no digest for engine %s (%s), so it is not downloaded unchecked.",
+		return Engine{}, &Error{Lines: []string{fmt.Sprintf("Engine %s (%s) was not downloaded because the skill has no pinned digest for it.",
 			version, r.Asset())}}
 	}
 	help := fmt.Sprintf("Setting up engine %s needs the network and a folder that can be written: choose another under Engine folder, or name "+
@@ -457,28 +457,29 @@ func (r *Resolver) Install(ctx context.Context) (Engine, error) {
 		return Engine{}, &Error{Lines: []string{fmt.Sprintf("Engine %s could not be downloaded from %s: %s", version, url, fetchErr), help}}
 	}
 	if !fsx.IsFile(tmp) {
-		return Engine{}, &Error{Lines: []string{fmt.Sprintf("The download of %s was removed before it could be checked. Look in the "+
-			"quarantine of your antivirus; do not switch the protection off.", url)}}
+		return Engine{}, &Error{Lines: []string{fmt.Sprintf("The file downloaded from %s was removed before it could be checked. Look in your "+
+			"antivirus quarantine, and do not turn off the protection.", url)}}
 	}
 	if size(tmp) == "0" {
-		return Engine{}, &Error{Lines: []string{fmt.Sprintf("The download of %s is empty, so it is not used.", url)}}
+		return Engine{}, &Error{Lines: []string{fmt.Sprintf("The file downloaded from %s is empty, so it is not used.", url)}}
 	}
 	actual := hash(tmp)
 	if actual == "" {
-		return Engine{}, &Error{Lines: []string{fmt.Sprintf("The download of %s could not be read to check it, so it is not used.", url)}}
+		return Engine{}, &Error{Lines: []string{fmt.Sprintf("The file downloaded from %s could not be read for checking, so it is not used.", url)}}
 	}
 	if !strings.EqualFold(actual, expected) {
-		return Engine{}, &Error{Lines: []string{fmt.Sprintf("The download of %s does not match the digest the skill pins, so it is not used.", url)}}
+		return Engine{}, &Error{Lines: []string{fmt.Sprintf("The file downloaded from %s does not match the skill's pinned digest, so it is not used.",
+			url)}}
 	}
 	if err := os.Chmod(tmp, 0o755); err != nil {
-		return Engine{}, &Error{Lines: []string{fmt.Sprintf("The checked download of %s could not be made a program: %s", url, err)}}
+		return Engine{}, &Error{Lines: []string{fmt.Sprintf("The checked file from %s could not be made executable: %s", url, err)}}
 	}
 	if err := os.Rename(tmp, cached); err != nil {
-		return Engine{}, &Error{Lines: []string{fmt.Sprintf("The checked download of %s could not be kept at %s: %s", url, cached, err)}}
+		return Engine{}, &Error{Lines: []string{fmt.Sprintf("The checked file from %s could not be saved to %s: %s", url, cached, err)}}
 	}
 	if !fsx.IsFile(cached) {
-		return Engine{}, &Error{Lines: []string{fmt.Sprintf("%s was removed as soon as it was kept. Look in the quarantine of your antivirus; "+
-			"do not switch the protection off.", cached)}}
+		return Engine{}, &Error{Lines: []string{fmt.Sprintf("%s was removed as soon as it was saved. Look in your antivirus quarantine, and "+
+			"do not turn off the protection.", cached)}}
 	}
 	// No stamp is written for a file just kept: the next look reads its digest again and stamps it once it settled
 	return Engine{Program: cached, Version: version, Source: Downloaded}, nil

@@ -149,7 +149,7 @@ func TestChatsTakeMessagesBack(t *testing.T) {
 				case message := <-changed:
 					told = append(told, message.GetText())
 				case <-time.After(10 * time.Second):
-					t.Fatalf("the windows were told of %q", told)
+					t.Fatalf("the windows received only %q before the timeout", told)
 				}
 			}
 			if strings.Join(told, "|") != takenBack+"|3rd words" {

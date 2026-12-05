@@ -333,8 +333,8 @@ func (e *editor) question(f *following, asked *Questions) {
 	}
 }
 
-// Asks the editor one question and gives what the user answered, none for one they skipped. false for a question the editor can
-// show in no way
+// ask asks the editor one question and returns the user's answer, which is nil when the user skipped it. It returns false when the editor
+// can't show the question.
 func (e *editor) ask(ctx context.Context, f *following, question Question, forms bool) ([]string, bool) {
 	if forms {
 		schema := map[string]any{"type": "string"}
@@ -367,7 +367,7 @@ func (e *editor) ask(ctx context.Context, f *following, question Question, forms
 	if len(question.Choices) == 0 {
 		return nil, false
 	}
-	title := strs.Clip(question.Text, titleLimit)
+	title := question.Text
 	block := acp.TextBlock(question.Text)
 	card := acp.ToolCallUpdate{ToolCallID: "question-" + question.ID, Title: &title, Kind: acp.KindOther, Status: acp.ToolPending,
 		Content: []acp.ToolCallContent{{Content: &block}}, RawInput: map[string]any{"question": question.Text, "choices": question.Choices}}

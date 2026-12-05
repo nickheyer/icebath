@@ -600,7 +600,7 @@ func EngineStanding(sp *speech.Speech, cfg *config.Config, w *speechv1.Wake, e s
 		return s
 	case e.Model != "" && strings.TrimSpace(w.GetSettings()[e.Model]) == "":
 		return Standing{State: NeedsModelFile, Cause: fmt.Sprintf("%s has no model file for “%s”", e.Title, w.GetPhrase()),
-			Fix: "Listener takes one, or picks Automatic.", First: "Give " + e.Title + " a model file"}
+			Fix: "Listener takes a model file, or picks Automatic.", First: "Give " + e.Title + " a model file"}
 	case e.Key && strings.TrimSpace(w.GetAccessKey()) == "":
 		return Standing{State: NeedsAccessKey, Cause: e.Title + " needs a Picovoice access key",
 			Fix: "Listener takes the key, which console.picovoice.ai gives free.", First: "Give " + e.Title + " its access key"}
@@ -642,7 +642,7 @@ func CheckWake(sp *speech.Speech, settings *speechv1.VoiceReply) WakeCheck {
 		}
 		check.Cause, check.Fix, check.First = p.Cause, p.Fix, "Make the sound system start"
 	case !check.Input:
-		check.Cause, check.Fix, check.Row, check.First = "no microphone was found", "Microphone picks one once it is connected.", AtMicrophone,
+		check.Cause, check.Fix, check.Row, check.First = "no microphone was found", "Microphone picks the device when it is connected.", AtMicrophone,
 			"Connect a microphone"
 	case !check.STT:
 		check.Cause, check.Fix, check.Row, check.First = stt.GetCause(), Fix(stt, "Speech to text"), AtRecognition, "Set up speech to text"

@@ -10,57 +10,65 @@ import (
 	"time"
 
 	"github.com/nickheyer/icebath/v2/internal/profile"
+	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// What became of one leftover in an uninstall
+// Outcome is what happened to one item in an uninstall.
 type Outcome string
 
 const (
 	Stopped Outcome = "stopped"
 	Removed Outcome = "removed"
-	// Removed once icebath ended, by the program that finishes the uninstall
+	// Later means the item is removed after icebath closes, by the cleanup the uninstall starts.
 	Later  Outcome = "later"
 	Kept   Outcome = "kept"
 	Failed Outcome = "failed"
 )
 
-// What became of one leftover, as the account tells it
+// Done reports what happened to one item.
 type Done struct {
 	Title, Where, Profile string
 	Outcome               Outcome
-	// Why it stays, what failed, or what is done once icebath ended, in a sentence
+	// Why is one sentence: why the item stays, why it could not be removed, or why it is removed later.
 	Why string
 }
 
-// What an uninstall tells as it goes: what it does now, or what became of a leftover
+// Step is one report an uninstall sends while it runs: the step it starts, or what happened to one item.
 type Step struct {
 	Doing string
 	Done  *Done
 }
 
-// What an uninstall did, every leftover of its plan with what became of it
+// Account reports what an uninstall did: every planned item with its outcome.
 type Account struct {
 	Scope Scope
 	Done  []Done
-	// File the program that finishes once icebath ended writes what it did to, empty when nothing waits for that
+	// Later is the log file the cleanup after icebath closes writes to. It is empty when no cleanup waits.
 	Later string
-	// This process ends now that the account is told, as the program or every profile's data went and no window of it asked
+	// Ends is true when this process ends after sending the account, because the program or every profile's data was removed and the
+	// window that asked runs in another process.
 	Ends bool
-	// Words for the user the registrants have once it ended, such as how to install icebath again
+	// Notes are the registrants' notes for the user, such as how to install icebath again.
 	Notes []string
 }
 
-// Words of why a held file goes later
-const heldWhy = "Windows locks a running program's files, so it is removed when icebath closes."
+// Reasons attached to outcomes.
+const (
+	heldWhy    = "Windows keeps it locked while icebath runs."
+	goneWhy    = "It was already removed."
+	stoppedWhy = "It had already stopped."
+	cutWhy     = "The uninstall ended before removing it."
+)
 
-// Stops and removes what the scope takes once the user typed the word that confirms it, the name of the computer, telling each step as it
-// goes. One uninstall runs at a time, and one that started runs to its end whoever stops listening
+// Run stops and removes what the scope removes, after the user typed the confirmation word, the computer's name. It runs only the plan the
+// asking window reviewed for this scope, and refuses when what it would remove changed since then. It reports each step as it goes. One
+// uninstall runs at a time, and a started uninstall runs to its end even when nobody listens.
 func (u *Uninstall) Run(ctx context.Context, scope Scope, confirm string, told func(Step)) (Account, error) {
 	u.mu.Lock()
 	if u.running {
 		u.mu.Unlock()
-		return Account{}, Refused("An uninstall runs here already. Wait for it to end.")
+		return Account{}, Refused("The uninstall did not start because another uninstall is running. Wait for it to finish.")
 	}
 	u.running = true
 	u.mu.Unlock()
@@ -69,37 +77,56 @@ func (u *Uninstall) Run(ctx context.Context, scope Scope, confirm string, told f
 		u.running = false
 		u.mu.Unlock()
 	}()
+	// The confirmation is checked before anything is read, so a wrong one starts nothing at all.
+	if word := confirmWord(computer()); !confirmed(confirm, word) {
+		return Account{}, Refused(fmt.Sprintf("The uninstall did not start because the typed name does not match. Type %s to confirm.", word))
+	}
 	plan, err := u.Plan(ctx, scope)
 	if err != nil {
 		return Account{}, err
 	}
-	if !confirmed(confirm, plan.Confirm) {
-		if plan.Computer == "" {
-			return Account{}, Refused("Type uninstall to confirm the uninstall.")
-		}
-		return Account{}, Refused(fmt.Sprintf("Type %s, the name of the computer icebath goes from, to confirm the uninstall.", plan.Confirm))
+	asker := AskerOf(ctx)
+	reviewed, ok := u.reviewed(asker.Window, plan.Scope)
+	if !ok {
+		return Account{}, Refused("The uninstall did not start because this plan was not reviewed. Review the plan, then confirm again.")
 	}
-	if err := plan.empty(); err != nil {
-		return Account{}, err
+	why, vanished := changed(reviewed, plan)
+	if why != "" {
+		return Account{}, Refused("The uninstall did not start because " + why + ". Review the plan again.")
 	}
-	r := &run{u: u, plan: plan, told: told, asker: AskerOf(ctx), at: time.Now()}
+	if !plan.Removes() && len(vanished) == 0 {
+		return Account{}, Refused("The uninstall did not start because there is nothing to remove.")
+	}
+	u.forget(asker.Window)
+	r := &run{u: u, plan: plan, vanished: vanished, told: told, asker: asker, at: time.Now()}
 	return r.do(context.WithoutCancel(ctx)), nil
 }
 
-// One uninstall under way
+// run is one uninstall in progress.
 type run struct {
-	u     *Uninstall
-	plan  Plan
-	told  func(Step)
-	asker Asker
-	at    time.Time
+	u    *Uninstall
+	plan Plan
+	// vanished lists the reviewed items that would go but are no longer on the computer.
+	vanished []Item
+	told     func(Step)
+	asker    Asker
+	at       time.Time
 
 	account Account
-	// What was not removed and should have been, for the record
+	// left lists what should have been removed and was not, for the record.
 	left []Left
-	// Files and folders removed once icebath ended, folders removed then while empty, and what of the account waits on them
+	// later lists the paths the cleanup removes after icebath closes, and prune the folders it removes then when they are empty.
 	later, prune []string
-	pending      []Done
+	// pending lists the outcomes that wait for the cleanup to start.
+	pending []Done
+	// files queues items for the file phase, which removes their paths after every running item stopped and every feature removal ran.
+	files []queued
+}
+
+// queued is an item waiting for the file phase, with the outcome it gets when its paths are removed.
+type queued struct {
+	it      Item
+	outcome Outcome
 }
 
 func (r *run) doing(text string) {
@@ -108,7 +135,7 @@ func (r *run) doing(text string) {
 	}
 }
 
-// Adds what became of the leftover to the account and tells it
+// done adds the outcome to the account and reports it.
 func (r *run) done(done Done) {
 	r.account.Done = append(r.account.Done, done)
 	if r.told != nil {
@@ -116,7 +143,7 @@ func (r *run) done(done Done) {
 	}
 }
 
-// What became of the item, its paths kept in the record when it did not go
+// settle records the item's one outcome. When the item was not removed, the record keeps its paths.
 func (r *run) settle(it Item, outcome Outcome, why string) {
 	done := Done{Title: it.Title, Where: it.Where, Profile: it.Profile, Outcome: outcome, Why: why}
 	switch outcome {
@@ -130,41 +157,66 @@ func (r *run) settle(it Item, outcome Outcome, why string) {
 	r.done(done)
 }
 
-// Error as a sentence a user reads
+// sentence returns the error as a sentence the user reads.
 func sentence(err error) string {
-	return strs.Sentence(err.Error())
+	return strs.Full(err.Error())
 }
 
+// do runs the uninstall in four phases, so nothing is removed while something still runs and nothing a removal needs is removed before
+// it: it stops every running item, runs every feature's own removal, removes profile data, and then removes files and folders.
 func (r *run) do(ctx context.Context) Account {
 	scope := r.plan.Scope
 	r.account.Scope = scope
-	// Until it ends, the record says the uninstall started, so one cut short is told by the doctor
+	// The record says the uninstall started until it ends, so the doctor finds an uninstall that was cut short.
 	r.recordStart()
-	var running, rest []Item
+	for _, it := range r.vanished {
+		if it.Runs {
+			r.settle(it, Stopped, stoppedWhy)
+		} else {
+			r.settle(it, Removed, goneWhy)
+		}
+	}
+	var running, removals []Item
 	for _, it := range r.plan.Items {
 		switch {
 		case !it.Goes || it.folder != "":
 		case it.Runs:
 			running = append(running, it)
+		case it.Remove != nil:
+			removals = append(removals, it)
 		default:
-			rest = append(rest, it)
+			r.files = append(r.files, queued{it: it, outcome: Removed})
 		}
 	}
 	if len(running) > 0 {
-		r.doing("Stopping " + strs.Count(len(running), "thing") + " that run")
+		r.doing("Stopping " + strs.Count(len(running), "running item"))
 		for _, it := range running {
-			r.remove(ctx, it, Stopped)
+			r.call(ctx, it, Stopped)
 		}
 	}
-	r.stopHere()
-	if len(rest) > 0 {
-		r.doing("Removing " + strs.Count(len(rest), "thing"))
-		for _, it := range rest {
-			r.remove(ctx, it, Removed)
+	if len(removals) > 0 {
+		r.doing("Removing " + strs.Count(len(removals), "item"))
+		for _, it := range removals {
+			r.call(ctx, it, Removed)
 		}
 	}
 	if scope.data() {
 		r.wipe()
+	}
+	if len(r.files) > 0 {
+		paths := 0
+		for _, q := range r.files {
+			paths += len(q.it.Paths)
+		}
+		switch {
+		case paths == 1:
+			r.doing("Removing 1 file or folder")
+		case paths > 1:
+			r.doing("Removing " + strs.Count(paths, "file") + " and folders")
+		}
+		for _, q := range r.files {
+			r.remove(q.it, q.outcome)
+		}
 	}
 	for _, it := range r.plan.Items {
 		if !it.Goes {
@@ -181,54 +233,45 @@ func (r *run) do(ctx context.Context) Account {
 	return r.account
 }
 
-// Profiles whose running things this process stops with their data kept: every profile whose data stays when the program goes. Those whose
-// data goes are stopped by their delete, which removes what their sandboxes keep too
-func (r *run) touched() []string {
-	scope := r.plan.Scope
-	if !scope.program() {
-		return nil
-	}
-	var out []string
-	for _, name := range r.plan.Profiles {
-		if !scope.takes(name) {
-			out = append(out, name)
-		}
-	}
-	return out
-}
-
-// Stops what this process runs for each profile the uninstall leaves the data of as the program goes: its runs, chat connections,
-// sandboxes, background processes and whatever else each feature runs for it, what a sandbox keeps kept
-func (r *run) stopHere() {
-	names := r.touched()
-	if len(names) == 0 {
-		return
-	}
-	r.doing("Stopping what icebath runs here for " + strs.Count(len(names), "profile"))
-	for _, name := range names {
-		it := Item{Leftover: Leftover{Title: "What icebath runs for the profile " + name, Where: "Installed version", Profile: name}}
-		if err := r.u.profiles.Registry.Stop(name); err != nil {
-			r.settle(it, Failed, sentence(err))
-			continue
-		}
-		r.settle(it, Stopped, "")
-	}
-}
-
-// Stops or removes the item: its Remove, then each of its paths, a held one left for once icebath ended
-func (r *run) remove(ctx context.Context, it Item, outcome Outcome) {
+// call runs the item's Remove function, when the item has a Remove function. An item with paths waits for the file phase, and an item
+// without paths gets its outcome now.
+func (r *run) call(ctx context.Context, it Item, outcome Outcome) {
 	if it.Remove != nil {
-		if err := it.Remove(ctx); err != nil {
+		if err := guard(ctx, it.Remove); err != nil {
 			r.settle(it, Failed, sentence(err))
 			return
 		}
 	}
+	if len(it.Paths) > 0 {
+		r.files = append(r.files, queued{it: it, outcome: outcome})
+		return
+	}
+	r.settle(it, outcome, "")
+}
+
+// guard runs a feature's removal and returns a panic in it as an error, so one feature's failure never stops the rest of the uninstall.
+func guard(ctx context.Context, remove func(context.Context) error) (err error) {
+	defer func() {
+		if caught := recover(); caught != nil {
+			err = fmt.Errorf("its removal failed unexpectedly: %v", caught)
+		}
+	}()
+	return remove(ctx)
+}
+
+// remove removes the item's paths. A path locked by Windows is left for the cleanup after icebath closes. When the item is marked Again,
+// that cleanup removes its paths a second time, because a running icebath can create them again.
+func (r *run) remove(it Item, outcome Outcome) {
 	why := ""
 	var failed []string
 	for _, path := range it.Paths {
 		switch err := removePath(path); {
 		case err == nil:
 			r.prune = append(r.prune, prune(path)...)
+			if it.Again {
+				r.later = append(r.later, path)
+				r.prune = append(r.prune, above(path)...)
+			}
 		case held(err):
 			r.later = append(r.later, path)
 			r.prune = append(r.prune, above(path)...)
@@ -244,9 +287,28 @@ func (r *run) remove(ctx context.Context, it Item, outcome Outcome) {
 	r.settle(it, outcome, why)
 }
 
-// Removes the data of the profiles the scope takes: every feature removes what it keeps of each profile elsewhere, then the folder goes.
-// All of them go with the folder of the settings. A named one goes as a delete of it does, the windows on it moved to the default
-// profile, and the default profile is emptied and made again
+// folder removes one data folder and settles its item. A folder locked by Windows is left for the cleanup after icebath closes.
+func (r *run) folder(it Item, broken string) {
+	err := removePath(it.Where)
+	switch {
+	case err != nil && !held(err):
+		r.settle(it, Failed, sentence(err))
+	case broken != "":
+		r.settle(it, Failed, broken)
+	case err != nil:
+		r.later = append(r.later, it.Where)
+		r.settle(it, Later, heldWhy)
+	default:
+		if it.Again {
+			r.later = append(r.later, it.Where)
+		}
+		r.settle(it, Removed, "")
+	}
+}
+
+// wipe removes the selected profiles' data. For all profiles, each feature first removes each profile's data stored elsewhere, then each
+// profile folder is removed separately with its own outcome, and then the settings folder. A selected profile is deleted the way a
+// profile delete works, which moves its windows to the default profile, and the default profile is emptied and recreated.
 func (r *run) wipe() {
 	scope := r.plan.Scope
 	folders := map[string]Item{}
@@ -264,38 +326,18 @@ func (r *run) wipe() {
 		broken := map[string]string{}
 		for _, name := range r.plan.Profiles {
 			if err := r.u.profiles.Registry.Delete(name); err != nil {
-				broken[name] = "Some profile data stored elsewhere could not be removed: " + sentence(err)
+				broken[name] = "Its data stored elsewhere could not be removed: " + sentence(err)
 			}
-		}
-		err := removePath(r.u.config.Dir())
-		for _, name := range r.plan.Profiles {
 			r.u.config.Forget(name)
-			it := folders[name]
-			switch {
-			case err != nil && !held(err):
-				r.settle(it, Failed, sentence(err))
-			case broken[name] != "":
-				r.settle(it, Failed, broken[name])
-			case err != nil:
-				r.settle(it, Later, heldWhy)
-			default:
-				r.settle(it, Removed, "")
-			}
 		}
-		switch {
-		case err == nil:
-			r.settle(settings, Removed, "")
-		case held(err):
-			r.settle(settings, Later, heldWhy)
-		default:
-			r.settle(settings, Failed, sentence(err))
+		for _, name := range r.plan.Profiles {
+			r.folder(folders[name], broken[name])
 		}
-		// A process that closes after this one may write to the folder again, so it goes once more when every icebath ended
-		r.later = append(r.later, r.u.config.Dir())
+		r.folder(settings, "")
 		return
 	}
 	for _, name := range scope.Profiles {
-		r.doing("Removing the data of " + name)
+		r.doing("Removing data for profile " + name)
 		it := folders[name]
 		if name == profile.Default {
 			r.empty(it)
@@ -310,13 +352,13 @@ func (r *run) wipe() {
 		case len(done.Failed) > 0:
 			r.settle(it, Failed, strings.Join(done.Failed, " "))
 		default:
-			r.settle(it, Removed, strings.Join(done.Done, " "))
+			r.settle(it, Removed, "")
 		}
 	}
 }
 
-// Empties the default profile, which every icebath needs: every feature removes what it keeps of it, its folder goes and is made again
-// empty, and its settings are read again
+// empty empties the default profile, which every icebath needs. Each feature removes the profile's data stored elsewhere, the folder is
+// removed and recreated empty, and its settings are read again.
 func (r *run) empty(it Item) {
 	var errs []error
 	if err := r.u.profiles.Registry.Delete(profile.Default); err != nil {
@@ -337,58 +379,62 @@ func (r *run) empty(it Item) {
 	case len(errs) > 0:
 		r.settle(it, Failed, sentence(errors.Join(errs...)))
 	default:
-		r.settle(it, Removed, "The default profile starts again empty.")
+		r.settle(it, Removed, "The default profile was recreated empty.")
 	}
 }
 
-// Hands what could not go while icebath runs to the program that finishes once it ended, then tells what waits on it
+// finishing starts the cleanup that runs after icebath closes, then reports every outcome that waited for it. When the cleanup cannot
+// start, those items are reported as failed and the record notes the failure.
 func (r *run) finishing() {
 	r.later = slices.DeleteFunc(strs.Unique(r.later), func(path string) bool { return guarded(path) != nil })
-	if len(r.later) == 0 {
-		return
+	var err error
+	if len(r.later) > 0 {
+		wait := 0
+		if r.asker.Pid > 0 && r.asker.Pid != os.Getpid() {
+			wait = r.asker.Pid
+		}
+		log := finishLog(r.at)
+		if err = r.u.finish(finish{paths: r.later, prune: strs.Unique(r.prune), wait: wait, log: log}); err == nil {
+			r.account.Later = log
+		}
+	} else if len(r.pending) > 0 {
+		err = errors.New("its path is not allowed")
 	}
-	wait := 0
-	if r.asker.Pid > 0 && r.asker.Pid != os.Getpid() {
-		wait = r.asker.Pid
-	}
-	log := finishLog(r.at)
-	err := r.u.finish(finish{paths: strs.Unique(r.later), prune: strs.Unique(r.prune), wait: wait, log: log})
 	for _, done := range r.pending {
 		if err != nil {
-			done.Outcome, done.Why = Failed, strs.Sentence(err.Error())
+			done.Outcome, done.Why = Failed, "Its removal after icebath closes could not start: "+sentence(err)
+			for i := range r.left {
+				if r.left[i].Later && r.left[i].Title == done.Title && r.left[i].Where == done.Where {
+					r.left[i].Later, r.left[i].Why = false, done.Why
+				}
+			}
 		}
 		r.done(done)
 	}
-	if err == nil {
-		r.account.Later = log
-	}
 }
 
-// Writes the record of an uninstall under way, where the folder of the settings stays: everything it is to remove, said to be left until
-// the uninstall ends and the record is written again
+// recordStart writes the uninstall record at the start: every item to remove, recorded as left until the uninstall ends and writes the
+// record again.
 func (r *run) recordStart() {
-	if r.plan.Scope.everyone() {
-		return
-	}
 	record := Record{At: r.at, Mode: r.plan.Scope.Mode}
 	for _, it := range r.plan.Items {
-		if it.Goes && it.folder == "" {
-			record.Left = append(record.Left, Left{Title: it.Title, Where: it.Where, Profile: it.Profile, Paths: it.Paths,
-				Why: "The uninstall stopped before it got to this."})
+		if it.Goes && it.folder != all {
+			record.Left = append(record.Left, Left{Title: it.Title, Where: it.Where, Profile: it.Profile, Paths: it.Paths, Why: cutWhy})
 		}
 	}
 	r.u.keep(record)
 }
 
-// Writes what the uninstall left behind where the folder of the settings stays, removing the record when it left nothing
+// record writes what the uninstall left behind into the settings folder, or removes the record when nothing was left. It writes nothing
+// when the settings folder was removed, so the record never creates that folder again.
 func (r *run) record() {
-	if r.plan.Scope.everyone() {
+	if !fsx.IsDir(r.u.config.Dir()) {
 		return
 	}
 	r.u.keep(Record{At: r.at, Mode: r.plan.Scope.Mode, Left: r.left, Later: r.account.Later})
 }
 
-// Ends this process a moment after the account was told, so the window that asked reads it whole
+// ending ends this process a second after the account was sent, so the window that asked receives all of it.
 func (u *Uninstall) ending() {
 	u.mu.Lock()
 	end := u.end

@@ -42,13 +42,13 @@ func testHome(t *testing.T) (*config.Config, *runner.Runner, *sessions.Sessions)
 	toolset := tools.New(cfg, points)
 	host := runner.New(cfg, &toolset.Registry, &stores.Registry, shells)
 	if err := cfg.Load(); err != nil {
-		t.Fatalf("loading the settings of the test: expected no error, got %v", err)
+		t.Fatalf("loading the test settings failed: %v", err)
 	}
 	if err := os.MkdirAll(cfg.ProfileDir("default"), 0o700); err != nil {
-		t.Fatalf("making the profile of the test: expected no error, got %v", err)
+		t.Fatalf("creating the test profile failed: %v", err)
 	}
 	if err := cfg.Use("default"); err != nil {
-		t.Fatalf("using the profile of the test: expected no error, got %v", err)
+		t.Fatalf("using the test profile failed: %v", err)
 	}
 	t.Cleanup(func() {
 		host.Close()
@@ -72,7 +72,7 @@ func testStore(t *testing.T) *Store {
 func testOK(t *testing.T, what string, err error) {
 	t.Helper()
 	if err != nil {
-		t.Fatalf("%s: expected no error, got %v", what, err)
+		t.Fatalf("%s failed: %v", what, err)
 	}
 }
 
@@ -138,7 +138,7 @@ func testRoom(t *testing.T, s *Store, id string) Room {
 	made, fresh, err := s.Create(t.Context(), Spec{ID: id, Name: "Room " + id, Members: testMembers()})
 	testOK(t, "making the room "+id, err)
 	if !fresh {
-		t.Fatalf("making the room %s: expected a new room, got one that was there already", id)
+		t.Fatalf("making the room %s: expected a new room, got an existing room", id)
 	}
 	return made
 }
@@ -333,7 +333,7 @@ func TestRoomsAreMadeRenamedAndDisbanded(t *testing.T) {
 		testTrue(t, "the room seats bob", ok)
 		testSame(t, "the profile bob answers as", seat.Profile, "work")
 		_, ok = made.Member("zed")
-		testTrue(t, "the room seats no zed", !ok)
+		testTrue(t, "zed is not seated in the room", !ok)
 		page, err := s.Events(ctx, "room-one", 0, 10, false)
 		testOK(t, "reading the log of a room just made", err)
 		if len(page.Events) != 1 {
@@ -1651,8 +1651,8 @@ func TestTheRepliesMembersOwe(t *testing.T) {
 		testDeep(t, "how the preparation stands once its failures are forgotten", stalled(t), Stall{})
 		_, err = s.Failed(ctx, "work", strings.Repeat("y", 1000), false)
 		testOK(t, "noting a failure told at length", err)
-		if told := stalled(t).Error; len(told) != maxWhy+3 || !strings.HasSuffix(told, "...") {
-			t.Errorf("a failure told at length: expected its first %d characters and an ellipsis, got %d characters", maxWhy, len(told))
+		if told := stalled(t).Error; told != strings.Repeat("y", 1000) {
+			t.Errorf("a failure told at length: expected all 1000 characters, got %d characters", len(told))
 		}
 		testOK(t, "forgetting the failure told at length", s.Unstall(ctx, "work"))
 		_, err = s.Failed(ctx, "nowhere", "No model answers.", true)
@@ -2070,7 +2070,8 @@ func testOnDisk(s *Store, blob string) bool {
 	return err == nil
 }
 
-// A message of the user that lists the files, sent as the service sends one: the files bound to its event, then the event written
+// testSend sends a user message that lists the files the way the service does: it binds the files to the message event, then writes the
+// event
 func testSend(t *testing.T, s *Store, in Room, client string, files ...File) Event {
 	t.Helper()
 	id, err := UserEventID(client)
@@ -2545,7 +2546,7 @@ func TestFilesAreKeptHeldAndRemoved(t *testing.T) {
 		testOK(t, "making a file of bytes on their way in an old one", os.Chtimes(old, long, long))
 		unlisted := "blob_" + strings.Repeat("f", 32)
 		testExec(t, s, `INSERT INTO blobs (id, sha256, size, refs, created_at) VALUES (?, 'unlisted', 4, 1, 0)`, unlisted)
-		testOK(t, "writing bytes no file lists", os.WriteFile(s.blobPath(unlisted), []byte("left"), 0o600))
+		testOK(t, "writing unlisted bytes", os.WriteFile(s.blobPath(unlisted), []byte("left"), 0o600))
 		testExec(t, s, `UPDATE blobs SET refs = 7 WHERE id = ?`, held)
 		removed, err := s.Sweep(ctx)
 		testOK(t, "removing the files past their time", err)
@@ -2562,7 +2563,7 @@ func TestFilesAreKeptHeldAndRemoved(t *testing.T) {
 		if _, err := os.Stat(fresh); err != nil {
 			t.Errorf("bytes on their way in for less than an hour: expected them left alone, got %v", err)
 		}
-		testTrue(t, "bytes no file lists are gone", !testOnDisk(s, unlisted) &&
+		testTrue(t, "unlisted bytes are removed", !testOnDisk(s, unlisted) &&
 			testValue[int64](t, s, `SELECT COUNT(*) FROM blobs WHERE id = ?`, unlisted) == 0)
 		testSame(t, "the files that list bytes, counted again from the files", testValue[int64](t, s, `SELECT refs FROM blobs WHERE id = ?`,
 			held), 1)

@@ -224,7 +224,7 @@ func (a Asked) Why() error {
 		}
 		said := "No source switched on covers " + a.Symbol + "."
 		if len(keyed) > 0 {
-			said = "Prices of " + a.Symbol + " need a key of " + strs.Or(keyed) + ": set one in /settings, under Widgets."
+			said = a.Symbol + " needs an API key from " + strs.Or(keyed) + ". Set the key in /settings, under Widgets."
 		}
 		if len(off) > 0 {
 			said += " " + strs.And(off) + " would cover it once switched on there, though the terms of each forbid programs."
@@ -422,7 +422,7 @@ func fetch(ctx context.Context, cfg *config.Config, ask feeds.Ask) (feeds.Answer
 	defer cancel()
 	call, err := http.NewRequestWithContext(ctx, http.MethodGet, ask.URL, nil)
 	if err != nil {
-		return feeds.Answer{}, fmt.Errorf("The address of %s can't be asked.", site)
+		return feeds.Answer{}, fmt.Errorf("The request to %s could not be created.", site)
 	}
 	call.Header.Set("Accept", "application/json")
 	call.Header.Set("User-Agent", "icebath")
@@ -439,7 +439,7 @@ func fetch(ctx context.Context, cfg *config.Config, ask feeds.Ask) (feeds.Answer
 	defer answer.Body.Close()
 	body, err := io.ReadAll(io.LimitReader(answer.Body, most))
 	if err != nil {
-		return feeds.Answer{}, fmt.Errorf("The answer of %s broke off: %s.", site, strings.TrimSuffix(err.Error(), "."))
+		return feeds.Answer{}, fmt.Errorf("The response from %s was cut off: %s.", site, strings.TrimSuffix(err.Error(), "."))
 	}
 	return feeds.Answer{Status: answer.StatusCode, Body: body}, nil
 }

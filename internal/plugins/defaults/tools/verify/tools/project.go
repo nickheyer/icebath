@@ -123,7 +123,7 @@ func (r *registrant) verify(ctx context.Context, call *tools.Call) string {
 		}
 		verdict := env.Command(ctx, command, false)
 		if refusal := verdict.Refusal; refusal != nil {
-			held = "Nothing ran, as “" + strs.Clip(strs.Line(command), 80) + "” was not allowed."
+			held = "Nothing ran, because “" + strs.Line(command) + "” was not allowed."
 			if refusal.Summary != "" {
 				held += " " + strs.Full(refusal.Summary)
 			}
@@ -167,7 +167,7 @@ func answer(report *Report, notes []string) any {
 	}{Root: report.Root, Source: source, Saved: report.Saved, Recipe: report.Recipe, OK: report.OK(), Result: report.Result,
 		Approval: strings.Join(notes, " ")}
 	if !report.OK() {
-		out.Note = fmt.Sprintf("Not every step passed. Read the outputTail of %s, repair the code, and run it again.", failed(report.Result))
+		out.Note = fmt.Sprintf("Not every step passed. Read the outputTail for %s, repair the code, and run it again.", failed(report.Result))
 	}
 	return out
 }

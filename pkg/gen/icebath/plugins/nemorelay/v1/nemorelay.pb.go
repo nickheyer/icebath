@@ -70,7 +70,7 @@ func (x *ProfileRequest) GetProfile() string {
 // How NeMo Relay stands for one profile
 type Standing struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// The person turned it on
+	// The user turned it on
 	On bool `protobuf:"varint,1,opt,name=on,proto3" json:"on,omitempty"`
 	// stopped, installing, starting, running, waiting or broken, why when it is not running, and since when
 	Phase string                 `protobuf:"bytes,2,opt,name=phase,proto3" json:"phase,omitempty"`
@@ -83,7 +83,7 @@ type Standing struct {
 	// absent, current, outdated, broken or unsupported: how its Python set stands on this computer, and why it can't be installed here
 	Installed   string `protobuf:"bytes,8,opt,name=installed,proto3" json:"installed,omitempty"`
 	Unsupported string `protobuf:"bytes,9,opt,name=unsupported,proto3" json:"unsupported,omitempty"`
-	// active, disabled, foreign, failed or empty before an activation, and what a person reads of it
+	// active, disabled, foreign, failed or empty before an activation, and what a user reads of it
 	PluginsState string    `protobuf:"bytes,10,opt,name=plugins_state,json=pluginsState,proto3" json:"plugins_state,omitempty"`
 	PluginsSaid  string    `protobuf:"bytes,11,opt,name=plugins_said,json=pluginsSaid,proto3" json:"plugins_said,omitempty"`
 	Plugins      []*Plugin `protobuf:"bytes,12,rep,name=plugins,proto3" json:"plugins,omitempty"`

@@ -8,7 +8,6 @@ import (
 	"slices"
 	"strings"
 	"sync"
-	"time"
 
 	tea "charm.land/bubbletea/v2"
 	"connectrpc.com/connect/v2"
@@ -33,13 +32,11 @@ const signinContext = "providers.signin"
 var signinKeys = []keys.Action{
 	{ID: "providers.signin.open", Context: signinContext, Label: "open", Doc: "Open the sign-in link in the browser on this computer", Default: []string{"o"}},
 	{ID: "providers.signin.copy", Context: signinContext, Label: "copy", Doc: "Copy the sign-in link", Default: []string{"c"}},
-	{ID: "providers.signin.code", Context: signinContext, Label: "code", Doc: "Copy the code to type on the sign-in page", Default: []string{"y"}},
+	{ID: "providers.signin.code", Context: signinContext, Label: "code", Doc: "Copy the code to enter on the sign-in page"},
 }
 
-// Lines of what a sign-in says that a page shows under the link and the code
-const saidLines = 8
-
-// Most of what a sign-in says that its page keeps, the oldest let go of past it at the end of a line
+// textKept is the memory budget for what a sign-in program prints, in bytes: past it the oldest output is dropped at a line end. The page
+// shows everything kept.
 const textKept = 16 << 10
 
 // Connector of the sign-ins a plugin adds for one kind, each run on a page of its own: what it says, the link to open and the code to
@@ -61,9 +58,9 @@ type signing struct {
 	settings configv1connect.ConfigServiceClient
 	target   Target
 	way      credentials.SignIn
-	// When the sign-in started, which the spinner of its page turns from, and whether it ended. Both read and written on the UI loop alone
-	since time.Time
+	// Whether the sign-in ended, and the number of the busy note that shows while it runs. Only the UI loop reads and writes them
 	ended bool
+	note  int
 	mu    sync.Mutex
 	// What the sign-in said, the oldest let go of past what the page keeps, and how many times it said something or showed a link since it
 	// started
@@ -75,8 +72,6 @@ type signing struct {
 	saidOK bool
 	link   string
 	code   string
-	// Why the sign-in stopped, empty while it runs
-	failed string
 }
 
 func (s *signing) Write(data []byte) (int, error) {
@@ -94,8 +89,8 @@ func (s *signing) Write(data []byte) (int, error) {
 	return len(data), nil
 }
 
-// Last lines of what the sign-in said that the link and the code do not repeat, made again only once it said more or showed a link; the
-// lock is held by the caller
+// sayings returns every kept line the sign-in printed that the link and the code do not repeat, made again only when it printed more or
+// showed a link. The caller holds the lock.
 func (s *signing) sayings() []string {
 	if s.saidOK && s.saidAt == s.wrote {
 		return s.said
@@ -109,68 +104,48 @@ func (s *signing) sayings() []string {
 			said = append(said, line)
 		}
 	}
-	if len(said) > saidLines {
-		said = said[len(said)-saidLines:]
-	}
 	s.said, s.saidAt, s.saidOK = said, s.wrote, true
 	return said
 }
 
-// What the page shows: what to do, the link to open and the code to type there, then the last of what the sign-in said that the link and
-// the code do not repeat, and what the page waits for beside a spinner while it waits
+// lines returns the page's lines at width w: the step to take with the link and the code, then the kept sign-in output that the link and
+// the code do not repeat. The wait shows in the foot, and the outcome in a toast.
 func (s *signing) lines(w int) []string {
 	t := s.kit.Env.Theme
 	s.mu.Lock()
-	link, code, failed, said := s.link, s.code, s.failed, s.sayings()
+	link, code, said := s.link, s.code, s.sayings()
 	s.mu.Unlock()
 	name := s.target.Provider.GetDisplayName()
-	var out []string
+	var steps []string
 	switch {
 	case link != "" && code != "":
-		out = append(out, "Open this address in your browser and sign in to "+name+":", render.Warm(link, t), "", "When the page asks for a code, type this one:",
-			render.Heading(code, t))
+		steps = []string{"Open the link, sign in to " + name + ", and enter the code."}
 	case link != "":
-		out = append(out, "Open this address in your browser and sign in to "+name+":", render.Warm(link, t))
+		steps = []string{"Open the link and sign in to " + name + "."}
 	}
-	if len(said) > 0 && len(out) > 0 {
-		out = append(out, "")
+	where := render.Facts([]render.Fact{{Label: "Link", Value: render.Warm(link, t)}, {Label: "Code", Value: render.Heading(code, t)}}, w, t)
+	output := make([]string, len(said))
+	for i, line := range said {
+		output[i] = render.Dim(strings.TrimSpace(line), t)
 	}
-	for _, line := range said {
-		out = append(out, strings.Split(render.Wrap(render.Dim(line, t), max(w, 8)), "\n")...)
-	}
-	if len(out) > 0 {
-		out = append(out, "")
-	}
-	switch {
-	case failed != "":
-		out = append(out, render.Bad(failed, t))
-	case s.ended:
-		out = append(out, render.Good("Signed in.", t))
-	case link == "" && len(said) == 0:
-		out = append(out, cards.Spinning("Starting the sign-in to "+name+"...", s.since, t))
-	default:
-		out = append(out, cards.Spinning("Waiting for you to finish signing in...", s.since, t))
-	}
-	return out
+	return render.Blocks(steps, where, output)
 }
 
-// Opens the page as the next step of the job that started it and runs the sign-in behind it. Going back from the page stops the sign-in.
-// Once it signs in, what it gave is kept and the job goes on as the target says
+// run opens the page as the next step in the job that started it and runs the sign-in. Going back from the page stops the sign-in. After
+// the sign-in, its result is saved and the job continues the way the target says.
 func (s *signing) run() tea.Cmd {
 	ctx, cancel := context.WithCancel(s.kit.Env.Ctx)
 	hub := s.target.Hub
-	s.since = time.Now()
 	page := cards.NewPage(s.kit.Env, cards.PageSpec{
 		Title:  s.way.Title,
 		Key:    "providers.signin." + s.way.Spec,
 		Lines:  s.lines,
 		Follow: true,
-		// The spinner turns while the sign-in runs, and the page reads what it said since at each of its frames
+		// The page draws again only when the sign-in said something more, which it checks at each frame while the sign-in runs
 		Frame: func() (int, bool) {
-			if s.ended {
-				return -1, false
-			}
-			return cards.SpinFrame(s.since), true
+			s.mu.Lock()
+			defer s.mu.Unlock()
+			return s.wrote, !s.ended
 		},
 		Context: signinContext,
 		Closed: func(*cards.Page) tea.Cmd {
@@ -191,7 +166,7 @@ func (s *signing) run() tea.Cmd {
 		},
 		Actions: map[string]func(*cards.Page) tea.Cmd{
 			"providers.signin.open": func(*cards.Page) tea.Cmd { return s.open(hub) },
-			"providers.signin.copy": func(*cards.Page) tea.Cmd { return s.copy(hub, s.shown(true), "the sign-in address") },
+			"providers.signin.copy": func(*cards.Page) tea.Cmd { return s.copy(hub, s.shown(true), "the sign-in link") },
 			"providers.signin.code": func(*cards.Page) tea.Cmd { return s.copy(hub, s.shown(false), "the code") },
 		},
 	})
@@ -208,7 +183,12 @@ func (s *signing) run() tea.Cmd {
 			s.link, s.code = link, code
 			s.wrote++
 			s.mu.Unlock()
-			s.kit.Apply(func() tea.Cmd { return nil })
+			s.kit.Apply(func() tea.Cmd {
+				if !s.ended {
+					s.note = hub.Busy("Waiting for you to finish signing in...")
+				}
+				return nil
+			})
 		},
 		Open:    func(link string) error { return browser.Open(ctx, link) },
 		Browser: true,
@@ -220,6 +200,7 @@ func (s *signing) run() tea.Cmd {
 	if prompter.Env == nil {
 		prompter.Env = os.Getenv
 	}
+	s.note = hub.Busy("Starting the sign-in to " + s.target.Provider.GetDisplayName() + "...")
 	return tea.Batch(show(), tui.Async(func() func() tea.Cmd {
 		// The provider's settings are read here, off the UI thread, before the sign-in that reads them starts
 		prompter.Settings = s.values(ctx)
@@ -234,21 +215,15 @@ func (s *signing) run() tea.Cmd {
 		return func() tea.Cmd {
 			cancel()
 			s.ended = true
+			hub.Over(s.note)
 			switch {
 			case err == nil && !left:
 				return s.target.Done(account)
 			case left:
-				// The page is told it closed when its dialog leaves the screen too, and a menu shows it again as it was left
-				s.mu.Lock()
-				s.failed = "The sign-in stopped when this page closed. Go back and try again."
-				s.mu.Unlock()
-				return nil
+				// The page also hears that it closed when its dialog leaves the screen
+				return hub.Fail("The sign-in stopped because its page closed. Start it again to connect.")
 			}
-			reason := failure(err, s.target.Provider.GetDisplayName())
-			s.mu.Lock()
-			s.failed = reason
-			s.mu.Unlock()
-			return hub.Fail(reason)
+			return hub.Fail(failure(err, s.target.Provider.GetDisplayName()))
 		}
 	}))
 }
@@ -257,7 +232,7 @@ func (s *signing) run() tea.Cmd {
 func failure(err error, name string) string {
 	switch {
 	case credentials.Cancelled(err):
-		return "The sign-in stopped before it finished. Go back and try again."
+		return "The sign-in was cancelled. Go back and try again."
 	case credentials.Unreachable(err):
 		return "icebath could not reach " + name + ". Check your internet connection or proxy, then go back and try again."
 	}
@@ -265,7 +240,7 @@ func failure(err error, name string) string {
 	if refused, ok := errors.AsType[*credentials.AuthError](err); ok {
 		reason = strings.TrimSuffix(strings.TrimSpace(refused.Message), ".")
 		if refused.Code == credentials.Expired {
-			return reason + ". Go back and try again for a new code."
+			return reason + ". Go back and try again to get a new code."
 		}
 	}
 	// The reason is a sentence of its own
@@ -321,14 +296,14 @@ func (s *signing) open(hub *cards.Hub) tea.Cmd {
 	if link == "" {
 		return nil
 	}
-	hub.Busy("Opening the sign-in address in your browser...")
+	hub.Busy("Opening the sign-in link in your browser...")
 	return tui.Async(func() func() tea.Cmd {
 		err := browser.Open(s.kit.Env.Ctx, link)
 		return func() tea.Cmd {
 			if err != nil {
-				return hub.Fail("The browser did not open. " + s.kit.Env.Keys.Display("providers.signin.copy") + " copies the address so you can open it yourself.")
+				return hub.Fail("The browser did not open. Copy the link and open it yourself.")
 			}
-			return hub.Done("Opened the sign-in address in your browser.")
+			return hub.Done("Opened the sign-in link in your browser.")
 		}
 	})
 }

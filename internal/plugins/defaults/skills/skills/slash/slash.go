@@ -94,7 +94,7 @@ func (c *commands) Commands(cfg *config.Config) []slash.Command {
 		command := table[key]
 		help := command.Description
 		if len(command.Skills) > 0 {
-			bundle := "a bundle of " + strs.Count(len(command.Skills), "skill")
+			bundle := "a bundle with " + strs.Count(len(command.Skills), "skill")
 			if help = strings.TrimRight(strings.TrimSpace(help), "."); help == "" {
 				help = "Load " + bundle
 			} else {
@@ -136,7 +136,7 @@ func slashTable(scope *skills.Scope, taken skills.Taken) map[string]skills.Comma
 // surface it is shown on
 func (c *commands) scope(ctx context.Context, call *slash.Call) (*skills.Scope, error) {
 	if call.Config == nil {
-		return nil, errors.New("Skill commands run in a session, and this one has none.")
+		return nil, errors.New("Skill commands run only in a session.")
 	}
 	scope := c.skills.Scope(call.Config, call.Cwd)
 	scope.Session, scope.Platform = call.SessionID, call.Platform
@@ -194,9 +194,9 @@ func (c *commands) reload(ctx context.Context, call *slash.Call) (string, error)
 		lines = append(lines, group.header)
 		for _, command := range group.commands {
 			if command.Description != "" {
-				lines = append(lines, fmt.Sprintf("    - %s: %s", command.Key, command.Description))
+				lines = append(lines, fmt.Sprintf("- %s: %s", command.Key, command.Description))
 			} else {
-				lines = append(lines, "    - "+command.Key)
+				lines = append(lines, "- "+command.Key)
 			}
 		}
 	}
@@ -214,7 +214,7 @@ func (c *commands) bundles(ctx context.Context, call *slash.Call) (string, error
 		return "", fmt.Errorf("The skill bundles can't be read: %s", strs.Sentence(err.Error()))
 	}
 	if len(bundles) == 0 {
-		return fmt.Sprintf("You have no skill bundles yet. Make one in Bundles in /skills.\nBundles are kept in `%s`.", scope.BundlesDir()), nil
+		return "No skill bundles yet.", nil
 	}
 	lines := []string{fmt.Sprintf("**%s:**", strs.Count(len(bundles), "skill bundle"))}
 	for _, bundle := range bundles {
@@ -224,7 +224,7 @@ func (c *commands) bundles(ctx context.Context, call *slash.Call) (string, error
 		}
 		lines = append(lines, fmt.Sprintf("- `/%s`: %s", bundle.Slug, said))
 	}
-	return strings.Join(append(lines, "", "Type the command of a bundle to load all its skills."), "\n"), nil
+	return strings.Join(append(lines, "", "Type a bundle's command to load all its skills."), "\n"), nil
 }
 
 func (c *commands) learn(ctx context.Context, call *slash.Call) (string, error) {

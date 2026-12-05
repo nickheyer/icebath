@@ -186,7 +186,7 @@ var (
 type HooksServiceClient interface {
 	// Every shell hook and outbound webhook of the profile, with the events a hook may be set on
 	List(context.Context, *v1.ListRequest) (*v1.ListResponse, error)
-	// Adds a hook to an event, allowed too when the person who adds it agrees to it
+	// Adds a hook to an event, allowed too when the user who adds it agrees to it
 	Add(context.Context, *v1.AddRequest) (*v1.ChangeResponse, error)
 	// Changes fields of a hook
 	Edit(context.Context, *v1.EditRequest) (*v1.ChangeResponse, error)
@@ -230,7 +230,7 @@ func NewHooksServiceClient(client *connect.Client) HooksServiceClient {
 type HooksServiceHandler interface {
 	// Every shell hook and outbound webhook of the profile, with the events a hook may be set on
 	List(context.Context, *v1.ListRequest) (*v1.ListResponse, error)
-	// Adds a hook to an event, allowed too when the person who adds it agrees to it
+	// Adds a hook to an event, allowed too when the user who adds it agrees to it
 	Add(context.Context, *v1.AddRequest) (*v1.ChangeResponse, error)
 	// Changes fields of a hook
 	Edit(context.Context, *v1.EditRequest) (*v1.ChangeResponse, error)

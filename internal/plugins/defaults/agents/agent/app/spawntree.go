@@ -3,6 +3,7 @@ package app
 import (
 	"cmp"
 	"fmt"
+	"math"
 	"slices"
 	"strconv"
 	"strings"
@@ -73,11 +74,10 @@ type spawnScreen struct {
 	counting atomic.Bool
 	// Lines of the detail pane of each row as last said, for the rows as last made
 	details []spawnDetail
-	// Totals of the whole tree as the rows were last made, which the lines above it say
+	// summary has the whole tree's totals as the rows were last made, which the frame's trailer shows
 	summary string
-	// A tree is being read from a file, and why it could not be, which the screen says in place of its rows
+	// reading reports whether a tree is being read from a file, while the screen shows the loading spinner in place of its rows
 	reading bool
-	failed  string
 }
 
 // What the rows of the tree were made for: the count of its changes, the order and the part shown, the tree, the look, and the tenth of
@@ -92,11 +92,11 @@ type spawnMade struct {
 	tick         int64
 }
 
-// Lines of the detail pane of one row as last said, with whether the row cut its goal and showed its model and its time, which the lines
-// say where the row does not
+// spawnDetail has a row's detail pane lines as last said, and whether the row showed the subagent's model and time, which the lines give
+// when the row does not.
 type spawnDetail struct {
-	ok, cut, model, took bool
-	lines                []string
+	ok, model, took bool
+	lines           []string
 }
 
 // Notes that what the tree shows changed. Subagent events come fast, so nothing is made here: the tree's rows are made again once, when
@@ -174,16 +174,16 @@ func rankOf(status string) int {
 }
 
 // Columns of the tree: the subagent's task, what it is doing, its model, its tool calls, how long it ran and the tokens it used
-var spawnColumns = []render.Column{{Title: "Subagent", Flex: 3}, {Title: "Status"}, {Title: "Model", Flex: 1}, {Title: "Tools", Right: true},
-	{Title: "Time", Right: true}, {Title: "Tokens", Right: true}}
+var spawnColumns = []render.Column{{Title: "Subagent", Flex: 3}, {Title: "Status"}, {Title: "Model", Flex: 1, Rank: -3}, {Title: "Tools", Right: true, Rank: -1},
+	{Title: "Time", Right: true}, {Title: "Tokens", Right: true, Rank: -2}}
 
 // Opens the spawn tree of the window: the live reply, or the kth newest finished tree, or a tree read from disk
 func (c *chat) openTree(index int, loaded *agentv1.SpawnTree) tea.Cmd {
 	return c.showTree(&spawnScreen{chat: c, index: index, loaded: loaded})
 }
 
-// Makes the rows of the tree again: the totals of the whole tree the lines above it say, the nodes in view sorted and filtered, and the
-// cells of each, the details said of them forgotten
+// build makes the tree's rows again: the full tree's totals for the lines above it, the visible nodes sorted and filtered, and each node's
+// cells, with their details forgotten.
 func (s *spawnScreen) build() {
 	t := s.chat.kit.Env.Theme
 	tree := spawnTree(s.agents())
@@ -199,10 +199,10 @@ func (s *spawnScreen) build() {
 		a := n.agent
 		took := ""
 		if ran, ok := elapsed(a, now); ok {
-			took = render.Elapsed(ran)
+			took = render.Clock(ran)
 			s.ticking = s.ticking || a.GetDurationSeconds() <= 0
 		}
-		goal := strings.Repeat(" ", space.Lead*int(a.GetDepth())) + statusGlyph(a.GetStatus(), t) + " " + cmp.Or(strs.Line(a.GetGoal()), "Subagent")
+		goal := strings.Repeat(" ", space.Lead*int(a.GetDepth())) + markCell(statusGlyph(a.GetStatus(), t)) + cmp.Or(strs.Line(a.GetGoal()), "Subagent")
 		rows[i] = []string{goal, statusWord(a.GetStatus()), a.GetModel(), strconv.Itoa(int(a.GetToolCount())),
 			took, render.Tokens(int(a.GetInputTokens() + a.GetOutputTokens()))}
 	}
@@ -222,9 +222,7 @@ func (c *chat) showTree(s *spawnScreen) tea.Cmd {
 		Context: cards.HubContext,
 		Shared:  []string{spawnContext},
 		Primary: "agent.spawntree.tail",
-		Intro:   s.intro,
 		Columns: spawnColumns,
-		Yield:   []int{2, 5, 3},
 		// The very rows of before while nothing they show moved, so a frame that reads them costs nothing
 		Rows: func() [][]string {
 			made := spawnMade{ok: true, drawn: s.drawn, sort: s.sort, filter: s.filter, index: s.index, loaded: s.loaded, look: kit.Env.Theme.ID()}
@@ -241,27 +239,21 @@ func (c *chat) showTree(s *spawnScreen) tea.Cmd {
 			if i < 0 || i >= len(s.nodes) || i >= len(s.details) {
 				return nil
 			}
-			cut, model, took := s.list.Cut(i, 0), !s.list.Shows(2), !s.list.Shows(4)
-			if d := s.details[i]; d.ok && d.cut == cut && d.model == model && d.took == took {
+			model, took := !s.list.Shows(2), !s.list.Shows(4)
+			if d := s.details[i]; d.ok && d.model == model && d.took == took {
 				return d.lines
 			}
 			lines := s.detail(s.nodes[i], i)
-			s.details[i] = spawnDetail{ok: true, cut: cut, model: model, took: took, lines: lines}
+			s.details[i] = spawnDetail{ok: true, model: model, took: took, lines: lines}
 			return lines
 		},
 		Empty: func() string {
-			switch {
-			case s.failed != "":
-				return s.failed
-			case s.reading:
+			if s.reading {
 				return cards.Loading
-			case s.replay():
-				return "That reply had no subagents."
 			}
 			return "No subagents yet."
 		},
 		Status: s.trailer,
-		Banner: s.banner,
 		Free: map[string]bool{"agent.spawntree.pause": true, "agent.spawntree.sort": true, "agent.spawntree.filter": true, "agent.spawntree.older": true,
 			"agent.spawntree.newer": true, "agent.spawntree.more": true},
 		Hints: func(_ *cards.List, i int) []wm.Hint {
@@ -337,7 +329,8 @@ func (s *spawnScreen) limits() tea.Cmd {
 			return nil
 		}
 		return func() tea.Cmd {
-			s.status, c.limits = response, response
+			s.status = response
+			c.limits = response
 			s.refresh()
 			return nil
 		}
@@ -527,9 +520,9 @@ func (s *spawnScreen) kill(agents []*agentv1.Subagent) tea.Cmd {
 			}
 		})
 	}
-	q := cards.Question{Text: "Stop " + strs.Count(len(agents), "subagent") + "? What they did so far still comes back to the agent.", Verb: "Stop"}
+	q := cards.Question{Text: "Stop " + strs.Count(len(agents), "subagent") + "? Their work so far still returns to the agent.", Verb: "Stop"}
 	if len(agents) == 1 {
-		q.Text = "Stop " + name + "? What it did so far still comes back to the agent."
+		q.Text = "Stop " + name + "? Its work so far still returns to the agent."
 	}
 	s.list.Confirm(q, stop)
 	return nil
@@ -606,45 +599,40 @@ func (s *spawnScreen) step(delta int) tea.Cmd {
 	return s.hub.Say(fmt.Sprintf("Showing reply %d of %d.", next, len(s.chat.spawn.trees)), cards.NoteInfo)
 }
 
-// Lines above the list: who runs the session when this terminal may not write it, which reply the subagents are of, how far delegation may
-// go and whether new subagents are held back, and the totals
-func (s *spawnScreen) intro() []string {
-	var lines []string
-	if s.chat.readOnly() {
-		lines = append(lines, render.Warm(s.chat.runBy()+" You can read its subagents and open their sessions.", s.chat.kit.Env.Theme))
-	}
-	if snap := s.snapshot(); snap != nil {
-		head := "Subagents from a finished reply"
-		if s.index > 0 {
-			head = fmt.Sprintf("Subagents from reply %d out of %d", s.index, len(s.chat.spawn.trees))
-		}
-		if label := snap.GetLabel(); label != "" {
-			head += ": " + label
-		}
-		lines = append(lines, head+".")
-	} else {
-		line := "Subagents from the running reply."
+// head returns the part of the trailer that says which reply the subagents are from, how far delegation may go, and whether new subagents
+// are held back.
+func (s *spawnScreen) head() string {
+	snap := s.snapshot()
+	if snap == nil {
+		head := "Running reply"
 		if n := s.status.GetMaxConcurrentChildren(); n > 0 {
-			line += fmt.Sprintf(" Up to %d run at once.", n)
+			head += fmt.Sprintf(", up to %d at once", n)
 		}
 		if n := s.status.GetMaxSpawnDepth(); n > 0 {
-			line += " They nest up to " + strs.Count(int(n), "level") + " deep."
+			head += ", " + strs.Count(int(n), "level") + " deep"
 		}
 		if s.status.GetPaused() {
-			line += " New subagents are held back."
+			head += ", new subagents held back"
 		}
-		lines = append(lines, line)
+		return head
 	}
-	// The totals as the rows were last made, which the list reads before these lines
-	if s.summary != "" {
-		lines = append(lines, render.Dim(s.summary, s.chat.kit.Env.Theme))
+	head := "A finished reply"
+	if s.index > 0 {
+		head = fmt.Sprintf("Reply %d out of %d", s.index, len(s.chat.spawn.trees))
 	}
-	return lines
+	if label := snap.GetLabel(); label != "" {
+		head += ": " + label
+	}
+	return head
 }
 
-// Trailer of the frame: the sort and the part of the tree shown, each only when it is not the first one
+// trailer returns the frame's trailer: the reply the tree shows, the totals as the rows were last made, then the sort and the part of the
+// tree shown, each only when it is not the first one. These change as the tree runs, so they show here and move no row.
 func (s *spawnScreen) trailer() string {
-	var parts []string
+	parts := []string{s.head()}
+	if s.summary != "" {
+		parts = append(parts, s.summary)
+	}
 	if s.filter > 0 {
 		parts = append(parts, "Showing "+spawnFilters[s.filter])
 	}
@@ -654,35 +642,14 @@ func (s *spawnScreen) trailer() string {
 	return strings.Join(parts, " · ")
 }
 
-// Line above the tree: the session's failed background subagents of the last day, for the live reply
-func (s *spawnScreen) banner() string {
-	if s.replay() || len(s.status.GetFailed()) == 0 {
-		return ""
-	}
-	failed := s.status.GetFailed()
-	first := failed[0]
-	said := strs.Count(len(failed), "subagent") + " started in the background failed in the last day."
-	if len(failed) == 1 {
-		said = "A subagent started in the background failed in the last day."
-	}
-	newest := "The newest, “" + cmp.Or(strs.Line(first.GetGoal()), "subagent") + "”"
-	if word := statusWord(first.GetStatus()); word != "" {
-		newest += ", " + strings.ToLower(word)
-	}
-	if reason := strs.Line(first.GetError()); reason != "" {
-		newest += ": " + reason
-	}
-	return said + " " + strs.Sentence(newest)
-}
-
-// What is known of the subagent: in full for its own page, a row below zero, otherwise the short form the detail pane shows, which leaves
-// out what the row in hand already says
+// detail returns the subagent's details: complete for its own page, for a row below zero, and otherwise the form for the detail pane, which
+// scrolls beside its own scrollbar, leaves out the facts the selected row already shows, and leaves the reasoning to the page.
 func (s *spawnScreen) detail(n *spawnNode, row int) []string {
 	t := s.chat.kit.Env.Theme
 	a := n.agent
 	full := row < 0
 	var lines, meta []string
-	if full || s.list.Cut(row, 0) {
+	if full {
 		lines = append(lines, render.Heading(cmp.Or(strs.Line(a.GetGoal()), "Subagent"), t))
 	}
 	if word := statusWord(a.GetStatus()); full && word != "" {
@@ -695,7 +662,7 @@ func (s *spawnScreen) detail(n *spawnNode, row int) []string {
 		meta = append(meta, fmt.Sprintf("%d levels down", depth))
 	}
 	if ran, ok := elapsed(a, time.Now()); ok && (full || !s.list.Shows(4)) {
-		meta = append(meta, "Ran for "+render.Elapsed(ran))
+		meta = append(meta, "Ran for "+render.Clock(ran))
 	}
 	if calls := a.GetApiCalls(); calls > 0 {
 		meta = append(meta, strs.Count(int(calls), "step"))
@@ -726,17 +693,8 @@ func (s *spawnScreen) detail(n *spawnNode, row int) []string {
 		if len(paths) == 0 {
 			return
 		}
-		limit := len(paths)
-		if !full {
-			limit = min(limit, 4)
-		}
-		lines = append(lines, "", render.Heading(title, t))
-		for _, path := range paths[:limit] {
-			lines = append(lines, path)
-		}
-		if limit < len(paths) {
-			lines = append(lines, render.Dim(fmt.Sprintf("and %d more", len(paths)-limit), t))
-		}
+		lines = append(append(lines, make([]string, space.Gap)...), render.Heading(title, t))
+		lines = append(lines, paths...)
 	}
 	files("Files read", a.GetFilesRead())
 	files("Files written", a.GetFilesWritten())
@@ -750,10 +708,7 @@ func (s *spawnScreen) detail(n *spawnNode, row int) []string {
 		if len(items) == 0 {
 			return
 		}
-		lines = append(lines, "", render.Heading(title, t))
-		if !full {
-			items = items[max(0, len(items)-3):]
-		}
+		lines = append(append(lines, make([]string, space.Gap)...), render.Heading(title, t))
 		lines = append(lines, items...)
 	}
 	if progress != nil {
@@ -768,7 +723,7 @@ func (s *spawnScreen) detail(n *spawnNode, row int) []string {
 	if tail := a.GetOutputTail(); len(tail) > 0 {
 		var out []string
 		for _, entry := range tail {
-			line := cmp.Or(entry.GetTool(), "tool") + "  " + strs.Line(entry.GetPreview())
+			line := cmp.Or(entry.GetTool(), "tool") + apart + strs.Line(entry.GetPreview())
 			if entry.GetError() {
 				line = render.Bad(line, t)
 			}
@@ -777,7 +732,7 @@ func (s *spawnScreen) detail(n *spawnNode, row int) []string {
 		section("Output", out)
 	}
 	if summary := strings.TrimSpace(a.GetSummary()); summary != "" {
-		lines = append(lines, "", render.Heading("Report", t))
+		lines = append(append(lines, make([]string, space.Gap)...), render.Heading("Report", t))
 		lines = append(lines, strings.Split(summary, "\n")...)
 	}
 	return lines
@@ -827,7 +782,7 @@ func (s *spawnScreen) page(n *spawnNode) tea.Cmd {
 	return s.hub.Push(page)
 }
 
-// Page following the newest part of the subagent's live transcript, read again while it runs
+// tail opens a page that follows the subagent's full live transcript, read again while it runs.
 func (s *spawnScreen) tail(a *agentv1.Subagent) tea.Cmd {
 	kit := s.chat.kit
 	text, session, on := "", s.chat.id, s.chat.on()
@@ -845,17 +800,17 @@ func (s *spawnScreen) tail(a *agentv1.Subagent) tea.Cmd {
 				text = "This subagent has no transcript."
 			default:
 				text = response.GetText()
-				if response.GetTruncated() {
-					text = "Older lines are not shown.\n\n" + text
-				}
 			}
 			return nil
 		})
 	}
-	// The transcript as last wrapped, with the text, width and look it was wrapped for, so a frame wraps it again only once one changed
-	var wrapped []string
-	wrappedText, wrappedWidth := "", 0
+	// The transcript grows only at its end, so the complete lines wrapped before are kept with their width and look, and a frame wraps only
+	// the newer lines. Done is the length of the text behind the kept lines
+	var head, body []string
+	done, wrappedWidth := 0, 0
 	var wrappedLook theme.ID
+	shownText := ""
+	var shown []string
 	page = cards.NewPage(kit.Env, cards.PageSpec{
 		Title:  "Transcript",
 		Key:    "tui:agents:tail:" + a.GetId(),
@@ -863,18 +818,29 @@ func (s *spawnScreen) tail(a *agentv1.Subagent) tea.Cmd {
 		Lines: func(w int) []string {
 			t := kit.Env.Theme
 			if reading {
-				return []string{render.Heading(cmp.Or(strs.Line(a.GetGoal()), "Subagent"), t), "", cards.Spinning("Reading the transcript...", since, t)}
+				return append(append([]string{render.Heading(cmp.Or(strs.Line(a.GetGoal()), "Subagent"), t)}, make([]string, space.Gap)...),
+					cards.Spinning("Reading the transcript...", since, t))
 			}
-			if wrapped != nil && text == wrappedText && w == wrappedWidth && t.ID() == wrappedLook {
-				return wrapped
+			if shown != nil && text == shownText && w == wrappedWidth && t.ID() == wrappedLook {
+				return shown
 			}
-			var lines []string
-			for _, line := range strings.Split(render.Wrap(cmp.Or(strs.Line(a.GetGoal()), "Subagent"), max(w, 1)), "\n") {
-				lines = append(lines, render.Heading(line, t))
+			if w != wrappedWidth || t.ID() != wrappedLook || done > len(text) || !strings.HasPrefix(text, shownText[:done]) {
+				head, body, done = nil, nil, 0
+				for _, line := range strings.Split(render.Wrap(cmp.Or(strs.Line(a.GetGoal()), "Subagent"), max(w, 1)), "\n") {
+					head = append(head, render.Heading(line, t))
+				}
+				head = append(head, make([]string, space.Gap)...)
 			}
-			wrapped = append(append(lines, ""), strings.Split(render.Wrap(text, max(w, 1)), "\n")...)
-			wrappedText, wrappedWidth, wrappedLook = text, w, t.ID()
-			return wrapped
+			if end := strings.LastIndexByte(text, '\n') + 1; end > done {
+				body = append(body, strings.Split(render.Wrap(strings.TrimSuffix(text[done:end], "\n"), max(w, 1)), "\n")...)
+				done = end
+			}
+			shown = append(slices.Clip(head), body...)
+			if rest := text[done:]; rest != "" {
+				shown = append(shown, strings.Split(render.Wrap(rest, max(w, 1)), "\n")...)
+			}
+			shownText, wrappedWidth, wrappedLook = text, w, t.ID()
+			return shown
 		},
 		// The spinner turns while the transcript is read for the first time
 		Frame: func() (int, bool) {
@@ -1018,20 +984,9 @@ func (c *chat) savedTrees(every bool) tea.Cmd {
 			return rows
 		},
 		Words: func(i int) string { return trees[i].GetPath() },
-		// What the row in hand does not say: its whole label where the row cuts it, and its file
-		Detail: func(i int) []string {
-			var lines []string
-			if list.Cut(i, 2) {
-				lines = append(lines, trees[i].GetLabel())
-			}
-			return append(lines, render.Dim(files[i], kit.Env.Theme))
-		},
-		Empty: func() string {
-			if failed != nil {
-				return "The saved subagents could not be read. " + tui.Reason(failed)
-			}
-			return tui.Waiting(loaded, nil, none)
-		},
+		// The detail has the selected tree's file, which its row leaves out
+		Detail: func(i int) []string { return []string{render.Dim(files[i], kit.Env.Theme)} },
+		Empty:  func() string { return tui.Waiting(loaded, failed, none) },
 		Hints: func(_ *cards.List, i int) []wm.Hint {
 			if i < 0 {
 				return nil
@@ -1048,7 +1003,8 @@ func (c *chat) savedTrees(every bool) tea.Cmd {
 	hub = kit.Hub("tui:agents:saved", list)
 	// The list shows at once, saying the trees are being read beside a spinner until they come
 	return tea.Batch(kit.WM.ShowOverlay(hub), tui.Async(func() func() tea.Cmd {
-		response, err := c.desk.agents.Trees(kit.Env.Ctx, &agentv1.TreesRequest{SessionId: id, Every: every, Limit: 30, Profile: on})
+		// Every saved tree is listed, because the oldest subagents of a long session are its details too
+		response, err := c.desk.agents.Trees(kit.Env.Ctx, &agentv1.TreesRequest{SessionId: id, Every: every, Limit: math.MaxInt32, Profile: on})
 		read := response.GetTrees()
 		said, named := make([]string, len(read)), make([]string, len(read))
 		for i, tree := range read {
@@ -1059,16 +1015,19 @@ func (c *chat) savedTrees(every bool) tea.Cmd {
 		}
 		return func() tea.Cmd {
 			loaded, failed = true, err
-			if err == nil {
-				trees, counts, files, rows = read, said, named, nil
+			if err != nil {
+				list.Refresh()
+				return hub.Fail(tui.Reason(err))
 			}
+			trees, counts, files, rows = read, said, named, nil
 			list.Refresh()
 			return nil
 		}
 	}))
 }
 
-// Opens the spawn tree kept in a file, saying it is being read beside a spinner until it is
+// loadTree opens the spawn tree saved in a file, with the loading spinner until it is read. A file that can't be read, or has no readable
+// subagents, raises a toast, and the tree shows its static empty text.
 func (c *chat) loadTree(path string) tea.Cmd {
 	kit, on := c.kit, c.on()
 	s := &spawnScreen{chat: c, loaded: &agentv1.SpawnTree{}, reading: true}
@@ -1076,21 +1035,22 @@ func (c *chat) loadTree(path string) tea.Cmd {
 		response, err := c.desk.agents.LoadTree(kit.Env.Ctx, &agentv1.LoadTreeRequest{Path: path, Profile: on})
 		return func() tea.Cmd {
 			s.reading = false
+			var told tea.Cmd
 			switch {
 			case err != nil:
-				s.failed = "The file could not be read. " + tui.Reason(err)
+				told = s.hub.Fail(tui.Reason(err))
 			case len(response.GetTree().GetSubagents()) == 0:
-				s.failed = "That file has no readable subagents."
+				told = s.hub.Fail("That file has no readable subagents.")
 			default:
 				s.loaded = response.GetTree()
 			}
 			s.refresh()
-			return nil
+			return told
 		}
 	}))
 }
 
-// /replay-diff: two finished trees of this window side by side, picked by their places
+// replayDiff answers /replay-diff: it shows two finished trees from this window side by side, picked by their places.
 func (c *chat) replayDiff(argument string) (tea.Cmd, bool) {
 	words := strings.Fields(argument)
 	usage := "Usage: /replay-diff " + replayDiffUsage + ". Each is a reply's place, and 1 is the last reply."
@@ -1137,11 +1097,13 @@ func (c *chat) replayDiff(argument string) (tea.Cmd, bool) {
 	number := func(f float64) string { return strconv.Itoa(int(f)) }
 	tokens := func(f float64) string { return render.Tokens(int(f)) }
 	length := func(f float64) string { return render.Elapsed(time.Duration(f)) }
-	// Each tree under its heading, every level of it setting its subagents' marks where the text of the level above starts
+	// Each tree under its heading, a block apart from the block above it, every level of it setting its subagents' marks where the text of
+	// the level above starts
 	pane := func(title string, tree *agentv1.SpawnTree, nodes []*spawnNode) []string {
-		lines := []string{"", render.Heading(title+": "+tree.GetLabel(), t), render.Dim(spawnSummary(spawnTotals(nodes)), t)}
+		lines := append(make([]string, space.Gap), render.Heading(title+": "+tree.GetLabel(), t), render.Dim(spawnSummary(spawnTotals(nodes)), t))
+		lines = append(lines, make([]string, space.Gap)...)
 		for _, n := range flatten(nodes) {
-			lines = append(lines, strings.Repeat(" ", space.Lead*int(n.agent.GetDepth()))+statusGlyph(n.agent.GetStatus(), t)+" "+
+			lines = append(lines, strings.Repeat(" ", space.Lead*int(n.agent.GetDepth()))+markCell(statusGlyph(n.agent.GetStatus(), t))+
 				cmp.Or(strs.Line(n.agent.GetGoal()), "Subagent"))
 		}
 		return lines

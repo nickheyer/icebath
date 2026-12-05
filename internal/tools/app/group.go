@@ -2,7 +2,6 @@ package app
 
 import (
 	"fmt"
-	"slices"
 
 	tea "charm.land/bubbletea/v2"
 
@@ -42,9 +41,10 @@ func (c *catalog) enter(group *toolsv1.Group, tool string) tea.Cmd {
 		Key:     Screen + ":" + title,
 		Context: cards.HubContext,
 		Primary: "hub.use",
+		// The group's state is one line over the rows, so no row moves
 		Intro: func() []string {
 			if now := c.group(title); now != nil {
-				return c.stateLines(now)
+				return []string{c.stateLine(now)}
 			}
 			return nil
 		},
@@ -62,14 +62,15 @@ func (c *catalog) enter(group *toolsv1.Group, tool string) tea.Cmd {
 			if i < 0 || i >= len(lines) {
 				return nil
 			}
-			detail := c.lineDetail(lines[i], view.Cut(i, 2))
-			// What the tool lacks is said once on the page: in the first lines when every tool that can't run lacks the same
-			if now := c.group(title); lines[i].tool != nil && len(whys(now)) == 1 && len(detail) > 1 {
-				detail = detail[:1]
-			}
-			return detail
+			return c.lineDetail(lines[i])
 		},
-		Empty: func() string { return "No group of tools is called " + title + " now." },
+		Facts: func(i int) []render.Fact {
+			if i < 0 || i >= len(lines) {
+				return nil
+			}
+			return c.options.Facts(lines[i].setting)
+		},
+		Empty: func() string { return "There is no tool group " + title + "." },
 		Hints: func(_ *cards.List, i int) []wm.Hint {
 			if i < 0 || i >= len(lines) {
 				return nil
@@ -110,10 +111,8 @@ func (c *catalog) enter(group *toolsv1.Group, tool string) tea.Cmd {
 	return cmd
 }
 
-// How many tools of a group are on, as a sentence, then in the warm colour one line naming the tools that are on and can't run, with what
-// they lack when that is one thing. The pane of each tool says what it lacks
-func (c *catalog) stateLines(group *toolsv1.Group) []string {
-	t := c.kit.Env.Theme
+// stateLine returns the number of a group's tools that are on, as a sentence.
+func (c *catalog) stateLine(group *toolsv1.Group) string {
 	var said string
 	switch total, on := group.GetTotal(), group.GetOn(); {
 	case total == 1 && on == 1:
@@ -129,30 +128,7 @@ func (c *catalog) stateLines(group *toolsv1.Group) []string {
 	default:
 		said = fmt.Sprintf("%d of %d tools are on.", on, total)
 	}
-	blocked := group.GetBlocked()
-	if len(blocked) == 0 {
-		return []string{said}
-	}
-	var tools []string
-	for _, b := range blocked {
-		tools = append(tools, b.GetTool())
-	}
-	verb := " can't run."
-	if lacks := whys(group); len(lacks) == 1 {
-		verb += " " + strs.Full(lacks[0])
-	}
-	return []string{said, render.Warm(strs.AndMore(tools, 3)+verb, t)}
-}
-
-// What the tools of a group that are on and can't run lack, each once
-func whys(group *toolsv1.Group) []string {
-	var out []string
-	for _, b := range group.GetBlocked() {
-		if !slices.Contains(out, b.GetWhy()) {
-			out = append(out, b.GetWhy())
-		}
-	}
-	return out
+	return said
 }
 
 // Rows of a group's page as it stands now
@@ -212,7 +188,7 @@ func (c *catalog) lineCells(l line) []string {
 }
 
 // Lines under a group's page about the row in hand
-func (c *catalog) lineDetail(l line, cut bool) []string {
+func (c *catalog) lineDetail(l line) []string {
 	t := c.kit.Env.Theme
 	switch {
 	case l.tool != nil:
@@ -225,7 +201,7 @@ func (c *catalog) lineDetail(l line, cut bool) []string {
 		}
 		return lines
 	case l.setting != nil:
-		return c.options.Detail(l.setting, cut)
+		return c.options.Detail(l.setting)
 	case l.section != "":
 		return []string{strs.Full(c.options.Info(l.section).GetDescription())}
 	case l.advanced != "":
@@ -293,7 +269,13 @@ func (c *catalog) sectionPage(key string) tea.Cmd {
 			if i >= len(shown) {
 				return nil
 			}
-			return c.options.Detail(shown[i], view.Cut(i, 2))
+			return c.options.Detail(shown[i])
+		},
+		Facts: func(i int) []render.Fact {
+			if i >= len(shown) {
+				return nil
+			}
+			return c.options.Facts(shown[i])
 		},
 		Hints: func(_ *cards.List, i int) []wm.Hint {
 			if i < 0 {

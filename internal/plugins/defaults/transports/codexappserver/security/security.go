@@ -22,7 +22,7 @@ func Register(registry *security.Registry, codex *codexapptransport.Codex) {
 
 func (c checks) Checks(*config.Config) []security.Check {
 	return []security.Check{
-		{Name: "codexapp.sandbox", Title: "What Codex runs unasked", Run: c.sandbox},
+		{Name: "codexapp.sandbox", Title: "Codex sandbox", Run: c.sandbox},
 		{Name: "codexapp.program", Title: "The Codex program", Run: c.program},
 	}
 }
@@ -67,7 +67,7 @@ func (c checks) sandbox(_ context.Context, cfg *config.Config) ([]security.Findi
 				"anywhere, and nobody sees it first.",
 			Fix:     "Turn Network off in /codexapp, or set Asks to On request.",
 			Repairs: "Turns Network of the Codex app off.",
-			Repair:  set(cfg, codexappconfig.Network, false, "Codex's commands reach no network now unless you allow it.")})
+			Repair:  set(cfg, codexappconfig.Network, false, "Codex's commands can't reach the network now unless you allow it.")})
 	}
 	return out, nil
 }

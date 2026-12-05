@@ -391,7 +391,7 @@ func (s *service) resync(ctx context.Context, c *client, abs, language string) e
 			if cancelled(err) {
 				return err
 			}
-			s.m.logf(zerolog.DebugLevel, "LSP resync of %s failed", abs)
+			s.m.logf(zerolog.DebugLevel, "LSP resync failed for %s", abs)
 		}
 		return nil
 	}

@@ -105,7 +105,7 @@ func caching(model string, _ provider.APIMode) (bool, bool, bool) {
 // Zen keeps a prompt cache for five minutes
 func zenTTL(string) string { return "5m" }
 
-// Go keeps one for an hour, except for MiniMax M2.5, which it keeps five minutes
+// goTTL returns Go's prompt cache lifetime: an hour, except five minutes for MiniMax M2.5
 func goTTL(model string) string {
 	if provider.BareModel(model) == "minimax-m2.5" {
 		return "5m"

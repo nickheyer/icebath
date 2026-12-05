@@ -64,12 +64,8 @@ var codeExtensions = strings.Fields(`.py .pyi .ipynb .js .jsx .ts .tsx .mjs .cjs
 // Folders the look for code files does not go into
 var codeScanSkipped = []string{".git", "node_modules", "venv", ".venv", "__pycache__", "dist", "build", "target", ".next", ".turbo", "vendor"}
 
-const (
-	// Entries the look for code files reads before it gives up
-	codeScanEntries = 500
-	// Manifests named on the Project line
-	manifestsShown = 6
-)
+// codeScanEntries is the number of entries the look for code files reads before it gives up.
+const codeScanEntries = 500
 
 type coding struct {
 	guidance     string
@@ -273,7 +269,7 @@ func workspace(ctx context.Context, cwd string) string {
 		if len(project.Managers) > 0 {
 			managers = " (" + strings.Join(project.Managers, "/") + ")"
 		}
-		lines = append(lines, "- Project: "+strings.Join(project.Manifests[:min(len(project.Manifests), manifestsShown)], ", ")+managers)
+		lines = append(lines, "- Project: "+strings.Join(project.Manifests, ", ")+managers)
 	}
 	if len(project.Verify) > 0 {
 		lines = append(lines, "- Verify: "+strings.Join(project.Verify, ", "))

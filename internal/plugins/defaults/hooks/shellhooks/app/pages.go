@@ -14,6 +14,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 	"github.com/nickheyer/icebath/v2/pkg/tui"
 	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
+	"github.com/nickheyer/icebath/v2/pkg/ui/render"
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
@@ -40,7 +41,7 @@ func hookPages(kit *tui.Kit, service hooksv1connect.HooksServiceClient, name str
 			Keys: []string{shellconfig.Outbound + "." + webhook.GetKey() + "."}})
 	}
 	if len(listing.GetHooks()) > 0 {
-		pages = append(pages, tui.Page{Title: "Test an event", About: "Run every hook of an event once on a sample of it", Argument: argTest},
+		pages = append(pages, tui.Page{Title: "Test an event", About: "Run every hook for an event once on a sample event", Argument: argTest},
 			tui.Page{Title: "Check every hook", About: "Whether each hook can run, is allowed and answers well", Words: "doctor",
 				Argument: argCheck})
 	}
@@ -88,7 +89,13 @@ func (p *page) sectionPage(key string) tea.Cmd {
 			if i >= len(shown) {
 				return nil
 			}
-			return p.options.Detail(shown[i], view.Cut(i, 2))
+			return p.options.Detail(shown[i])
+		},
+		Facts: func(i int) []render.Fact {
+			if i >= len(shown) {
+				return nil
+			}
+			return p.options.Facts(shown[i])
 		},
 		Hints: func(_ *cards.List, i int) []wm.Hint {
 			switch {

@@ -596,8 +596,8 @@ func sendableRoots(cfg *config.Config) []string {
 	return out
 }
 
-// Homes of this computer, links followed, whose folders of keys no file is sent from: the user's, the one the profile's commands are told
-// is the user's, and the profile's own home folder where it has one
+// homesOf returns the local home folders, with links resolved. Files in their key folders are never sent to a chat. The folders are the
+// user's home, the home folder used by the profile's commands, and the profile's own home folder when it exists.
 func homesOf(cfg *config.Config) []string {
 	user, _ := os.UserHomeDir()
 	var out []string
@@ -612,8 +612,9 @@ func homesOf(cfg *config.Config) []string {
 	return out
 }
 
-// Paths no file is sent to a chat from, links followed: the folders a system keeps for itself, the folders of the homes that hold keys and
-// passwords, and the stores of icebath's shared folder and of the profile's folder that hold keys, sign-ins, settings and sessions
+// deniedHere returns the paths, with links resolved, that are blocked as sources for files sent to a chat: system folders, the key and
+// password folders in the homes, and the stores in icebath's shared folder and the profile's folder that contain keys, sign-ins, settings
+// and sessions.
 func deniedHere(cfg *config.Config, homes []string) []string {
 	var out []string
 	for _, folder := range terminal.KeptFolders {

@@ -64,10 +64,29 @@ const (
 	maxChildImage = 20 << 20
 )
 
-// Tools no subagent is offered, delegate_task given back to an orchestrator
+// An awake clock counts the time this process ran between looks taken every step. Each look adds at most the step and a second, so a
+// process stopped in a debugger or with ctrl+z, or a computer that slept, never counts the stop as time that a subagent spent without
+// progress, and a subagent that works on is never given up because its process paused.
+type awake struct {
+	step time.Duration
+	last time.Time
+}
+
+func newAwake(step time.Duration) awake {
+	return awake{step: step, last: time.Now()}
+}
+
+// look returns the time this process ran since the last look, at most the step and a second.
+func (w *awake) look(now time.Time) time.Duration {
+	ran := min(max(now.Sub(w.last), 0), w.step+time.Second)
+	w.last = now
+	return ran
+}
+
+// blockedTools lists the tools never offered to subagents, except that an orchestrator gets delegate_task back.
 var blockedTools = []string{"delegate_task", "clarify", "memory", "send_message", "cronjob"}
 
-// Toolsets no subagent is offered: delegation unless it orchestrates, and the board
+// blockedToolsets lists the toolsets never offered to subagents: delegation, unless the subagent orchestrates, and the board.
 var blockedToolsets = []string{"delegation", "kanban"}
 
 // The cause a subagent is stopped with when the agent that delegated to it ended its delegation
@@ -281,7 +300,7 @@ func (c *child) toolStarted(name, args string) {
 	c.mu.Unlock()
 	c.transcript.toolStart(c.cfg, name, args)
 	event := c.event("tool")
-	event.Tool, event.Preview = title, strs.Clip(def.SubjectOf(args), subjectShown)
+	event.Tool, event.Preview = title, def.SubjectOf(args)
 	c.publish(event)
 	// The hooks of subagent_progress hear each call as it starts, as do the extensions that follow the subagents of a session, beside the
 	// subagent rather than in its way
@@ -294,9 +313,6 @@ func (c *child) toolStarted(name, args string) {
 		c.progress(batched)
 	}
 }
-
-// Most characters of what a call works on that a window names beside a tool's title
-const subjectShown = 200
 
 // Reports the titles of the tools the subagent ran together, each with how many times when it ran more than once
 func (c *child) progress(titles []string) {
@@ -913,11 +929,13 @@ func (c *child) parentDirectory() string {
 	return session.GetDirectory()
 }
 
-// Records in the subagent's session what it does every beat, its making no progress for idle beats in a row giving it up as stale: it is
-// stopped and its wait told so. The stop of the beats, and what is closed once it is given up
+// heartbeat records in the subagent's session what the subagent does, every beat. A subagent that makes no progress for the idle beats in a
+// row is given up as stale: it is stopped and its wait is notified. A paused process skips its beats, so a pause never counts as idle. It
+// returns a function that stops the beats and returns once they ended, and a channel that is closed once the subagent is given up.
 func (c *child) heartbeat(ctx context.Context) (func(), <-chan struct{}) {
-	done, givenUp := make(chan struct{}), make(chan struct{})
+	done, givenUp, ended := make(chan struct{}), make(chan struct{}), make(chan struct{})
 	go func() {
+		defer close(ended)
 		ticker := time.NewTicker(heartbeatEvery)
 		defer ticker.Stop()
 		last, stale := c.fingerprint(), 0
@@ -976,7 +994,11 @@ func (c *child) heartbeat(ctx context.Context) (func(), <-chan struct{}) {
 		}
 	}()
 	var once sync.Once
-	return func() { once.Do(func() { close(done) }) }, givenUp
+	// The stop waits for the beats to end, so what the subagent does is never recorded after its task is over (cleanup)
+	return func() {
+		once.Do(func() { close(done) })
+		<-ended
+	}, givenUp
 }
 
 // childTimeout returns a subagent's idle limit. A limit of 0 means no limit.
@@ -984,9 +1006,9 @@ func childTimeout(settings *config.Config) time.Duration {
 	return max(settings.GetDuration(delegationconfig.ChildTimeout), 0)
 }
 
-// Runs the subagent's turn, waiting for it while it makes progress within its idle limit, warned once near it, until the heartbeat gives
-// it up. The result, its real one when it settles within the grace a stale subagent gets, or the entry of a subagent that failed, went
-// stale or timed out
+// await runs the subagent's turn and waits for it while it makes progress within its idle limit, warning it once near the limit, until the
+// heartbeat gives it up. Only the time this process ran counts toward the limit (awake). It returns the turn's result, the real result when
+// the subagent settles within the grace a stale subagent gets, or the failure entry for a subagent that failed, went stale or timed out.
 func (c *child) await(ctx context.Context, text string, media []*sessionsv1.Media, givenUp <-chan struct{}) (turned, *entry) {
 	limit := childTimeout(c.cfg)
 	done := make(chan error, 1)
@@ -1011,14 +1033,16 @@ func (c *child) await(ctx context.Context, text string, media []*sessionsv1.Medi
 	timedOut, finished := false, false
 	var err error
 	func() {
-		deadline := time.Now().Add(limit)
-		warnAt := time.Now().Add(time.Duration(float64(limit) * timeoutWarning))
+		// The idle time counts only the time this process ran, so a pause never times the subagent out
+		clock := newAwake(livenessPoll)
+		var idle time.Duration
+		warnAt := time.Duration(float64(limit) * timeoutWarning)
 		warned := false
 		last := c.fingerprint()
 		for {
 			var tick <-chan time.Time
 			if limit > 0 {
-				tick = time.After(min(livenessPoll, max(time.Until(deadline), 0)))
+				tick = time.After(min(livenessPoll, max(limit-idle, 0)))
 			}
 			select {
 			case err = <-done:
@@ -1033,17 +1057,17 @@ func (c *child) await(ctx context.Context, text string, media []*sessionsv1.Medi
 				continue
 			case <-tick:
 			}
+			ran := clock.look(time.Now())
 			if now := c.fingerprint(); now != last {
-				last, deadline, warnAt, warned = now, time.Now().Add(limit), time.Now().Add(time.Duration(float64(limit)*timeoutWarning)), false
+				last, idle, warned = now, 0, false
 				continue
 			}
-			if !time.Now().Before(deadline) {
+			if idle += ran; idle >= limit {
 				timedOut = true
 				return
 			}
-			if !warned && !time.Now().Before(warnAt) {
+			if !warned && idle >= warnAt {
 				warned = true
-				idle := limit - time.Until(deadline)
 				c.take(&steer{from: fromSystem, text: fmt.Sprintf("[delegation budget warning] No progress signal for %.0fs of your %.0fs inactivity "+
 					"window. Finish the current step and return your summary now. The work is discarded if the window elapses.", idle.Seconds(),
 					limit.Seconds())})
@@ -1379,12 +1403,7 @@ func (c *child) siblingWrites(e *entry) {
 		return
 	}
 	paths := slices.Sorted(maps.Keys(set))
-	shown := paths[:min(8, len(paths))]
-	reminder := "\n\n[NOTE: subagent modified files the parent previously read. Re-read before editing: " + strings.Join(shown, ", ")
-	if len(paths) > 8 {
-		reminder += fmt.Sprintf(" (+%d more)", len(paths)-8)
-	}
-	reminder += "]"
+	reminder := "\n\n[NOTE: subagent modified files the parent previously read. Re-read before editing: " + strings.Join(paths, ", ") + "]"
 	if e.summaryText() != "" {
 		e.Summary = text(e.summaryText() + reminder)
 	} else {
@@ -1403,16 +1422,30 @@ func (c *child) processes(e *entry) {
 	settings := c.a.settings(c.r)
 	jobs := c.a.terminal.Jobs
 	for _, view := range jobs.Views(c.session()) {
-		command := strs.Head(childText(c.cfg, view.Command, false), 200)
+		command := childText(c.cfg, view.Command, false)
 		if view.Status == "running" {
 			e.Orphaned = append(e.Orphaned, orphan{Process: view.ID, Command: command, Runtime: int(math.RoundToEven(time.Since(view.Started).Seconds()))})
 			continue
 		}
 		if j := jobs.Get(settings, c.session(), view.ID); j != nil && j.Notifies() && !jobs.Consumed(view.ID) {
-			e.Unread = append(e.Unread, unread{Process: view.ID, Command: command, Code: view.Code,
-				Tail: strs.Tail(childText(c.cfg, view.Tail, false), 600)})
+			e.Unread = append(e.Unread, unread{Process: view.ID, Command: command, Code: view.Code, Tail: unreadTail(childText(c.cfg, view.Tail, false))})
 		}
 	}
+}
+
+// unreadChars is the number of characters at the end of an unread process's output that the parent model gets in the subagent's result,
+// which sits in the parent's context. The process tool's log action reads the full output.
+const unreadChars = 600
+
+// unreadTail returns the end of an unread process's output within unreadChars. A longer output starts with a note that says how much is
+// left out and how to read it.
+func unreadTail(output string) string {
+	total := utf8.RuneCountInString(output)
+	if total <= unreadChars {
+		return output
+	}
+	return fmt.Sprintf("[%d earlier characters not shown. Read the full output with process action=log.]\n...", total-unreadChars) +
+		strs.Tail(output, unreadChars)
 }
 
 // Shows the subagent's end to the windows with what it spent, read, wrote and last saw, and logs it
@@ -1420,9 +1453,8 @@ func (c *child) complete(e *entry) {
 	settings := c.a.settings(c.r)
 	event := c.event("complete")
 	event.Status, event.DurationSeconds, event.ApiCalls, event.FailureReason = e.Status, e.Duration, int32(e.APICalls), e.FailureReason
-	summary := e.summaryText()
-	event.Text = cmp.Or(strs.Head(summary, 160), e.Error)
-	event.Summary = cmp.Or(strs.Head(summary, 500), e.Error)
+	summary := cmp.Or(e.summaryText(), e.Error)
+	event.Text, event.Summary = summary, summary
 	if store, err := c.a.store(); err == nil {
 		if session, err := store.Get(c.a.ctx, c.session()); err == nil {
 			u := session.GetUsage()
@@ -1430,8 +1462,7 @@ func (c *child) complete(e *entry) {
 			event.Cost = cmp.Or(u.GetActualCost(), u.GetEstimatedCost())
 		}
 	}
-	reads := c.a.tools.KnownReads(settings, c.session())
-	event.FilesRead = reads[:min(40, len(reads))]
+	event.FilesRead = c.a.tools.KnownReads(settings, c.session())
 	var written []string
 	for session, paths := range c.a.tools.WritesSince(settings, "", c.started, nil) {
 		if session == c.session() {
@@ -1439,10 +1470,10 @@ func (c *child) complete(e *entry) {
 		}
 	}
 	slices.Sort(written)
-	event.FilesWritten = written[:min(40, len(written))]
+	event.FilesWritten = written
 	event.OutputTail = c.outputTail(settings)
 	c.publish(event)
-	c.transcript.completed(c.cfg, e.Status, e.Duration, cmp.Or(summary, e.Error))
+	c.transcript.completed(c.cfg, e.Status, e.Duration, summary)
 }
 
 // Last eight tool results the subagent got, oldest first, each by its tool's title and a line a user reads of it
@@ -1481,27 +1512,25 @@ func (c *child) outputTail(settings *config.Config) []*agentv1.SubagentOutput {
 	return tail
 }
 
-// A line a user reads of what a call gave back: what its tool showed them when that is text, the error of a failure, its result when
-// that is plain text, otherwise what the call worked on
+// gave returns a full text for the user about a call's result: its tool's display when that is one line, a failure's whole error, its
+// result when that is one line of plain text, otherwise the call's subject. The call's full result stays in the subagent's session, which
+// the spawn tree opens.
 func gave(def tools.Def, shown, content, args string, failed bool) string {
-	line := func(text string) string {
-		first, _, _ := strings.Cut(strings.TrimSpace(text), "\n")
-		return strs.Clip(strs.Line(first), 300)
-	}
 	plain := func(text string) bool {
 		text = strings.TrimSpace(text)
 		return text != "" && !strings.HasPrefix(text, "{") && !strings.HasPrefix(text, "[") && !strings.HasPrefix(text, "data:") &&
 			!strings.HasPrefix(text, tools.SpillTag)
 	}
+	single := func(text string) bool { return plain(text) && !strings.Contains(strings.TrimSpace(text), "\n") }
 	switch {
-	case plain(shown):
-		return line(shown)
-	case failed && tools.ErrorText(content) != "" && plain(tools.ErrorText(content)):
-		return line(tools.ErrorText(content))
-	case plain(tools.Unwrapped(content)):
-		return line(tools.Unwrapped(content))
+	case single(shown):
+		return strings.TrimSpace(shown)
+	case failed && plain(tools.ErrorText(content)):
+		return strs.Line(tools.ErrorText(content))
+	case single(tools.Unwrapped(content)):
+		return strings.TrimSpace(tools.Unwrapped(content))
 	}
-	return strs.Clip(def.SubjectOf(args), subjectShown)
+	return def.SubjectOf(args)
 }
 
 // Whether a tool result reads as a failure: an error or failed status in its JSON, or a first line that opens like an error
@@ -1569,7 +1598,19 @@ func trace(settings *config.Config, messages []*sessionsv1.Message) []step {
 var targetKeys = map[string]bool{"cwd": true, "destination_path": true, "directory": true, "dst": true, "endpoint": true, "file_path": true,
 	"new_path": true, "old_path": true, "path": true, "source_path": true, "src": true, "target_path": true, "url": true, "urls": true}
 
-// Argument names of a call and the paths and addresses it acted on, addresses without their credentials, query or fragment
+// traceKeys, traceKeyChars, traceTargets and traceTargetLen bound a call's entry in the parent model's tool trace: the argument names
+// listed, a name's characters, the targets listed from one argument, and a target's characters. The trace is a summary inside the parent's
+// context, so a call with junk arguments can't flood it. A cut ends in "..." or a count for the model, and the subagent's session keeps
+// the full arguments.
+const (
+	traceKeys      = 64
+	traceKeyChars  = 128
+	traceTargets   = 16
+	traceTargetLen = 1024
+)
+
+// argumentSummary returns a call's argument names and the paths and addresses it acted on, addresses without their credentials, query or
+// fragment, each within the trace bounds.
 func argumentSummary(settings *config.Config, arguments string) summary {
 	out := summary{Keys: []string{}, Targets: map[string]any{}}
 	var args map[string]any
@@ -1577,8 +1618,8 @@ func argumentSummary(settings *config.Config, arguments string) summary {
 		return out
 	}
 	for _, key := range slices.Sorted(maps.Keys(args)) {
-		if len(out.Keys) < 64 {
-			out.Keys = append(out.Keys, strs.Head(childText(settings, key, false), 128))
+		if len(out.Keys) < traceKeys {
+			out.Keys = append(out.Keys, strs.Clip(childText(settings, key, false), traceKeyChars))
 		}
 		lower := strings.ToLower(key)
 		if !targetKeys[lower] {
@@ -1588,14 +1629,18 @@ func argumentSummary(settings *config.Config, arguments string) summary {
 			out.Targets[lower] = cleaned
 		}
 	}
+	if len(args) > traceKeys {
+		out.Keys = append(out.Keys, fmt.Sprintf("... %d more", len(args)-traceKeys))
+	}
 	return out
 }
 
-// One target of a call bounded and cleaned, nil when unusable
+// boundTarget returns one of a call's targets within the trace bounds and cleaned, with a list's targets past traceTargets counted in a
+// last item. A target it can't use gives nil.
 func boundTarget(settings *config.Config, key string, value any) any {
 	if list, ok := value.([]any); ok {
 		var cleaned []any
-		for _, item := range list[:min(16, len(list))] {
+		for _, item := range list[:min(traceTargets, len(list))] {
 			if c := boundTarget(settings, key, item); c != nil {
 				cleaned = append(cleaned, c)
 			}
@@ -1603,13 +1648,16 @@ func boundTarget(settings *config.Config, key string, value any) any {
 		if len(cleaned) == 0 {
 			return nil
 		}
+		if len(list) > traceTargets {
+			cleaned = append(cleaned, fmt.Sprintf("... %d more", len(list)-traceTargets))
+		}
 		return cleaned
 	}
 	s, ok := value.(string)
 	if !ok || s == "" {
 		return nil
 	}
-	bounded := strs.Head(childText(settings, s, false), 1024)
+	bounded := strs.Clip(childText(settings, s, false), traceTargetLen)
 	if key != "url" && key != "urls" && key != "endpoint" {
 		return bounded
 	}
@@ -1633,8 +1681,9 @@ func boundTarget(settings *config.Config, key string, value any) any {
 	return parsed.Scheme + "://" + host + parsed.Path
 }
 
-// Lets go of everything the subagent held: its heartbeat, its place in the spawn tree, its session with its processes, kernels and
-// sandbox ties, and its tree when the task never got to settle it. Its session stays stored, as the conversation of the subagent
+// cleanup releases everything the subagent held: its place in the spawn tree, its session with its processes, kernels and sandbox ties,
+// and its tree when the task never got to settle it. Its session stays stored, as the subagent's conversation, and no longer says what the
+// subagent does, so a list or a window that shows it later never shows work that ended as still going.
 func (c *child) cleanup() {
 	c.a.tree.remove(c)
 	c.release()
@@ -1643,5 +1692,12 @@ func (c *child) cleanup() {
 		c.tree = nil
 	}
 	c.a.subagentOf(c.marked, false)
+	if store, err := c.a.store(); err == nil {
+		none := ""
+		if err := store.Update(context.WithoutCancel(c.a.ctx), c.session(), sessions.Change{Activity: &none}); err != nil &&
+			!errors.Is(err, sessions.ErrNotFound) {
+			log.Debug().Str("session", c.session()).Err(err).Msg("A finished subagent's activity could not be cleared")
+		}
+	}
 	c.a.close(c.r, "")
 }

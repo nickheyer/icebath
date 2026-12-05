@@ -30,12 +30,12 @@ func (reviews) Tasks() []auxiliary.Task {
 }
 
 const (
-	// Messages of the session the reviewer is shown, and the characters of each
+	// reviewMessages is the number of recent messages the reviewer is shown and reviewChars each message's characters, the excerpt's budget
+	// in the reviewer's context. The brief calls it an excerpt, a cut message ends in "[... truncated ...]", and the reviewer reads the
+	// referenced work itself
 	reviewMessages = 10
 	reviewChars    = 12000
-	// Skills the parent worked under the reviewer is told to load
-	reviewSkills = 8
-	reviewGoal   = "Act as an independent senior reviewer. Thoroughly review the work presented in the conversation excerpt provided in your context: " +
+	reviewGoal     = "Act as an independent senior reviewer. Thoroughly review the work presented in the conversation excerpt provided in your context: " +
 		"investigate any code, pull request, branch, commit, documentation, design, or other artifact it references (open the PR, read the diff, run " +
 		"the code or tests where feasible) rather than judging only from the excerpt. Produce a full, structured review: what the work does, whether " +
 		"it is correct and complete, concrete defects or risks found (with file/line references where possible), what was verified vs. only read, and " +
@@ -89,7 +89,7 @@ func (a *Agent) Review(ctx context.Context, id, instructions string) (string, er
 		speed: cmp.Or(field(auxiliaryconfig.Speed), provider.SpeedNormal)})
 	var result map[string]any
 	if json.Unmarshal([]byte(raw), &result) != nil {
-		return "", fmt.Errorf("The review could not start. The subagent answered: %s", strs.Head(strings.TrimSpace(raw), 300))
+		return "", fmt.Errorf("The review could not start. The subagent answered: %s", strings.TrimSpace(raw))
 	}
 	if reason, _ := result["error"].(string); reason != "" {
 		return "", errors.New(reason)
@@ -114,7 +114,7 @@ func (a *Agent) Review(ctx context.Context, id, instructions string) (string, er
 		body = results
 	}
 	dumped, _ := json.Marshal(body)
-	return "The review is done" + note + ".\n\n```json\n" + strs.Head(string(dumped), 4000) + "\n```", nil
+	return "The review is done" + note + ".\n\n```json\n" + string(dumped) + "\n```", nil
 }
 
 // Last user and assistant messages with text, oldest first, each cut to the characters a reviewer gets
@@ -182,7 +182,7 @@ func loadedSkills(launched []string, history []*sessionsv1.Message) []string {
 			names = append(names, name)
 		}
 	}
-	return names[:min(len(names), reviewSkills)]
+	return names
 }
 
 // Goal a viewer shows for the review, and the whole briefing of the reviewer
@@ -192,7 +192,6 @@ func reviewBrief(snapshot [][2]string, instructions string, skills []string) (st
 	if focus != "" {
 		goal = "Review: " + focus
 	}
-	goal = strs.Fit(goal, 80, "...")
 	lines := []string{reviewGoal, "", "You were spawned by the /review command. The following is an excerpt from the most recent conversation between the user " +
 		"and their primary agent. It is your starting evidence, and the work to review is referenced in it.", "", "--- Recent conversation (oldest first) ---"}
 	for _, m := range snapshot {

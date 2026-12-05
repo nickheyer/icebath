@@ -14,22 +14,24 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Most voices the list of a catalog's setting holds, the most one page of a search holds, and what a page of find_voices holds when the
-// model names no size
+// The catalog sizes: the voice limit for a catalog setting's list, the voice limit for one search page, and the page size find_voices uses
+// when the model does not give a page size.
 const (
 	catalogList = 200
 	catalogPage = 100
 	catalogSize = 20
 )
 
-// Longest voice id the model may name, and the longest description of a voice it is shown
+// voiceIDChars is the voice id length limit. describedChars is the context budget for one voice's description in a catalog for the model: a
+// longer one is cut and ends with "...".
 const (
 	voiceIDChars   = 256
 	describedChars = 240
 )
 
-// Voices a voice speaks with, one catalog the host offers twice: as the list a user picks the voice its setting keeps from on its page in
-// Voice, and to the model, which may pick one for each call with voice_id after it searched them with find_voices
+// Catalog lists the voices for a speech service, and the host offers the catalog twice: as the voice list on the service page in Voice,
+// where a user picks the voice that the setting stores, and to the model, which can pick a voice for each call with voice_id after
+// searching with find_voices.
 type Catalog struct {
 	// Setting that keeps the voice a user picked
 	Setting string
@@ -164,10 +166,10 @@ func searchSchema() map[string]any {
 	}
 }
 
-// Refusal of a voice id no catalog gives: empty, too long, or with characters no id holds
+// validVoice refuses a voice id that no catalog returns: an empty id, a too long id, or one with characters an id can't have.
 func validVoice(id string) error {
 	if id == "" || len(id) > voiceIDChars || strings.ContainsFunc(id, unicode.IsControl) {
-		return fmt.Errorf("%q is not a voice id: use a voice_id that find_voices returned.", strs.Head(id, 64))
+		return fmt.Errorf("%q is not a voice id: use a voice_id that find_voices returned.", id)
 	}
 	return nil
 }

@@ -80,8 +80,8 @@ func (m *mailbox) dial(ctx context.Context) (*smtp.Client, error) {
 		if err := signIn(client, m.address, m.password); err != nil {
 			client.Close()
 			if refused, ok := errors.AsType[*textproto.Error](err); ok {
-				return nil, fmt.Errorf("The mail server %s does not take the password of %s: %s. Put the right one, or an app password, "+
-					"into Password in /settings email.", host, m.address, strings.TrimSpace(refused.Msg))
+				return nil, fmt.Errorf("The mail server %s rejected the password for %s: %s. Set Password in /settings email to the "+
+					"correct password or an app password.", host, m.address, strings.TrimSpace(refused.Msg))
 			}
 			return nil, err
 		}

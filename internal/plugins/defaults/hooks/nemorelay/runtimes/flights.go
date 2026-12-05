@@ -254,7 +254,7 @@ func (r *Runtimes) Tool(ctx context.Context, def tools.Def, call *tools.Call, ne
 		return unmanaged()
 	case out.Refused:
 		h.refused("tool", out.Message)
-		return tools.ErrorResult(fmt.Errorf("A NeMo Relay plugin stopped the call of %s before it ran: %s", def.Label(), strings.TrimSuffix(out.Message,
+		return tools.ErrorResult(fmt.Errorf("A NeMo Relay plugin stopped the %s call before it ran: %s", def.Label(), strings.TrimSuffix(out.Message,
 			".")+"."))
 	case out.Post != "":
 		h.once("post:"+sessionID, "A NeMo Relay plugin failed after a tool ran, so the tool's own result was kept: "+out.Post)

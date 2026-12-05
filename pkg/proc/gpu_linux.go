@@ -10,9 +10,10 @@ import (
 	"strings"
 )
 
-// Graphics processors the kernel's DRM devices name: the maker and the PCI device of each, the memory of its own amdgpu counts, a name
-// where the device gives one, the kernel's module that drives it with that module's version, NVIDIA's from the version its driver writes.
-// One with no memory of its own counted is taken as working in the computer's memory, as integrated processors do
+// systemGPUs lists the graphics processors from the kernel's DRM devices: each maker and PCI device, the dedicated memory that amdgpu
+// counts, a name when the device gives a name, and the kernel module that drives each processor with the module version (for NVIDIA, the
+// version that its driver writes). A processor without counted dedicated memory is treated as using the computer's memory, like an
+// integrated processor.
 func systemGPUs() []GPU {
 	cards, _ := filepath.Glob("/sys/class/drm/card[0-9]*")
 	slices.Sort(cards)

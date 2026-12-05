@@ -73,8 +73,8 @@ func overLimit(cfg *config.Config) string {
 		terminal.Written(cfg, terminalconfig.ContainerDisk), diskLimit, diskLimit)
 }
 
-// Starts the stopped sandbox of the key when sandbox files are kept, otherwise makes one, finds its home, puts the profile's files there
-// and takes the session's snapshot
+// create starts the key's stopped sandbox when sandbox files persist, otherwise creates a sandbox, then finds its home folder, copies
+// the profile's files there and takes the session's snapshot
 func create(ctx context.Context, spec *terminal.Spec, skillset *skills.Registry) (terminal.Environment, error) {
 	cfg := spec.Config
 	if !accountOf(cfg).signed() {
@@ -137,7 +137,8 @@ func (r *runner) current() (*daytona.Sandbox, string, *terminal.FileSync) {
 // Error of a command after the environment was cleaned up
 var cleaned = errors.New("The Daytona sandbox was removed. Run the command again.")
 
-// Resumes the sandbox of the key or makes one, then finds its home, moves there when it starts in a home and syncs the profile's files
+// start resumes the key's sandbox or creates a sandbox, then finds its home folder, moves there when the sandbox starts in a home
+// folder, and syncs the profile's files
 func (r *runner) start(ctx context.Context) error {
 	name, task := r.params.Name, r.params.Labels[taskLabel]
 	var sandbox *daytona.Sandbox

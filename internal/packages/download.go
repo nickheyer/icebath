@@ -873,7 +873,7 @@ func (d *Download) single(ctx context.Context, s Source, info remote, tick func(
 		return 0, &shortRead{expected: expected - position}
 	}
 	if (declared != 0 && position != declared) || (info.total != 0 && position != info.total) {
-		return 0, downloadError(Failed, "The download stopped at %s of %s.", strs.Size(float64(position)), strs.Size(float64(expected)))
+		return 0, downloadError(Failed, "The download stopped at %s out of %s.", strs.Size(float64(position)), strs.Size(float64(expected)))
 	}
 	return position, nil
 }

@@ -149,7 +149,12 @@ func unreadable(diagnostics string) []string {
 	return paths
 }
 
-// Sentence naming the unreadable paths a search skipped, the first three named and the rest counted
+// matchChars is the character limit for one matching line in a search result, a budget for lines such as minified code. A longer line ends
+// in "...", and read_file reads it in full.
+const matchChars = 500
+
+// skippedWarning returns the sentence naming the unreadable paths a search skipped, the first three named and the rest counted: a search over
+// a large tree can skip thousands, and the warning keeps a small budget in the model's context.
 func skippedWarning(paths []string, omitted int) string {
 	shown := strings.Join(paths[:min(3, len(paths))], ", ")
 	if extra := max(len(paths)-3, 0) + omitted; extra > 0 {
@@ -359,12 +364,12 @@ func parseSearch(result run, mode string, limit, offset, around int, warning str
 			continue
 		}
 		if m := matchLine.FindStringSubmatch(line); m != nil {
-			matches = append(matches, match{m[1] + m[2], lineNumber(m[3]), strs.Head(m[4], 500)})
+			matches = append(matches, match{m[1] + m[2], lineNumber(m[3]), strs.Clip(m[4], matchChars)})
 			continue
 		}
 		if around > 0 {
 			if path, digits, content, ok := contextLine(line); ok {
-				matches = append(matches, match{path, lineNumber(digits), strs.Head(content, 500)})
+				matches = append(matches, match{path, lineNumber(digits), strs.Clip(content, matchChars)})
 			}
 		}
 	}

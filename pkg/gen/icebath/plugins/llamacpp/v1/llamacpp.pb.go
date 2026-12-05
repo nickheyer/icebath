@@ -1159,7 +1159,7 @@ type Fit struct {
 	// What it is good for
 	Description string `protobuf:"bytes,3,opt,name=description,proto3" json:"description,omitempty"`
 	Repo        string `protobuf:"bytes,4,opt,name=repo,proto3" json:"repo,omitempty"`
-	// The build that fits, else the smallest, and the bytes it downloads
+	// The build that fits, otherwise the smallest, and the bytes it downloads
 	Quant   string `protobuf:"bytes,5,opt,name=quant,proto3" json:"quant,omitempty"`
 	Size    int64  `protobuf:"varint,6,opt,name=size,proto3" json:"size,omitempty"`
 	Fits    bool   `protobuf:"varint,7,opt,name=fits,proto3" json:"fits,omitempty"`
@@ -1914,7 +1914,7 @@ func (x *ServersRequest) GetProfile() string {
 	return ""
 }
 
-// A server of models a person runs on this computer
+// A server of models a user runs on this computer
 type Other struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// llama.cpp, LM Studio, Ollama or vLLM

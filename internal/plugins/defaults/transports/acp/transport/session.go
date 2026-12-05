@@ -44,7 +44,8 @@ type process struct {
 	// Ends it without waiting for it: nothing more is written to it, which a program that speaks the protocol ends on. One that
 	// goes on is asked to end, and killed when it still has not
 	stop func()
-	// Kills it at once, as icebath does on its way out with a program that has not ended. nil for one that needs no killing
+	// kill kills it immediately. icebath does this on exit for a program that is still running. It is nil when the program does not need
+	// to be killed.
 	kill func()
 	mu   sync.Mutex
 	// The last lines it wrote to its standard error, and how it ended
@@ -336,7 +337,7 @@ func (s *session) call(ctx context.Context, method string, params, result any) e
 	if old {
 		return s.failed(provider.ErrInvalidRequest, "%s needs the GitHub Copilot CLI, and the program that was started is the old gh copilot "+
 			"extension, which GitHub retired. Install the CLI with npm install -g @github/copilot, or use the GitHub Copilot provider in "+
-			"/providers, which needs no program. The program said: %s", s.label, said)
+			"/providers, which does not need a program. The program said: %s", s.label, said)
 	}
 	return s.failed(provider.ErrServer, "%s ended before it answered %s. The program said: %s", s.label, method, said)
 }

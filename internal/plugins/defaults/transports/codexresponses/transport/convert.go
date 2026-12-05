@@ -221,6 +221,7 @@ func toolName(name, fallback string) string {
 		return name
 	}
 	coerced := strings.Trim(underscores.ReplaceAllString(toolNameChars.ReplaceAllString(strings.TrimSpace(name), "_"), "_"), "_")
+	// A function name is at most 64 characters in the API's grammar, so a longer one is cut there
 	coerced = strs.Head(coerced, 64)
 	if coerced == "" {
 		return fallback
@@ -401,7 +402,7 @@ func replayReasoning(reasoning []map[string]any, seen map[string]bool, rules rep
 		made, _ := item["_issuer_kind"].(string)
 		madeModel, _ := item["_issuer_model"].(string)
 		if rules.issuer != "" && made != "" && made != rules.issuer || !readable(rules.issuer, madeModel, rules.model) {
-			log.Warn().Msgf("Dropping reasoning item minted by %s/%s while calling %s/%s — encrypted_content is sealed to its issuer and "+
+			log.Warn().Msgf("Dropping reasoning item minted by %s/%s while calling %s/%s, because encrypted_content is sealed to its issuer and "+
 				"model. This happens when a session switches model partway through.", made, madeModel, rules.issuer, rules.model)
 			continue
 		}

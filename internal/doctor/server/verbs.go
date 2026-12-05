@@ -219,7 +219,7 @@ func report(profile string, ask doctor.Ask, results []doctor.Result, summary doc
 	case summary.Repairable > 0 && !ask.Repair:
 		fmt.Fprintf(&out, "\n%s can be repaired: /doctor fix\n", strs.Count(summary.Repairable, "finding"))
 	case ask.Finding != "" && summary.Repaired+summary.Unrepaired == 0:
-		out.WriteString("\n" + ask.Finding + " needs no repair now.\n")
+		out.WriteString("\n" + ask.Finding + " does not need a repair now.\n")
 	case summary.Warnings+summary.Failures == 0 && summary.Checks > 0:
 		out.WriteString("\nEverything checked is fine.\n")
 	}

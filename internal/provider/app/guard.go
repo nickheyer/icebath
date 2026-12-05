@@ -46,20 +46,18 @@ func (p *picker) guard(row *offer, values map[string]string, hand func(values ma
 	})
 }
 
-// The confirmation of a model the guards warn of: what they say, and the ways on
+// affirm asks the user to confirm a model with a guard warning. It shows the warning and lets the user use the model once, always use it,
+// or choose another model. A model picked for a setting runs unattended later, so it can only be allowed permanently.
 func (p *picker) affirm(row *offer, values map[string]string, response *providerv1.GuardResponse, hand func(values map[string]string) tea.Cmd) tea.Cmd {
 	intro := strings.Split(response.GetText(), "\n\n")
 	var choices []tui.Choice
-	if p.ask.Key != "" {
-		choices = append(choices, tui.Choice{ID: useAlways, Title: "Use",
-			Detail: "Save this choice for unattended use without asking again"})
-	} else {
-		choices = append(choices, tui.Choice{ID: useOnce, Title: "Use once", Detail: "Ask again next time"})
-		if response.GetLasting() {
-			choices = append(choices, tui.Choice{ID: useAlways, Title: "Always use", Detail: "Allow this model without asking again"})
-		}
+	if p.ask.Key == "" {
+		choices = append(choices, tui.Choice{ID: useOnce, Title: "Use once"})
 	}
-	choices = append(choices, tui.Choice{ID: useOther, Title: "Choose another", Detail: "Back to the models"})
+	if p.ask.Key != "" || response.GetLasting() {
+		choices = append(choices, tui.Choice{ID: useAlways, Title: "Always use"})
+	}
+	choices = append(choices, tui.Choice{ID: useOther, Title: "Choose another model"})
 	return p.kit.PickFrom(p.hub, response.GetTitle(), intro, "choose", choices, "", func(choice tui.Choice) tea.Cmd {
 		confirmed := func() map[string]string {
 			out := make(map[string]string, len(values)+1)

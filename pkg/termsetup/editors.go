@@ -219,12 +219,12 @@ func editorPlan(t Terminal, sys System) Plan {
 		}
 	}
 	if len(clash) > 0 {
-		plan.Refused = "Your own keybindings of " + strs.And(clash) + " in " + file + " do something else in the terminal, so icebath wrote nothing. " +
+		plan.Refused = "Your own " + strs.And(clash) + " keybindings in " + file + " do something else in the terminal, so icebath wrote nothing. " +
 			"Change or remove them, then run /terminal-setup again."
 		return plan
 	}
 	if len(missing) == 0 {
-		plan.Notes = append(plan.Notes, "The terminal of "+t.Name+" sends every key the app needs.")
+		plan.Notes = append(plan.Notes, "The "+t.Name+" terminal sends every key the app needs.")
 		return plan
 	}
 	lines := make([]string, len(missing))

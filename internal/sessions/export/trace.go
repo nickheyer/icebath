@@ -218,8 +218,8 @@ func Private(ctx context.Context, client *http.Client, folder, repo, token, endp
 func Upload(ctx context.Context, s Sending) (string, sessions.Tone, error) {
 	token, data, dataset, path := strings.TrimSpace(s.Token), s.Data, s.Dataset, s.Path
 	if token == "" {
-		return "", 0, errors.New("Nothing was uploaded, because there is no Hugging Face token. Make one that may write at " +
-			"https://huggingface.co/settings/tokens, choosing New token and then the type Write, and save it as " + TokenVariables[0] +
+		return "", 0, errors.New("Nothing was uploaded because there is no Hugging Face token. Create a token with write access at " +
+			"https://huggingface.co/settings/tokens (New token, type Write), and save it as " + TokenVariables[0] +
 			" in the profile's keys file. Export in /storage can save it for you.")
 	}
 	if len(data) == 0 {

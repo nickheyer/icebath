@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/slack-go/slack"
 
@@ -14,14 +15,16 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Most characters Slack takes in one piece of a stream, and how long a reply that shows being written may go without growing before what
-// shows it is taken for one nothing comes of any more
+// streamPiece is Slack's documented 12,000 character limit for one stream's Markdown, counted over everything streamed into its message.
+// A reply that grows past it continues in a new stream, so nothing is cut. streamIdle is how long a reply can go without growing before
+// its stream is ended.
 const (
 	streamPiece = 12000
 	streamIdle  = 15 * time.Minute
 )
 
-// Words of Slack's refusals that say it streams no replies of the app at all, such as one that is no agent of Slack's
+// unstreamable lists the error words in Slack refusals that mean Slack does not stream the app's replies at all, such as for an app that
+// is not a Slack agent.
 var unstreamable = []string{"not_allowed", "missing_scope", "feature_not_enabled", "invalid_method", "unknown_method", "method_deprecated",
 	"not_authed", "streaming_not_allowed"}
 
@@ -140,7 +143,7 @@ func (a *app) recipients(w workspace, place gateway.Chat) []slack.MsgOption {
 	return []slack.MsgOption{slack.MsgOptionRecipientUserID(asker), slack.MsgOptionRecipientTeamID(w.team)}
 }
 
-// Starts streaming a reply into a new message of the thread, with as much of it as Slack takes at once and the rest added after
+// begin starts streaming a reply into a new message in the thread, with as much text as one stream accepts, and grow adds the rest.
 func (a *app) begin(ctx context.Context, w workspace, place gateway.Chat, markdown string) (*flow, error) {
 	piece := strs.Head(markdown, streamPiece)
 	_, ts, err := w.api.StartStreamContext(ctx, place.ID, a.streaming(w, place, piece)...)
@@ -151,13 +154,24 @@ func (a *app) begin(ctx context.Context, w workspace, place gateway.Chat, markdo
 	return f, a.grow(ctx, w, place, f, markdown)
 }
 
-// Adds what the reply grew by to the message Slack streams it into, a piece at a time. A stream Slack ended goes on in a new message,
-// which shows the rest
+// grow adds what the reply grew by to the message Slack streams it into, a piece at a time. When the stream is full at Slack's limit, or
+// Slack ended it, the reply continues in a new stream in a new message, so every character is shown.
 func (a *app) grow(ctx context.Context, w workspace, place gateway.Chat, f *flow, markdown string) error {
 	for f.sent != markdown {
-		piece := strs.Head(markdown[len(f.sent):], streamPiece)
-		_, _, err := w.api.AppendStreamContext(ctx, place.ID, f.ts, slack.MsgOptionMarkdownText(piece))
-		if refused, ok := errors.AsType[slack.SlackErrorResponse](err); ok && refused.Err == "message_not_in_streaming_state" {
+		rest := markdown[len(f.sent):]
+		room := streamPiece - utf8.RuneCountInString(f.sent[f.base:])
+		var err error
+		piece := strs.Head(rest, room)
+		if room > 0 {
+			_, _, err = w.api.AppendStreamContext(ctx, place.ID, f.ts, slack.MsgOptionMarkdownText(piece))
+		}
+		if refused, ok := errors.AsType[slack.SlackErrorResponse](err); room <= 0 || ok && refused.Err == "message_not_in_streaming_state" {
+			if room <= 0 {
+				if ended := a.end(ctx, w, place, f); ended != nil {
+					a.link.Log().Debug().Str("chat", place.ID).Err(ended).Msg("A full Slack stream could not be ended")
+				}
+			}
+			piece = strs.Head(rest, streamPiece)
 			_, ts, again := w.api.StartStreamContext(ctx, place.ID, a.streaming(w, place, piece)...)
 			if again != nil {
 				return again

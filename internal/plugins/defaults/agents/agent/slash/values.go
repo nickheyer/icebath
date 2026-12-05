@@ -36,7 +36,7 @@ func profiles(_ context.Context, ask slash.Ask) []slash.Value {
 func personalities(_ context.Context, ask slash.Ask) []slash.Value {
 	var out []slash.Value
 	for _, personality := range agentprompt.Personalities(ask.Config) {
-		out = append(out, slash.Value{Text: personality.Name, About: strs.Clip(personality.About(), 50)})
+		out = append(out, slash.Value{Text: personality.Name, About: personality.About()})
 	}
 	return out
 }

@@ -15,7 +15,6 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/config"
 	cuconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/computeruse/config"
 	"github.com/nickheyer/icebath/v2/pkg/proc"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // Why the profile's computer_use.backend names no provider there is, nil for the built-in one
@@ -189,7 +188,7 @@ func (d *Driver) StatusCommand(ctx context.Context, cfg *config.Config, say Say)
 	}
 	shown := d.Shown(cfg, binary)
 	line := "cua-driver is installed at " + shown + "."
-	if version := firstLine(c.Version, 120); version != "" {
+	if version := firstLine(c.Version); version != "" {
 		line = "cua-driver " + version + " is installed at " + shown + "."
 	}
 	say(line, Plain)
@@ -228,11 +227,11 @@ func (d *Driver) StatusCommand(ctx context.Context, cfg *config.Config, say Say)
 	return code, nil
 }
 
-// First line of text that is not blank, cut to the limit
-func firstLine(text string, limit int) string {
+// firstLine returns the first line of text that is not blank, whole.
+func firstLine(text string) string {
 	for _, line := range strings.Split(text, "\n") {
 		if s := strings.TrimSpace(line); s != "" {
-			return strs.Head(s, limit)
+			return s
 		}
 	}
 	return ""

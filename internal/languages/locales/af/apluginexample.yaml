@@ -3,7 +3,7 @@
 "Asking the example plugin for its greeting...": "Die voorbeeldinprop word om sy groet gevra..."
 "The example plugin did not answer. %s": "Die voorbeeldinprop het nie geantwoord nie. %s"
 "Greeting": "Groet"
-"Shows how a plugin adds settings of its own": "Wys hoe 'n inprop sy eie instellings byvoeg"
+"Settings template for plugin authors": "Instellingsjabloon vir inprop-outeurs"
 "The text the example plugin shows.": "Die teks wat die voorbeeldinprop wys."
 "Show the example plugin's greeting": "Wys die voorbeeldinprop se groet"
 "Print the example plugin's greeting": "Druk die voorbeeldinprop se groet"

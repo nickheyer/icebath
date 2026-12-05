@@ -3,13 +3,13 @@
 # keeps them once the job has done its work. The build cache of a job is its own (a target's packages are of no use to another target),
 # and holds only what the job's last run used
 name: go
-description: Sets Go up with the modules of go.sum and, for a job that names one, the build cache its last run on main left
+description: Sets up Go with the go.sum modules and, when cache is set, the job's build cache from its last run on main
 inputs:
   go-version:
     description: The version of Go
     required: true
   cache:
-    description: The name of the job's build cache, such as test or a target of the release; no build cache when empty
+    description: Build cache name for the job, such as test or a release target. Leave empty to skip the build cache
     default: ""
 runs:
   using: composite
@@ -30,7 +30,7 @@ runs:
         path: ${{ steps.folders.outputs.modules }}
         key: go-modules-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go.sum') }}
     # Every module, so the cache a job keeps serves every other job whatever it builds
-    - name: Download the modules no cache held
+    - name: Download the modules missing from the cache
       if: steps.modules.outputs.cache-hit != 'true'
       shell: bash
       run: go mod download

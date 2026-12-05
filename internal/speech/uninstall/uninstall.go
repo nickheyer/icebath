@@ -15,11 +15,11 @@ func Register(host *uninstall.Uninstall) {
 	host.Register(left{})
 }
 
-// The folder of the temporary folder recordings wait in until they are transcribed, which goes with the program
+// Leftovers returns the folder in the temporary folder where voice recordings wait to be transcribed, which is removed with the program.
 func (left) Leftovers(context.Context, *config.Config) []uninstall.Leftover {
 	dir := voice.Recordings()
 	if !fsx.Lexists(dir) {
 		return nil
 	}
-	return []uninstall.Leftover{{Title: "Recordings of voice mode", Where: dir, Part: uninstall.Program, Paths: []string{dir}}}
+	return []uninstall.Leftover{{Title: "Voice recording folder", Where: dir, Part: uninstall.Program, Paths: []string{dir}}}
 }

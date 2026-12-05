@@ -21,9 +21,9 @@ func secretValue(name, value string) bool {
 	return SecretKey(name) && !strings.Contains(value, "${")
 }
 
-// An MCP server of an entry written as most agent programs write one: command, args, env and cwd for a program of this computer, url (or
-// serverUrl, httpUrl) and headers for one reached over HTTP, disabled or enabled, a timeout. Each variable and header whose name says it
-// holds a secret kept apart. False for an entry with neither a command nor an address
+// ServerOf reads an MCP server entry in the format most agent programs use: command, args, env and cwd for a local program, url (or
+// serverUrl, httpUrl) and headers for an HTTP server, disabled or enabled, and a timeout. Variables and headers with secret names or
+// values are stored separately. It returns false for an entry without a command or an address.
 func ServerOf(name string, entry map[string]any) (Server, bool) {
 	server := Server{Name: name}
 	for _, key := range []string{"url", "serverUrl", "httpUrl"} {

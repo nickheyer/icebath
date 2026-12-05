@@ -87,7 +87,7 @@ func letter(c byte) bool {
 	return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z'
 }
 
-// Whether a path is written the way Windows writes one: a drive, a share, or any path on Windows itself
+// windowsPath reports whether a path has Windows form: a drive, a share, or any path on Windows itself
 func windowsPath(text string) bool {
 	return runtime.GOOS == "windows" || drive(text) || strings.HasPrefix(text, `\\`)
 }

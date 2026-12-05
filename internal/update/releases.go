@@ -225,7 +225,7 @@ func (g *github) latest(ctx context.Context) (*release, error) {
 	if err != nil {
 		var missing *githubError
 		if errors.As(err, &missing) && missing.status == http.StatusNotFound {
-			return nil, fmt.Errorf("%s has published no stable release yet.", g.repo.Web)
+			return nil, fmt.Errorf("%s has not published a stable release yet.", g.repo.Web)
 		}
 		return nil, err
 	}
@@ -241,7 +241,7 @@ func (g *github) tagged(ctx context.Context, tag string) (*release, error) {
 	if err != nil {
 		var missing *githubError
 		if errors.As(err, &missing) && missing.status == http.StatusNotFound {
-			return nil, fmt.Errorf("%s has published no release of %s.", g.repo.Web, tag)
+			return nil, fmt.Errorf("%s has not published the release %s.", g.repo.Web, tag)
 		}
 		return nil, err
 	}
@@ -288,7 +288,7 @@ func (g *github) branched(ctx context.Context, branch string) (*release, error) 
 			return &found, g.commit(ctx, &found)
 		}
 	}
-	return nil, fmt.Errorf("%s has published no release built from the branch %s.", g.repo.Web, branch)
+	return nil, fmt.Errorf("%s has not published a release built from the branch %s.", g.repo.Web, branch)
 }
 
 // Fills in the commit the release's tag names: the one the repository's git advertises for the tag, which the commit GitHub's API names

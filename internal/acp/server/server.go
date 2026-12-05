@@ -42,7 +42,7 @@ func Register(host *server.Server, editors *acp.ACP) {
 	host.Register(s)
 }
 
-// Editors reach the agent over a socket of their own, so it mounts no service
+// Mount does nothing, because editors reach the agent over their own socket.
 func (s *service) Mount(*connect.Server) {}
 
 // Ends the editors being served and waits until each has left

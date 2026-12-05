@@ -42,8 +42,9 @@ func lines(markdown string) []line {
 	return out
 }
 
-// The Markdown as WeChat shows it: each run of blank lines made one, a line of small type, which WeChat has none of, as a plain line, and
-// a long line outside code and tables broken at its spaces, as WeChat copies a long line poorly
+// render rewrites the Markdown for WeChat: each run of blank lines becomes a single blank line, a small type line becomes a plain line
+// because WeChat has no small type, and a long line outside code and tables is broken at its spaces because WeChat copies long lines
+// poorly.
 func render(markdown string) string {
 	var out []string
 	blank := 0

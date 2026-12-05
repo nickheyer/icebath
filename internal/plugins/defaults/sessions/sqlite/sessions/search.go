@@ -300,7 +300,7 @@ func shortCJK(query string) bool {
 	return false
 }
 
-// Query without the prefix stars no CJK route honours
+// dropStars returns the query without its prefix stars, because the CJK search routes do not support prefix matching.
 func dropStars(query string) string {
 	words := strings.Fields(query)
 	for i, word := range words {

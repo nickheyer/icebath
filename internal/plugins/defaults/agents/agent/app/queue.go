@@ -19,7 +19,7 @@ import (
 // Page of the messages the user sent that the agent has not read yet in a window's session
 const queueScreen = "queue"
 
-// Messages the queue dock lists at most before it says how many more wait
+// queueDockRows is the number of rows the queue dock shows at most under its head, the rest scrolled into view beside its scrollbar.
 const queueDockRows = 3
 
 // Names in quotes as a user lists them
@@ -48,27 +48,23 @@ func whereIs(p *agentv1.Pending) string {
 	return "after this reply"
 }
 
-// The rows above the prompt that list the messages the agent has not read yet, at most limit of them: the head with how many wait, then
-// as many of them as fit with where each is, the last row saying how many more wait when not all fit. The head alone when only it fits
-func (c *chat) queueDock(w, limit int) []string {
+// queueDock returns the dock above the prompt that lists the agent's unread messages: the head with the waiting count, then every message
+// one nest step in, each with its place in the queue. It returns nil while no message is waiting.
+func (c *chat) queueDock(w int) (head, items []string) {
 	waiting := c.log.queued.GetMessages()
-	if len(waiting) == 0 || limit < 1 {
-		return nil
+	if len(waiting) == 0 {
+		return nil, nil
 	}
 	t := c.kit.Env.Theme
 	cool := func(text string) string { return render.Cool(text, t) }
-	head := strs.Count(len(waiting), "message") + " waiting"
+	count := strs.Count(len(waiting), "message") + " waiting"
 	if held := c.log.queued.GetHeld(); held != "" && holds(waiting) {
-		head += ", held because " + held
+		count += ", held because " + held
 	}
-	rows := atLead(cool(t.Glyphs.Down), head, w, cool)
-	items := make([][]string, len(waiting))
 	for i, p := range waiting {
-		items[i] = atLead("", render.Dim(fmt.Sprintf("%d. %s", i+1, strs.Line(p.GetText())), t)+cool(" · "+whereIs(p)), w, nil)
+		items = append(items, atDepth(1, "", render.Dim(fmt.Sprintf("%d. %s", i+1, strs.Line(p.GetText())), t)+cool(" · "+whereIs(p)), w, nil)...)
 	}
-	return docked(rows, items, len(rows)+min(limit-len(rows), queueDockRows), func(more int) []string {
-		return atLead("", fmt.Sprintf("and %d more", more), w, func(text string) string { return render.Dim(text, t) })
-	})
+	return atLead(cool(t.Glyphs.Down), count, w, cool), items
 }
 
 // Whether a hold keeps any of the messages out of line
@@ -95,6 +91,10 @@ func (c *chat) queue(argument string) (tea.Cmd, bool) {
 		waiting := c.log.queued.GetMessages()
 		if n < 1 || n > len(waiting) {
 			c.say("/queue "+argument, fmt.Sprintf("There is no waiting message %d.", n))
+			return nil, true
+		}
+		if waiting[n-1].GetResult() {
+			c.say("/queue "+argument, fmt.Sprintf("Waiting message %d was not changed because it is a background result. Send it or remove it.", n))
 			return nil, true
 		}
 		// The message is held to by its id, so the reply taking one of those before it meanwhile changes the right one
@@ -136,7 +136,6 @@ type queueBoard struct {
 	hub     *cards.Hub
 	list    *cards.List
 	waiting []*agentv1.Pending
-	held    string
 	loaded  bool
 	failed  error
 }
@@ -148,14 +147,10 @@ func (b *queueBoard) open() tea.Cmd {
 		title: "Queue",
 		key:   queueScreen + ":" + b.id,
 		intro: func() []string {
-			lines := []string{"Messages you sent that the agent has not read yet, in the order they go."}
-			if b.held != "" && holds(b.waiting) {
-				lines = append(lines, render.Warm("They are held because "+b.held+". They go with your next message, or Send them now.", kit.Env.Theme))
-			}
-			return lines
+			return []string{"Messages that the agent has not read yet, in queue order."}
 		},
 		rows:    b.rows,
-		empty:   func() string { return tui.Waiting(b.loaded, b.failed, "No messages are waiting.") },
+		empty:   func() string { return tui.Waiting(b.loaded, b.failed, "No waiting messages yet.") },
 		refresh: func() tea.Cmd { return b.load() },
 	})
 	b.hub = kit.Hub(queueScreen, b.list)
@@ -175,9 +170,11 @@ func (b *queueBoard) load() tea.Cmd {
 		response, err := b.chat.desk.agents.ListQueue(kit.Env.Ctx, &agentv1.ListQueueRequest{SessionId: id, Profile: on})
 		return func() tea.Cmd {
 			b.loaded, b.failed = err == nil, err
-			if err == nil {
-				b.waiting, b.held = response.GetMessages(), response.GetHeld()
+			if err != nil {
+				b.list.Refresh()
+				return b.hub.Fail(tui.Reason(err))
 			}
+			b.waiting = response.GetMessages()
 			b.list.Refresh()
 			return nil
 		}
@@ -191,11 +188,10 @@ func (b *queueBoard) follow(queue *agentv1.Queue) {
 		return
 	}
 	waiting := queue.GetMessages()
-	same := b.held == queue.GetHeld() && slices.EqualFunc(b.waiting, waiting, func(x, y *agentv1.Pending) bool { return proto.Equal(x, y) })
-	if same {
+	if slices.EqualFunc(b.waiting, waiting, func(x, y *agentv1.Pending) bool { return proto.Equal(x, y) }) {
 		return
 	}
-	b.waiting, b.held = slices.Clone(waiting), queue.GetHeld()
+	b.waiting = slices.Clone(waiting)
 	b.list.Refresh()
 }
 
@@ -283,24 +279,30 @@ func (b *queueBoard) rows() []pageRow {
 		case steering:
 			// Subagents read it already, so it stays as it is
 		default:
-			row.hints = append([]wm.Hint{{Action: "hub.use", Label: "choose"}}, row.hints...)
-			choices := []tui.Choice{{ID: queueEdit, Title: "Change", Detail: "Give it new text"}}
-			if b.chat.log.busy && p.GetState() == agentv1.PendingState_PENDING_STATE_QUEUED {
-				choices = append(choices, tui.Choice{ID: queueSteer, Title: "Steer", Detail: "The agent reads it at its next step"})
-			}
-			if p.GetState() == agentv1.PendingState_PENDING_STATE_HELD {
-				choices = append(choices, tui.Choice{ID: queueSend, Title: "Send now", Detail: "Every held message goes, in its order"})
-			}
-			row.use = func(*cards.List) tea.Cmd {
-				return kit.Pick(b.hub, strs.Clip(strs.Line(p.GetText()), 40), "choose", choices, "", func(choice tui.Choice) tea.Cmd {
-					switch choice.ID {
-					case queueSteer:
-						return steer(p)
-					case queueSend:
-						return release()
-					}
-					return edit(p)
-				})
+			if p.GetResult() {
+				// A background result's text can't be changed, so its row only sends the held messages
+				row.hints = append([]wm.Hint{{Action: "hub.use", Label: "send"}}, row.hints...)
+				row.use = func(*cards.List) tea.Cmd { return release() }
+			} else {
+				row.hints = append([]wm.Hint{{Action: "hub.use", Label: "choose"}}, row.hints...)
+				choices := []tui.Choice{{ID: queueEdit, Title: "Change", Detail: "Give it new text"}}
+				if b.chat.log.busy && p.GetState() == agentv1.PendingState_PENDING_STATE_QUEUED {
+					choices = append(choices, tui.Choice{ID: queueSteer, Title: "Steer", Detail: "The agent reads it at its next step"})
+				}
+				if p.GetState() == agentv1.PendingState_PENDING_STATE_HELD {
+					choices = append(choices, tui.Choice{ID: queueSend, Title: "Send now", Detail: "Every held message goes, in its order"})
+				}
+				row.use = func(*cards.List) tea.Cmd {
+					return kit.Pick(b.hub, fmt.Sprintf("Waiting message %d", i+1), "choose", choices, "", func(choice tui.Choice) tea.Cmd {
+						switch choice.ID {
+						case queueSteer:
+							return steer(p)
+						case queueSend:
+							return release()
+						}
+						return edit(p)
+					})
+				}
 			}
 			place := slices.Index(lined, p) + 1
 			if place > 1 {

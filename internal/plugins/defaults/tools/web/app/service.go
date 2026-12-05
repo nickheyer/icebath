@@ -121,8 +121,10 @@ func keyField(s *webv1.Backend, plan *webv1.Plan) cards.Field {
 	if prompt := plan.GetPrompt(); prompt != "" {
 		help = append(help, strs.Sentence(prompt))
 	}
-	if link := plan.GetLink(); link != "" {
-		help = append(help, "Get one at "+link+".")
+	if link := plan.GetLink(); link != "" && field.Kind == cards.FieldSecret {
+		help = append(help, "Get a key at "+link+".")
+	} else if link != "" {
+		help = append(help, "Setup steps: "+link+".")
 	}
 	if len(help) == 0 && field.Kind == cards.FieldSecret {
 		help = append(help, "Your "+s.GetTitle()+" API key.")
@@ -191,7 +193,7 @@ func (p *page) planPick(name string) tea.Cmd {
 			current = plan.GetTier()
 		}
 	}
-	intro := "Which plan of " + s.GetTitle() + " the agent uses."
+	intro := "The " + s.GetTitle() + " plan for the agent."
 	f := p.kit.Flow(p.hub, "Plan")
 	return f.Pick(intro, choices, current, func(choice tui.Choice) tea.Cmd {
 		request := &webv1.ChooseRequest{Backend: name, Plan: choice.ID}
@@ -239,7 +241,8 @@ func (p *page) servicePage(name string) tea.Cmd {
 		Key:     Screen + ":" + name,
 		Context: cards.HubContext,
 		Primary: "hub.use",
-		Intro:   func() []string { return p.serviceState(name) },
+		// The frame's trailer shows the service's use for the agent, so a change in it does not move any row.
+		Status:  func() string { return p.serviceStatus(name) },
 		Columns: configapp.Columns,
 		Rows: func() [][]string {
 			var advanced []string
@@ -256,7 +259,8 @@ func (p *page) servicePage(name string) tea.Cmd {
 			}
 			return ""
 		},
-		Detail: func(i int) []string { return p.serviceDetail(name, shown[i], view.Cut(i, 2)) },
+		Detail: func(i int) []string { return p.serviceDetail(name, shown[i]) },
+		Facts:  func(i int) []render.Fact { return p.options.Facts(shown[i].setting) },
 		Empty:  func() string { return tui.Waiting(p.loaded, p.err, s.GetTitle()+" is no longer there.") },
 		Hints: func(_ *cards.List, i int) []wm.Hint {
 			if i < 0 || i >= len(shown) {
@@ -315,30 +319,26 @@ func signIn(s *webv1.Backend) string {
 	return ""
 }
 
-// First lines of the page of a service: how it stands as a sentence
-func (p *page) serviceState(name string) []string {
+// serviceStatus returns a service page's trailer: what the service does for the agent, or its status.
+func (p *page) serviceStatus(name string) string {
 	s := p.find(name)
-	if s == nil {
-		return nil
-	}
-	t := p.kit.Env.Theme
 	switch {
-	case p.usedFor(s) != "":
-		return []string{render.Good("In use. "+p.usedFor(s), t)}
+	case s == nil:
+		return ""
+	case s.GetRotating():
+		return "In use, taking turns with the other free services"
+	case s.GetSearching() && s.GetReading():
+		return "In use for searches and pages"
+	case s.GetSearching():
+		return "In use for searches"
+	case s.GetReading():
+		return "In use for pages"
 	case s.GetReady():
-		return []string{"Ready. Use picks what it does for the agent."}
+		return "Ready"
 	case s.GetUsable():
-		return []string{"Free to use. Use picks what it does for the agent."}
+		return "Free to use"
 	}
-	switch s.GetState() {
-	case "Needs an API key":
-		return []string{render.Warm("Needs an API key before it can answer.", t)}
-	case "Needs a server address":
-		return []string{render.Warm("Needs your server's address.", t)}
-	case "Needs a sign-in":
-		return []string{render.Warm("Needs a sign-in before it can answer.", t)}
-	}
-	return []string{render.Warm(s.GetState()+".", t)}
+	return s.GetState()
 }
 
 // Rows of the page of a service, and the cells of the row of its advanced options when there is one
@@ -410,7 +410,7 @@ func (p *page) serviceCells(name string, r serviceRow, advanced []string) []stri
 }
 
 // Lines under the rows of the page of a service about the row in hand
-func (p *page) serviceDetail(name string, r serviceRow, cut bool) []string {
+func (p *page) serviceDetail(name string, r serviceRow) []string {
 	s := p.find(name)
 	if s == nil {
 		return nil
@@ -424,11 +424,11 @@ func (p *page) serviceDetail(name string, r serviceRow, cut bool) []string {
 		}
 		return lines
 	case r.plan:
-		return []string{"Which plan of " + s.GetTitle() + " the agent uses."}
+		return []string{"The " + s.GetTitle() + " plan for the agent."}
 	case r.signIn:
 		return []string{"Sign in at the provider whose account " + s.GetTitle() + " runs on."}
 	case r.setting != nil:
-		return p.options.Detail(r.setting, cut)
+		return p.options.Detail(r.setting)
 	}
 	return []string{"Advanced " + s.GetTitle() + " settings."}
 }

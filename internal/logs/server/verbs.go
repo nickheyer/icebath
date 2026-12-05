@@ -31,9 +31,6 @@ const (
 	chatLines    = 30
 )
 
-// Longest answer one message of a chat app takes
-const chatLimit = 3500
-
 // The words of /logs as the sessions and the chat apps run them, answered in text a user reads
 type Verbs struct {
 	config *config.Config
@@ -188,9 +185,9 @@ func (v *Verbs) read(cfg *config.Config, asked Asked, here bool, count int) (rea
 	return reading{file: file, asked: asked, records: records, cut: cut, ends: ends}, nil
 }
 
-// Runs the words of /logs. What they answered, or an error the user reads. Read from elsewhere than the terminal app, the logs are read
-// only as the settings let them be and by a user who may run every command there, only those inside the folder of the profile, and
-// with every secret, email address and phone number masked
+// Run runs a /logs line and returns its answer, or an error the user reads. Outside the terminal app, the logs are read only when the
+// settings allow it, only by a user allowed to run every command there, only from the profile's folder, and with every secret, email
+// address and phone number masked.
 func (v *Verbs) Run(_ context.Context, from From, line string) (string, error) {
 	words, err := strs.Chat(line)
 	if err != nil {
@@ -230,7 +227,7 @@ func (v *Verbs) Run(_ context.Context, from From, line string) (string, error) {
 	return v.shown(cfg, from.Here, read), nil
 }
 
-// The records of a read as a reply: what was read, then each record as a line, those one message of a chat app can't hold left out from the oldest on
+// shown returns a read's records as a reply: what was read, then one line per record. A chat app splits a long reply into several messages.
 func (v *Verbs) shown(cfg *config.Config, here bool, read reading) string {
 	head := "**" + read.file.Title + "**, " + described(read)
 	if len(read.records) == 0 {
@@ -246,17 +243,7 @@ func (v *Verbs) shown(cfg *config.Config, here bool, read reading) string {
 	if here {
 		return head + "\n```\n" + strings.Join(lines, "\n") + "\n```"
 	}
-	body := redact.Shared(strings.Join(lines, "\n"), v.logs.Known(cfg)...)
-	room := chatLimit - len(head) - len("\n```\n\n```")
-	for len(body) > room {
-		at := strings.IndexByte(body, '\n')
-		if at < 0 {
-			body = strs.Clip(body, room)
-			break
-		}
-		body = body[at+1:]
-	}
-	return head + "\n```\n" + body + "\n```"
+	return head + "\n```\n" + redact.Shared(strings.Join(lines, "\n"), v.logs.Known(cfg)...) + "\n```"
 }
 
 // What a read read, in words: how many records and which
@@ -285,11 +272,11 @@ func described(read reading) string {
 	return said
 }
 
-// The logs of the profile as a reply, each with its size and when it was written: here every one, from elsewhere those inside the folder
-// of the profile
+// list returns the profile's logs as a reply, each with its size and last write time: every log when here is true, otherwise only the logs
+// inside the profile's folder
 func (v *Verbs) list(cfg *config.Config, here bool) string {
 	var out strings.Builder
-	out.WriteString("**Logs of " + cfg.Profile() + "**\n\n")
+	out.WriteString("**" + cfg.Profile() + " logs**\n\n")
 	for _, file := range v.logs.Catalog(cfg) {
 		if !here {
 			var inside bool

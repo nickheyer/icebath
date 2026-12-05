@@ -144,7 +144,7 @@ func (a *Agent) preview(ctx context.Context, r *run, keep int, focus string) (st
 	if keep > 0 {
 		head, tail = splitKeep(shown, keep)
 	}
-	lines := []string{"This is a preview, and nothing was changed.", fmt.Sprintf("It would summarize %s of %s, which now take about %s tokens.",
+	lines := []string{"This is a preview, and nothing was changed.", fmt.Sprintf("It would summarize %s out of %s, which now take about %s tokens.",
 		strs.Number(float64(len(head))), strs.Count(len(shown), "message"), strs.Thousands(requestTokens(r.counted(), nil, sent(shown), nil)))}
 	switch {
 	case keep > 0 && len(tail) > 0:
@@ -319,7 +319,6 @@ const (
 	freeGlyph   = "·"
 	gridColumns = 20
 	gridRows    = 5
-	tableLimit  = 15
 )
 
 // The context window of the session in detail: how full it is, when it compresses, what compressions did, what the calls took and what
@@ -405,9 +404,10 @@ func (a *Agent) Context(ctx context.Context, id, argument string) (string, error
 	if route.Model != "" {
 		lines = append(lines, "Model: `"+route.Model+"`")
 	}
+	// The bar is a line drawn in blocks, a blank line apart from the words above and under it
 	lines = append(lines, "Window: "+strs.Thousands(window)+" tokens",
-		fmt.Sprintf("In use: %s%s of %s tokens, %.0f%%", mark, strs.Thousands(used), strs.Thousands(window), share),
-		strings.Repeat("█", filled)+strings.Repeat("░", 24-filled), "Room left: "+mark+strs.Thousands(max(0, window-used))+" tokens", "")
+		fmt.Sprintf("In use: %s%s of %s tokens, %.0f%%", mark, strs.Thousands(used), strs.Thousands(window), share), "",
+		strings.Repeat("█", filled)+strings.Repeat("░", 24-filled), "", "Room left: "+mark+strs.Thousands(max(0, window-used))+" tokens", "")
 	if engine != nil {
 		if threshold := status.Threshold; threshold > 0 {
 			percent := fmt.Sprintf("%.0f", status.Percent*100)
@@ -631,15 +631,16 @@ func (a *Agent) costTables(settings *config.Config, session *sessionsv1.Session,
 		if len(rows) == 0 {
 			return
 		}
-		lines = append(lines, "", title)
-		lines = append(lines, rows[:min(len(rows), tableLimit)]...)
-		if len(rows) > tableLimit {
-			lines = append(lines, "  And "+strs.Number(float64(len(rows)-tableLimit))+" more")
-		}
+		lines = append(append(lines, "", title), rows...)
+	}
+	// Each name column takes its longest name's width, so every name shows whole and the numbers line up after it
+	setWidth := 0
+	for _, set := range sets {
+		setWidth = max(setWidth, utf8.RuneCountInString(set.name))
 	}
 	var rows []string
 	for _, set := range sets {
-		rows = append(rows, fmt.Sprintf("  %-24s %9s %8s tokens", set.name, strs.Count(set.count, "tool"), strs.Thousands(set.tokens)))
+		rows = append(rows, fmt.Sprintf("  %-*s %9s %8s tokens", setWidth, set.name, strs.Count(set.count, "tool"), strs.Thousands(set.tokens)))
 	}
 	table("Groups of tools by what their descriptions cost, largest first", rows)
 	if a.skills == nil {
@@ -661,10 +662,13 @@ func (a *Agent) costTables(settings *config.Config, session *sessionsv1.Session,
 		skills = append(skills, s)
 	}
 	slices.SortFunc(skills, func(x, y skill) int { return cmp.Or(y.index+y.whole-x.index-x.whole, cmp.Compare(x.name, y.name)) })
+	skillWidth := 0
+	for _, s := range skills {
+		skillWidth = max(skillWidth, utf8.RuneCountInString(s.name))
+	}
 	rows = nil
 	for _, s := range skills {
-		name := strs.Fit(s.name, 28, "...")
-		line := fmt.Sprintf("  %-28s listed %6s", name, strs.Thousands(s.index))
+		line := fmt.Sprintf("  %-*s listed %6s", skillWidth, s.name, strs.Thousands(s.index))
 		if s.known {
 			line += fmt.Sprintf("  loaded %8s tokens", strs.Thousands(s.whole))
 		}

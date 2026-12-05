@@ -106,7 +106,7 @@ func (b *Batches) TakeUp(_ context.Context, cfg *config.Config, cut runner.Cut) 
 		return taking
 	}
 	row := Row{Index: index, Batch: number, State: rowStopped, Session: cut.Record.Session, Run: cut.Record.ID, Attempts: 1,
-		Error: taking.Why, Started: cut.Record.Started, Ended: time.Now(), Prompt: strs.Clip(strs.Line(cut.Request.Text), 200)}
+		Error: taking.Why, Started: cut.Record.Started, Ended: time.Now(), Prompt: cut.Request.Text}
 	if err := appendRow(dir, row); err != nil {
 		log.Warn().Str("batch", parts[0]).Int("row", index).Err(err).Msg("A batch row cut off by an icebath exit could not be saved")
 	}
@@ -466,8 +466,9 @@ func (b *Batches) readable(cfg *config.Config, path, what string) (string, error
 	return path, nil
 }
 
-// Name of a batch made of the stem, such as a dataset's name, that no batch of the profile has: the stem, otherwise the stem with -2, -3
-// and on
+// Unused gives a batch name made of the stem, such as a dataset's name, that no batch of the profile has: the stem, otherwise the stem
+// with -2, -3 and on. The name is the batch's folder name, so the stem is cut to 56 characters to keep the name short with room for the
+// number.
 func (b *Batches) Unused(cfg *config.Config, stem string) string {
 	stem = strings.Trim(strings.Map(func(r rune) rune {
 		if r < 128 && (r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '.' || r == '-' || r == '_') {
@@ -1003,7 +1004,7 @@ func (b *Batches) batch(ctx context.Context, r *running, cp *checkpoint, t task,
 
 // Runs one row, tried again while it fails and retries are left, and keeps how it came out
 func (b *Batches) row(ctx context.Context, r *running, number int, e entry, rng *rand.Rand, sets *tools.Sets, all []string) Row {
-	row := &Row{Index: e.index, Batch: number, State: rowRunning, Started: time.Now(), Prompt: strs.Clip(strs.Line(promptText(e.row)), 200)}
+	row := &Row{Index: e.index, Batch: number, State: rowRunning, Started: time.Now(), Prompt: promptText(e.row)}
 	r.mu.Lock()
 	r.rows[e.index] = row
 	attempts := 1 + r.record.Retries

@@ -142,7 +142,7 @@ func playback(call toolsapp.Call, _ int, look theme.Theme) *toolsapp.Shown {
 }
 
 // The devices of the account, the one playing marked
-func devices(call toolsapp.Call, _ int, look theme.Theme) *toolsapp.Shown {
+func devices(call toolsapp.Call, width int, look theme.Theme) *toolsapp.Shown {
 	var r struct {
 		Devices []struct {
 			Name   string `json:"name"`
@@ -156,13 +156,16 @@ func devices(call toolsapp.Call, _ int, look theme.Theme) *toolsapp.Shown {
 	if len(r.Devices) == 0 {
 		return &toolsapp.Shown{Head: render.Dim("No devices", look)}
 	}
-	rows := make([]string, len(r.Devices))
+	// The playing device's mark sits in a separate column, so every device name starts at the same column
+	cells := make([][]string, len(r.Devices))
 	for i, d := range r.Devices {
-		rows[i] = strs.Line(d.Name) + render.Dim(" · "+strings.ToLower(d.Type), look)
+		mark := ""
 		if d.Active {
-			rows[i] = render.Good(look.Glyphs.Active+" ", look) + rows[i]
+			mark = render.Good(look.Glyphs.Active, look)
 		}
+		cells[i] = []string{mark, strs.Line(d.Name) + render.Dim(" · "+strings.ToLower(d.Type), look)}
 	}
+	rows := strings.Split(render.Table([]render.Column{{}, {Flex: 1}}, cells, width, look), "\n")
 	return &toolsapp.Shown{Head: render.Dim(strs.Count(len(rows), "device"), look), Rows: rows, Open: true}
 }
 

@@ -113,7 +113,7 @@ func (a *Agent) modelWords(r *run) string {
 	case err != nil && instance.ID == "":
 		return "no model"
 	case route.Model == "":
-		return "the default model of " + instance.Label()
+		return instance.Label() + "'s default model"
 	}
 	return route.Model + " · " + instance.Label()
 }
@@ -433,10 +433,10 @@ func (a *Agent) Chat(ctx context.Context, id, profile string) (*agentv1.ChatResp
 	return out, nil
 }
 
-// What a window that has no session yet shows of the session its first message makes: the settings of the profile as a new session fixes
-// them as it first runs, the provider and the model it takes with the account it is on there, how hard it thinks, how fast it answers and
-// the mixture its replies go through. Nothing is taken or renewed for it. A provider the search for the first one with credentials adds
-// to the profile meanwhile is told in the next new session of the profile
+// newChat returns what a window without a session shows about the session that its first message makes: the profile's settings in the
+// form a new session fixes them, the provider, model and account that the session uses, the reasoning effort, the reply speed and the
+// mixture. Nothing is taken or renewed for it. A provider that the search for the first provider with credentials adds to the profile in
+// the meantime is announced in the profile's next new session.
 func (a *Agent) newChat(ctx context.Context, profile string) (*agentv1.ChatResponse, error) {
 	settings, err := server.Profile(ctx, a.config, profile)
 	if err != nil {
@@ -448,8 +448,8 @@ func (a *Agent) newChat(ctx context.Context, profile string) (*agentv1.ChatRespo
 		a.life.adopted[settings.Profile()] = said
 		a.mu.Unlock()
 	}
-	r := &run{profile: settings.Profile(), watchers: map[chan *agentv1.WatchResponse]struct{}{},
-		overrides: &sessions.Overrides{Base: values, Fixed: true}, seat: credentials.NewSeat("", nil, nil)}
+	r := &run{profile: settings.Profile(), watchers: map[chan *agentv1.WatchResponse]*backlog{},
+		overrides: &sessions.Overrides{Base: values, Fixed: true}, seat: credentials.NewSeat("", nil, nil), reading: true}
 	settings = a.settings(r)
 	out := &agentv1.ChatResponse{Profile: r.profile, Effort: a.ownEffort(r), Busy: settings.GetString(agentconfig.BusyInputMode),
 		Mixture: mixtureSet(settings), SpeedFrom: a.speedFrom(r), ModelEffort: a.modelEffort(r)}

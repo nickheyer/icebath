@@ -8,7 +8,6 @@ import (
 	"slices"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/nickheyer/icebath/v2/internal/checkpoints"
 	"github.com/nickheyer/icebath/v2/internal/git"
@@ -18,12 +17,6 @@ import (
 const (
 	// Longest one git step of a diff may take, twice that for the diff itself
 	diffTimeout = 15 * time.Second
-	// Untracked files rendered as new files, and those listed by name
-	untrackedDiffs  = 50
-	untrackedListed = 15
-	// Lines and characters of a diff shown in the window
-	diffLines = 60
-	diffChars = 3000
 )
 
 // Words /diff takes for what it compares, the working tree against the index when none is given
@@ -103,15 +96,12 @@ func collect(ctx context.Context, dir, mode string, paths []string) workingDiff 
 		}
 	}
 	var chunks []string
-	for _, file := range out.untracked[:min(len(out.untracked), untrackedDiffs)] {
+	for _, file := range out.untracked {
 		if added, err := diffGit(ctx, dir, env, diffTimeout, "diff", "--no-index", "--", os.DevNull, file); err == nil {
 			if text := strings.TrimRight(added.Stdout, "\n"); strings.TrimSpace(text) != "" {
 				chunks = append(chunks, text)
 			}
 		}
-	}
-	if len(out.untracked) > untrackedDiffs {
-		chunks = append(chunks, "And "+strs.Count(len(out.untracked)-untrackedDiffs, "more new file")+" not shown")
 	}
 	if len(chunks) > 0 {
 		out.patch = strings.TrimSpace(out.patch + "\n" + strings.Join(chunks, "\n"))
@@ -173,7 +163,7 @@ func (a *Agent) Diff(ctx context.Context, id, argument string) (string, error) {
 	return rendered(found, summary), nil
 }
 
-// The stat, the untracked files and the patch cut to a chat message
+// rendered returns the stat, every untracked file and the full patch as a chat message.
 func rendered(d workingDiff, summary bool) string {
 	if d.stat == "" && d.patch == "" && len(d.untracked) == 0 {
 		return "No changes to show."
@@ -184,29 +174,13 @@ func rendered(d workingDiff, summary bool) string {
 	}
 	if len(d.untracked) > 0 {
 		var lines []string
-		for _, file := range d.untracked[:min(len(d.untracked), untrackedListed)] {
+		for _, file := range d.untracked {
 			lines = append(lines, "+ "+file)
 		}
-		more := ""
-		if len(d.untracked) > untrackedListed {
-			more = "\nAnd " + strs.Number(float64(len(d.untracked)-untrackedListed)) + " more"
-		}
-		parts = append(parts, "**New files that git does not track**\n```\n"+strings.Join(lines, "\n")+more+"\n```")
+		parts = append(parts, "**New files that git does not track**\n```\n"+strings.Join(lines, "\n")+"\n```")
 	}
 	if !summary && d.patch != "" {
-		lines := strings.Split(d.patch, "\n")
-		body, cut := d.patch, len(lines) > diffLines
-		if cut {
-			body = strings.Join(lines[:diffLines], "\n")
-		}
-		if utf8.RuneCountInString(body) > diffChars {
-			body, cut = strs.Head(body, diffChars), true
-		}
-		note := ""
-		if cut {
-			note = "\nThe rest is cut, " + strs.Count(len(lines), "line") + " in all. Type /diff --stat for a summary."
-		}
-		parts = append(parts, "```diff\n"+body+note+"\n```")
+		parts = append(parts, "```diff\n"+d.patch+"\n```")
 	}
 	return strings.Join(parts, "\n\n")
 }

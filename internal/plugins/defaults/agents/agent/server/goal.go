@@ -279,7 +279,7 @@ func goalMeta(g *goalState) string {
 // One line of how the goal stands, with the goal under it
 func (a *Agent) goalStatus(r *run, g *goalState) string {
 	if g == nil {
-		return "No goal is set. Set one with /goal followed by what the agent should achieve."
+		return "No goal is set. Set a goal with /goal followed by what the agent should achieve."
 	}
 	meta := goalMeta(g)
 	switch {
@@ -391,7 +391,7 @@ type goalNext struct {
 }
 
 // Refusal of a change of a goal the session does not have
-var errNoGoal = errors.New("No goal is set. Set one with /goal followed by what the agent should achieve.")
+var errNoGoal = errors.New("No goal is set. Set a goal with /goal followed by what the agent should achieve.")
 
 // Queues the message that starts or goes on toward the goal after the note, starting the turn when none runs. The note alone when no
 // message follows
@@ -607,7 +607,7 @@ func (a *Agent) lastUserText(ctx context.Context, r *run) string {
 // The gates of the goal, numbered with how they did last
 func gateLines(g *goalState) string {
 	if len(g.Gates) == 0 {
-		return "No quality gates. Add one with /goal gate add followed by a command that must pass."
+		return "No quality gates. Add a gate with /goal gate add followed by a command that must pass."
 	}
 	var lines []string
 	for i, gate := range g.Gates {
@@ -748,7 +748,7 @@ func (a *Agent) Gates(ctx context.Context, id string) (string, error) {
 func (a *Agent) Subgoals(ctx context.Context, id string) (string, error) {
 	return a.readGoal(ctx, id, func(_ *run, g *goalState) string {
 		if len(g.Subgoals) == 0 {
-			return "The goal has no subgoals. Add one with /subgoal followed by a criterion it must also meet."
+			return "The goal has no subgoals. Add a subgoal with /subgoal followed by a criterion it must also meet."
 		}
 		return subgoalLines(g.Subgoals, "")
 	})

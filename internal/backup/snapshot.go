@@ -59,9 +59,9 @@ func (b *Backup) Snapshot(ctx context.Context, label string) (string, error) {
 // Words of a label that may stand in the name of a snapshot's folder
 var unsafeLabel = regexp.MustCompile(`[^a-z0-9._-]+`)
 
-// Takes a quick snapshot of the scope, the lock of backups held: every profile when it names none, what they share when it says so. Its
-// id, empty when there was nothing to take. A failure only when nothing could be written. The oldest snapshots past those kept go, unless
-// this one missed a database
+// snapshot takes a quick snapshot of the scope while the backup lock is held: every profile when the scope is empty, and their shared data
+// when the scope asks for it. It returns the snapshot's id, empty when there was nothing to save, and fails only when nothing could be
+// written. The oldest snapshots past the kept count are removed, unless this snapshot missed a database.
 func (b *Backup) snapshot(ctx context.Context, label, reason string, scope Scope) (string, error) {
 	names := b.present(scope.Profiles)
 	if len(scope.Profiles) == 0 {
@@ -90,7 +90,9 @@ func (b *Backup) snapshot(ctx context.Context, label, reason string, scope Scope
 	sweepLeft(root, partialName)
 	id := time.Now().UTC().Format(stamp)
 	if slug := strings.Trim(unsafeLabel.ReplaceAllString(strings.ToLower(strings.TrimSpace(label)), "-"), "-._"); slug != "" {
-		id += "-" + strs.Head(slug, 48)
+		// The id is the snapshot's folder name, which a file system limits to 255 bytes. The slug has only ASCII characters and keeps 200
+		// of them, which leaves room for the time stamp and the number that tells two snapshots with one label apart.
+		id += "-" + strs.Head(slug, 200)
 	}
 	base := id
 	for i := 2; fsx.Lexists(filepath.Join(root, id)); i++ {
@@ -123,7 +125,7 @@ func (b *Backup) snapshot(ctx context.Context, label, reason string, scope Scope
 		m.Members = append(m.Members, entry)
 	}
 	if len(m.Members) == 0 {
-		return "", fmt.Errorf("Nothing could be taken into the snapshot: %s", problems(m.Failed, 3))
+		return "", fmt.Errorf("Nothing could be taken into the snapshot: %s", problems(m.Failed))
 	}
 	manifest, signature, err := b.seal(m)
 	if err != nil {

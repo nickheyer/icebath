@@ -8,19 +8,19 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
 )
 
-// What a view says in place of what it shows while that is being read. A list whose Empty says exactly this shows it beside a spinner
-// that turns until its rows come, so a view that reads what it shows never sits still or blank meanwhile
+// Loading is the text that a view shows while its content loads. A list with exactly this Empty text shows it beside a spinner that turns
+// until its rows arrive, so a loading view never sits still or blank.
 const Loading = "Loading..."
 
-// Time each frame of a spinner shows
+// SpinEvery is the time that a spinner shows each frame.
 const SpinEvery = 100 * time.Millisecond
 
-// Frame of a spinner that began to turn at the time, which a page hands as the frame of its motion while it reads what it shows, so it
-// draws again as the spinner turns
+// SpinFrame returns the current frame for a spinner that began to turn at since. A loading page returns it as its motion's frame, so the
+// page draws again as the spinner turns.
 func SpinFrame(since time.Time) int { return int(time.Since(since) / SpinEvery) }
 
-// Words that say something is under way beside the spinner frame of the moment, the spinner having begun to turn at the time: the words
-// alone in a theme without spinner frames. Loading is the kit's own word, said in the window's language
+// Spinning returns the text after the current spinner frame, for a spinner that began to turn at since, and only the text in a theme
+// without spinner frames. The kit's Loading text shows in the window's language.
 func Spinning(text string, since time.Time, t theme.Theme) string {
 	if text == Loading {
 		text = lang.T(Loading)
@@ -30,4 +30,16 @@ func Spinning(text string, since time.Time, t theme.Theme) string {
 		return render.Dim(text, t)
 	}
 	return render.Cool(spinner, t) + " " + render.Dim(text, t)
+}
+
+// LoadingView returns a whole view, w by h, that waits beside a spinner the way a list waits for its rows: the spinner and the loading
+// word centered in the view. A card from another package shows it while it reads its content, so every card waits alike.
+func LoadingView(w, h int, since time.Time, t theme.Theme) string {
+	return placed(w, h, Spinning(Loading, since, t))
+}
+
+// EmptyView returns a whole view, w by h, with a static text centered and dim the way a list shows its empty text. A card from another
+// package shows its empty or failed text with it, so every card says it alike.
+func EmptyView(w, h int, text string, t theme.Theme) string {
+	return placed(w, h, render.Dim(text, t))
 }

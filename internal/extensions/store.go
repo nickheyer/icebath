@@ -103,14 +103,6 @@ func Stands(e *extensionsv1.Extension, safe bool) (string, Tone) {
 	return "On", Fine
 }
 
-// Commit or digest cut to the length people read, a version left whole
-func Short(id string) string {
-	if len(id) > 12 && strings.Trim(id, "0123456789abcdefABCDEF") == "" {
-		return id[:12]
-	}
-	return id
-}
-
 // Title a user knows the extension by
 func (e *Extension) Title() string {
 	if e.Manifest != nil {
@@ -181,7 +173,8 @@ func (h *Extensions) Extension(cfg *config.Config, name string) (*Extension, boo
 	return e, true
 }
 
-// Whether the profile's extensions folder has an extension of the name, as Extension finds one, without reading it
+// Has reports whether the profile's extensions folder contains an extension with that name, using the same lookup as Extension but
+// without reading the extension
 func (h *Extensions) Has(cfg *config.Config, name string) bool {
 	return ValidName(name) && fsx.IsDir(filepath.Join(Folder(cfg), name))
 }

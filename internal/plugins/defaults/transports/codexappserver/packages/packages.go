@@ -44,12 +44,12 @@ func codex(pin packages.Pin) packages.Package {
 	return packages.Package{
 		Name: codexappconfig.Name, About: "Does the agent's work as the Codex app", Feature: "Codex app", Pin: pin, Optional: true,
 		Ecosystem: "npm", Project: "@openai/codex",
-		Gaps:   map[string]string{packages.Android: "Codex publishes no build for Android"},
+		Gaps:   map[string]string{packages.Android: "Codex does not publish an Android build"},
 		Binary: map[string]string{"posix": "codex", "win32": "codex.exe"},
 		URLs: func(version, target string) ([]string, error) {
 			archive, ok := archives[target]
 			if !ok {
-				return nil, fmt.Errorf("Codex publishes no build for %s.", target)
+				return nil, fmt.Errorf("Codex does not publish a build for %s.", target)
 			}
 			return []string{fmt.Sprintf("%s/download/%s%s/codex-%s", Releases, tagged, version, archive)}, nil
 		},
@@ -70,7 +70,7 @@ func codex(pin packages.Pin) packages.Package {
 // Names the one program an archive holds codex, as the archives carry the build's target in its name
 func stage(b *packages.Build) error {
 	if len(b.Archives) == 0 {
-		return fmt.Errorf("The lock file pins no archive of %s for %s.", codexappconfig.Name, b.Target)
+		return fmt.Errorf("The lock file does not pin a %s archive for %s.", codexappconfig.Name, b.Target)
 	}
 	name := path.Base(b.Archives[0].URL)
 	for _, suffix := range []string{".tar.gz", ".zip"} {

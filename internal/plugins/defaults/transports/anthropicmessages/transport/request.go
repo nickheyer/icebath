@@ -401,8 +401,9 @@ func (c *client) headers(p *prepared, cfg *config.Config, settings config.View, 
 	return h, nil
 }
 
-// How the route's credential is sent: off the API by the platform. An OAuth token as a bearer, as a Claude subscription's on Anthropic's
-// own host. A key as x-api-key, as a bearer to the endpoints that want one, and as a subscription's when it is a Claude sign-in token
+// authStyle returns how the route's credential is sent. Off the direct API, the platform sends it. An OAuth token is sent as a bearer
+// token, or as a Claude subscription token on Anthropic's own host. A key is sent as x-api-key, as a bearer token to endpoints that
+// require bearer tokens, or as a subscription token when it is a Claude sign-in token.
 func authStyle(route provider.Route, where string) string {
 	key := strings.TrimSpace(route.APIKey)
 	switch {

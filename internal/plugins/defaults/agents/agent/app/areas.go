@@ -55,7 +55,7 @@ func (d *desk) openHelpers(kit *tui.Kit, argument string) tea.Cmd {
 	var options *configapp.Rows
 	var jobs []*configv1.Section
 	loaded := false
-	// Why the settings could not be read, which the page says in place of its rows
+	// failed is the last read's failure. The page shows the kit's static failed text in place of its rows, and the reason is a toast
 	var failed error
 	var hub *cards.Hub
 	var read func(job string) tea.Cmd
@@ -67,7 +67,6 @@ func (d *desk) openHelpers(kit *tui.Kit, argument string) tea.Cmd {
 	list := pageList(kit, pageSpec{
 		title: "Helper models",
 		key:   helperScreen,
-		intro: func() []string { return []string{"Models for background session tasks."} },
 		rows: func() []pageRow {
 			if !loaded {
 				return nil
@@ -113,7 +112,7 @@ func (d *desk) openHelpers(kit *tui.Kit, argument string) tea.Cmd {
 					endNote()
 					loaded = false
 					list.Refresh()
-					return nil
+					return hub.Fail(tui.Reason(err))
 				}
 				jobs = nil
 				for _, section := range listed.GetSections() {
@@ -180,7 +179,7 @@ func (d *desk) openSubagents(kit *tui.Kit, argument string) tea.Cmd {
 	name, job := pageArgument(argument)
 	var options *configapp.Rows
 	loaded := false
-	// Why the settings could not be read, which the page says in place of its rows
+	// failed is the last read's failure. The page shows the kit's static failed text in place of its rows, and the reason is a toast
 	var failed error
 	var read func(job string) tea.Cmd
 	var hub *cards.Hub
@@ -233,7 +232,7 @@ func (d *desk) openSubagents(kit *tui.Kit, argument string) tea.Cmd {
 					endNote()
 					loaded = false
 					list.Refresh()
-					return nil
+					return hub.Fail(tui.Reason(err))
 				}
 				return options.Load(func() tea.Cmd {
 					endNote()

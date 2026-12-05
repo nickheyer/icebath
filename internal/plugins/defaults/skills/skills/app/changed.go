@@ -39,13 +39,8 @@ func (s *screen) changed() tea.Cmd {
 		Key:     Screen + ":changed",
 		Context: cards.HubContext,
 		Primary: "hub.use",
-		Intro: func() []string {
-			lines := []string{"Built-in skills you edited, and skills you made yourself."}
-			if len(s.yours()) == 0 {
-				lines = append(lines, "No skill changed yet.")
-			}
-			return lines
-		},
+		// The frame's trailer counts the built-in skills you edited and the skills you made.
+		Status:  func() string { return strs.Count(len(s.yours()), "skill") + " changed" },
 		Columns: configapp.Columns,
 		Rows: func() [][]string {
 			if look := s.kit.Env.Theme.ID(); !made.ok || made.gen != s.gen || made.look != look {
@@ -118,7 +113,7 @@ const (
 // skills
 func (s *screen) keepActs() []*act {
 	acts := []*act{
-		{title: "Publish a folder", about: "Shares a skill folder of yours on GitHub or ClawHub, one among your skills or anywhere else.", verb: "publish",
+		{title: "Publish a folder", about: "Shares one of your skill folders on GitHub or ClawHub, from your skills or anywhere else.", verb: "publish",
 			opens: true, run: func(*cards.List) tea.Cmd { return s.publishFolder() }, group: madeGroup},
 		{title: "Save the list", about: "Writes your skills from the hub and your sources to a file, to install them elsewhere.", verb: "save", opens: true,
 			run: func(*cards.List) tea.Cmd { return s.export() }, group: copiesGroup},
@@ -138,7 +133,7 @@ func (s *screen) keepActs() []*act {
 				return nil
 			}, group: copiesGroup})
 	}
-	return append(acts, &act{title: "Repair official skills", about: "Records the official skills of this profile as installed from the skill hub, " +
+	return append(acts, &act{title: "Repair official skills", about: "Records this profile's official skills as installed from the skill hub, " +
 		"or puts their official copies in place.", verb: "repair", opens: true, run: func(l *cards.List) tea.Cmd { return s.repairOfficial(l) },
 		group: copiesGroup})
 }
@@ -155,7 +150,7 @@ func (s *screen) removePristine(l *cards.List) tea.Cmd {
 		if len(names) == 0 {
 			return s.hub.Done("No built-in skill you never edited is left to remove.")
 		}
-		l.Confirm(cards.Question{Text: "Delete " + strs.Count(len(names), "built-in skill") + " you never edited? " + strs.AndMore(names, 8) + ".",
+		l.Confirm(cards.Question{Text: "Delete " + strs.Count(len(names), "built-in skill") + " you never edited? " + strs.And(names) + ".",
 			Verb: "Delete", Deletes: true}, func() tea.Cmd {
 			s.hub.Busy("Removing the unedited copies...")
 			request := &skillsv1.OptOutRequest{Scope: s.scope(), Out: true, Remove: true}
@@ -179,7 +174,7 @@ func (s *screen) repairOfficial(l *cards.List) tea.Cmd {
 			Verb: "Record"},
 		{ID: "restore", Title: "Restore official copies", Detail: "Installs every official skill as it ships, after a question", Verb: "Restore"},
 	}
-	intro := []string{"What to do with the official skills of this profile."}
+	intro := []string{"Choose what to do with this profile's official skills."}
 	return s.kit.PickFrom(s.hub, "Repair official skills", intro, "repair", choices, "", func(choice tui.Choice) tea.Cmd {
 		if choice.ID != "restore" {
 			return s.repair("all", false)
@@ -211,11 +206,11 @@ func (s *screen) repair(name string, restore bool) tea.Cmd {
 		case restore && !every:
 			note = "Put the official copy of " + name + " back."
 		case restore && len(restored) > 0:
-			note = "Put " + strs.Count(len(restored), "official skill") + " in place: " + strs.AndMore(restored, 8) + "."
+			note = "Put " + strs.Count(len(restored), "official skill") + " in place: " + strs.And(restored) + "."
 		case restore:
 			note = "Every official skill is in place already."
 		case len(recorded) > 0:
-			note = "Recorded " + strs.AndMore(recorded, 8) + " as installed from the skill hub."
+			note = "Recorded " + strs.And(recorded) + " as installed from the skill hub."
 		default:
 			note = "Every official skill in this profile is recorded already."
 		}
@@ -271,14 +266,15 @@ func (s *screen) diff(name string) tea.Cmd {
 // Lines of how the files of a copy differ, at the width: a heading per file, then the lines it gained and lost among those around them, each
 // part led by the line of the copy it starts at, or that the file is only in one copy or is not text
 func diffLines(files []*skillsv1.FileDiff, w int, t theme.Theme) []string {
-	said := []string{"Your copy differs in " + strs.Count(len(files), "file") + "."}
+	blocks := [][]string{{"Your copy differs in " + strs.Count(len(files), "file") + "."}}
 	for _, file := range files {
-		said = append(said, "", render.Heading(file.GetPath(), t))
+		said := []string{render.Heading(file.GetPath(), t)}
 		switch file.GetStatus() {
 		case "modified":
 			// The heading names the file, so the two lines naming it ahead of the first part are left out
 			hunks := false
 			for _, line := range strings.Split(strings.TrimRight(file.GetDiff(), "\n"), "\n") {
+				line = render.Untab(line)
 				switch {
 				case strings.HasPrefix(line, "@@"):
 					hunks = true
@@ -299,12 +295,10 @@ func diffLines(files []*skillsv1.FileDiff, w int, t theme.Theme) []string {
 		default:
 			said = append(said, render.Warm("Not text, so no change is shown.", t))
 		}
+		blocks = append(blocks, said)
 	}
-	var lines []string
-	for _, line := range said {
-		lines = append(lines, strings.Split(render.Wrap(line, w), "\n")...)
-	}
-	return lines
+	// The page is fitted, so the lines come wrapped to its width
+	return render.Item("", render.Blocks(blocks...), w)
 }
 
 // Where a part of a unified diff starts in the user's copy, in words, from its @@ line. The line itself when it can't be read
@@ -323,13 +317,13 @@ func hunkStart(line string) string {
 // What is wrong with a path typed for a file, empty when it is a whole path
 func whole(typed string) string {
 	if !absolute(typed) {
-		return "Write the whole path of the file, starting with / or ~, such as ~/skills-list.json."
+		return "Enter the file's full path, starting with / or ~, such as ~/skills-list.json."
 	}
 	return ""
 }
 
-// Whether a typed path is whole: one from the root, the home folder or, where paths have one, a drive. A ~ that names another user's home
-// is none, as nothing expands it
+// absolute reports whether a typed path is absolute: it starts at the root, the home folder or, on systems with drives, a drive. A ~ for
+// another user's home is not absolute, because it is never expanded
 func absolute(typed string) bool {
 	typed = strings.TrimSpace(typed)
 	return strings.HasPrefix(typed, "/") || filepath.IsAbs(fsx.ExpandHome(typed))
@@ -470,11 +464,11 @@ func (s *screen) listJob(title string, run func(out tui.Output) (fromList, error
 		case err != nil:
 			return tui.Outcome{Err: err}
 		case result.empty:
-			return tui.Outcome{Note: "The list names no skills.", Info: true}
+			return tui.Outcome{Note: "The list doesn't contain any skills.", Info: true}
 		case len(result.failed) == 0:
 			return tui.Outcome{Note: "Every skill on the list is installed."}
 		}
-		outcome := tui.Outcome{Problems: true, Note: "Not installed: " + strs.AndMore(result.failed, 8) + ". The lines above say why."}
+		outcome := tui.Outcome{Problems: true, Note: "Not installed: " + strs.And(result.failed) + ". The lines above say why."}
 		if stopped := result.stopped; len(stopped) > 0 {
 			what, them := "the "+strs.Count(len(stopped), "skill")+" the scan stopped", "them"
 			if len(stopped) == 1 {
@@ -504,7 +498,7 @@ func (s *screen) publish(skill *skillsv1.Skill) tea.Cmd {
 func (s *screen) publishFolder() tea.Cmd {
 	f := s.kit.Flow(s.hub, "Publish a folder")
 	field := cards.Field{ID: "folder", Label: "Folder", Path: cards.PathFolder, Required: true,
-		Help: "The folder of the skill, a whole path or one inside your skills folder."}
+		Help: "The skill's folder, as a full path or a folder inside your skills folder."}
 	return f.Ask("", []cards.Field{field}, "Next", func(values map[string]string) tea.Cmd {
 		dir := strings.TrimSpace(values["folder"])
 		return s.publishTo(f, filepath.Base(filepath.Clean(dir)), dir)

@@ -27,11 +27,21 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Most a message holds, how many messages one answer carries and how many choices sit under a message
+// LINE's documented Messaging API limits: 5,000 characters in a text message, 5 messages in one call, and 13 quick reply buttons under a
+// message. The host splits a longer reply into several messages, and text the account adds to a reply is split the same way.
 const (
 	messageLimit = 5000
 	mostMessages = 5
 	mostChoices  = 13
+)
+
+// LINE's documented limits for fields that can't be split, each cut at its limit with "...": 20 characters in an action label, 300 in a
+// postback's display text, 400 in a template message's alternative text, and 160 in a buttons template's text.
+const (
+	labelLimit   = 20
+	displayLimit = 300
+	altLimit     = 400
+	templateText = 160
 )
 
 // Largest picture LINE shows, and largest recording or video
@@ -79,17 +89,18 @@ const hint = "You are on LINE, in plain text: no Markdown, because its markup wo
 
 func Register(registry *gateway.Registry) {
 	registry.Register(gateway.Platform{
-		Name:        lineconfig.Name,
-		Title:       "LINE",
-		About:       "Your LINE official account",
-		VoiceFormat: "m4a",
-		Limit:       messageLimit,
-		Measure:     markup.UTF16,
-		Render:      func(markdown string) string { return markup.Render(markdown, markup.Plain) },
-		Buttons:     true,
-		MostButtons: mostChoices,
-		Hint:        hint,
-		Access:      lineconfig.Shape,
+		Name:         lineconfig.Name,
+		Title:        "LINE",
+		About:        "Your LINE official account",
+		VoiceFormat:  "m4a",
+		Limit:        messageLimit,
+		Measure:      markup.UTF16,
+		Render:       func(markdown string) string { return markup.Render(markdown, markup.Plain) },
+		Buttons:      true,
+		MostButtons:  mostChoices,
+		LongestLabel: labelLimit,
+		Hint:         hint,
+		Access:       lineconfig.Shape,
 		Ready: func(cfg *config.Config) bool {
 			return strings.TrimSpace(cfg.GetString(lineconfig.AccessToken)) != "" && strings.TrimSpace(cfg.GetString(lineconfig.Secret)) != ""
 		},
@@ -434,8 +445,8 @@ func (a *account) serve(w http.ResponseWriter, r *http.Request) {
 	http.ServeFile(w, r, path)
 }
 
-// Public address of a file of a reply: its own when it has one, otherwise one under the account's public address that serves it for a
-// while. Empty when the account has no public address
+// reachable returns a reply file's public address: the file's own URL when it has a URL, otherwise a temporary address under the
+// account's public address. It is empty when the account has no public address
 func (a *account) reachable(file gateway.File) string {
 	if file.URL != "" && file.Path == "" {
 		return file.URL
@@ -536,7 +547,7 @@ func (a *account) messages(out gateway.Outgoing) []map[string]any {
 		address := a.reachable(file)
 		switch {
 		case address == "":
-			notes = append(notes, name+" could not be sent: LINE fetches files from a public address, and the account does not have one.")
+			notes = append(notes, name+" could not be sent: LINE fetches files from a public address, and the account has no public address.")
 		case pictured:
 			messages = append(messages, map[string]any{"type": "image", "originalContentUrl": address, "previewImageUrl": address})
 		case played && (file.Kind == gateway.Video || file.Kind == gateway.Animation):
@@ -548,15 +559,22 @@ func (a *account) messages(out gateway.Outgoing) []map[string]any {
 			notes = append(notes, name+": "+address)
 		}
 	}
+	// The notes about files can push the text past LINE's limit, so it is split into several text messages, and the quick replies go
+	// under the last one
 	text := strings.TrimSpace(strings.Join(append([]string{out.Text}, notes...), "\n"))
-	if text != "" {
-		message := map[string]any{"type": "text", "text": text}
+	var texts []map[string]any
+	for _, part := range gateway.Split(text, messageLimit, func(part string) string { return part }, markup.UTF16) {
+		texts = append(texts, map[string]any{"type": "text", "text": part})
+	}
+	if len(texts) > 0 {
 		var items []map[string]any
 		for _, row := range out.Buttons {
 			for _, button := range row {
-				action := map[string]any{"type": "postback", "label": strs.Clip(button.Label, 20), "data": button.Data, "displayText": button.Label}
+				label := strs.Fit(button.Label, labelLimit, "...")
+				action := map[string]any{"type": "postback", "label": label, "data": button.Data,
+					"displayText": strs.Fit(button.Label, displayLimit, "...")}
 				if button.URL != "" {
-					action = map[string]any{"type": "uri", "label": strs.Clip(button.Label, 20), "uri": button.URL}
+					action = map[string]any{"type": "uri", "label": label, "uri": button.URL}
 				}
 				if len(items) < mostChoices {
 					items = append(items, map[string]any{"type": "action", "action": action})
@@ -564,11 +582,10 @@ func (a *account) messages(out gateway.Outgoing) []map[string]any {
 			}
 		}
 		if len(items) > 0 {
-			message["quickReply"] = map[string]any{"items": items}
+			texts[len(texts)-1]["quickReply"] = map[string]any{"items": items}
 		}
-		messages = append([]map[string]any{message}, messages...)
 	}
-	return messages
+	return append(texts, messages...)
 }
 
 // Sends the message into the chat: as the free answer to the chat's last message while its token is good, otherwise pushed, which LINE
@@ -684,9 +701,9 @@ func (a *account) button(ctx context.Context, chat string) {
 	a.waiting[chat] = id
 	a.mu.Unlock()
 	label := a.label
-	message := map[string]any{"type": "template", "altText": strs.Clip(a.pending, 400), "template": map[string]any{"type": "buttons",
-		"text": strs.Clip(a.pending, 160), "actions": []map[string]any{{"type": "postback", "label": strs.Clip(label, 20), "data": carried(id),
-			"displayText": strs.Clip(label, 300)}}}}
+	message := map[string]any{"type": "template", "altText": strs.Fit(a.pending, altLimit, "..."), "template": map[string]any{"type": "buttons",
+		"text": strs.Fit(a.pending, templateText, "..."), "actions": []map[string]any{{"type": "postback", "label": strs.Fit(label, labelLimit, "..."),
+			"data": carried(id), "displayText": strs.Fit(label, displayLimit, "...")}}}}
 	if err := a.call(ctx, http.MethodPost, "/v2/bot/message/reply", map[string]any{"replyToken": free.token,
 		"messages": []map[string]any{message}}, nil); err != nil {
 		a.link.Log().Warn().Str("chat", chat).Err(err).Msg("The button that fetches a slow reply could not be sent")

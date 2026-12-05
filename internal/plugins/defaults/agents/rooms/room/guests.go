@@ -348,7 +348,8 @@ func (s *Store) DropGuest(ctx context.Context, run string) error {
 	})
 }
 
-// Session the profile answered the member of the room in last, from the newest of its runs here that has one. Empty for none
+// GuestSession returns the session where the profile last answered the room's member, from the profile's newest run here with a session.
+// It is empty when there is no such session
 func (s *Store) GuestSession(ctx context.Context, room, member, profile string) (string, error) {
 	var session string
 	err := s.read(ctx, func(q sqlitex.Querier) error {
@@ -393,8 +394,8 @@ func (s *Store) GuestRuns(ctx context.Context, room, profile string) ([]GuestRun
 	return out, err
 }
 
-// Removes the runs of replies for rooms elsewhere past the time they are told, the seats past their time and the revocations no grant
-// could outlive. How many runs went
+// PruneGuests removes finished remote-room reply runs past their expiry, expired seats and expired revocations, and returns the removed
+// run count
 func (s *Store) PruneGuests(ctx context.Context) (int, error) {
 	var gone int
 	err := s.write(ctx, func(t *tx) error {

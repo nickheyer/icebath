@@ -337,7 +337,7 @@ func (d *Desktop) Delete(profile string) error {
 		_, err = d.Release(cfg, Handback{})
 	}
 	if err != nil {
-		log.Warn().Msgf("Could not stop the Bot Desktop of %s: %v", profile, err)
+		log.Warn().Str("profile", profile).Err(err).Msg("A profile's Bot Desktop could not be stopped")
 	}
 	d.mu.Lock()
 	delete(d.watched, profile)

@@ -39,11 +39,11 @@ func (c checks) record(_ context.Context, cfg *config.Config) ([]doctor.Finding,
 	}
 	if _, err := c.cleanup.Load(cfg); err != nil {
 		out = append(out, doctor.Finding{Status: doctor.Fail, Text: "The disk cleanup record can't be read", Detail: doctor.Said(err),
-			Fix: "Check the permissions of " + cleanup.Path(cfg) + ".", Key: "unread"})
+			Fix: "Check the file permissions on " + cleanup.Path(cfg) + ".", Key: "unread"})
 	}
 	if mend, ok := c.cleanup.Mended(cfg.Profile()); ok {
 		finding := doctor.Finding{Status: doctor.Warn, Text: "The disk cleanup record did not read and began again", Detail: cleanup.Path(cfg),
-			Fix: "What it tracked before is no longer cleaned; /disk-cleanup track adds a path again.", Key: "fresh"}
+			Fix: "Track your paths again with /disk-cleanup track, because the earlier tracked paths are no longer cleaned.", Key: "fresh"}
 		if mend.Copy {
 			finding.Text, finding.Key = "The disk cleanup record did not read and came back from its copy", "copy"
 			finding.Fix = "The copy holds what was tracked before the last change; what the agent made since is no longer tracked."

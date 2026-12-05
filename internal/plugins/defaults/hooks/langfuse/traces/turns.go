@@ -264,7 +264,7 @@ func (t *Traces) Prompted(ctx context.Context, cfg *config.Config, target Target
 		user: user})
 }
 
-// A model call starts a generation of the turn's trace, the trace started when the turn had no message of the user's
+// Requested starts a generation in the turn's trace for a model call, and starts the trace when the turn did not have a user message
 func (t *Traces) Requested(ctx context.Context, cfg *config.Config, target Target, r hooks.APIRequest) {
 	t.mu.Lock()
 	defer t.mu.Unlock()

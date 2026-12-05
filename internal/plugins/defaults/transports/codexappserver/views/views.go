@@ -37,7 +37,7 @@ func (views) Views() []toolsapp.View {
 	}
 }
 
-// The command's first line, with the folder it runs in
+// commandLine gives the full command on one line, with the folder it runs in.
 func commandLine(call toolsapp.Call) string {
 	var args struct {
 		Command string `json:"command"`
@@ -46,10 +46,7 @@ func commandLine(call toolsapp.Call) string {
 	if !call.Args(&args) {
 		return ""
 	}
-	line, _, more := strings.Cut(strings.TrimSpace(args.Command), "\n")
-	if more {
-		line += " ..."
-	}
+	line := strs.Line(args.Command)
 	if args.Cwd != "" {
 		line += " · in " + fsx.Tilde(args.Cwd)
 	}
@@ -68,9 +65,9 @@ func commandResult(call toolsapp.Call, _ int, look theme.Theme) *toolsapp.Shown 
 		text = text[:len(text)-len(found[0])]
 	}
 	switch strings.TrimSpace(text) {
-	case "The command printed nothing.":
+	case codexapptransport.CommandSilent:
 		return &toolsapp.Shown{Head: render.Dim("No output", look)}
-	case "The command did not run: the user or a rule of icebath refused it.":
+	case codexapptransport.CommandRefused:
 		return &toolsapp.Shown{Head: render.Warm("Refused, so it did not run", look)}
 	}
 	rows := toolsapp.Text(text)
@@ -111,19 +108,15 @@ func patchLine(call toolsapp.Call) string {
 	return strs.Count(len(args.Changes), "file")
 }
 
-// The diff of the change open under a head counting what it added and removed. A change refused or failed says so
-func patchResult(call toolsapp.Call, _ int, look theme.Theme) *toolsapp.Shown {
+// patchResult shows the diff of the change under a head counting what it added and removed: open while it is short, otherwise folded under
+// its first lines with a row that counts the rest. A refused or failed change shows its failure.
+func patchResult(call toolsapp.Call, width int, look theme.Theme) *toolsapp.Shown {
 	if call.Failed || strings.TrimSpace(call.Display) == "" {
 		return toolsapp.Failure(call, look)
 	}
-	return &toolsapp.Shown{Head: toolsapp.Changed(call.Display, look), Rows: toolsapp.Diff(call.Display, look), Open: true}
+	rows := toolsapp.Diff(call.Display, width, look)
+	return &toolsapp.Shown{Head: toolsapp.Changed(call.Display, look), Rows: rows, Open: len(rows) <= toolsapp.DiffShown, Keep: toolsapp.DiffShown}
 }
-
-// Marks of the steps of a plan under way and waiting, as its result writes them
-const (
-	stepGoing   = "[~] "
-	stepWaiting = "[ ] "
-)
 
 // Steps done of all, false for a plan of none
 func planTasks(call toolsapp.Call) (int, int, bool) {
@@ -149,14 +142,15 @@ func planLine(call toolsapp.Call) string {
 	return fmt.Sprintf("%d of %s done", done, strs.Count(total, "step"))
 }
 
-// The plan as a checklist under its explanation, open while steps are left
-func planResult(call toolsapp.Call, _ int, look theme.Theme) *toolsapp.Shown {
+// planResult returns the plan as a checklist under its explanation, with the same marks as the todo tool's tasks, open while steps are
+// left.
+func planResult(call toolsapp.Call, width int, look theme.Theme) *toolsapp.Shown {
 	var plan appserver.Plan
 	if !call.Args(&plan) || len(plan.Plan) == 0 {
-		return &toolsapp.Shown{Head: render.Dim("The plan holds no steps", look)}
+		return &toolsapp.Shown{Head: render.Dim("The plan has no steps", look)}
 	}
 	done, total, _ := planTasks(call)
-	shown := &toolsapp.Shown{Head: render.Heading("Plan", look) + render.Dim(fmt.Sprintf("  %d of %d done", done, total), look),
+	shown := &toolsapp.Shown{Head: render.Heading("Plan", look) + render.Dim(fmt.Sprintf(" · %d of %d done", done, total), look),
 		Open: done < total}
 	if explanation := strings.TrimSpace(plan.Explanation); explanation != "" {
 		for _, line := range toolsapp.Text(explanation) {
@@ -164,13 +158,15 @@ func planResult(call toolsapp.Call, _ int, look theme.Theme) *toolsapp.Shown {
 		}
 	}
 	for _, step := range plan.Plan {
+		mark, paint := look.Glyphs.Todo, func(text string) string { return text }
 		switch step.Status {
 		case "completed":
-			shown.Rows = append(shown.Rows, render.Good(look.Glyphs.Check+" "+step.Step, look))
+			mark, paint = look.Glyphs.Done, func(text string) string { return render.Good(text, look) }
 		case "inProgress":
-			shown.Rows = append(shown.Rows, render.Warm(stepGoing+step.Step, look))
-		default:
-			shown.Rows = append(shown.Rows, stepWaiting+step.Step)
+			mark, paint = look.Glyphs.Active, func(text string) string { return render.Warm(text, look) }
+		}
+		for _, line := range render.Item(mark, []string{step.Step}, width) {
+			shown.Rows = append(shown.Rows, paint(line))
 		}
 	}
 	if done == total {
@@ -197,6 +193,6 @@ func pathLine(name string) func(call toolsapp.Call) string {
 		if name == "path" && text != "" {
 			return fsx.Tilde(text)
 		}
-		return strs.Head(strings.TrimSpace(text), 80)
+		return strings.TrimSpace(text)
 	}
 }

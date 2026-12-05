@@ -16,8 +16,6 @@ import (
 const (
 	// Failures of the preparation of a room in a row after which the room is left alone until the user has it tried again
 	StallAfter = 3
-	// Most characters kept of why the preparation of a room failed, and of what an approval would run
-	maxWhy = 300
 )
 
 // An approval the reply of a member waits on, kept in the store so every icebath shows it and any of them answers it: the one that
@@ -110,8 +108,8 @@ func (s *Store) Wait(ctx context.Context, ask Ask) error {
 			`command = excluded.command, reason = excluded.reason, title = excluded.title, choices = excluded.choices, `+
 			`asked_at = excluded.asked_at, deadline = excluded.deadline, choice = '', answered_at = NULL WHERE asks.task_id != `+
 			`excluded.task_id OR asks.generation != excluded.generation OR asks.session != excluded.session OR asks.request != `+
-			`excluded.request`, ask.Room, ask.Member, ask.Task, ask.Generation, ask.Session, ask.Request, strs.Clip(ask.Command, maxWhy),
-			strs.Clip(ask.Reason, maxWhy), strs.Clip(ask.Title, maxWhy), string(choices), t.stamp(), deadline)
+			`excluded.request`, ask.Room, ask.Member, ask.Task, ask.Generation, ask.Session, ask.Request, ask.Command,
+			ask.Reason, ask.Title, string(choices), t.stamp(), deadline)
 		return err
 	})
 }
@@ -257,7 +255,7 @@ func (s *Store) Stall(ctx context.Context, room, why string) error {
 func (t *tx) stall(ctx context.Context, room string, failures int, stalled bool, why string) error {
 	_, err := t.ExecContext(ctx, `INSERT INTO stalls (room_id, failures, stalled, error, updated_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT `+
 		`(room_id) DO UPDATE SET failures = excluded.failures, stalled = excluded.stalled, error = excluded.error, updated_at = `+
-		`excluded.updated_at`, room, failures, flag(stalled), strs.Clip(strs.Line(why), maxWhy), t.stamp())
+		`excluded.updated_at`, room, failures, flag(stalled), strs.Line(why), t.stamp())
 	return err
 }
 

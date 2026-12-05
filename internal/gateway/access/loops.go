@@ -62,7 +62,8 @@ func (a *Access) loopAdmits(cfg *config.Config, app, chat string) bool {
 	return true
 }
 
-// Lets go of the chats no bot wrote in for a window and whose pause is over, at most once a window. Called under the engine's lock
+// sweep releases chats without a bot message for a window and past their pause, at most once per window. It is called under the engine's
+// lock.
 func (a *Access) sweep(now time.Time, window time.Duration) {
 	if now.Sub(a.swept) < window {
 		return

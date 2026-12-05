@@ -538,7 +538,7 @@ func parseMerges(raw json.RawMessage) ([][2]string, error) {
 		}
 		var pair []string
 		if err := json.Unmarshal(item, &pair); err != nil || len(pair) != 2 {
-			return nil, fmt.Errorf("tokenizers: merge %d %s is not two tokens", i, truncate(item))
+			return nil, fmt.Errorf("tokenizers: merge %d %s is not two tokens", i, item)
 		}
 		out = append(out, [2]string{pair[0], pair[1]})
 	}
