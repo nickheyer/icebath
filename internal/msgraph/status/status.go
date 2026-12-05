@@ -46,7 +46,7 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 	case len(refusals) > 0 || live < len(kept):
 		row.Mark = status.Warn
 		for _, refusal := range refusals {
-			row.Notes = append(row.Notes, "Microsoft refused the subscription of "+refusal.Title+": "+strs.Full(refusal.Problem))
+			row.Notes = append(row.Notes, "Microsoft refused the subscription for "+refusal.Title+": "+strs.Full(refusal.Problem))
 		}
 	}
 	if ask.Depth == status.Brief {

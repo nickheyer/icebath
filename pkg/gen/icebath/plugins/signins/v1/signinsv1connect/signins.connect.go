@@ -70,7 +70,7 @@ type SignInServiceClient interface {
 	// Ways to sign the accounts of providers in that the extensions of the profile bring, each with the kinds of provider it signs in
 	Methods(context.Context, *v1.MethodsRequest) (*v1.MethodsResponse, error)
 	// Runs a sign-in in the extension that brings it, each step as it comes: what it says, the address to open and the code to type
-	// there, a question for the person, and once it is done what the account keeps or why it failed
+	// there, a question for the user, and once it is done what the account keeps or why it failed
 	Start(context.Context, *v1.StartRequest) (SignInServiceStartClientStream, error)
 	// Answers the question of a step, or hands a sign-in the address the browser ended on, for a browser that could not reach the server
 	Answer(context.Context, *v1.AnswerRequest) (*v1.AnswerResponse, error)
@@ -110,7 +110,7 @@ type SignInServiceHandler interface {
 	// Ways to sign the accounts of providers in that the extensions of the profile bring, each with the kinds of provider it signs in
 	Methods(context.Context, *v1.MethodsRequest) (*v1.MethodsResponse, error)
 	// Runs a sign-in in the extension that brings it, each step as it comes: what it says, the address to open and the code to type
-	// there, a question for the person, and once it is done what the account keeps or why it failed
+	// there, a question for the user, and once it is done what the account keeps or why it failed
 	Start(context.Context, *v1.StartRequest, SignInServiceStartServerStream) error
 	// Answers the question of a step, or hands a sign-in the address the browser ended on, for a browser that could not reach the server
 	Answer(context.Context, *v1.AnswerRequest) (*v1.AnswerResponse, error)

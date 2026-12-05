@@ -498,8 +498,8 @@ func findTarget(f *file, base target, all []platform, known map[string]bool) (ta
 	return target{}, false
 }
 
-// The builds that between them build every file of the tree, the base build first, each file given the first that builds it. And the
-// files no build builds
+// plan returns the builds that together cover every file in the tree, the base build first, with each file assigned to the first build
+// that builds it. It also returns the files outside every build
 func plan(files []*file, base target, all []platform, known map[string]bool) ([]target, []*file) {
 	targets := []target{base}
 	var none []*file

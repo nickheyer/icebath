@@ -65,7 +65,7 @@ func scopes(cfg *config.Config) []scope {
 	shared, own := cfg.Files()
 	out := []scope{{path: shared, global: true, title: "The config.yaml every profile shares"}}
 	if own != "" {
-		out = append(out, scope{path: own, title: "The config.yaml of profile " + cfg.Profile()})
+		out = append(out, scope{path: own, title: "The config.yaml for profile " + cfg.Profile()})
 	}
 	return out
 }
@@ -129,9 +129,8 @@ func restore(path, good string) (string, error) {
 	return said, nil
 }
 
-// Keys of the config files no setting reads, kept in the file that never reads them, or holding a value their setting does not take.
-// Each is repaired: a key no setting reads is taken out, one in the wrong file moved to the right one, a value not taken put back to the
-// default
+// keys reports config file keys that are not settings, keys in the wrong file, and keys with invalid values. The repairs remove a key that
+// is not a setting, move a key to the right file, and restore the default for an invalid value
 func keys(_ context.Context, cfg *config.Config) ([]doctor.Finding, error) {
 	var out []doctor.Finding
 	for _, file := range scopes(cfg) {
@@ -173,14 +172,14 @@ func walk(cfg *config.Config, tree map[string]any, prefix string, see func(key s
 
 // What is wrong with one key of a file, nothing for a setting in its own file that takes its value
 func judged(cfg *config.Config, file scope, key string, value any) []doctor.Finding {
-	name, ref := "config.yaml of "+cfg.Profile(), key+"@profile"
+	name, ref := "The config.yaml for profile "+cfg.Profile(), key+"@profile"
 	if file.global {
-		name, ref = "the shared config.yaml", key+"@shared"
+		name, ref = "The shared config.yaml", key+"@shared"
 	}
 	_, setting, known := cfg.Setting(key)
 	switch {
 	case !known:
-		return []doctor.Finding{{Status: doctor.Warn, Text: name + " holds " + key + ", which is not a setting", Key: "stray:" + ref,
+		return []doctor.Finding{{Status: doctor.Warn, Text: name + " contains " + key + ", which is not a setting", Key: "stray:" + ref,
 			Fix: "Take " + key + " out of " + file.path + ", or correct its name. /settings lists every setting.",
 			Repair: func(context.Context) (string, error) {
 				return "Took " + key + " out of " + file.path, cfg.Drop(file.global, key)
@@ -190,7 +189,7 @@ func judged(cfg *config.Config, file scope, key string, value any) []doctor.Find
 		if cfg.Global(key) {
 			where = "the config.yaml every profile shares"
 		}
-		return []doctor.Finding{{Status: doctor.Warn, Text: name + " holds " + key + ", which is read from " + where + " alone",
+		return []doctor.Finding{{Status: doctor.Warn, Text: name + " contains " + key + ", which is only read from " + where,
 			Key: "misplaced:" + ref, Fix: "Move " + key + " from " + file.path + " to " + where + ".",
 			Repair: func(context.Context) (string, error) {
 				if !cfg.Holds(key) {
@@ -211,7 +210,7 @@ func judged(cfg *config.Config, file scope, key string, value any) []doctor.Find
 	return []doctor.Finding{{Status: doctor.Warn, Text: setting.Title + " holds a value it does not take", Detail: key + ": " + doctor.Said(err),
 		Key: "refused:" + ref, Fix: "Change " + key + " in /settings, or let the doctor put its default back.",
 		Repair: func(context.Context) (string, error) {
-			return fmt.Sprintf("Put the default of %s back", key), cfg.Drop(file.global, key)
+			return fmt.Sprintf("Restored the default for %s", key), cfg.Drop(file.global, key)
 		}}}
 }
 

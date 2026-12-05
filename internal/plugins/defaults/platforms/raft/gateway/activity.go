@@ -25,8 +25,9 @@ const (
 	drainSchema = "raft-activity-drain.v1"
 )
 
-// How many events wait for Raft at most, the oldest dropped past that, how many one asking gets unless it says, the most of a tool's
-// input or output an event carries, and the longest a name in one may be
+// queueLimit is how many events wait for Raft at most, the oldest dropped past that, and drainMost is how many one request gets by
+// default. contentLimit is the raft-activity.v1 schema's limit for a tool's input or output in an event: a longer one is cut and the event
+// sets its toolInputTruncated, toolOutputTruncated and truncated fields. scalarLimit is the length limit for a name in an event.
 const (
 	queueLimit   = 500
 	drainMost    = 200
@@ -69,7 +70,7 @@ func milliseconds(value any) (int64, bool) {
 	return 0, false
 }
 
-// The text cut to what an event carries of a tool's input or output, and whether it was cut
+// capped cuts the text to contentLimit, the schema's limit for a tool's input or output in an event, and reports whether it was cut.
 func capped(text string) (string, bool) {
 	if runes := []rune(text); len(runes) > contentLimit {
 		return string(runes[:contentLimit]), true

@@ -16,7 +16,6 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/provider"
 	"github.com/nickheyer/icebath/v2/pkg/httpx"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // Name the services are told the calls come from
@@ -45,7 +44,7 @@ func (f *Failure) Said(used, shown string) *Failure {
 	return &said
 }
 
-// Message of a failed JSON reply: its error's message, otherwise the first 300 characters of the body
+// Message returns a failed JSON reply's error message, otherwise the whole body.
 func Message(_ int, body []byte) string {
 	var reply struct {
 		Error any `json:"error"`
@@ -57,7 +56,7 @@ func Message(_ int, body []byte) string {
 			}
 		}
 	}
-	return strs.Head(strings.ToValidUTF8(string(body), "�"), 300)
+	return strings.ToValidUTF8(string(body), "�")
 }
 
 // Posts JSON through the proxy and authorities of the environment, the profile's, and reads the JSON reply, or why it failed: a connect
@@ -147,8 +146,8 @@ func Idle(r io.Reader, limit time.Duration, cancel context.CancelFunc) ([]byte, 
 	}
 }
 
-// Reads a JSON object from a GET through the proxy and authorities of the environment, the profile's, an error naming the status and the
-// head of the body when it failed
+// Get reads a JSON object with a GET through the profile's proxy and certificate authorities. A failure is an error with the status and the
+// whole body.
 func Get(ctx context.Context, env httpx.Env, address string, headers map[string]string, timeout time.Duration) (map[string]any, error) {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
@@ -167,7 +166,7 @@ func Get(ctx context.Context, env httpx.Env, address string, headers map[string]
 	defer response.Body.Close()
 	raw, _ := io.ReadAll(io.LimitReader(response.Body, 32<<20))
 	if response.StatusCode >= 400 {
-		return nil, fmt.Errorf("HTTP %d: %s", response.StatusCode, strs.Head(string(raw), 300))
+		return nil, fmt.Errorf("HTTP %d: %s", response.StatusCode, string(raw))
 	}
 	var reply map[string]any
 	if err := json.Unmarshal(raw, &reply); err != nil {

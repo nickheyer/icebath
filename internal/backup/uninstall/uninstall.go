@@ -6,7 +6,6 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/backup"
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/uninstall"
-	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
 type left struct {
@@ -17,12 +16,12 @@ func Register(host *uninstall.Uninstall, bk *backup.Backup) {
 	host.Register(left{backup: bk})
 }
 
-// The folder of archives when the settings put it outside the settings folder, which goes only with the data of every profile, listed so
-// the user sees their backups go before they confirm
+// Leftovers returns the backup folder when the settings put it outside the settings folder. It is removed only with every profile's
+// data, and listed so the user sees their backups in the plan before they confirm.
 func (l left) Leftovers(context.Context, *config.Config) []uninstall.Leftover {
 	var out []uninstall.Leftover
 	for _, folder := range l.backup.Outside() {
-		out = append(out, uninstall.Leftover{Title: "Backups", Where: fsx.Tilde(folder), Part: uninstall.Data, Paths: []string{folder}})
+		out = append(out, uninstall.Leftover{Title: "Backup folder", Where: folder, Part: uninstall.Data, Paths: []string{folder}})
 	}
 	return out
 }

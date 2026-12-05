@@ -2,34 +2,16 @@ package app
 
 import (
 	"fmt"
-	"strings"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	cronv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/cron/v1"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
 	"github.com/nickheyer/icebath/v2/pkg/tui"
 	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
 	"github.com/nickheyer/icebath/v2/pkg/ui/render"
 )
-
-// Line above the rows: why the scheduler the settings name does not decide, and each provider whose limit holds jobs, with when it lifts
-func (j *jobs) banner() string {
-	lines := []string{}
-	if j.unheld != "" {
-		lines = append(lines, j.unheld)
-	}
-	for _, h := range j.holds {
-		if h.GetHeld() == 0 {
-			continue
-		}
-		lines = append(lines, fmt.Sprintf("The %s limit is delaying %s until %s.", h.GetProvider(), strs.Count(int(h.GetHeld()), "job"),
-			clock(h.GetUntil())))
-	}
-	return strings.Join(lines, " ")
-}
 
 // Time of day the moment comes at, with its day when it is not within a day of now
 func clock(stamp *timestamppb.Timestamp) string {

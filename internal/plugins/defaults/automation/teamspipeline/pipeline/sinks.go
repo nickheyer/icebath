@@ -11,6 +11,8 @@ import (
 	"net/url"
 	"strings"
 	"time"
+	"unicode/utf16"
+	"unicode/utf8"
 
 	"github.com/rs/zerolog/log"
 
@@ -122,9 +124,61 @@ func call(ctx context.Context, cfg *config.Config, method, address string, heade
 	return nil
 }
 
-// The text of a Notion rich text property
+// Notion's documented limits: 2,000 characters, counted in UTF-16 units, in one rich text object, and 100 objects in one rich text array.
+const (
+	notionText  = 2000
+	notionItems = 100
+)
+
+// pieces splits the content into rich text objects of at most notionText UTF-16 units each, which Notion shows joined, so no character is
+// lost.
+func pieces(content string) []any {
+	var out []any
+	for content != "" {
+		cut, units := 0, 0
+		for at, r := range content {
+			size := max(utf16.RuneLen(r), 1)
+			if units+size > notionText {
+				break
+			}
+			units, cut = units+size, at+utf8.RuneLen(r)
+		}
+		out = append(out, map[string]any{"text": map[string]any{"content": content[:cut]}})
+		content = content[cut:]
+	}
+	return out
+}
+
+// richText gives the content as a Notion rich text value, split into as many rich text objects as Notion's limit needs. A property can't
+// be split further, so content that needs more than notionItems objects, about 200,000 characters, is cut in the last object. That object
+// keeps a thousand characters, at most 2,000 UTF-16 units, and ends with "...".
 func richText(content string) map[string]any {
-	return map[string]any{"rich_text": []any{map[string]any{"text": map[string]any{"content": content}}}}
+	split := pieces(content)
+	if len(split) > notionItems {
+		rest := content[len(textOf(split[:notionItems-1])):]
+		split = append(split[:notionItems-1], map[string]any{"text": map[string]any{"content": strs.Fit(rest, notionText/2, "...")}})
+	}
+	return map[string]any{"rich_text": split}
+}
+
+// textOf joins the content of the rich text objects.
+func textOf(split []any) string {
+	var b strings.Builder
+	for _, piece := range split {
+		b.WriteString(piece.(map[string]any)["text"].(map[string]any)["content"].(string))
+	}
+	return b.String()
+}
+
+// paragraphs gives the text as Notion paragraph blocks, as many as the rich text array limit needs, so no character is lost.
+func paragraphs(text string) []any {
+	split := pieces(text)
+	var out []any
+	for start := 0; start < len(split); start += notionItems {
+		out = append(out, map[string]any{"object": "block", "type": "paragraph",
+			"paragraph": map[string]any{"rich_text": split[start:min(start+notionItems, len(split))]}})
+	}
+	return out
 }
 
 // Makes the summary a page of the Notion database, or changes the properties of the page made before, as alpha did
@@ -135,10 +189,9 @@ func notion(ctx context.Context, cfg *config.Config, summary *Summary, meeting, 
 	}
 	header := map[string]string{"Authorization": "Bearer " + key, "Notion-Version": notionVersion}
 	properties := map[string]any{strs.Filled(cfg.GetString(pipelineconfig.NotionTitle), "Name"): map[string]any{
-		"title": []any{map[string]any{"text": map[string]any{"content": summary.title(meeting)}}}}}
+		"title": richText(summary.title(meeting))["rich_text"]}}
 	if name := strings.TrimSpace(cfg.GetString(pipelineconfig.NotionSummary)); name != "" {
-		text := []rune(summary.Text)
-		properties[name] = richText(string(text[:min(len(text), 1900)]))
+		properties[name] = richText(summary.Text)
 	}
 	if name := strings.TrimSpace(cfg.GetString(pipelineconfig.NotionMeeting)); name != "" {
 		properties[name] = richText(meeting)
@@ -160,8 +213,8 @@ func notion(ctx context.Context, cfg *config.Config, summary *Summary, meeting, 
 			if section.body == "" {
 				continue
 			}
-			blocks = append(blocks, map[string]any{"object": "block", "type": "heading_2", "heading_2": richText(section.heading)},
-				map[string]any{"object": "block", "type": "paragraph", "paragraph": richText(section.body)})
+			blocks = append(blocks, map[string]any{"object": "block", "type": "heading_2", "heading_2": richText(section.heading)})
+			blocks = append(blocks, paragraphs(section.body)...)
 		}
 		body := map[string]any{"parent": map[string]any{"database_id": database}, "properties": properties, "children": blocks}
 		if err := call(ctx, cfg, http.MethodPost, notionAPI+"/pages", header, body, &page); err != nil {

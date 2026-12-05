@@ -44,7 +44,7 @@ type result struct {
 	Notice  string `json:"notice"`
 }
 
-func answers(call toolsapp.Call, _ int, look theme.Theme) *toolsapp.Shown {
+func answers(call toolsapp.Call, width int, look theme.Theme) *toolsapp.Shown {
 	var settled result
 	if !call.Decode(&settled) {
 		return toolsapp.Failure(call, look)
@@ -81,13 +81,15 @@ func answers(call toolsapp.Call, _ int, look theme.Theme) *toolsapp.Shown {
 			}
 			answer = strings.Join(picked, ", ")
 		}
+		// A long question wraps under its own text, past the mark
 		switch {
 		case answer != "":
-			shown.Rows = append(shown.Rows, look.Glyphs.Check+" "+response.Question+" → "+render.Good(answer, look))
+			shown.Rows = append(shown.Rows, render.Item(render.Good(look.Glyphs.Check, look), []string{response.Question + " → " + render.Good(answer, look)}, width)...)
 		case response.Status == "skipped":
-			shown.Rows = append(shown.Rows, render.Dim(look.Glyphs.Skip+" "+response.Question+" → skipped", look))
+			shown.Rows = append(shown.Rows, render.Item(render.Dim(look.Glyphs.Skip, look), []string{render.Dim(response.Question+" → skipped", look)}, width)...)
 		default:
-			shown.Rows = append(shown.Rows, render.Dim(look.Glyphs.Bullet+" "+response.Question+" → no answer", look))
+			shown.Rows = append(shown.Rows, render.Item(render.Dim(look.Glyphs.Bullet, look), []string{render.Dim(response.Question+" → no answer", look)},
+				width)...)
 		}
 	}
 	return shown

@@ -12,7 +12,7 @@ func Register(cfg *config.Config) {
 	cfg.Register(config.Sections{{
 		Key:   Key,
 		Title: "Task board",
-		About: "How this profile works on the shared task board",
+		About: "Planner tools and task dispatch",
 		Group: config.GroupSessions,
 		Order: 50,
 		Settings: []config.Setting{

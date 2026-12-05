@@ -519,7 +519,7 @@ func (x *ListRequest) GetProfile() string {
 // A program icebath downloads for a feature, or a set of Python packages a feature runs in
 type Program struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Name it installs by, and what a person calls it
+	// Name it installs by, and what a user calls it
 	Name  string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
 	Title string `protobuf:"bytes,2,opt,name=title,proto3" json:"title,omitempty"`
 	// What it does, and the feature that needs it, the heading it is listed under
@@ -534,14 +534,14 @@ type Program struct {
 	Version string `protobuf:"bytes,8,opt,name=version,proto3" json:"version,omitempty"`
 	// Version pinned, the one an install brings, empty when none is
 	Pinned string `protobuf:"bytes,9,opt,name=pinned,proto3" json:"pinned,omitempty"`
-	// Version this build of icebath pins, which a pin of the person's own replaces
+	// Version this build of icebath pins, which a pin of the user's own replaces
 	Build string `protobuf:"bytes,10,opt,name=build,proto3" json:"build,omitempty"`
 	// Installed only when asked for, and installed with the others though optional
 	Optional bool `protobuf:"varint,11,opt,name=optional,proto3" json:"optional,omitempty"`
 	Default  bool `protobuf:"varint,12,opt,name=default,proto3" json:"default,omitempty"`
 	// A default the profile removed, which its installs skip
 	Removed bool `protobuf:"varint,13,opt,name=removed,proto3" json:"removed,omitempty"`
-	// What is installed that needs it, as a person calls each, which keeps it from being removed
+	// What is installed that needs it, as a user calls each, which keeps it from being removed
 	NeededBy []string `protobuf:"bytes,14,rep,name=needed_by,json=neededBy,proto3" json:"needed_by,omitempty"`
 	// The profile uses it: icebath needs it, it is a default the profile kept, or the profile installed it or a feature of it ran it
 	Used bool `protobuf:"varint,15,opt,name=used,proto3" json:"used,omitempty"`
@@ -751,7 +751,7 @@ type InstallRequest struct {
 	// Profile the programs are installed for, whose settings the downloads go out with, the one in use when empty
 	Profile  string    `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	Terminal *Terminal `protobuf:"bytes,2,opt,name=terminal,proto3" json:"terminal,omitempty"`
-	// Programs and Python sets, by name; none for the programs icebath needs and the defaults the profile did not remove
+	// Programs and Python sets, by name. None for the programs icebath needs and the defaults the profile did not remove
 	Names         []string `protobuf:"bytes,3,rep,name=names,proto3" json:"names,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -872,7 +872,7 @@ type CheckRequest struct {
 	state    protoimpl.MessageState `protogen:"open.v1"`
 	Profile  string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	Terminal *Terminal              `protobuf:"bytes,2,opt,name=terminal,proto3" json:"terminal,omitempty"`
-	// Programs and Python sets to check, by name; none for every installed one and the Python environments of the profile's features
+	// Programs and Python sets to check, by name. None for every installed one and the Python environments of the profile's features
 	Names         []string `protobuf:"bytes,3,rep,name=names,proto3" json:"names,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -932,7 +932,7 @@ func (x *CheckRequest) GetNames() []string {
 type UpdatesRequest struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	// Programs and Python sets to look up, every program a person can update when empty
+	// Programs and Python sets to look up, every program a user can update when empty
 	Names         []string `protobuf:"bytes,2,rep,name=names,proto3" json:"names,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1066,7 +1066,7 @@ type UpdatesResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Programs that would move, and those whose newest version could not be found
 	Programs []*Newer `protobuf:"bytes,1,rep,name=programs,proto3" json:"programs,omitempty"`
-	// Python sets an update installs again, as a person calls them: those named, worked out again for the newest packages they allow, else
+	// Python sets an update installs again, as a user calls them: those named, worked out again for the newest packages they allow, otherwise
 	// those built with older versions than icebath pins now
 	Sets []string `protobuf:"bytes,2,rep,name=sets,proto3" json:"sets,omitempty"`
 	// Python packages the profile's features installed in environments of their own, moved to the newest their requirements allow
@@ -1139,7 +1139,7 @@ type UpdateRequest struct {
 	state    protoimpl.MessageState `protogen:"open.v1"`
 	Profile  string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	Terminal *Terminal              `protobuf:"bytes,2,opt,name=terminal,proto3" json:"terminal,omitempty"`
-	// Programs and Python sets to update; when empty every program, the Python sets built with older versions and the packages the profile's
+	// Programs and Python sets to update. When empty every program, the Python sets built with older versions and the packages the profile's
 	// features installed
 	Names         []string `protobuf:"bytes,3,rep,name=names,proto3" json:"names,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -1454,7 +1454,7 @@ func (x *HistoryRequest) GetProfile() string {
 // One thing a run did to one program
 type Step struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// What a person calls what it was about
+	// What a user calls what it was about
 	Name string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
 	Ok   bool   `protobuf:"varint,2,opt,name=ok,proto3" json:"ok,omitempty"`
 	// What happened, such as the version it moved to, or why it failed

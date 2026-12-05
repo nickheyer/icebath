@@ -57,7 +57,7 @@ func platformTags(program, goos, goarch string) ([]string, error) {
 			return androidTags(program, abi)
 		}
 	}
-	return nil, fmt.Errorf("PyPI has no platform tag for a program of %s/%s.", goos, goarch)
+	return nil, fmt.Errorf("PyPI has no platform tag for a %s/%s program.", goos, goarch)
 }
 
 // manylinux of the newest glibc version the program's imported symbols name, 2.17 at least, with the legacy manylinux2014 name beside it at

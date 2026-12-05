@@ -152,7 +152,7 @@ func (o *onepassword) accountStep(p *secretsapp.Page, f *tui.Flow) tea.Cmd {
 		case listed.GetError() != "":
 			return p.Hub.Fail(listed.GetError())
 		case len(listed.GetAccounts()) == 0:
-			return p.Hub.Fail("op knows no 1Password account on this computer yet. Add one with op account add, or set up with a token.")
+			return p.Hub.Fail("op has no 1Password account on this computer yet. Add an account with op account add, or set up with a token.")
 		}
 		if p.Hub.Waiting() {
 			p.Hub.Quiet()

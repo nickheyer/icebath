@@ -19,7 +19,7 @@ func Register(cfg *config.Config) {
 	cfg.Register(config.Sections{{
 		Key:   Key,
 		Title: "Langfuse",
-		About: "Export session traces to Langfuse",
+		About: "Export session traces",
 		Group: config.GroupSessions,
 		Order: 70,
 		Settings: []config.Setting{

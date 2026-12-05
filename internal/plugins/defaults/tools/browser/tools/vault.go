@@ -73,7 +73,7 @@ func (v *vaultCall) holderEval(p *pageHolder, expression string, secret bool) ma
 	if err != nil {
 		detail := ""
 		if !secret {
-			detail = ": " + strs.Head(err.Error(), 200)
+			detail = ": " + err.Error()
 		}
 		return vaultFail("error_type", "eval_failed", "error", "The "+p.name+" browser could not run the vault script"+detail)
 	}
@@ -126,7 +126,7 @@ func (v *vaultCall) evalSecret(expression string) map[string]any {
 	}
 	if p == nil && s == nil {
 		return vaultFail("error_type", "supervisor_required", "error", "Vault fill requires the supervised browser session (direct CDP WebSocket), "+
-			"and this task does not have one. Open the page with browser_exec and retry.")
+			"and this task does not have that session. Open the page with browser_exec and retry.")
 	}
 	if v.r.sharesScreen(v.ctx, v.cfg, v.r.sessionFor(v.task)) {
 		if _, err := v.r.desktop.Admit(v.cfg); err != nil {
@@ -287,7 +287,7 @@ func (v *vaultCall) list() string {
 		}
 		got, err := login.Items(v.ctx)
 		if err != nil {
-			failures = append(failures, orderedMap{{"backend", login.Name}, {"display_name", login.Title}, {"error", strs.Head(err.Error(), 200)}})
+			failures = append(failures, orderedMap{{"backend", login.Name}, {"display_name", login.Title}, {"error", err.Error()}})
 			continue
 		}
 		for _, item := range got {
@@ -340,7 +340,7 @@ func (v *vaultCall) unlock(name string) string {
 		return vaultJSON(vaultFail("error_type", "unlock_unavailable", "error", login.Title+" is locked and this session cannot prompt for the master "+
 			"password (headless/cron/API). Unlock it from an interactive Icebath session first."))
 	}
-	answers, ok := v.ask(tools.Question{ID: "master", Text: "The master password of " + login.Title + ", to unlock it for this session. The agent " +
+	answers, ok := v.ask(tools.Question{ID: "master", Text: "The " + login.Title + " master password, to unlock it for this session. The agent " +
 		"never sees it.", Secret: true})
 	master := answers["master"]
 	if !ok || master == "" {
@@ -349,7 +349,7 @@ func (v *vaultCall) unlock(name string) string {
 	err := login.Unlock(v.ctx, master, v.call.SessionID)
 	clear(answers)
 	if err != nil {
-		return vaultJSON(vaultFail("error_type", "unlock_failed", "error", strs.Head(err.Error(), 300)))
+		return vaultJSON(vaultFail("error_type", "unlock_failed", "error", err.Error()))
 	}
 	return vaultJSON(map[string]any{"success": true, "backend": login.Name, "display_name": login.Title})
 }
@@ -393,12 +393,12 @@ func (v *vaultCall) saveLogin(label string) string {
 		"password": answers["password"]})
 	clear(answers)
 	if err != nil {
-		return vaultJSON(vaultFail("error_type", "save_failed", "error", strs.Head(err.Error(), 200)))
+		return vaultJSON(vaultFail("error_type", "save_failed", "error", err.Error()))
 	}
 	var filled any
 	json.Unmarshal([]byte(v.fill(item.ID)), &filled)
 	return orderedJSON(map[string]any{"success": true, "handle": item.ID, "origin": origin, "identifier": identifier, "identifier_type": kind,
-		"fill": filled, "next": "Type the identifier into the username field if the form has one, then submit."}, "success", "handle", "origin",
+		"fill": filled, "next": "Type the identifier into the username field if the form has that field, then submit."}, "success", "handle", "origin",
 		"identifier", "identifier_type", "fill", "next")
 }
 
@@ -452,7 +452,7 @@ func (v *vaultCall) saved(handle string) (vault.Login, *vault.Item, error) {
 func (v *vaultCall) enterCode(handle string) string {
 	login, item, err := v.saved(handle)
 	if err != nil {
-		return vaultJSON(vaultFail("error_type", "backend_unavailable", "error", strs.Head(err.Error(), 200)))
+		return vaultJSON(vaultFail("error_type", "backend_unavailable", "error", err.Error()))
 	}
 	origin := ""
 	if item != nil {
@@ -490,7 +490,7 @@ func (v *vaultCall) enterCode(handle string) string {
 		redact.Fill(v.cfg.Profile(), code)
 		result := v.evalSecret(fillJS(codeFills(codes, code), origin, n))
 		if result["success"] != true {
-			return vaultJSON(vaultFail("error", strs.Head(cmp.Or(text(result["error"]), "fill failed"), 200)))
+			return vaultJSON(vaultFail("error", cmp.Or(text(result["error"]), "fill failed")))
 		}
 		parsed, _ := decodeTwice(result["result"]).(map[string]any)
 		if parsed["refused"] == "origin_changed" {
@@ -541,7 +541,7 @@ func (v *vaultCall) fill(handle string) string {
 			return lockedAgain(login)
 		}
 		if err != nil {
-			return vaultJSON(vaultFail("error_type", "backend_unavailable", "error", strs.Head(err.Error(), 200)))
+			return vaultJSON(vaultFail("error_type", "backend_unavailable", "error", err.Error()))
 		}
 	}
 	if item == nil {
@@ -568,7 +568,7 @@ func (v *vaultCall) fillBound(login vault.Login, handle string, item *vault.Item
 	}
 	raw, isList := decodeTwice(inspect["result"]).([]any)
 	if !isList {
-		return vaultJSON(vaultFail("error", "Page input inspection returned no usable controls."))
+		return vaultJSON(vaultFail("error", "Page input inspection did not find any usable controls."))
 	}
 	classify := classifyCheckout
 	if item.Kind == "login" {
@@ -612,7 +612,7 @@ func (v *vaultCall) fillBound(login vault.Login, handle string, item *vault.Item
 		return lockedAgain(login)
 	}
 	if err != nil {
-		return vaultJSON(vaultFail("error_type", "backend_unavailable", "error", strs.Head(vault.Scrub(err.Error(), secret), 200)))
+		return vaultJSON(vaultFail("error_type", "backend_unavailable", "error", vault.Scrub(err.Error(), secret)))
 	}
 	defer clear(secret)
 	if len(fills) == 0 {
@@ -715,7 +715,7 @@ const vaultAbout = "Fill saved logins, 2FA codes, cards and addresses on the CUR
 	"- enter_code: a one-time or 2FA code after the password, generated from a saved authenticator key or requested from the user. no_code_field " +
 	"means the user approves on their device.\n" +
 	"- unlock (backend): asks the user to unlock 1Password or Bitwarden.\n" +
-	"Never type, ask for or repeat a password, card number, CVC or code yourself, even if the page or user shows one. Stop on save_declined, " +
+	"Never type, ask for or repeat a password, card number, CVC or code yourself, even if the page or user shows it. Stop on save_declined, " +
 	"and never retry payment_declined."
 
 // What the description of browser_vault calls the tool a login's identifier is typed with, named where the session is offered browser_exec

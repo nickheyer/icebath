@@ -19,12 +19,9 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Most characters of a refusal shown with an account
-const reasonLength = 160
-
-// Account of the provider as a listing shows it: where its credential comes from or why it has none, what stands against it, whether
-// requests go out with it now, the one named by using, and its place in the rotation. Its credential read once in the look given, and what
-// its settings hold shown as the user wrote it
+// account returns the provider's account for a listing: its credential source or the reason it has no credential, what blocks it, whether
+// requests use it now, which account using selects, and its position in the rotation. Its credential is read once through look, and its
+// settings are shown the way the user wrote them.
 func (s *service) account(instance provider.Instance, name, using string, look *credentials.Look) *providerv1.Account {
 	account := credentials.Of(instance, name)
 	found, _ := look.Credential(account)
@@ -32,7 +29,7 @@ func (s *service) account(instance provider.Instance, name, using string, look *
 	state, resets := look.State(account)
 	status := look.Status(account)
 	reason := status.Reason
-	if message := strs.Fit(strs.Line(status.Message), reasonLength, "..."); message != "" {
+	if message := strs.Line(status.Message); message != "" {
 		reason = strings.TrimSpace(reason + ": " + message)
 	}
 	message := &providerv1.Account{

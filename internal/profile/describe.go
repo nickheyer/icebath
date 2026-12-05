@@ -79,8 +79,9 @@ func unset(text string) string {
 	return text
 }
 
-// Has the helper model write what a profile is good at from its skills and model, through complete, and keeps it as written by the model;
-// a description a user wrote is kept unless overwrite says otherwise. What the model could not do is an outcome that is not ok
+// Describe makes the helper model describe what a profile is good at from its skills and model, through complete, and saves the whole
+// description as written by the model. A user-written description is kept unless overwrite is set. A model failure is an outcome that is
+// not ok.
 func (p *Profiles) Describe(ctx context.Context, name string, overwrite bool, complete func(ctx context.Context, system, user string) (string, error)) (Outcome, error) {
 	canon, err := Normalize(name)
 	if err != nil {
@@ -121,9 +122,9 @@ func (p *Profiles) Describe(ctx context.Context, name string, overwrite bool, co
 	if first >= 0 && last > first && json.Unmarshal([]byte(stripped[first:last+1]), &parsed) == nil {
 		value, ok := parsed["description"].(string)
 		if !ok || strings.TrimSpace(value) == "" {
-			return fail("The helper model's answer had no description.")
+			return fail("The helper model's answer did not include a description.")
 		}
-		description = strs.Head(strings.TrimSpace(value), 280)
+		description = strings.TrimSpace(value)
 	} else {
 		if strings.HasPrefix(stripped, "{") {
 			log.Info().Msgf("describe: %s aux response looked JSON-shaped but failed to parse (likely truncated), so the raw fragment is "+
@@ -134,7 +135,7 @@ func (p *Profiles) Describe(ctx context.Context, name string, overwrite bool, co
 		if paragraph == "" {
 			return fail("The helper model gave an empty answer.")
 		}
-		description = strs.Head(paragraph, 280)
+		description = paragraph
 	}
 	auto := true
 	if err := WriteMeta(dir, MetaUpdate{Description: &description, DescriptionAuto: &auto}); err != nil {

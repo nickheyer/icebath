@@ -137,7 +137,7 @@ func (c checks) roundtrip(ctx context.Context, cfg *config.Config) ([]doctor.Fin
 	}
 	if 2*found < len(want) {
 		return []doctor.Finding{{Status: doctor.Fail, Text: "The recognizer did not hear what the voice said", Detail: "heard “" +
-			strs.Clip(strings.TrimSpace(heard.Text), 120) + "”", Key: "misheard", Fix: "Check the recognizer's language and model in /voice."}}, nil
+			strings.TrimSpace(heard.Text) + "”", Key: "misheard", Fix: "Check the recognizer's language and model in /voice."}}, nil
 	}
 	return []doctor.Finding{{Status: doctor.Good, Text: "A sentence spoken by " + spoken.Provider + " was heard back by " + heard.Provider}}, nil
 }

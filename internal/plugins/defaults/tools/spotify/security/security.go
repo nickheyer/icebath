@@ -21,7 +21,7 @@ func Register(registry *security.Registry, accounts *account.Accounts) {
 func (c checks) Checks(*config.Config) []security.Check {
 	return []security.Check{
 		{Name: "spotify.signin", Title: "Who can read the Spotify sign-in", Run: readable},
-		{Name: "spotify.scopes", Title: "What the Spotify sign-in allows", Run: c.scopes},
+		{Name: "spotify.scopes", Title: "Spotify sign-in permissions", Run: c.scopes},
 	}
 }
 

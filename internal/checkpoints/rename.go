@@ -43,7 +43,7 @@ func (s *Store) Rekey(oldRoot, newRoot string) (int, error) {
 			continue
 		}
 		if err := s.rekeyProject(meta, fsx.Written(meta.Workdir), fsx.Written(workdir)); err != nil {
-			errs = append(errs, fmt.Errorf("The checkpoints of %s could not move to %s with the renamed profile: %w", meta.Workdir, workdir, err))
+			errs = append(errs, fmt.Errorf("Checkpoints for %s could not move to %s with the renamed profile: %w", meta.Workdir, workdir, err))
 			continue
 		}
 		migrated++

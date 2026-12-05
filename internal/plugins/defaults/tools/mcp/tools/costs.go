@@ -275,6 +275,6 @@ func (c *charge) lines(already float64) []string {
 func (c *charge) refusal(already float64) string {
 	unit := c.policy.unit
 	return fmt.Sprintf("MCP tool '%s' on server '%s' was NOT run: this session has used about %s on '%s' and its spend limit is %s. "+
-		"This call (about %s) needed an explicit approval and did not get one. Do not retry. Report the reached spend limit to the user.",
+		"This call (about %s) needed an explicit approval and was not approved. Do not retry. Report the reached spend limit to the user.",
 		c.tool, c.server, qty(already, unit), c.server, qty(c.policy.limit, unit), qty(c.cost.high, unit))
 }

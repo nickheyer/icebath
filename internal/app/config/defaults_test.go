@@ -29,7 +29,7 @@ func TestTheStyleIsASettingOfTheTheme(t *testing.T) {
 	profileconfig.Register(cfg, nil)
 	section, setting, ok := cfg.Setting(appconfig.Style)
 	if !ok || section.Key != appconfig.Theme {
-		t.Fatalf("the style is a setting of %q", section.Key)
+		t.Fatalf("the style setting is in section %q", section.Key)
 	}
 	if setting.Title != "Style" || setting.Picks != appconfig.PickStyle || setting.Slash != "style" ||
 		setting.Default != theme.DefaultName {

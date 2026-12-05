@@ -39,7 +39,7 @@ func (specs) Specs() []provider.Spec {
 			{Key: qwenoauthconfig.AccessToken, Title: "Access token", About: "Your Qwen sign-in token.", Default: "", Secret: true, Internal: true},
 			{Key: qwenoauthconfig.RefreshToken, Title: "Refresh token", About: "Your token that renews the sign-in before it expires.", Default: "", Secret: true,
 				Internal: true},
-			{Key: qwenoauthconfig.ResourceURL, Title: "Resource", About: "The host the sign-in was issued for.", Default: "", Internal: true},
+			{Key: qwenoauthconfig.ResourceURL, Title: "Resource", About: "The sign-in's host.", Default: "", Internal: true},
 			{Key: qwenoauthconfig.Expiry, Title: "Sign-in expiry", About: "When the access token expires.", Help: "A time in Unix milliseconds.", Default: 0,
 				Internal: true},
 		},

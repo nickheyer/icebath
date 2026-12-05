@@ -72,14 +72,13 @@ func place(cfg *config.Config, name string, task room.Task) string {
 	return filepath.Join(cfg.ProfileDir(name), filepath.FromSlash(folder), key(task.Room), key(task.Task))
 }
 
-// What the member is handed of task.Work.Files: images as media the model sees, every other file written under the member profile's
-// folder with one line of text each ("[Shared attachment] file: <path>"). The lines to put after the prompt. An image is written too,
-// named by a line of its own, so the member can work on it and share it on. Each file is read as the member, from the message it came
-// with, checked against the digest it was kept with. One the room no longer gives, or past the largest file the member's profile takes
-// from a message (gateway.max_inbound_media_bytes, which the files of one message may take together too), is left out with a line that
-// says why. A file is named where the member's commands see it: in the sandbox they run in, where its profile has one, at the place the
-// sandbox is handed the profile's documents. What earlier tries of the task wrote is replaced, and what replies of the profile that no
-// longer run left behind goes
+// Hand prepares task.Work.Files for the member. Images go to the model as media, and every other file is written under the member
+// profile's folder with one text line each ("[Shared attachment] file: <path>"). lines is the text to put after the prompt. An image is
+// written too, with its own line, so the member can edit and share it. Each file is read as the member from its message and checked
+// against its stored digest. A file no longer in the room, or a file over the member profile's inbound size limit
+// (gateway.max_inbound_media_bytes, which also limits a message's files together), is left out with a line that gives the reason. Each
+// path is visible to the member's commands: inside the profile's sandbox when the profile has a sandbox, under the sandbox's mount for the
+// profile's documents. Files from earlier tries of the task are replaced, and files left by the profile's stopped replies are removed
 func Hand(ctx context.Context, store *room.Store, shells *terminal.Terminal, cfg *config.Config, task room.Task) (media []*sessionsv1.Media,
 	lines string, err error) {
 	if len(task.Work.Files) == 0 {

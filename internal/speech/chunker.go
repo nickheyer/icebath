@@ -50,13 +50,13 @@ func (c *Chunker) Feed(delta string) []string {
 	}
 	c.cleaned = end
 	c.from = strings.LastIndexAny(strings.TrimRight(c.raw[:end], " \t\n"), " \t\n") + 1
-	return c.sentences(c.rest(Spoken(c.raw[:end], 0)))
+	return c.sentences(c.rest(Spoken(c.raw[:end])))
 }
 
-// Hands out the speech held back but its last word when more than over characters of it wait, for a reply that pauses mid-sentence
+// Spill returns the waiting speech except its last word when more than over characters wait, for a reply that pauses mid-sentence.
 func (c *Chunker) Spill(over int) []string {
 	end := strings.LastIndexAny(c.raw, " \t\n") + 1
-	rest := c.rest(Spoken(c.raw[:end], 0))
+	rest := c.rest(Spoken(c.raw[:end]))
 	if utf8.RuneCountInString(strings.TrimSpace(rest)) <= over {
 		return nil
 	}
@@ -71,9 +71,9 @@ func (c *Chunker) Spill(over int) []string {
 	return nil
 }
 
-// Answers the rest of the speech of the whole reply
+// Flush returns the rest of the whole reply's speech.
 func (c *Chunker) Flush() []string {
-	rest := c.rest(Spoken(c.raw, 0))
+	rest := c.rest(Spoken(c.raw))
 	c.raw, c.cleaned, c.from, c.said = "", 0, 0, ""
 	if piece := strings.TrimSpace(rest); piece != "" {
 		return []string{piece}

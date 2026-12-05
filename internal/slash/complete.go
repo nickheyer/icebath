@@ -120,8 +120,8 @@ func (r *Registry) Complete(ctx context.Context, cfg *config.Config, line string
 	if !spaced {
 		return Completion{Offers: names(commands, name)}
 	}
-	// A command the place answers itself completes by its own usage, with the values of the command of the same name where the profile has
-	// one, such as /model, which the app answers and the agent fills
+	// A command that the surface answers itself completes from its own usage, with values from the profile's command with the same name
+	// when that command exists, such as /model, which the app answers and the agent fills
 	at := slices.IndexFunc(commands, func(c Command) bool { return c.Name == name || slices.Contains(c.Aliases, name) })
 	var command Command
 	switch {

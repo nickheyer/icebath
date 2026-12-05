@@ -180,9 +180,7 @@ func (b *goalBoard) open() tea.Cmd {
 			}
 			return rows
 		},
-		empty: func() string {
-			return tui.Waiting(b.loaded, b.failed, "No goals yet. Type /goal followed by what the agent should achieve in a session.")
-		},
+		empty:   func() string { return tui.Waiting(b.loaded, b.failed, "No goals yet.") },
 		refresh: b.reread,
 		made:    func() uint64 { return b.moved + b.desk.registry.version },
 	})
@@ -242,27 +240,26 @@ func (b *goalBoard) load() tea.Cmd {
 				}
 			}
 			b.moved++
-			// Goals already listed stay listed when they could not be read again, the note under the list saying why
+			// Goals already listed stay listed when they could not be read again, and a failed read raises its reason as a toast
 			if err != nil && b.goals != nil {
 				b.list.Refresh()
-				return b.hub.Fail("The goals could not be read again. " + tui.Reason(err))
+				return b.hub.Fail(tui.Reason(err))
 			}
 			b.loaded, b.failed = err == nil, err
-			if err == nil {
-				b.goals, b.owners = response.GetGoals(), owners
+			if err != nil {
+				b.list.Refresh()
+				return b.hub.Fail(tui.Reason(err))
 			}
+			b.goals, b.owners = response.GetGoals(), owners
 			b.list.Refresh()
 			return nil
 		}
 	})
 }
 
-// Name a goal's session is known by
-func goalSession(goal *agentv1.Goal) string {
-	if goal.GetSessionTitle() != "" {
-		return goal.GetSessionTitle()
-	}
-	return "Session " + goal.GetSessionId()[:min(8, len(goal.GetSessionId()))]
+// session returns the name a goal's session goes by everywhere here (desk.nameFor), never its id.
+func (b *goalBoard) session(goal *agentv1.Goal) string {
+	return b.desk.nameFor(goal.GetSessionId(), goal.GetSessionTitle(), "")
 }
 
 func (b *goalBoard) row(goal *agentv1.Goal) pageRow {
@@ -273,13 +270,13 @@ func (b *goalBoard) row(goal *agentv1.Goal) pageRow {
 	case agentconfig.GoalCleared:
 		group = "Cleared"
 	}
-	detail := []string{strs.Line(goal.GetText()), goalSession(goal) + " · " + goalCounts(goal) + "."}
+	session := b.session(goal)
+	detail := []string{strs.Line(goal.GetText()), session + " · " + goalCounts(goal) + "."}
 	for _, line := range []string{goalJudged(goal), goalTimes(goal)} {
 		if line != "" {
 			detail = append(detail, line)
 		}
 	}
-	session := goalSession(goal)
 	if said := b.runBy(goal); said != "" {
 		detail = append(detail, render.Warm(said+" You can view it or clone it.", b.desk.kit.Env.Theme))
 		session += ", " + b.desk.runnerOf(goal.GetSessionId(), b.owners[goal.GetSessionId()])
@@ -323,13 +320,8 @@ func (b *goalBoard) page(goal *agentv1.Goal) *cards.List {
 	list = pageList(kit, pageSpec{
 		title: strs.Line(goal.GetText()),
 		key:   goalScreen + ":" + id,
-		intro: func() []string {
-			if said := b.runBy(goal); said != "" {
-				return []string{goal.GetText(), render.Warm(said+" Its goal can be read here, and changed in a clone of the session.", kit.Env.Theme)}
-			}
-			return []string{goal.GetText()}
-		},
-		made: func() uint64 { return moved + b.desk.registry.version },
+		intro: func() []string { return []string{goal.GetText()} },
+		made:  func() uint64 { return moved + b.desk.registry.version },
 		rows: func() []pageRow {
 			// A goal of a session this terminal may not write is read, and its session viewed or cloned, never changed
 			fixed := b.runBy(goal) != ""

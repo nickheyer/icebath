@@ -52,7 +52,7 @@ func (a *Agent) Choices(ctx context.Context, cfg *config.Config, sessionID, kind
 			return nil
 		}
 		for _, id := range a.models.Host().Catalog(ctx, cfg, routed, false).IDs {
-			out = append(out, slash.Value{Text: id, About: "a model of " + instance.Label()})
+			out = append(out, slash.Value{Text: id, About: instance.Label() + " model"})
 		}
 	case ChoiceProvider:
 		for _, instance := range a.providers.Instances(cfg) {
@@ -64,7 +64,7 @@ func (a *Agent) Choices(ctx context.Context, cfg *config.Config, sessionID, kind
 			return nil
 		}
 		for _, account := range instance.Accounts {
-			out = append(out, slash.Value{Text: account, About: "an account of " + instance.Label()})
+			out = append(out, slash.Value{Text: account, About: instance.Label() + " account"})
 		}
 	}
 	return out

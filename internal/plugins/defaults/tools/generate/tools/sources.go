@@ -19,7 +19,7 @@ import (
 // Most bytes of a source image read
 const maxSource = 50 << 20
 
-// Scheme of a URL that names one, a drive letter path naming none
+// scheme matches the scheme at the start of a URL. A drive letter path has no scheme, so it does not match
 var scheme = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9+.\-]*://`)
 
 // Refusal of a source image, with the class of failure the model reads as its type
@@ -105,7 +105,7 @@ func (r *registrant) read(ctx context.Context, call *tools.Call, p string) ([]by
 		if errors.As(err, &fetch) && strings.Contains(fetch.Reason, "delivery limit") {
 			return nil, &refusal{"SourceTooLarge", "media exceeds size limit"}
 		}
-		return nil, &refusal{"SourceNotFound", fmt.Sprintf("could not read '%s' inside the sandbox (%s)", p, strs.Head(err.Error(), 200))}
+		return nil, &refusal{"SourceNotFound", fmt.Sprintf("could not read '%s' inside the sandbox (%s)", p, err.Error())}
 	}
 	return os.ReadFile(temp.Name())
 }

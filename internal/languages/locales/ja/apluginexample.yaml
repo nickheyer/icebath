@@ -3,7 +3,7 @@
 "Asking the example plugin for its greeting...": "サンプルプラグインに挨拶を問い合わせています..."
 "The example plugin did not answer. %s": "サンプルプラグインが応答しませんでした。%s"
 "Greeting": "挨拶"
-"Shows how a plugin adds settings of its own": "プラグインが独自の設定を追加する方法を示します"
+"Settings template for plugin authors": "プラグイン作成者向けの設定テンプレート"
 "The text the example plugin shows.": "サンプルプラグインが表示するテキストです。"
 "Show the example plugin's greeting": "サンプルプラグインの挨拶を表示"
 "Print the example plugin's greeting": "サンプルプラグインの挨拶を出力"

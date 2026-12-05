@@ -926,7 +926,7 @@ type PruneRequest struct {
 	OlderThan    *float64 `protobuf:"fixed64,3,opt,name=older_than,json=olderThan,proto3,oneof" json:"older_than,omitempty"`
 	TreesOnly    bool     `protobuf:"varint,4,opt,name=trees_only,json=treesOnly,proto3" json:"trees_only,omitempty"`
 	BranchesOnly bool     `protobuf:"varint,5,opt,name=branches_only,json=branchesOnly,proto3" json:"branches_only,omitempty"`
-	// The automatic sweep and the registrations of missing trees first, as the command line runs it; the attended reclaim alone when false
+	// The automatic sweep and the registrations of missing trees first, as the command line runs it. The attended reclaim alone when false
 	Sweep bool `protobuf:"varint,6,opt,name=sweep,proto3" json:"sweep,omitempty"`
 	// Tree never reclaimed, the one the session works in
 	Keep string `protobuf:"bytes,7,opt,name=keep,proto3" json:"keep,omitempty"`

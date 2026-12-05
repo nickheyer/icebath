@@ -3,7 +3,6 @@ package app
 import (
 	"cmp"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 	"unicode"
@@ -237,6 +236,9 @@ type picker struct {
 	shown     map[string]string
 	// Names of the providers whose models could not be read, in order
 	failed []string
+	// reading is the number of the busy note that counts the providers with models still being read, and readingText is its text
+	reading     int
+	readingText string
 	// Readings started of the models of the providers or of the kind to add, and how many of them have not answered yet
 	asked, pending int
 	loaded         bool
@@ -325,12 +327,7 @@ func (p *picker) open() tea.Cmd {
 		Shared:  []string{pickerContext},
 		Primary: "hub.use",
 		Pick:    true,
-		Intro: func() []string {
-			if lack := p.lack(); lack != "" {
-				return append(slices.Clone(p.ask.Intro), lack)
-			}
-			return p.ask.Intro
-		},
+		Intro:   func() []string { return p.ask.Intro },
 		Columns: modelColumns,
 		Layout: func() []render.Column {
 			if p.list.Query() != "" {
@@ -355,28 +352,9 @@ func (p *picker) open() tea.Cmd {
 		},
 		Words:  func(i int) string { return p.words(p.rows[i]) },
 		Detail: func(i int) []string { return p.lines(p.rows[i]) },
-		Banner: func() string {
-			switch {
-			case p.err != nil && len(p.rows) > 0:
-				return "Your providers could not be read. " + tui.Reason(p.err) + " " + p.kit.Env.Keys.Display("hub.refresh") + " tries again."
-			case p.visible() && p.pending > 0 && !p.kept:
-				return render.Dim("Reading the models of "+strs.Count(p.pending, "more provider")+"...", p.kit.Env.Theme)
-			case len(p.failed) == 0:
-				return ""
-			}
-			return "The models of " + strs.And(p.failed) + " could not be read. You can still type a model name. " +
-				p.kit.Env.Keys.Display("hub.refresh") + " tries again."
-		},
-		Empty: func() string {
-			switch {
-			case !p.visible():
-				return cards.Loading
-			case p.err != nil:
-				return "Your providers could not be read. " + tui.Reason(p.err) + " " + p.kit.Env.Keys.Display("hub.refresh") + " tries again."
-			}
-			return p.none()
-		},
-		Free: map[string]bool{"hub.add": true, "hub.refresh": true, "providers.model.logins": true},
+		Facts:  func(i int) []render.Fact { return p.facts(p.rows[i]) },
+		Empty:  func() string { return tui.Waiting(p.visible(), p.err, "No models yet.") },
+		Free:   map[string]bool{"hub.add": true, "hub.refresh": true, "providers.model.logins": true},
 		Hints: func(_ *cards.List, i int) []wm.Hint {
 			if i < 0 || i >= len(p.rows) {
 				return []wm.Hint{{Action: "hub.add", Label: "add"}, {Action: "hub.refresh", Label: "refresh"}}
@@ -563,11 +541,11 @@ func (p *picker) read(fresh bool) tea.Cmd {
 				return nil
 			}
 			if again && err != nil {
-				// The shown rows stay, and the banner says why the providers could not be read.
+				// The shown rows stay, and a toast says why the providers could not be read
 				p.err = err
 				p.version++
 				p.list.Refresh()
-				return nil
+				return p.hub.Fail("Your providers could not be read. " + tui.Reason(err))
 			}
 			p.err, p.loaded, p.providers = err, true, response.GetProviders()
 			p.shown = shownNames(p.providers)
@@ -605,9 +583,32 @@ func (p *picker) read(fresh bool) tea.Cmd {
 				cmds = append(cmds, p.offerAdding(gen))
 			}
 			p.place(held)
+			cmds = append(cmds, p.progress())
+			if err != nil {
+				cmds = append(cmds, p.hub.Fail("Your providers could not be read. "+tui.Reason(err)))
+			}
 			return tea.Batch(cmds...)
 		}
 	})
+}
+
+// progress shows a busy note in the foot that counts the providers with models still being read after some rows show, and ends the note
+// when every provider answered. Then one toast for the full reading lists the providers with models that could not be read.
+func (p *picker) progress() tea.Cmd {
+	if p.visible() && p.pending > 0 && !p.kept {
+		if text := "Reading models from " + strs.Count(p.pending, "more provider") + "..."; p.reading == 0 || text != p.readingText {
+			p.reading, p.readingText = p.hub.Busy(text), text
+		}
+		return nil
+	}
+	if p.reading != 0 {
+		p.hub.Over(p.reading)
+		p.reading, p.readingText = 0, ""
+	}
+	if p.pending == 0 && len(p.failed) > 0 {
+		return p.hub.Fail("Models from " + strs.And(p.failed) + " could not be read.")
+	}
+	return nil
 }
 
 // keepOnly removes the add row and every dropped provider's rows.
@@ -669,28 +670,6 @@ func shownNames(providers []*providerv1.Provider) map[string]string {
 	return shown
 }
 
-// Why the list has no model to offer, by the test the providers page uses: no provider at all, none ready and why the first is not, or
-// every ready one left out of the model list
-func (p *picker) none() string {
-	add := p.kit.Env.Keys.Reach("hub.add")
-	var waiting *providerv1.Provider
-	for _, entry := range p.providers {
-		if Ready(entry) {
-			return "Every provider that is ready is left out of the model list. " + add + " opens your providers."
-		}
-		if waiting == nil && entry.GetUsable() {
-			waiting = entry
-		}
-	}
-	switch {
-	case len(p.providers) == 0:
-		return "No provider is connected yet. " + add + " connects one."
-	case waiting != nil:
-		return "No provider is ready to use. " + waiting.GetWhy() + " " + add + " opens your providers."
-	}
-	return "No provider is ready to use, because icebath can't send requests to any of them yet. " + add + " opens your providers."
-}
-
 // Asks for the name of a model of the row's provider, then hands it back
 func (p *picker) typing(row *offer) tea.Cmd {
 	name := p.named(row.provider)
@@ -724,82 +703,28 @@ func (p *picker) effortful(row *offer) bool {
 	return row.detail == nil || row.detail.Reasoning == nil || row.detail.GetReasoning()
 }
 
-// Lines under the list about the highlighted model: whether it is the one picked, then its limits, prices, abilities and efforts as far
-// as they are known, and the account it runs on. Nothing the row says already
+// detail returns the detail lines for the highlighted row: why the profile lacks the provider on the add row, and why the provider has no
+// model list on the row that asks for a model name. Its facts follow.
 func (p *picker) detail(row *offer) []string {
-	t := p.kit.Env.Theme
 	switch {
-	case row.fetching:
-		return nil
-	case row.adds && row.addsOf != nil:
-		return []string{"Enter adds " + row.addsOf.GetDisplayName() + " in Providers. Its models are listed here once it is connected."}
 	case row.adds:
-		return []string{"Enter opens your providers."}
-	case row.typed:
-		var lines []string
-		if row.why != "" {
-			lines = append(lines, render.Warm(row.why, t))
-		}
-		return append(lines, "Enter asks for the name of a model that "+p.named(row.provider)+" serves.")
+		return []string{p.lack()}
+	case row.typed && row.why != "":
+		return []string{render.Warm(row.why, p.kit.Env.Theme)}
 	}
-	d := row.detail
-	var lines []string
-	if p.current(row) {
-		lines = append(lines, "Currently selected.")
-	}
-	var facts []string
-	if n := d.GetMaxOutput(); n > 0 {
-		facts = append(facts, "Longest reply: "+tokensSaid(n))
-	}
-	var costs []string
-	for _, price := range [][2]string{{d.GetInputPrice(), " to read"}, {d.GetOutputPrice(), " to write"}, {d.GetCacheReadPrice(), " read again from cache"}} {
-		if said := models.PerMillion(price[0]); said != "" {
-			costs = append(costs, said+price[1])
-		}
-	}
-	if len(costs) > 0 {
-		facts = append(facts, "Per million tokens: "+strings.Join(costs, ", "))
-	}
-	if len(facts) > 0 {
-		lines = append(lines, render.Dim(strings.Join(facts, " · "), t))
-	}
-	var more []string
-	if abilities := strings.TrimSpace(d.GetAbilities()); abilities != "" {
-		more = append(more, "Can do: "+abilities)
-	}
-	switch {
-	case d != nil && d.Reasoning != nil && !d.GetReasoning():
-		more = append(more, "Reasoning effort unsupported")
-	case len(d.GetEfforts()) > 0:
-		var efforts []string
-		for _, effort := range d.GetEfforts() {
-			efforts = append(efforts, provider.EffortTitle(effort))
-		}
-		more = append(more, "Reasoning efforts: "+strings.Join(efforts, ", "))
-	}
-	if d.GetMandatoryReasoning() {
-		more = append(more, "Its reasoning can't be turned off")
-	}
-	if using := row.provider.GetUsing(); using != "" {
-		more = append(more, "Account: "+provider.AccountTitle(row.provider, using))
-	}
-	if len(more) > 0 {
-		lines = append(lines, render.Dim(strings.Join(more, " · "), t))
-	}
-	return lines
+	return nil
 }
 
-// Count of tokens with its digits grouped in thousands
-func tokensSaid(n int64) string {
-	digits := []byte(strconv.FormatInt(n, 10))
-	var out []byte
-	for i, d := range digits {
-		if i > 0 && (len(digits)-i)%3 == 0 {
-			out = append(out, ',')
-		}
-		out = append(out, d)
+// facts returns a model row's labeled values: the model's facts, the same as on its provider's models page, and the account it runs on.
+func (p *picker) facts(row *offer) []render.Fact {
+	if row.fetching || row.adds || row.typed {
+		return nil
 	}
-	return string(out) + " tokens"
+	account := ""
+	if using := row.provider.GetUsing(); using != "" {
+		account = provider.AccountTitle(row.provider, using)
+	}
+	return append(modelFacts(row.detail), render.Fact{Label: "Account", Value: account})
 }
 
 // Second step of a pick: how hard the model thinks, the one in use marked, reasoning off where the model allows it, or the effort left as
@@ -838,8 +763,7 @@ func (p *picker) effortList(row *offer) *cards.List {
 		Context: cards.HubContext,
 		Primary: "hub.use",
 		Pick:    true,
-		Intro:   func() []string { return []string{"How hard " + row.model + " thinks before it answers."} },
-		Columns: []render.Column{{}, {}, {Flex: 1, Whole: true}},
+		Columns: []render.Column{{}, {Rank: render.Stays}, {Flex: 1}},
 		Rows: func() [][]string {
 			rows := make([][]string, len(levels))
 			for i, l := range levels {
@@ -927,7 +851,7 @@ func (p *picker) load(entry *providerv1.Provider, gen int, fresh bool) tea.Cmd {
 			held := p.replace(entry, block, p.held())
 			// The list is drawn again whether it is searched or not, as it acts on the rows by their place among them
 			p.place(held)
-			return nil
+			return p.progress()
 		}
 	})
 }
@@ -962,32 +886,30 @@ func compareTrue(x, y bool) int {
 	return 1
 }
 
-// Reads the providers of the profile of the ask, then runs then. The wait said under the hub, a failure said there, or as a toast without
-// one
+// providersOf reads the providers in the ask's profile, then runs then. A busy note shows in the hub's foot while they are read, and a
+// failure raises a toast.
 func providersOf(kit *tui.Kit, service providerv1connect.ProviderServiceClient, hub *cards.Hub, ask tui.Ask, then func(*providerv1.ListResponse) tea.Cmd) tea.Cmd {
-	var waiting tea.Cmd
+	note := 0
 	if hub != nil {
-		hub.Busy("Reading your providers...")
-	} else {
-		waiting = kit.WM.Toast("Reading your providers...", wm.Info, wm.DefaultToastTTL)
+		note = hub.Busy("Reading your providers...")
 	}
-	return tea.Batch(waiting, tui.Async(func() func() tea.Cmd {
+	return tui.Async(func() func() tea.Cmd {
 		response, err := service.List(kit.Env.Ctx, &providerv1.ListRequest{Profile: ask.Profile})
 		return func() tea.Cmd {
 			switch {
 			case err != nil && hub != nil:
 				return hub.Fail(tui.Reason(err))
 			case err != nil:
-				return kit.WM.Toast(tui.Reason(err), wm.Error, wm.DefaultToastTTL)
+				return wm.Notify(tui.Reason(err), wm.Error)
 			case hub != nil:
-				hub.Quiet()
+				hub.Over(note)
 			}
 			return then(response)
 		}
-	}))
+	})
 }
 
-// Lists the providers of the profile to pick one. Hands its name back
+// pickProvider lists the profile's providers to pick a provider, and returns the picked provider's name.
 func pickProvider(kit *tui.Kit, service providerv1connect.ProviderServiceClient, hub *cards.Hub, ask tui.Ask) tea.Cmd {
 	return providersOf(kit, service, hub, ask, func(response *providerv1.ListResponse) tea.Cmd {
 		var choices []tui.Choice
@@ -996,7 +918,7 @@ func pickProvider(kit *tui.Kit, service providerv1connect.ProviderServiceClient,
 		}
 		// With no provider to list, that is said rather than an empty list opened
 		if len(choices) == 0 {
-			return said(kit, hub, "This profile has no provider yet. Add one in Providers.")
+			return said(kit, hub, "This profile has no providers yet. Add a provider in Providers.")
 		}
 		key := cmp.Or(ask.Key, providerconfig.AskProvider)
 		return kit.PickAsked(hub, ask, cmp.Or(ask.Title, "Provider"), ask.Intro, "choose", choices, value(ask, ask.Key, providerconfig.AskProvider),
@@ -1004,8 +926,8 @@ func pickProvider(kit *tui.Kit, service providerv1connect.ProviderServiceClient,
 	})
 }
 
-// Lists the accounts of the provider the ask is about to pick one, taking turns first when an account takes turns. Hands its name back.
-// The provider's own Account setting also takes Sequential, the value it starts with
+// pickAccount lists the accounts of the ask's provider to pick an account, with Rotation first when an account is in rotation, and returns
+// the picked account's name. The provider's own Account setting also offers Sequential, its default value.
 func pickAccount(kit *tui.Kit, service providerv1connect.ProviderServiceClient, hub *cards.Hub, ask tui.Ask) tea.Cmd {
 	id := owner(ask)
 	return providersOf(kit, service, hub, ask, func(response *providerv1.ListResponse) tea.Cmd {
@@ -1016,10 +938,10 @@ func pickAccount(kit *tui.Kit, service providerv1connect.ProviderServiceClient, 
 			}
 			if len(entry.GetAccounts()) > 0 && owners.get(ask.Key) != "" {
 				choices = append(choices, tui.Choice{ID: providerconfig.Sequential, Title: "Sequential",
-					Detail: "Try accounts in order and switch when one reaches its limit"})
+					Detail: "Use each account in order until it reaches its limit"})
 			}
 			if slices.ContainsFunc(entry.GetAccounts(), (*providerv1.Account).GetRotate) {
-				choices = append(choices, tui.Choice{ID: providerconfig.Rotation, Title: "Rotation", Detail: "The accounts that take turns"})
+				choices = append(choices, tui.Choice{ID: providerconfig.Rotation, Title: "Rotation", Detail: "Spread sessions across the accounts in rotation"})
 			}
 			for _, account := range entry.GetAccounts() {
 				choices = append(choices, tui.Choice{ID: account.GetName(), Title: account.GetTitle(), Detail: account.GetState()})
@@ -1042,10 +964,10 @@ func noAccounts(providers []*providerv1.Provider, id string) string {
 	}
 	for _, entry := range providers {
 		if entry.GetName() == id {
-			return entry.GetDisplayName() + " has no account to pick. Add one in Providers."
+			return entry.GetDisplayName() + " has no accounts yet. Add an account in Providers."
 		}
 	}
-	return "This profile has no provider named " + id + "."
+	return "There is no provider " + id + " in this profile."
 }
 
 // Says one line under the hub, or as a toast without one
@@ -1094,7 +1016,7 @@ func (p *picker) offerAdding(gen int) tea.Cmd {
 			p.adder = row
 			p.version++
 			p.place(row)
-			return nil
+			return p.progress()
 		}
 	})
 }
@@ -1107,15 +1029,15 @@ func (p *picker) lacking() *providerv1.Spec {
 	return p.adder.addsOf
 }
 
-// Line under the intro while the profile has none of the providers the ask lists the models of
+// lack returns the add row's detail line: the profile does not have any provider that the ask lists.
 func (p *picker) lack() string {
 	switch {
 	case p.adder == nil:
 		return ""
 	case p.adder.addsOf == nil:
-		return "This profile has no provider named " + p.of[0] + "."
+		return "There is no provider " + p.of[0] + " in this profile."
 	}
-	return "This profile has no " + p.adder.addsOf.GetDisplayName() + " provider yet, so there are none of its models to list."
+	return "This profile has no " + p.adder.addsOf.GetDisplayName() + " provider yet."
 }
 
 // Words of the add row: adding a provider of the kind, or opening the providers for a name that is no kind

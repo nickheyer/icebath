@@ -114,7 +114,8 @@ func (g *general) open(target string) tea.Cmd {
 			return cells
 		},
 		Group:  func(i int) string { return g.group(shown[i]) },
-		Detail: func(i int) []string { return g.detail(shown[i], g.root.Cut(i, 2)) },
+		Detail: func(i int) []string { return g.detail(shown[i]) },
+		Facts:  func(i int) []render.Fact { return g.facts(shown[i]) },
 		Empty:  func() string { return tui.Waiting(g.loaded, g.err, "") },
 		Free:   map[string]bool{"hub.refresh": true},
 		Hints: func(_ *cards.List, i int) []wm.Hint {
@@ -169,15 +170,13 @@ func (g *general) open(target string) tea.Cmd {
 	}))
 }
 
-// Reads the option rows, the note under the page saying so until they are read, then runs then. A read that fails says why in place of
-// the note
+// load reads the option rows with a busy note in the page's foot until they are read, then runs then. A read that fails raises a toast
+// with the reason.
 func (g *general) load(then func() tea.Cmd) tea.Cmd {
-	g.hub.Busy("Reading the settings...")
+	note := g.hub.Busy("Reading the settings...")
 	return g.options.Load(func() tea.Cmd {
-		if g.hub.Waiting() {
-			g.hub.Quiet()
-		}
-		g.loaded, g.err = true, nil
+		g.hub.Over(note)
+		g.loaded, g.err = true, g.options.Err()
 		g.root.Refresh()
 		if then == nil {
 			return nil
@@ -270,14 +269,20 @@ func (g *general) keysChanged() (total, changed int) {
 	return g.changed.total, g.changed.count
 }
 
-func (g *general) detail(r generalRow, cut bool) []string {
-	switch {
-	case r.setting != nil:
-		return g.options.Detail(r.setting, cut)
-	case r.keys:
-		return []string{render.Dim("Also /keys", g.kit.Env.Theme)}
+// detail returns the detail lines about a row: a setting's lines, the way Settings shows them.
+func (g *general) detail(r generalRow) []string {
+	if r.setting != nil {
+		return g.options.Detail(r.setting)
 	}
 	return nil
+}
+
+// facts returns the labeled values about a row: a setting's facts, or the shortcuts row's slash command.
+func (g *general) facts(r generalRow) []render.Fact {
+	if r.keys {
+		return []render.Fact{{Label: "Command", Value: "/keys"}}
+	}
+	return g.options.Facts(r.setting)
 }
 
 // Opens the keyboard shortcuts over the page, searched for the words or on the action they name

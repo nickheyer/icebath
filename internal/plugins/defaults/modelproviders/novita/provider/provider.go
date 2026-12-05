@@ -17,7 +17,7 @@ func (specs) Specs() []provider.Spec {
 		Name:               novitaconfig.Name,
 		Carriers:           []string{"reasoning_content", "reasoning_details"},
 		DisplayName:        novitaconfig.Title,
-		Description:        "Open models hosted by Novita AI, with an API key paid by use",
+		Description:        "Hosted open models",
 		SignupURL:          "https://novita.ai/settings/key-management",
 		BaseURL:            base,
 		BaseURLEnv:         novitaconfig.BaseURLEnv,

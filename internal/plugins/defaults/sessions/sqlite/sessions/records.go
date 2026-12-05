@@ -30,9 +30,9 @@ const columns = `s.id, s.profile, s.source, s.surface, s.owner, s.owner_since, s
 	COALESCE(s.pricing_version, ''), COALESCE(s.title, ''), COALESCE(s.title_source, ''), COALESCE(s.last_activity_at, s.started_at),
 	COALESCE(s.last_activity_description, ''), s.rewind_count, s.archived, s.auto_archived, s.pinned, s.hidden, s.yolo, s.last_read_at`
 
-// Start of the first message the user sent in the session the alias names, long enough to describe a skill turn from
+// previewSQL returns the first message the user sent in the session the alias names, whole.
 func previewSQL(alias string) string {
-	return `COALESCE((SELECT substr(m.content, 1, 400) FROM messages m WHERE m.session_id = ` + alias + `.id AND m.role = 'user' AND m.content IS NOT NULL
+	return `COALESCE((SELECT m.content FROM messages m WHERE m.session_id = ` + alias + `.id AND m.role = 'user' AND m.content IS NOT NULL
 		AND (m.active = 1 OR m.compacted = 1) AND COALESCE(m.display_kind, '') <> 'hidden' AND m.summary = 0 ORDER BY m.id LIMIT 1), '')`
 }
 
@@ -82,7 +82,8 @@ func scan(row scanner, extra ...any) (*sessionsv1.Session, error) {
 	return s, nil
 }
 
-// Preview of a listed session: what the user typed first, a skill turn as its command, cut at 60 characters
+// preview returns a listed session's first message on one line and whole: what the user typed first, a skill turn as its command. Lists
+// show it whole where it fits and in the row's detail where it does not.
 func preview(raw string) string {
 	if sessions.IsSummary(raw) {
 		return ""
@@ -90,7 +91,7 @@ func preview(raw string) string {
 	if described, ok := sessions.DescribeSkill(raw, " "); ok {
 		raw = described
 	}
-	return strs.Clip(strs.Line(raw), 60)
+	return strs.Line(raw)
 }
 
 func (s *store) Create(ctx context.Context, session *sessionsv1.Session, list ...*sessionsv1.Message) (*sessionsv1.Session, error) {
@@ -107,7 +108,7 @@ func (s *store) Create(ctx context.Context, session *sessionsv1.Session, list ..
 	case relation != "" && !slices.Contains(sessions.Relations, relation):
 		return nil, fmt.Errorf("%s is no way a session comes from another.", relation)
 	case relation != "" && parent == "":
-		return nil, errors.New("A session that came from another names it.")
+		return nil, errors.New("A session that came from another session needs that session's id.")
 	}
 	started := now()
 	if session.GetCreated() != nil {
@@ -179,6 +180,43 @@ func (s *store) Get(ctx context.Context, id string) (*sessionsv1.Session, error)
 	}
 	s.owners(session)
 	return session, nil
+}
+
+func (s *store) Sessions(ctx context.Context, ids []string) ([]*sessionsv1.Session, error) {
+	ids = slices.Compact(slices.Sorted(slices.Values(slices.DeleteFunc(slices.Clone(ids), func(id string) bool { return id == "" }))))
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	db, done, err := s.read(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer done()
+	var out []*sessionsv1.Session
+	for _, chunk := range chunks(ids) {
+		rows, err := db.QueryContext(ctx, `SELECT `+columns+`, `+previewSQL("s")+` FROM sessions s WHERE s.id IN (`+marks(len(chunk))+`)`,
+			strings2any(chunk)...)
+		if err != nil {
+			return nil, err
+		}
+		for rows.Next() {
+			var raw string
+			session, err := scan(rows, &raw)
+			if err != nil {
+				rows.Close()
+				return nil, err
+			}
+			session.Preview = preview(raw)
+			out = append(out, session)
+		}
+		err = rows.Err()
+		rows.Close()
+		if err != nil {
+			return nil, err
+		}
+	}
+	s.owners(out...)
+	return out, nil
 }
 
 func get(ctx context.Context, q querier, id string) (*sessionsv1.Session, error) {
@@ -449,8 +487,7 @@ func (s *store) Bare(ctx context.Context, f *sessionsv1.Filter) ([]*sessionsv1.S
 // read along the index of the goals, which the condition is written to match, so the other sessions of the profile are never read
 func (s *store) Holding(ctx context.Context, f *sessionsv1.Filter, key string) ([]*sessionsv1.Session, error) {
 	if !plainKey(key) {
-		return nil, fmt.Errorf("Sessions can't be looked for by the key %q of their model settings, which holds more than letters, digits and "+
-			"underscores.", key)
+		return nil, fmt.Errorf("%q is not a valid model settings key for finding sessions. Use only letters, digits and underscores.", key)
 	}
 	narrow := narrowing{where: []string{configKey("s", key) + " IS NOT NULL"}}
 	if key == goalKey {
@@ -621,8 +658,8 @@ func (s *store) setTitle(ctx context.Context, tx *sql.Tx, id, title, source stri
 	}
 	if current.String == sessions.BotChat && hidden && title != sessions.BotChat {
 		if source == sessions.TitleUser {
-			return "", errors.New("This session is the Bot Session of a bot, and the bot finds it by that name, so it can't be renamed. Make a new " +
-				"bot to start fresh.")
+			return "", errors.New("This is a bot's Bot Session, which the bot finds by its name, so it can't be renamed. Make a new bot to start " +
+				"fresh.")
 		}
 		return "", nil
 	}
@@ -734,8 +771,8 @@ func (s *store) Delete(ctx context.Context, id string) ([]string, error) {
 	return removed, nil
 }
 
-// Deletes the sessions and their messages, leaving the sessions cloned or forked from them without a parent, and the prompts no session holds
-// now
+// deleteRows deletes the sessions with their messages, admissions, notices and kept background delegations, leaves the sessions cloned or
+// forked from them without a parent, and deletes the prompts that no session uses any more.
 func deleteRows(ctx context.Context, tx *sql.Tx, ids []string) error {
 	for _, chunk := range chunks(ids) {
 		marks, args := marks(len(chunk)), strings2any(chunk)
@@ -743,6 +780,8 @@ func deleteRows(ctx context.Context, tx *sql.Tx, ids []string) error {
 			"UPDATE sessions SET parent_session_id = NULL WHERE parent_session_id IN (" + marks + ")",
 			"DELETE FROM messages WHERE session_id IN (" + marks + ")",
 			"DELETE FROM session_admissions WHERE session_id IN (" + marks + ")",
+			"DELETE FROM session_notes WHERE session_id IN (" + marks + ")",
+			"DELETE FROM session_delegations WHERE session_id IN (" + marks + ")",
 			"DELETE FROM sessions WHERE id IN (" + marks + ")",
 		} {
 			if _, err := tx.ExecContext(ctx, query, args...); err != nil {

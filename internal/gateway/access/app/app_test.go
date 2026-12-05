@@ -59,9 +59,11 @@ func TestRowsOfThePeople(t *testing.T) {
 	if cells := p.cells(p.rows[0]); cells[0] != "Ann" || !strings.Contains(cells[1], "Telegram") || !strings.Contains(cells[2], "Asked") {
 		t.Errorf("a stranger shows as %q", cells)
 	}
-	if detail := strings.Join(p.detail(p.rows[0]), "\n"); !strings.Contains(detail, "Ann with the id 111 wrote on Telegram") ||
-		!strings.Contains(detail, "The code runs out in") || !strings.Contains(detail, "Also known as @ann.") {
+	if detail := strings.Join(p.detail(p.rows[0]), "\n"); !strings.Contains(detail, "Ann with the id 111 wrote on Telegram") {
 		t.Errorf("a stranger is told of as %q", detail)
+	}
+	if known := facts(p.rows[0]); len(known) != 2 || !strings.HasPrefix(known[0].Value, "In ") || known[1].Value != "@ann" {
+		t.Errorf("a stranger's facts are %q", known)
 	}
 	if cells := p.cells(p.rows[3]); cells[0] != "555" || !strings.Contains(cells[1], "Every chat app") {
 		t.Errorf("someone listed for every app shows as %q", cells)
@@ -82,16 +84,13 @@ func TestRowsOfThePeople(t *testing.T) {
 	if got := actions(p.hints(-1)); !slices.Equal(got, []string{"pairing.code", "hub.add"}) {
 		t.Errorf("no row offers %q", got)
 	}
-	if intro := p.intro(); len(intro) != 1 || !strings.HasPrefix(intro[0], "Telegram: ") {
-		t.Errorf("intro %q", intro)
+	if access := p.access(); len(access) != 1 || access[0].Label != "Telegram" {
+		t.Errorf("access %q", access)
 	}
-	// Nothing waits, so nothing is there to clear, and a profile that connects no app is told where to set one up
-	p.listed.Pending, p.listed.Apps[0].On = nil, false
+	// With no pending codes there is nothing to clear
+	p.listed.Pending = nil
 	if rows := p.order(); slices.ContainsFunc(rows, func(r row) bool { return r.clear }) {
 		t.Error("a row clears codes when none waits")
-	}
-	if intro := p.intro(); len(intro) != 1 || !strings.Contains(intro[0], "No chat app is connected yet.") {
-		t.Errorf("intro %q", intro)
 	}
 	p.loaded = false
 	if rows := p.order(); rows != nil {

@@ -15,7 +15,7 @@ import (
 type Liner struct {
 	// Mark the line starts with
 	Mark string
-	// What the empty prompt says of the mark, such as that it runs a line in the user's shell. Empty says nothing
+	// Hint returns the empty prompt's text for the mark, such as the shell that runs the line. An empty string shows nothing.
 	Hint func(env *cards.Env) string
 	// Starts the line for a window, telling each change of what it printed and how it ended to told, off the UI loop, until it ends; stop
 	// ends it. A line that prints fast tells as fast, and each telling holds all it printed so far, so a window takes in the newest at most
@@ -27,11 +27,11 @@ type Liner struct {
 	Shown func(ran Ran, width int, t theme.Theme, stop string) *Shown
 }
 
-// A line to run, and the window it is run for
+// Run is a line to run, with its target window.
 type Run struct {
-	// Session of the window, empty before it has one, and its profile
+	// Session and Profile are the window's session, empty before the window has a session, and its profile.
 	Session, Profile string
-	// Folder of a window that has no session yet
+	// Folder is the working folder for a window that does not have a session yet.
 	Folder string
 	Line   string
 	// The user's shell, as this app knows it

@@ -18,7 +18,7 @@ const (
 	InstallHint = "Install the 1Password command line tool from " + onepasswordconfig.Docs + ", or set Program of 1Password in /secrets to " +
 		"the path of op."
 	authRemedy = "Replace the token of 1Password in /secrets with a new service account token for {token_env}, or run op signin to sign in."
-	emptyHint  = "Add one in Variables of 1Password in /secrets, such as OPENAI_API_KEY from op://Private/OpenAI/credential."
+	emptyHint  = "Add a variable under 1Password's Variables in /secrets, such as OPENAI_API_KEY from op://Private/OpenAI/credential."
 )
 
 func Register(registry *secrets.Registry) *Store {
@@ -79,7 +79,7 @@ func (s *Store) Needs(ctx context.Context, f secrets.Fetch) (string, string) {
 		}
 	}
 	if valid, _ := Validate(References(cfg), nil); len(valid) == 0 {
-		return "Needs a variable", "It fills no variable yet."
+		return "Needs a variable", "It does not set any variables yet."
 	}
 	return "", ""
 }

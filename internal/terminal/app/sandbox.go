@@ -67,11 +67,10 @@ type sandbox struct {
 	root    *cards.List
 	options *configapp.Rows
 	views   cards.Watched
-	// The places as last read, and the environment variable that names the one in use over the settings
-	places   []*terminalv1.Backend
-	variable string
-	loaded   bool
-	err      error
+	// The places as last read
+	places []*terminalv1.Backend
+	loaded bool
+	err    error
 	// Count of the reads of the places asked for, the read whose answer was taken last, the reads under way, and the number of the note
 	// under the views that says the places are being read, nothing while no such note is up
 	asked, taken, reading int
@@ -90,8 +89,8 @@ type sandboxRow struct {
 	cells    []string
 }
 
-// The first view: what Sandbox is, the one thing wrong, the places under Where commands run, then the options with the key proxy and the
-// advanced ones. Opened at a place, its page opens once it is read
+// open shows the first view: the places commands run in, then the options with the key proxy and the advanced ones. When it is opened at
+// a place, that place's page opens once the places are read.
 func (p *sandbox) open(target string) tea.Cmd {
 	t := p.kit.Env.Theme
 	var shown []sandboxRow
@@ -101,7 +100,6 @@ func (p *sandbox) open(target string) tea.Cmd {
 		Key:     Screen,
 		Context: cards.HubContext,
 		Primary: "hub.use",
-		Intro:   p.intro,
 		Columns: configapp.Columns,
 		Rows: func() [][]string {
 			shown = p.rows()
@@ -117,7 +115,8 @@ func (p *sandbox) open(target string) tea.Cmd {
 			}
 			return "Options"
 		},
-		Detail: func(i int) []string { return p.detail(shown[i], p.root.Cut(i, 2)) },
+		Detail: func(i int) []string { return p.detail(shown[i]) },
+		Facts:  func(i int) []render.Fact { return p.options.Facts(shown[i].setting) },
 		Empty:  func() string { return tui.Waiting(p.loaded, p.err, "") },
 		Free:   map[string]bool{"hub.refresh": true},
 		// Read again as a page over it closes, which may have changed what the first view shows, such as the key proxy
@@ -172,25 +171,6 @@ func (p *sandbox) open(target string) tea.Cmd {
 	p.options = configapp.NewRows(p.kit, hub, p.settings, p.profile)
 	p.watch(p.root)
 	return tea.Batch(cmd, p.load(func() tea.Cmd { return p.reach(target) }))
-}
-
-// Lines over the rows: what Sandbox is, then while something is wrong what and what to do about it
-func (p *sandbox) intro() []string {
-	t := p.kit.Env.Theme
-	lines := []string{"Where the agent's commands run."}
-	if !p.loaded || p.err != nil {
-		return lines
-	}
-	for _, place := range p.places {
-		switch {
-		case !place.GetSelected():
-		case p.variable != "":
-			lines = append(lines, render.Warm(p.variable+" names "+place.GetTitle()+", which wins over what you choose here while it is set.", t))
-		case !place.GetReady():
-			lines = append(lines, render.Warm(place.GetTitle()+" can't run the agent's commands yet. Set it up below.", t))
-		}
-	}
-	return lines
 }
 
 // Rows of the first view
@@ -269,7 +249,7 @@ func stateWords(place *terminalv1.Backend, t theme.Theme) string {
 }
 
 // Lines under the rows about the row in hand: what a place is and what keeps it from running, what an option does
-func (p *sandbox) detail(row sandboxRow, cut bool) []string {
+func (p *sandbox) detail(row sandboxRow) []string {
 	switch {
 	case row.place != nil:
 		lines := []string{row.place.GetAbout() + "."}
@@ -284,7 +264,7 @@ func (p *sandbox) detail(row sandboxRow, cut bool) []string {
 		}
 		return lines
 	case row.setting != nil:
-		return p.options.Detail(row.setting, cut)
+		return p.options.Detail(row.setting)
 	}
 	return nil
 }
@@ -299,8 +279,8 @@ func (p *sandbox) hints(row sandboxRow) []wm.Hint {
 	return p.options.Hints(row.setting)
 }
 
-// Goes where the page was opened at: the page of a place named by its name or its title, or the page of an option that has one, named by
-// its section
+// reach opens the page that the target names: a place's page, matched by the place's name or title, or the page for an option row with a
+// page, matched by the option's section or title
 func (p *sandbox) reach(target string) tea.Cmd {
 	if target == "" {
 		return nil
@@ -316,7 +296,7 @@ func (p *sandbox) reach(target string) tea.Cmd {
 			return p.options.Change(row.setting)
 		}
 	}
-	return p.hub.Say("There is no place to run commands named "+target+".", cards.NoteInfo)
+	return p.hub.Say("There is no place "+target+" to run commands.", cards.NoteInfo)
 }
 
 // Folder the window works in, read on the UI loop, which a place linked to a project by its folder, such as Vercel, reads the link from;
@@ -355,11 +335,16 @@ func (p *sandbox) read(said, then func() tea.Cmd) tea.Cmd {
 			}
 			// What was read of the places shows whether or not the options can be read after it. An answer that comes after the answer of a
 			// later read keeps the places the later one found
+			var failed tea.Cmd
 			if asked > p.taken {
 				p.taken = asked
+				// A failed read raises a toast when the failure is new or the user waits on the read
+				if err != nil && (p.err == nil || tui.Reason(err) != tui.Reason(p.err) || said != nil) {
+					failed = p.hub.Fail(tui.Reason(err))
+				}
 				p.loaded, p.err = true, err
 				if err == nil {
-					p.places, p.variable = response.GetBackends(), response.GetVariable()
+					p.places = response.GetBackends()
 				}
 				p.refresh()
 			}
@@ -367,7 +352,7 @@ func (p *sandbox) read(said, then func() tea.Cmd) tea.Cmd {
 			if said != nil {
 				told = said()
 			}
-			return tea.Batch(told, p.options.Load(func() tea.Cmd {
+			return tea.Batch(failed, told, p.options.Load(func() tea.Cmd {
 				p.refresh()
 				if then == nil || err != nil {
 					return nil

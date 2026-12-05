@@ -12,7 +12,7 @@ func Register(cfg *config.Config, skills func(values *config.Config) []config.Op
 	cfg.Register(config.Sections{{
 		Key:   Key,
 		Title: "Skills",
-		About: "Instructions that the agent loads for specific tasks",
+		About: "Instructions loaded for specific tasks",
 		Group: config.GroupAbilities,
 		Order: 60,
 		Settings: []config.Setting{

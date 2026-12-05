@@ -14,7 +14,7 @@ func Register(cfg *config.Config) {
 		Key:    Theme,
 		Global: true,
 		Title:  "Theme",
-		About:  "Colors, appearance, animation, and backgrounds",
+		About:  "Colors, animation and backgrounds",
 		Group:  config.GroupApp,
 		Order:  25,
 		Settings: []config.Setting{

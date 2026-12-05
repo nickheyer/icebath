@@ -976,7 +976,7 @@ type Pet struct {
 	Description string `protobuf:"bytes,3,opt,name=description,proto3" json:"description,omitempty"`
 	// Hatched with /hatch
 	Hatched bool `protobuf:"varint,4,opt,name=hatched,proto3" json:"hatched,omitempty"`
-	// Downloaded, from the index or from an address, which can be had again; false for the person's own
+	// Downloaded, from the index or from an address, which can be had again. false for the user's own
 	Downloaded bool `protobuf:"varint,5,opt,name=downloaded,proto3" json:"downloaded,omitempty"`
 	// Address it came from, and its name in the index for a pet of the index
 	From  string `protobuf:"bytes,6,opt,name=from,proto3" json:"from,omitempty"`

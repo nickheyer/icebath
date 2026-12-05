@@ -1042,7 +1042,7 @@ archive_name() {
 # Reads the release of the tag, a draft refused
 read_tagged() {
 	api "$repo_api/releases/tags/$1" "$work/release.json" missing ||
-		fail "$repo_web has published no release $1. Its releases are listed at $repo_web/releases."
+		fail "$repo_web has not published the release $1. Its releases are listed at $repo_web/releases."
 	flatten "$work/release.json" "The release $1"
 	if [ "$(value "$work/release.json" draft)" = true ]; then
 		fail "The release $1 of $repo_web is a draft, which nobody may install yet."
@@ -1079,7 +1079,7 @@ newest_of_branch() {
 		page=$((page + 1))
 	done
 	if [ -z "$best" ]; then
-		fail "$repo_web has published no release built from the branch $1."
+		fail "$repo_web has not published a release built from the branch $1."
 	fi
 	printf '%s' "$best"
 }
@@ -1192,7 +1192,7 @@ resolve_channel() {
 		channel_record "$destination"
 		terminal=$work/channel-$destination.json
 		if [ "$(value "$terminal" state)" != active ] || [ "$(value "$terminal" policy)" != release ] || ! valid_head "$terminal" head; then
-			fail "The channel $asked is retired into $destination, which delivers no release."
+			fail "The channel $asked is retired into $destination, which does not deliver releases."
 		fi
 		if [ "$(value "$record" retired.head.sequence)" -gt "$(value "$terminal" head.sequence)" ]; then
 			fail "The channel $asked is retired into a build $destination never published."
@@ -1206,7 +1206,7 @@ resolve_channel() {
 		return 0
 	fi
 	if ! valid_head "$record" "$head"; then
-		fail "The channel $target has published no build yet."
+		fail "The channel $target has not published a build yet."
 	fi
 	sequence=$(value "$record" "$head.sequence")
 	manifest=$work/manifest.json
@@ -1239,7 +1239,7 @@ resolve_tag() {
 	fi
 	case ${channel:-stable} in
 	stable)
-		api "$repo_api/releases/latest" "$work/latest.json" missing || fail "$repo_web has published no stable release yet. Pass --channel main for its newest build."
+		api "$repo_api/releases/latest" "$work/latest.json" missing || fail "$repo_web has not published a stable release yet. Pass --channel main for its newest build."
 		flatten "$work/latest.json" "The latest release of $repo_web"
 		tag=$(value "$work/latest.json" tag_name)
 		if [ "$(value "$work/latest.json" draft)" = true ] || [ "$(value "$work/latest.json" prerelease)" = true ] ||

@@ -128,7 +128,7 @@ var scannable = map[string]bool{
 	".jl": true, ".pl": true, ".php": true,
 }
 
-// Extensions of binaries no skill should carry
+// binaries lists binary file extensions that are not allowed in a skill
 var binaries = map[string]bool{
 	".exe": true, ".dll": true, ".so": true, ".dylib": true, ".bin": true, ".dat": true, ".com": true, ".msi": true, ".dmg": true, ".app": true,
 	".deb": true, ".rpm": true,
@@ -282,7 +282,7 @@ func scanFile(path, rel string) []Finding {
 				continue
 			}
 			severity, description := demote(p.id, p.severity, p.description, line, lines[owners[i]], suffix)
-			findings = append(findings, Finding{p.id, severity, p.category, rel, i + 1, strs.Fit(strings.TrimSpace(line), 120, "..."), description})
+			findings = append(findings, Finding{p.id, severity, p.category, rel, i + 1, strings.TrimSpace(line), description})
 		}
 	}
 	for i, line := range lines {
@@ -455,7 +455,7 @@ func report(result Result) string {
 		sorted := slices.Clone(result.Findings)
 		slices.SortStableFunc(sorted, func(a, b Finding) int { return severityRank(a.Severity) - severityRank(b.Severity) })
 		for _, f := range sorted {
-			lines = append(lines, fmt.Sprintf("  %s risk, %s, at %s:%d: “%s”", strs.Capital(f.Severity), f.Category, f.File, f.Line, strs.Fit(f.Match, 60, "...")))
+			lines = append(lines, fmt.Sprintf("  %s risk, %s, at %s:%d: “%s”", strs.Capital(f.Severity), f.Category, f.File, f.Line, f.Match))
 		}
 		lines = append(lines, "")
 	}

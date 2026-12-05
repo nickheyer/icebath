@@ -7,7 +7,7 @@ func Register(cfg *config.Config) {
 		Key:    Key,
 		Global: true,
 		Title:  "Network",
-		About:  "Network connections",
+		About:  "IPv4 and IPv6 preference",
 		Group:  config.GroupApp,
 		Order:  64,
 		Settings: []config.Setting{

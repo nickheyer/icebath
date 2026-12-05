@@ -72,7 +72,7 @@ func Chat(line string) ([]Word, error) {
 			begin(i)
 			esc = true
 		case r == '\\' && next == utf8.RuneError && i+size == len(line):
-			return nil, errors.New("The line ends with a backslash. Take it out, or write two to keep one.")
+			return nil, errors.New("The line ends with a backslash. Remove it, or write two backslashes for a literal backslash.")
 		case (r == '\'' || r == '"') && in && lettered():
 			add(r)
 		case r == '\'' || r == '"':
@@ -95,14 +95,14 @@ func Chat(line string) ([]Word, error) {
 		return nil, fmt.Errorf("The quote %c before %s is never closed. Close it, or put a backslash before a quote that is part of the "+
 			"words.", quote, strconv.Quote(Typed(line[opened+1:])))
 	case esc:
-		return nil, errors.New("The line ends with a backslash. Take it out, or write two to keep one.")
+		return nil, errors.New("The line ends with a backslash. Remove it, or write two backslashes for a literal backslash.")
 	case in:
 		out = append(out, Word{Text: word.String(), Start: start, End: len(line)})
 	}
 	return out, nil
 }
 
-// Word as typed, on one line and cut to what a sentence holds, for an answer that names what it could not take
+// Typed returns a word as typed, whole and on one line, for an answer that names what it could not take.
 func Typed(word string) string {
-	return Fit(Line(word), 30, "...")
+	return Line(word)
 }

@@ -3,7 +3,6 @@ package app
 import (
 	"fmt"
 	"slices"
-	"strings"
 
 	tea "charm.land/bubbletea/v2"
 
@@ -26,6 +25,8 @@ type snapshots struct {
 	listed  *backupv1.SnapshotsResponse
 	loaded  bool
 	err     error
+	// reading is the number of the busy note that shows while the snapshots are read
+	reading int
 }
 
 func (s *snapshots) open() tea.Cmd {
@@ -46,7 +47,7 @@ func (s *snapshots) open() tea.Cmd {
 				out = append(out, s.cells(one))
 			}
 			if s.loaded && s.err == nil {
-				out = append(out, []string{"Create snapshot", "", "", render.Dim(t.Glyphs.Forward, t)},
+				out = append(out, []string{"Create snapshot", render.Dim(t.Glyphs.Forward, t), "", ""},
 					[]string{"Prune", "", "", ""})
 			}
 			return out
@@ -65,6 +66,12 @@ func (s *snapshots) open() tea.Cmd {
 				return []string{"Save a named snapshot of all profiles."}
 			}
 			return []string{fmt.Sprintf("Keep the newest %d snapshots.", s.listed.GetKept())}
+		},
+		Facts: func(i int) []render.Fact {
+			if one := s.at(i); one != nil {
+				return s.facts(one)
+			}
+			return nil
 		},
 		Empty: func() string { return tui.Waiting(s.loaded, s.err, "") },
 		Free:  map[string]bool{"hub.add": true, "hub.refresh": true},
@@ -98,7 +105,7 @@ func (s *snapshots) open() tea.Cmd {
 				return nil
 			},
 			"hub.refresh": func(*cards.List, int) tea.Cmd {
-				s.hub.Busy("Reading the snapshots...")
+				s.reading = s.hub.Busy("Reading the snapshots...")
 				return s.load()
 			},
 		},
@@ -106,7 +113,7 @@ func (s *snapshots) open() tea.Cmd {
 	s.list.ToggleDetail()
 	hub, cmd := s.kit.Show(SnapshotsScreen, s.list)
 	s.hub = hub
-	s.hub.Busy("Reading the snapshots...")
+	s.reading = s.hub.Busy("Reading the snapshots...")
 	return tea.Batch(cmd, s.load())
 }
 
@@ -136,7 +143,7 @@ func (s *snapshots) cells(one *backupv1.Snapshot) []string {
 	return []string{render.Relative(one.GetMade().AsTime()), render.Dim(snapshotReason(one.GetReason()), t), one.GetLabel(), size}
 }
 
-// Words of why a snapshot was taken
+// snapshotReason returns the reason a snapshot was taken, in words.
 func snapshotReason(why string) string {
 	if why == "snapshot" {
 		return "Manual"
@@ -144,41 +151,45 @@ func snapshotReason(why string) string {
 	return reason(why)
 }
 
-// Lines under the list about a snapshot
+// detail returns the line under the list about a snapshot: why it can't be read, when it can't.
 func (s *snapshots) detail(one *backupv1.Snapshot) []string {
-	t := s.kit.Env.Theme
 	if one.GetProblem() != "" {
-		return []string{one.GetId(), render.Warm(strs.Full(one.GetProblem()), t)}
+		return []string{render.Warm(strs.Full(one.GetProblem()), s.kit.Env.Theme)}
+	}
+	return nil
+}
+
+// facts returns a snapshot's labeled values under the list: its id, contents, file count and size, and the files it left out.
+func (s *snapshots) facts(one *backupv1.Snapshot) []render.Fact {
+	if one.GetProblem() != "" {
+		return []render.Fact{{Label: "ID", Value: one.GetId()}}
 	}
 	parts := slices.Clone(one.GetProfiles())
 	if one.GetShared() {
 		parts = append(parts, "shared data")
 	}
-	lines := []string{one.GetId(), render.Dim(fmt.Sprintf("%s of %s, %s.", strs.Count(int(one.GetFiles()), "file"), strs.And(parts),
-		strs.Size(float64(one.GetBytes()))), t)}
-	if failed := one.GetFailed(); len(failed) > 0 {
-		lines = append(lines, render.Warm("Could not be taken: "+strings.Join(failed[:min(3, len(failed))], "; "), t))
+	return []render.Fact{
+		{Label: "ID", Value: one.GetId()},
+		{Label: "Contents", Value: strs.Capital(strs.And(parts))},
+		{Label: "Files", Value: strs.Number(float64(one.GetFiles()))},
+		{Label: "Size", Value: strs.Size(float64(one.GetBytes()))},
+		{Label: "Not saved", Value: render.Warm(strs.And(one.GetFailed()), s.kit.Env.Theme)},
+		{Label: "Too large", Value: strs.And(one.GetSkipped())},
 	}
-	if skipped := one.GetSkipped(); len(skipped) > 0 {
-		lines = append(lines, render.Dim("Skipped due to size: "+strings.Join(skipped[:min(3, len(skipped))], ", "), t))
-	}
-	return lines
 }
 
-// Reads the snapshots again
+// load reads the snapshots again and ends the reading's busy note. A failed read raises a toast with the reason.
 func (s *snapshots) load() tea.Cmd {
 	return tui.AsyncTo(s.hub, func() func() tea.Cmd {
 		listed, err := s.service.Snapshots(s.kit.Env.Ctx, &backupv1.SnapshotsRequest{})
 		return func() tea.Cmd {
 			s.loaded, s.err = true, err
-			if s.hub.Waiting() {
-				s.hub.Quiet()
-			}
-			if err == nil {
-				s.listed = listed
-			} else if len(s.snapshots()) > 0 {
+			s.hub.Over(s.reading)
+			if err != nil {
+				s.list.Refresh()
 				return s.hub.Fail(tui.Reason(err))
 			}
+			s.listed = listed
 			s.list.Refresh()
 			return nil
 		}

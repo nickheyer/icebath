@@ -78,8 +78,7 @@ func (c checks) program(ctx context.Context, cfg *config.Config) ([]doctor.Findi
 	finding := doctor.Finding{Status: doctor.Fail, Text: "Codex can't run the providers set to the Codex app", Key: "missing",
 		Detail: strs.Full(standing.Problem)}
 	if strings.TrimSpace(cfg.GetString(codexappconfig.Program)) != "" {
-		finding.Fix = "Name a program of Codex " + appserver.Least.String() + " or later as Program in /codexapp, or clear it so icebath " +
-			"installs one."
+		finding.Fix = "Set Program in /codexapp to Codex " + appserver.Least.String() + " or later, or clear it so icebath installs Codex."
 		return []doctor.Finding{finding}, nil
 	}
 	finding.Fix = "Install Codex in /codexapp, or let the doctor install it."

@@ -21,8 +21,8 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
-// Names no profile: what it lists are facts of the computer the server runs on, read from no profile's settings, the same for every
-// terminal
+// InstalledRequest has no profile field: the installed list describes the server's computer, does not depend on any profile's settings,
+// and is the same for every terminal.
 type InstalledRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	unknownFields protoimpl.UnknownFields
@@ -308,9 +308,9 @@ type Service struct {
 	Keys []string `protobuf:"bytes,8,rep,name=keys,proto3" json:"keys,omitempty"`
 	// Heading it is listed under: this computer, the cloud services, or the browsers that bring tools of their own
 	Group string `protobuf:"bytes,9,opt,name=group,proto3" json:"group,omitempty"`
-	// Address a person watches its browser at, empty when it shows none
+	// Address a user watches its browser at, empty when it shows none
 	Watch string `protobuf:"bytes,10,opt,name=watch,proto3" json:"watch,omitempty"`
-	// What a person pays for its browsers, whole sentences, empty when it says nothing
+	// What a user pays for its browsers, whole sentences, empty when it says nothing
 	Cost          string `protobuf:"bytes,11,opt,name=cost,proto3" json:"cost,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -936,7 +936,7 @@ func (x *DisconnectResponse) GetHeld() bool {
 type CloseProfileRequest struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	// Browser whose profile is closed: chrome, chromium, brave, brave-origin or edge; the default one when empty
+	// Browser whose profile is closed: chrome, chromium, brave, brave-origin or edge. The default one when empty
 	Browser       string `protobuf:"bytes,2,opt,name=browser,proto3" json:"browser,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

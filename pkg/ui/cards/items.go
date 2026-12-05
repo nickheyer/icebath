@@ -10,6 +10,7 @@ import (
 
 	"github.com/nickheyer/icebath/v2/pkg/ui/lang"
 	"github.com/nickheyer/icebath/v2/pkg/ui/render"
+	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
@@ -32,7 +33,8 @@ type ItemsChange struct {
 // ItemsSpec describes an item editor for a list setting or a form's list field.
 type ItemsSpec struct {
 	Title, Glyph, Key string
-	// Intro returns the lines above the items, such as what the list is for.
+	// Intro returns the lines above the items, such as a sentence on the list's purpose. The lines must not change while the editor is
+	// open, like a list's Intro lines.
 	Intro func() []string
 	// Adding is what the add row says, such as "Add a skill".
 	Adding string
@@ -97,10 +99,11 @@ func NewItems(env *Env, spec ItemsSpec) *List {
 	return freeItems(env, spec)
 }
 
-// itemRows keeps an item editor's rows as last made.
-// It makes them again only when the items or the choices change.
+// itemRows keeps an item editor's rows as last made, and the theme they were painted in.
+// It makes them again only when the items, the choices or the theme change.
 type itemRows struct {
 	key  string
+	look theme.ID
 	rows [][]string
 }
 
@@ -115,7 +118,6 @@ func (r *itemRows) of(key string, build func() [][]string) [][]string {
 // freeItems is an editor of items typed or asked for one at a time.
 // Its last row adds an item, and it is selected while the list is empty.
 func freeItems(env *Env, spec ItemsSpec) *List {
-	t := env.Theme
 	adding := cmp.Or(spec.Adding, lang.T("Add an item"))
 	var shown []string
 	var made itemRows
@@ -191,12 +193,17 @@ func freeItems(env *Env, spec ItemsSpec) *List {
 		Columns: []render.Column{{Flex: 1}},
 		Rows: func() [][]string {
 			shown = spec.Held()
+			// The add row's mark is painted in the theme, so a theme change makes the rows again
+			t := env.Theme
+			if made.look != t.ID() {
+				made.look, made.rows = t.ID(), nil
+			}
 			return made.of(strings.Join(shown, "\x00"), func() [][]string {
 				rows := make([][]string, len(shown), len(shown)+1)
 				for i, item := range shown {
 					rows[i] = []string{spec.Words(item)}
 				}
-				return append(rows, []string{adding + "  " + render.Dim(t.Glyphs.Forward, t)})
+				return append(rows, []string{adding + " " + render.Dim(t.Glyphs.Forward, t)})
 			})
 		},
 		Words: func(i int) string {
@@ -285,7 +292,7 @@ func tickItems(env *Env, spec ItemsSpec) *List {
 		Primary: "hub.use",
 		Pick:    true,
 		Intro:   spec.Intro,
-		Columns: []render.Column{{}, {Flex: 1, Whole: true}},
+		Columns: []render.Column{{}, {Flex: 1, Rank: render.Stays}},
 		Rows: func() [][]string {
 			held, choices := spec.Held(), spec.Choices()
 			key := strings.Join(held, "\x00") + "\x01" + strings.Join(choiceValues(choices), "\x00")
@@ -322,7 +329,7 @@ func tickItems(env *Env, spec ItemsSpec) *List {
 		},
 		Words:  func(i int) string { return meanings[order[i]] },
 		Detail: func(i int) []string { return oneLine(meanings[order[i]]) },
-		Empty:  func() string { return lang.T("Nothing to choose from.") },
+		Empty:  func() string { return lang.T("No choices yet.") },
 		Hints: func(_ *List, i int) []wm.Hint {
 			if i < 0 || i >= len(order) {
 				return nil
@@ -383,7 +390,7 @@ func choiceValues(choices []Choice) []string {
 	return values
 }
 
-// inOrderOf returns the items in the values' order, then the items no value names.
+// inOrderOf returns the items in the values' order, then the items missing from values.
 func inOrderOf(items, values []string) []string {
 	out := make([]string, 0, len(items))
 	for _, value := range values {

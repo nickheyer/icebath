@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"math"
 	"regexp"
 	"strconv"
@@ -163,7 +164,11 @@ func (r *registrant) search(ctx context.Context, call *tools.Call) string {
 func (r *registrant) extract(ctx context.Context, call *tools.Call) string {
 	cfg := call.Env.Config
 	items, _ := call.Args["urls"].([]any)
-	items = items[:min(len(items), maxURLs)]
+	// A call past the most URLs is refused with the count rather than reading some of them unsaid
+	if len(items) > maxURLs {
+		return tools.JSON(map[string]any{"success": false, "error": fmt.Sprintf("None of the URLs were read because this call gave %d, over the "+
+			"limit of %d per call. Split them over several calls.", len(items), maxURLs)})
+	}
 	asked, blocked := validate(items)
 	if blocked {
 		return tools.JSON(map[string]any{"success": false, "error": "Blocked: URL contains what appears to be an API key or token. Secrets must not be sent in URLs."})
@@ -264,7 +269,7 @@ func merge(total int, fixed map[int]*web.Page, positions []int, urls []string, r
 		if i < len(read) {
 			out[position] = read[i]
 		} else {
-			out[position] = web.Unread(urls[i], "Extract backend returned no result for this URL")
+			out[position] = web.Unread(urls[i], "Extract backend did not return a result for this URL")
 		}
 	}
 	return out

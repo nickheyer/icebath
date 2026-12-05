@@ -10,7 +10,7 @@ func Register(cfg *config.Config) {
 	cfg.Register(config.Sections{{
 		Key:   Key,
 		Title: "Media files",
-		About: "Files people send and screenshots the agent takes",
+		About: "Received files and agent screenshots",
 		Group: config.GroupMedia,
 		Order: 30,
 		Settings: []config.Setting{

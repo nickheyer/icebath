@@ -89,8 +89,7 @@ func same(x, y []said) bool {
 	return true
 }
 
-// Makes a session of the API for the profile, in the folder sessions of the profile start in when nothing names one, holding the
-// conversation so far when there is one
+// open creates an API session in the profile's default session folder and stores the conversation so far in it.
 func (a *API) open(ctx context.Context, cfg *config.Config, store sessions.Store, who, title string, history []said) (string, error) {
 	dir, err := a.sessions.Folder(cfg)
 	if err != nil {

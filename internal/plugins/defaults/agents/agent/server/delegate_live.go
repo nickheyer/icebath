@@ -25,12 +25,10 @@ import (
 const (
 	// Days the live transcripts of a delegation are kept unless a stored subagent session still names them
 	liveRetention = 7 * 24 * time.Hour
-	// Characters of each kind of line a transcript keeps
-	liveAssistantMax = 600
-	liveThinkingMax  = 300
-	liveArgsMax      = 220
-	liveResultMax    = 400
-	liveKickoffMax   = 500
+	// liveResultMax is the character limit for a tool result's transcript line. A result is output long by nature, and the transcript is an
+	// activity feed for the user and the parent model, so its line keeps the start and counts the characters left out, and the subagent's
+	// session, which the spawn tree opens, keeps the full result. Every other line is complete
+	liveResultMax = 400
 	// Characters of streamed reply buffered before they are written as a line
 	liveStreamFlush = 4000
 	liveTimeFormat  = "2006-01-02 15:04:05"
@@ -50,7 +48,7 @@ type transcript struct {
 	stream strings.Builder
 }
 
-// The text on one line, cut to the limit with how much was left out
+// clipped returns the text on one line, cut to the limit and followed by the count of characters left out.
 func clipped(text string, limit int) string {
 	text = strs.Line(text)
 	if n := utf8.RuneCountInString(text); n > limit {
@@ -68,7 +66,7 @@ func newTranscript(cfg *config.Config, delegation string, index int, goal, brief
 		return t
 	}
 	path := filepath.Join(dir, fmt.Sprintf("task-%d.log", index))
-	goalLine := clipped(goal, liveKickoffMax)
+	goalLine := strs.Line(goal)
 	header := "=== icebath subagent live transcript ===\n" +
 		fmt.Sprintf("delegation: %s   task: %d\n", delegation, index) +
 		fmt.Sprintf("goal: %s\n", childText(cfg, goalLine, true)) +
@@ -81,7 +79,7 @@ func newTranscript(cfg *config.Config, delegation string, index int, goal, brief
 	t.path, t.ok = path, true
 	kickoff := "kickoff: " + goalLine
 	if strings.TrimSpace(brief) != "" {
-		kickoff += " | context: " + clipped(brief, liveKickoffMax)
+		kickoff += " | context: " + strs.Line(brief)
 	}
 	t.event(cfg, "user", kickoff)
 	return t
@@ -107,8 +105,9 @@ func (t *transcript) event(cfg *config.Config, role, text string) {
 	}
 }
 
-func (t *transcript) line(cfg *config.Config, role, text string, limit int) {
-	if text = clipped(text, limit); text != "" {
+// line appends the text on one line under the role, nothing for blank text.
+func (t *transcript) line(cfg *config.Config, role, text string) {
+	if text = strs.Line(text); text != "" {
 		t.event(cfg, role, text)
 	}
 }
@@ -135,16 +134,16 @@ func (t *transcript) flush(cfg *config.Config) {
 	text := t.stream.String()
 	t.stream.Reset()
 	t.mu.Unlock()
-	t.line(cfg, "assistant", text, liveAssistantMax)
+	t.line(cfg, "assistant", text)
 }
 
 func (t *transcript) thinking(cfg *config.Config, text string) {
-	t.line(cfg, "think", text, liveThinkingMax)
+	t.line(cfg, "think", text)
 }
 
 func (t *transcript) toolStart(cfg *config.Config, name, args string) {
 	t.flush(cfg)
-	t.event(cfg, "tool", fmt.Sprintf("-> %s(%s)", cmp.Or(name, "?"), clipped(args, liveArgsMax)))
+	t.event(cfg, "tool", fmt.Sprintf("-> %s(%s)", cmp.Or(name, "?"), strs.Line(args)))
 }
 
 func (t *transcript) toolResult(cfg *config.Config, name, result string, took time.Duration, failed bool) {
@@ -158,18 +157,18 @@ func (t *transcript) toolResult(cfg *config.Config, name, result string, took ti
 
 func (t *transcript) marker(cfg *config.Config, text string) {
 	t.flush(cfg)
-	t.event(cfg, "final", clipped(text, liveAssistantMax))
+	t.event(cfg, "final", strs.Line(text))
 }
 
 func (t *transcript) started(cfg *config.Config, goal string) {
-	t.event(cfg, "start", clipped(goal, liveKickoffMax))
+	t.event(cfg, "start", strs.Line(goal))
 }
 
 // Completion line: status, duration and summary
 func (t *transcript) completed(cfg *config.Config, status string, duration float64, summary string) {
 	parts := []string{"status=" + cmp.Or(status, "?"), fmt.Sprintf("duration=%ss", strconv.FormatFloat(duration, 'f', -1, 64))}
 	if summary != "" {
-		parts = append(parts, "summary: "+clipped(summary, liveResultMax))
+		parts = append(parts, "summary: "+strs.Line(summary))
 	}
 	t.marker(cfg, strings.Join(parts, " "))
 }
@@ -184,7 +183,7 @@ func (t *transcript) finalize(cfg *config.Config, e *entry) {
 		parts = append(parts, "(iteration budget exhausted)")
 	}
 	if e.Error != "" {
-		parts = append(parts, "error: "+clipped(e.Error, liveResultMax))
+		parts = append(parts, "error: "+strs.Line(e.Error))
 	}
 	t.marker(cfg, strings.Join(parts, " "))
 }
@@ -209,8 +208,9 @@ type manifestTask struct {
 	Model      string `json:"model,omitempty"`
 }
 
-// Transcripts of a delegation's tasks, one each, and its manifest. Old delegation folders no stored subagent session names pruned first.
-// The delegation id, and its writers, those that could not be made having no path
+// transcripts creates a transcript for each of a delegation's tasks, and the delegation's manifest, after pruning old delegation folders
+// not referenced by any stored subagent session. It returns the delegation id and the writers, with an empty path for each writer that
+// could not be created.
 func (a *Agent) transcripts(ctx context.Context, cfg *config.Config, tasks []*task, model, provider string) (string, []*transcript) {
 	a.pruneLive(ctx, cfg)
 	id := "deleg_" + strs.Random(4)
@@ -225,7 +225,7 @@ func (a *Agent) transcripts(ctx context.Context, cfg *config.Config, tasks []*ta
 	}
 	m := manifest{Delegation: id, Started: time.Now().Format(liveTimeFormat), Tasks: len(tasks), Model: model, Provider: provider}
 	for i, t := range tasks {
-		m.Entries = append(m.Entries, manifestTask{Index: i, Goal: childText(cfg, strs.Head(t.goal, 500), true), Log: writers[i].path, Status: "running"})
+		m.Entries = append(m.Entries, manifestTask{Index: i, Goal: childText(cfg, t.goal, true), Log: writers[i].path, Status: "running"})
 	}
 	writeManifest(cfg, m)
 	return id, writers

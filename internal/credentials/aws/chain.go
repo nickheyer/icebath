@@ -431,8 +431,8 @@ func (s *session) flag(own *bool, variable, key string) (bool, string, error) {
 	return false, "", nil
 }
 
-// Address of the service in the region as the session's settings have it: a configured endpoint of the service, otherwise the host AWS
-// publishes of what FIPS and dual-stack ask. An error in words when a switch does not read or AWS publishes no such host
+// locate returns the service's address in the region under the session's settings: the service's configured endpoint, otherwise the AWS
+// host for the requested FIPS and dual-stack variant. It returns an error when a switch is invalid or AWS does not publish that host.
 func (s *session) locate(service Service, region string) (Endpoint, error) {
 	choice, err := s.choice()
 	if err != nil {
@@ -450,8 +450,8 @@ func (c *Chain) Choice() (Choice, error) {
 	return c.s.choice()
 }
 
-// Address of the service in the region as the chain's settings have it, its configured endpoint winning over FIPS and dual-stack as AWS
-// orders them. An error in words when a switch does not read or AWS publishes no host of what is asked
+// Endpoint returns the service's address in the region under the chain's settings. A configured endpoint takes precedence over FIPS and
+// dual-stack, following AWS's order. It returns an error when a switch is invalid or AWS does not publish the requested host.
 func (c *Chain) Endpoint(service Service, region string) (Endpoint, error) {
 	return c.s.locate(service, region)
 }

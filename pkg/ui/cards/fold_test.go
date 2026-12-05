@@ -13,8 +13,8 @@ import (
 // Lines of a paste the tests fold: five, alpha's least
 const fivePasted = "The quick brown fox jumps over\nthe lazy dog again and again\nline three\nline four\nthe very last line of it"
 
-// Its chip, alpha's head and tail around the count
-const fiveLabel = "[[ The quick brown.. [5 lines] .. our the very last line of it ]]"
+// Its chip, its line and character counts
+const fiveLabel = "[[ [5 lines · 105 characters] ]]"
 
 // Runs a command of the composer as the program would and answers the lines it sent
 func sentBy(c *Composer, cmd tea.Cmd) []SubmitMsg {
@@ -83,15 +83,15 @@ func TestChipLabel(t *testing.T) {
 		fivePasted:                            fiveLabel,
 		"one\ntwo\nthree\nfour\nfive":         "[[ one two three four five [5 lines] ]]",
 		"a single long line":                  "[[ a single long line [1 line] ]]",
-		"\n\n":                                "[[ [3 lines] ]]",
+		"\n\n":                                "[[ [3 lines · 2 characters] ]]",
 		"x]]y\nb\nc\nd\ne":                    "[[ x] ]y b c d e [5 lines] ]]",
-		strings.Repeat("row\n", 1499) + "row": "[[ row row row row.. [1.5k lines] .. row row row row row row row ]]",
+		strings.Repeat("row\n", 1499) + "row": "[[ [1.5k lines · 5999 characters] ]]",
 	} {
 		if got := PasteLabel(text); got != want {
 			t.Errorf("%q is labelled %q, want %q", text[:min(len(text), 20)], got, want)
 		}
 		if !pasteLabel.MatchString(PasteLabel(text)) {
-			t.Errorf("the label of %q is not read as one", text[:min(len(text), 20)])
+			t.Errorf("the paste label for %q does not match the label pattern", text[:min(len(text), 20)])
 		}
 	}
 }
@@ -215,7 +215,7 @@ func TestFoldUnfoldSend(t *testing.T) {
 		c.Insert("and ")
 		c.Update(tea.PasteMsg{Content: other})
 		c.Update(tea.PasteMsg{Content: fivePasted})
-		second := strings.Replace(fiveLabel, "[5 lines]", "[5 lines #2]", 1)
+		second := strings.Replace(fiveLabel, " characters]", " characters #2]", 1)
 		if want := fiveLabel + " and " + second + " " + fiveLabel + " "; c.Value() != want {
 			t.Fatalf("the prompt holds %q, want %q", c.Value(), want)
 		}

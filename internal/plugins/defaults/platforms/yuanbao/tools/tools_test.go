@@ -38,7 +38,7 @@ func (b *bot) Close() error { return nil }
 
 func (b *bot) Group(_ context.Context, code string) (yuanbao.Group, error) {
 	if code != "328306697" {
-		return yuanbao.Group{}, errors.New("Yuanbao said nothing of the group.")
+		return yuanbao.Group{}, errors.New("Yuanbao did not return the group.")
 	}
 	return yuanbao.Group{Name: "Tea house", Owner: "u1", OwnedBy: "Ann", Members: int64(len(b.members))}, nil
 }
@@ -207,7 +207,7 @@ func TestYuanbaoTools(t *testing.T) {
 		t.Errorf("the messages were sent for the sessions %q", h.sessions)
 	}
 	if h.profile != "default" {
-		t.Errorf("the tools asked for the connection of %q", h.profile)
+		t.Errorf("the tools used the connection for profile %q, want default", h.profile)
 	}
 }
 

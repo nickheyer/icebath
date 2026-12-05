@@ -66,7 +66,8 @@ func (p *page) servicePage(name string) tea.Cmd {
 		Key:     p.kind.id + ":" + name,
 		Context: cards.HubContext,
 		Primary: "hub.use",
-		Intro:   func() []string { return p.serviceState(name) },
+		// The frame's trailer shows the service's status, so a change in it does not move any row.
+		Status:  func() string { return p.serviceStatus(name) },
 		Columns: configapp.Columns,
 		Rows: func() [][]string {
 			var advanced []string
@@ -83,7 +84,8 @@ func (p *page) servicePage(name string) tea.Cmd {
 			}
 			return ""
 		},
-		Detail: func(i int) []string { return p.serviceDetail(name, shown[i], view.Cut(i, 2)) },
+		Detail: func(i int) []string { return p.serviceDetail(name, shown[i]) },
+		Facts:  func(i int) []render.Fact { return p.options.Facts(shown[i].setting) },
 		Empty:  func() string { return tui.Waiting(p.loaded, p.err, s.GetTitle()+" is no longer there.") },
 		Hints: func(_ *cards.List, i int) []wm.Hint {
 			if i < 0 || i >= len(shown) {
@@ -157,36 +159,29 @@ func (p *page) openAccount(s *generatev1.Service) tea.Cmd {
 	return p.kit.Open(providerapp.Screen, profile.Join(p.profile, providerapp.AddOf+s.GetProviderKind()))
 }
 
-// First line of the page of a service: how it stands, as a sentence
-func (p *page) serviceState(name string) []string {
+// serviceStatus returns a service page's trailer: the service's status.
+func (p *page) serviceStatus(name string) string {
 	s := p.find(name)
-	if s == nil {
-		return nil
-	}
-	t := p.kit.Env.Theme
-	noun := p.kind.noun
-	lacks := "an API key"
-	if s.GetKey() == "" {
-		lacks = "your " + s.GetProviderTitle() + " account"
-	}
 	switch {
+	case s == nil:
+		return ""
 	case s.GetState() == generatev1.State_STATE_IN_USE:
-		return []string{render.Good("In use. It makes "+noun+" for the agent now.", t)}
+		return "In use"
 	case s.GetState() == generatev1.State_STATE_NEEDS_SETUP:
-		return []string{render.Warm("Needs values its extension asks for before it can make "+noun+".", t)}
+		return "Needs setup"
 	// Chosen and ready, yet not making them: the user turned the making of them off, which only videos can be
 	case s.GetChosen() && ready(s) && p.kind.id == Videos:
-		return []string{"Chosen. It makes " + noun + " once Videos is on."}
+		return "Chosen, makes " + p.kind.noun + " once Videos is on"
 	case s.GetChosen() && ready(s):
-		return []string{"Chosen. It makes " + noun + " once making them is on."}
+		return "Chosen, makes " + p.kind.noun + " once making them is on"
 	case s.GetChosen():
-		return []string{render.Warm("Chosen, but it needs "+lacks+" before it can make "+noun+".", t)}
+		return "Chosen"
 	case s.GetState() == generatev1.State_STATE_FREE:
-		return []string{"Ready to use, and free."}
+		return "Ready to use, and free"
 	case ready(s):
-		return []string{"Ready to use."}
+		return "Ready to use"
 	}
-	return []string{render.Warm("Needs "+lacks+" before it can make "+noun+".", t)}
+	return "Not set up"
 }
 
 // Rows of the page of a service, and the cells of the row of its advanced options when there is one
@@ -266,7 +261,7 @@ func (p *page) serviceCells(name string, r serviceRow, advanced []string) []stri
 }
 
 // Lines under the rows of the page of a service about the row in hand
-func (p *page) serviceDetail(name string, r serviceRow, cut bool) []string {
+func (p *page) serviceDetail(name string, r serviceRow) []string {
 	s := p.find(name)
 	if s == nil {
 		return nil
@@ -288,7 +283,7 @@ func (p *page) serviceDetail(name string, r serviceRow, cut bool) []string {
 	case r.setup:
 		return []string{"The extension page for " + s.GetTitle() + ", with the values it needs."}
 	case r.setting != nil:
-		return p.options.Detail(r.setting, cut)
+		return p.options.Detail(r.setting)
 	}
 	return []string{"Advanced " + s.GetTitle() + " settings."}
 }
@@ -319,11 +314,11 @@ func (p *page) use(name string) tea.Cmd {
 	})
 }
 
-// Field of the API key of a service, its line saying whose key it is and where to get one
+// keyField returns a service's API key field, with help that mentions the service and gives the link for getting a key
 func keyField(s *generatev1.Service) cards.Field {
 	help := "Your " + s.GetTitle() + " API key."
 	if link := s.GetLink(); link != "" {
-		help += " Get one at " + link + "."
+		help += " Get a key at " + link + "."
 	}
 	return cards.Field{ID: "key", Label: "API key", Kind: cards.FieldSecret, Required: true, Help: help}
 }

@@ -30,7 +30,7 @@ import (
 // Labels a user may give every request, by the settings or OTEL_RESOURCE_ATTRIBUTES, each with what a user calls it: a label of
 // another name is never sent
 var resourceNames = []config.Option{
-	{Value: "service.name", Title: "Service name", About: "What the collector calls icebath, icebath unless given"},
+	{Value: "service.name", Title: "Service name", About: "icebath's name in the collector. Default: icebath"},
 	{Value: "service.namespace", Title: "Service group", About: "icebath's service group"},
 	{Value: "deployment.environment.name", Title: "Environment", About: "For example production or staging"},
 	{Value: "cloud.provider", Title: "Cloud", About: "The cloud icebath runs in, such as aws or gcp"},

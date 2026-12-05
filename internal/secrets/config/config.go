@@ -4,7 +4,7 @@ const (
 	Key = "secrets"
 	// Order the secret stores are asked in before the rest in the order they are registered
 	Sources = Key + ".sources"
-	// Variables no secret store may overwrite once they are set
+	// Preserve keeps secret stores from overwriting variables that are already set
 	Preserve = Key + ".preserve_existing"
 	// A secret named for the profile, OPENAI_API_KEY_WORK in profile work, is also set under its plain name
 	ProfileAlias = Key + ".profile_alias"

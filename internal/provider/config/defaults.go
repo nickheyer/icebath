@@ -7,7 +7,7 @@ func Register(cfg *config.Config, providers config.Registrant) {
 	cfg.Register(config.Sections{{
 		Key:   Key,
 		Title: "Providers",
-		About: "A provider runs the models the agent works with",
+		About: "Models, accounts and API keys",
 		Group: config.GroupModels,
 		Order: 10,
 	}})

@@ -13,7 +13,7 @@ func Register(cfg *config.Config) {
 	cfg.Register(config.Sections{{
 		Key:   Key,
 		Title: "Disk cleanup",
-		About: "Clean up temporary files created by the agent",
+		About: "Agent-created temporary files",
 		Group: config.GroupSessions,
 		Order: 70,
 		Settings: []config.Setting{

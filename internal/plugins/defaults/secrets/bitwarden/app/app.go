@@ -148,7 +148,7 @@ func (b *bitwarden) projects(p *secretsapp.Page, f *tui.Flow, state *bitwardenv1
 			choices[i] = tui.Choice{ID: project.GetId(), Title: project.GetName()}
 		}
 		return f.PickVerb("Which project Bitwarden loads its secrets from.", choices, state.GetProjectId(), "Set up", func(choice tui.Choice) tea.Cmd {
-			p.Hub.Busy("Fetching the secrets of " + choice.Title + "...")
+			p.Hub.Busy("Fetching secrets from " + choice.Title + "...")
 			return tui.Call(p.Hub, func() (*bitwardenv1.Preview, error) {
 				return b.service.Setup(p.Kit.Env.Ctx, &bitwardenv1.SetupRequest{Profile: p.Profile, Token: token, ServerUrl: server, ProjectId: choice.ID})
 			}, func(preview *bitwardenv1.Preview) tea.Cmd {

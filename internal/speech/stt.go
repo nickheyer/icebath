@@ -569,7 +569,7 @@ func (j *Job) oversized(ctx context.Context, path string, limit Limit, transcrib
 	defer os.RemoveAll(work)
 	compact, failure := j.Compact(ctx, path, work)
 	if compact == "" {
-		return tooLarge(path, limit, cmp.Or(failure, "re-encoding produced no file"))
+		return tooLarge(path, limit, cmp.Or(failure, "re-encoding did not produce a file"))
 	}
 	duration, known := j.Duration(ctx, compact)
 	if fits(compact, limit, duration, known) {

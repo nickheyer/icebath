@@ -205,7 +205,7 @@ func writeFrames(path string, frames <-chan tty.FrameStat) {
 	ms := func(d time.Duration) float64 { return math.Round(float64(d)/float64(time.Millisecond)*100) / 100 }
 	for stat := range frames {
 		row, err := json.Marshal(map[string]any{"time": stat.At.Format(time.RFC3339Nano), "total_ms": ms(stat.Total()), "view_ms": ms(stat.View),
-			"compose_ms": ms(stat.Compose), "write_ms": ms(stat.Write), "bytes": stat.Bytes})
+			"compose_ms": ms(stat.Compose), "write_ms": ms(stat.Write), "bytes": stat.Bytes, "erased": stat.Erased})
 		if err == nil {
 			out.Write(append(row, '\n'))
 		}
@@ -244,8 +244,8 @@ func (m *meter) shownText() string {
 	return m.painted
 }
 
-// What the readout shows now: the frames of the last second, the time the slowest of them took and how many frames there were, in a tone
-// of whether that slowest frame was fast enough for the app to move smoothly
+// reading returns the readout's text now: the frame count in the last second, the slowest frame's time and the total frame count, with a
+// level that says whether the slowest frame was fast enough for smooth motion.
 func (m *meter) reading() (string, wm.Level) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -258,7 +258,7 @@ func (m *meter) reading() (string, wm.Level) {
 	if m.worded && now == m.read {
 		return m.words, m.level
 	}
-	// Fixed widths keep the corner still as the digits change
+	// Fixed widths keep the dial on the bar still as the digits change
 	m.words = fmt.Sprintf("%3d fps  %5.1f ms  #%d", now.rate, float64(now.slowest)/float64(time.Millisecond), now.total)
 	switch {
 	case now.slowest <= smoothFrame:

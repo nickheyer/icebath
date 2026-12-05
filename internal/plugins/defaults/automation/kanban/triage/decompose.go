@@ -16,15 +16,16 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Most tasks one split makes, so a reply that runs on fills no board with them: the prompt asks for two to six
+// childLimit is the task limit for one split, so a runaway reply can't flood the board. The prompt asks for two to six tasks
 const childLimit = 20
 
-// Has the helper model of task splitting break the triage task into a small graph of tasks, each given to the profile whose description
-// fits it, the task itself waiting on them in todo as the plan its owner wakes to once they are done. A task that is one piece of work is
-// written up as Specify does, and given to the profile the model picks when it has none. The helper session runs as the planner profile of
-// the settings, otherwise the default, which is also the author when none is given. The owner is that planner when the settings name one,
-// otherwise the task's own profile, otherwise the profile the session ran as. A task of the split the model routes to no profile of this
-// computer goes to the default profile of the settings, otherwise the task's own profile, otherwise that same profile
+// Decompose makes the task-splitting helper model break the triage task into a small graph of tasks, each assigned to the profile with
+// the best-matching description. The triage task waits in todo until the new tasks are done, then wakes its owner as the plan. A task
+// that is a single piece of work is written up the same way as Specify, and assigned to the model's chosen profile when it has no
+// assignee. The helper session runs as the planner profile from the settings, otherwise as the default profile, which is also the author
+// when no author is given. The owner is the planner profile when the settings set a planner, otherwise the task's assignee, otherwise the
+// helper session's profile. A split task that the model routes to a profile that is not on this computer goes to the default assignee
+// from the settings, otherwise the task's assignee, otherwise the helper session's profile
 func (t *Triage) Decompose(ctx context.Context, store *board.Store, id, author string) Outcome {
 	task, reason := t.waiting(ctx, store, id)
 	if reason != "" {
@@ -59,7 +60,6 @@ func (t *Triage) single(ctx context.Context, store *board.Store, task board.Task
 	if title == "" && body == "" {
 		return Outcome{Task: task.ID, Reason: "decomposer returned fanout=false with no title/body"}
 	}
-	title, body = strs.Head(title, titleLimit), clamp(body, bodyLimit)
 	if task.Assignee == "" {
 		picked, _ := reply["assignee"].(string)
 		// Given only while it still waits in triage for nobody, as a user may have taken it on while the helper model wrote
@@ -104,7 +104,7 @@ func (t *Triage) fanout(ctx context.Context, store *board.Store, task board.Task
 			log.Info().Str("board", store.Slug()).Str("task", task.ID).Int("child", i).Str("picked", picked).Str("profile", chosen).
 				Msg("A split task has no local profile, so it goes to the fallback profile")
 		}
-		children = append(children, board.Child{Title: strs.Head(title, titleLimit), Body: clamp(strings.TrimSpace(body), bodyLimit),
+		children = append(children, board.Child{Title: title, Body: strings.TrimSpace(body),
 			Assignee: chosen, Parents: parents(item["parents"], i, len(listed))})
 	}
 	ids, err := store.Decomposed(ctx, task.ID, board.Plan{Children: children, Owner: owner}, t.config.GetBool(kanbanconfig.Promote), by)

@@ -294,7 +294,7 @@ type Tally struct {
 	// found, clean, held or failed
 	Outcome string `protobuf:"bytes,2,opt,name=outcome,proto3" json:"outcome,omitempty"`
 	Count   int32  `protobuf:"varint,3,opt,name=count,proto3" json:"count,omitempty"`
-	// The check and how often it went so, in words a person reads
+	// The check and how often it went so, in words a user reads
 	Said          string `protobuf:"bytes,4,opt,name=said,proto3" json:"said,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

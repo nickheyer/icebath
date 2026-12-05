@@ -37,12 +37,13 @@ func (m *Model) keepOrder(e *entry, x, y, w, h int) {
 	}
 }
 
-// Rows of the frame as last laid out right to left: each row's cells as composed, as shown, and the column each shown cell was composed
-// at, with the regions that kept their order in that frame
+// rtlRows keeps the frame rows last laid out right to left: each row's composed cells and shown cells, the composed column for each shown
+// cell, the regions that kept their order in that frame, and a scratch row marking the cells in block glyph pictures.
 type rtlRows struct {
 	in, out []uv.Line
 	from    [][]int
 	boxes   []Box
+	blocks  []bool
 }
 
 // Cells of a row laid out as one: a character with the cells its width takes, or a run of cells that keeps its order
@@ -73,8 +74,16 @@ func (m *Model) layRightToLeft(buf screen) {
 	}
 }
 
-// The row the way a right to left interface shows it, and the column each shown cell was composed at
+// blankFills reports that any blank cell may lie between the block glyphs in a picture row, such as a sprite's clear cells.
+func blankFills(*uv.Cell) bool { return true }
+
+// rowRightToLeft returns the row the way a right to left interface shows it, and the composed column for each shown cell. A run of picture
+// cells keeps its order: kitty cells and the cells a picture is placed over identify the image columns they show, and the block glyphs
+// in a text picture would show it mirrored, each half block on the wrong side. A picture row in block glyphs is kept in one piece, with
+// the blank cells between its glyphs, so the parts of a sprite never trade places.
 func (m *Model) rowRightToLeft(line uv.Line, y int) (uv.Line, []int) {
+	blocks := pictured(line, blankFills, &m.rtl.blocks)
+	picture := func(x int) bool { return gfx.Pictured(&line[x]) || x < len(blocks) && blocks[x] }
 	var parts []stretch
 	for x := 0; x < len(line); {
 		if b, ok := m.keeperAt(x, y); ok {
@@ -83,10 +92,9 @@ func (m *Model) rowRightToLeft(line uv.Line, y int) (uv.Line, []int) {
 			x = end
 			continue
 		}
-		// A run of the cells of a picture keeps its order, as its cells name the columns of the image they show
-		if gfx.Pictured(&line[x]) {
+		if picture(x) {
 			start := x
-			for x < len(line) && gfx.Pictured(&line[x]) {
+			for x < len(line) && picture(x) {
 				x++
 			}
 			parts = append(parts, stretch{start: start, end: x, kept: true})
@@ -94,7 +102,7 @@ func (m *Model) rowRightToLeft(line uv.Line, y int) (uv.Line, []int) {
 		}
 		start := x
 		for x < len(line) {
-			if _, ok := m.keeperAt(x, y); ok || gfx.Pictured(&line[x]) {
+			if _, ok := m.keeperAt(x, y); ok || picture(x) {
 				break
 			}
 			x++

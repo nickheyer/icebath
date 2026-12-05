@@ -231,7 +231,8 @@ func taskToolsets(value any, index int) ([]string, string) {
 	return out, ""
 }
 
-// What makes a batch of tasks no good: a filler goal, a template left unfilled, a goal too short to say what to do in a fan out
+// checkBatch returns the reason a batch of tasks is invalid: a filler goal, an unfilled template, or a goal too short to describe a
+// fan-out task's work. It returns an empty string for a valid batch.
 func checkBatch(tasks []*task) string {
 	for i, t := range tasks {
 		goal := strings.TrimSpace(t.goal)

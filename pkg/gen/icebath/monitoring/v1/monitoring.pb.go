@@ -28,7 +28,7 @@ type Signal struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// metrics, logs or traces
 	Name string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
-	// Where it goes, as a person reads it, by what protocol and how compressed
+	// Where it goes, as a user reads it, by what protocol and how compressed
 	Where       string `protobuf:"bytes,2,opt,name=where,proto3" json:"where,omitempty"`
 	Protocol    string `protobuf:"bytes,3,opt,name=protocol,proto3" json:"protocol,omitempty"`
 	Compression string `protobuf:"bytes,4,opt,name=compression,proto3" json:"compression,omitempty"`
@@ -36,7 +36,7 @@ type Signal struct {
 	Standard bool `protobuf:"varint,5,opt,name=standard,proto3" json:"standard,omitempty"`
 	// The settings send it
 	Sent bool `protobuf:"varint,6,opt,name=sent,proto3" json:"sent,omitempty"`
-	// When the collector last took a send of it, and when one was last tried; unset for none
+	// When the collector last took a send of it, and when one was last tried. Unset for none
 	Last  *timestamppb.Timestamp `protobuf:"bytes,7,opt,name=last,proto3" json:"last,omitempty"`
 	Tried *timestamppb.Timestamp `protobuf:"bytes,8,opt,name=tried,proto3" json:"tried,omitempty"`
 	// Why the last try failed, empty once one went
@@ -233,10 +233,10 @@ func (x *Attribute) GetValue() string {
 	return ""
 }
 
-// The id a thing a person named leaves this computer as
+// The id a thing a user named leaves this computer as
 type Id struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// What it is, as a person reads it: "This install", "This process", "Profile work"
+	// What it is, as a user reads it: "This install", "This process", "Profile work"
 	What          string `protobuf:"bytes,1,opt,name=what,proto3" json:"what,omitempty"`
 	Id            string `protobuf:"bytes,2,opt,name=id,proto3" json:"id,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -325,7 +325,7 @@ func (*OverviewRequest) Descriptor() ([]byte, []int) {
 
 type OverviewResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// The export is on, else why not
+	// The export is on, otherwise why not
 	On      bool      `protobuf:"varint,1,opt,name=on,proto3" json:"on,omitempty"`
 	Off     string    `protobuf:"bytes,2,opt,name=off,proto3" json:"off,omitempty"`
 	Signals []*Signal `protobuf:"bytes,3,rep,name=signals,proto3" json:"signals,omitempty"`
@@ -341,12 +341,12 @@ type OverviewResponse struct {
 	Dropped int64 `protobuf:"varint,10,opt,name=dropped,proto3" json:"dropped,omitempty"`
 	// What keeps the export from being whole, each a sentence
 	Problems []string `protobuf:"bytes,11,rep,name=problems,proto3" json:"problems,omitempty"`
-	// What every request says of the process, and the labels a person gave that are not sent, each with why
+	// What every request says of the process, and the labels a user gave that are not sent, each with why
 	Resource []*Attribute `protobuf:"bytes,12,rep,name=resource,proto3" json:"resource,omitempty"`
 	Unsent   []string     `protobuf:"bytes,13,rep,name=unsent,proto3" json:"unsent,omitempty"`
 	// The ids of this install, this process and every profile
 	Ids []*Id `protobuf:"bytes,14,rep,name=ids,proto3" json:"ids,omitempty"`
-	// /metrics is served, who may read it, and the address it is read at; the token is set
+	// /metrics is served, who may read it, and the address it is read at. The token is set
 	Scrape   bool   `protobuf:"varint,15,opt,name=scrape,proto3" json:"scrape,omitempty"`
 	Access   string `protobuf:"bytes,16,opt,name=access,proto3" json:"access,omitempty"`
 	ScrapeAt string `protobuf:"bytes,17,opt,name=scrape_at,json=scrapeAt,proto3" json:"scrape_at,omitempty"`

@@ -2,19 +2,13 @@ package install
 
 import "github.com/nickheyer/icebath/v2/internal/config"
 
-// Words of what removes a program of the Nix store: the options of the system that declares icebath when one does, otherwise the flake or
-// the profile that holds it
+// nixRemoval returns why an uninstall keeps a program in the Nix store, as one statement: the option that removes it when a system
+// configuration declares icebath, otherwise the command that removes it from the Nix profile.
 func nixRemoval() string {
 	if d, ok := config.Declared(); ok && d.Enable != "" {
-		words := d.By + " installed icebath, and the Nix store can't be changed. Set " + d.Enable + " to false in your " + d.By +
-			" configuration"
-		if d.Apply != "" {
-			words += ", then run " + d.Apply
-		}
-		return words + "."
+		return d.By + " removes it when " + d.Enable + " is false."
 	}
-	return "Nix installed icebath, and its store can't be changed. Remove icebath from your flake or profile, such as with nix profile " +
-		"remove icebath, then rebuild."
+	return removedBy("Nix", "nix profile remove icebath", false)
 }
 
 // Words of what updates a program of the Nix store: the flake input of the system that declares icebath and its command when one does,

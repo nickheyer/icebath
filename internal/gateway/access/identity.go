@@ -25,7 +25,7 @@ func forms(text string) []string {
 		}
 	}
 	add(text)
-	// A name with its address, as mail writes one, or a mention as Discord and Slack write one
+	// A mail-style name with an address, or a Discord or Slack mention
 	if open := strings.LastIndex(text, "<"); open >= 0 && strings.HasSuffix(text, ">") {
 		inner, _, _ := strings.Cut(text[open+1:len(text)-1], "|")
 		text = strings.TrimSpace(strings.TrimLeft(strings.TrimSpace(inner), "@!&#"))

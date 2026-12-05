@@ -8,12 +8,12 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/pet"
 )
 
-// Styles a pet is hatched in, as the setting and the form of /hatch offer them
+// Styles has the hatching styles that the setting and the /hatch form offer.
 var Styles = []config.Option{
 	{Value: "auto", Title: "Game sprite", About: "Crisp pixel art with a dark outline, like petdex pets"},
 	{Value: "pixel", Title: "Pixel art", About: "Square pixels and a small palette"},
 	{Value: "plush", Title: "Plush toy", About: "A soft stuffed toy"},
-	{Value: "clay", Title: "Clay", About: "Soft clay figure"},
+	{Value: "clay", Title: "Clay", About: "A soft clay figure"},
 	{Value: "sticker", Title: "Sticker", About: "A glossy die-cut sticker"},
 	{Value: "flat-vector", Title: "Flat mascot", About: "Flat shapes like a logo mascot"},
 	{Value: "3d-toy", Title: "Toy", About: "A glossy toy figure"},
@@ -24,16 +24,16 @@ func Register(cfg *config.Config, services *generation.Generation) {
 	cfg.Register(config.Sections{{
 		Key:   Key,
 		Title: "Pet",
-		About: "A small companion that reacts to the agent's work",
+		About: "Companion that reacts to the agent's work",
 		Group: config.GroupApp,
 		Order: 30,
 		Settings: []config.Setting{
-			{Key: Enabled, Title: "Enabled", About: "Show a small animated companion that reacts to the agent's work.",
-				Help: "Appears beside the active window and hides when space is limited.", Default: false, Slash: "pet"},
+			{Key: Enabled, Title: "Enabled", About: "Show the pet beside the session window.",
+				Help: "It hides while the window has no room for it.", Default: false, Slash: "pet"},
 			{Key: Chosen, Title: "Pet", About: "Installed pet to display.", Help: "Leave empty to show the first installed pet.", Empty: true,
 				Default: "", Picks: PickPet, Slash: "pet"},
-			{Key: Drawing, Title: "Rendering", About: "Rendering method for your terminal.",
-				Help: "Automatic selects the best supported graphics protocol.", Default: DrawAuto, Slash: "pet",
+			{Key: Drawing, Title: "Rendering", About: "How the terminal draws the pet.",
+				Help: "Automatic uses the best method the terminal supports.", Default: DrawAuto, Slash: "pet",
 				Options: config.Options(
 					config.Option{Value: DrawAuto, Title: "Automatic", About: "Best supported graphics protocol"},
 					config.Option{Value: DrawKitty, Title: "Kitty graphics", About: "Images in kitty, Ghostty, WezTerm, and Konsole"},
@@ -42,7 +42,7 @@ func Register(cfg *config.Config, services *generation.Generation) {
 					config.Option{Value: DrawText, Title: "Text blocks", About: "Colored blocks supported by all terminals"},
 					config.Option{Value: DrawOff, Title: "Off", About: "Hide the pet"},
 				)},
-			{Key: Size, Title: "Size", About: "Display scale: 1 is original size; 0.5 is half size.", Default: pet.DefaultScale,
+			{Key: Size, Title: "Size", About: "The pet's scale, such as 0.5 for half size.", Default: pet.DefaultScale,
 				Counts: "times", Least: config.Num(pet.MinScale), Most: config.Num(pet.MaxScale), Slash: "pet"},
 			{Key: Width, Title: "Text width", About: "Pet width in terminal columns when using text blocks.",
 				Help: "Leave empty to calculate width from Size.", Default: 0, Empty: true, Counts: "columns", Least: config.Num(1), Advanced: true},
@@ -50,7 +50,7 @@ func Register(cfg *config.Config, services *generation.Generation) {
 				Help: "Pauses animation and rendering until activity resumes.", Default: DefaultSleep, Unit: time.Minute,
 				Empty: true, Min: config.Bound(time.Minute), Advanced: true},
 			{Key: Look, Title: "Follow activity", About: "Turn toward the pointer and window activity.",
-				Help: "Requires directional poses, available in some petdex pets. Disable to use normal animations only.", Default: true,
+				Help: "Needs looking poses, which some pets have.", Default: true,
 				Slash: "pet"},
 			{Key: Index, Title: "Index", About: "Pet catalog URL.",
 				Help: "Downloads are restricted to the catalog's host.", Default: pet.Index, Starts: []string{"https://", "http://"},
@@ -63,7 +63,7 @@ func Register(cfg *config.Config, services *generation.Generation) {
 		About:  "Create pets from descriptions with /hatch",
 		Settings: []config.Setting{
 			{Key: HatchService, Title: "Image service", About: "Image generation service for new pets.",
-				Help:    "Requires reference-image support, as offered by OpenAI and OpenRouter. Leave empty to use the /images service.",
+				Help:    "It must accept a reference picture. Leave empty to use the /images service.",
 				Default: "", Empty: true,
 				OptionsOf: func(values *config.Config) []config.Option {
 					var out []config.Option
@@ -73,11 +73,11 @@ func Register(cfg *config.Config, services *generation.Generation) {
 					return out
 				}},
 			{Key: HatchStyle, Title: "Style", About: "Default style for new pets.", Default: "auto", Options: config.Options(Styles...)},
-			{Key: HatchLooks, Title: "Design options", About: "Designs to choose from before generating animations.",
-				Help: "Each design requires a separate paid image generation.", Default: 1, Counts: "looks",
+			{Key: HatchLooks, Title: "First looks", About: "Looks to choose from before the moves are drawn.",
+				Help: "Each look is one more paid picture.", Default: 1, Counts: "looks",
 				Least: config.Num(1), Most: config.Num(MostLooks)},
-			{Key: HatchLooking, Title: "Directional poses", About: "Generate directional poses so the pet can follow the pointer.",
-				Help: "Requires one additional image, with up to three attempts if generation fails.", Default: false},
+			{Key: HatchLooking, Title: "Looking poses", About: "Draw looking poses so the pet turns toward the pointer.",
+				Help: "One more picture, three at most when drawing fails.", Default: false},
 		},
 	}})
 }

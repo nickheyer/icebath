@@ -21,9 +21,10 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Most characters of the name of a thread Slack lists, most options one menu holds, and most characters of the words of an option
+// Slack's documented limits: 200 characters in an agent session title (agents.sessions.rename), 100 options in a static select menu, and
+// 75 characters in the text of a button or an option.
 const (
-	titleLimit  = 80
+	titleLimit  = 200
 	mostOptions = 100
 	optionLimit = 75
 )
@@ -91,10 +92,9 @@ func (a *app) posting(place gateway.Chat, broadcast bool) []slack.MsgOption {
 	return options
 }
 
-// Posts the message into the chat's thread when it has one: its text, with its choices under it as blocks in the same message, then its
-// files uploaded there as one message. The answer to a slash command goes to the one who typed it alone, and so does a notice the host
-// shows one person alone, where Slack takes it so. A message of a reply that is posted replaces what showed the reply being
-// written
+// Send posts the message into the chat, in the chat's thread if it has a thread: the text with its choices as blocks in the same
+// message, then its files uploaded as one message. A private message, such as a slash command answer, goes only to its user when Slack
+// allows it. A posted reply replaces the message that showed the reply being written.
 func (a *app) Send(ctx context.Context, place gateway.Chat, out gateway.Outgoing) (gateway.Sent, error) {
 	out.Text = called(out.Text, out.Mentions)
 	if out.Private {
@@ -224,8 +224,8 @@ func (a *app) rest(ctx context.Context, place gateway.Chat, out gateway.Outgoing
 	return sent, true, err
 }
 
-// Uploads files into the chat's thread when it has one, all of them in one message, each read as it goes. Slack names no message for
-// files, so none is told
+// upload uploads the files into the chat, in the chat's thread if it has a thread, all in one message, staging each file in turn. Slack
+// does not return a message id for the files, so the upload does not report any id.
 func (a *app) upload(ctx context.Context, w workspace, place gateway.Chat, files []gateway.File) error {
 	var uploaded []slack.FileSummary
 	for _, file := range files {
@@ -291,10 +291,11 @@ func (a *app) stage(ctx context.Context, w workspace, file gateway.File, name st
 var styles = map[string]slack.Style{gateway.ButtonGo: slack.StylePrimary, gateway.ButtonMain: slack.StylePrimary,
 	gateway.ButtonStop: slack.StyleDanger}
 
-// A message with choices as the blocks Slack shows them in: its text, in as many sections as it takes, then the rows of buttons, each
-// coloured as the host asks, then the choices to pick from in menus of as many options as one holds. nil for a message with none. The
-// choices go in the message whole, so the one message that carries them is the one changed once they are answered: rows past what a
-// message shows are laid out again as many buttons to a row as a row holds, and a text past the room left is cut
+// blocks lays out a message with choices: its text in sections, then the rows of buttons in the host's styles, then menus with the
+// choices to pick from. It returns nil when the message has no choices. The choices stay in the message with the text, which is the
+// message changed after they are answered. When the sections and the rows are over Slack's 50 block limit, the buttons and menus are
+// packed into as few rows as Slack's 25 element actions blocks allow, so the text is never cut. A button or option label over Slack's 75
+// character limit is cut at the limit, because a label can't be split.
 func blocks(text string, rows [][]gateway.Button, list []gateway.Button) []slack.Block {
 	if len(rows) == 0 && len(list) == 0 {
 		return nil
@@ -327,7 +328,8 @@ func blocks(text string, rows [][]gateway.Button, list []gateway.Button) []slack
 	for start := 0; start < len(menus); start += mostButtons {
 		buttons = append(buttons, menus[start:min(start+mostButtons, len(menus))])
 	}
-	if len(buttons) >= mostBlocks {
+	parts := pieces(strs.Filled(text, "Pick an answer."), blockLimit)
+	if len(parts)+len(buttons) > mostBlocks {
 		var all []slack.BlockElement
 		for _, row := range buttons {
 			all = append(all, row...)
@@ -340,10 +342,6 @@ func blocks(text string, rows [][]gateway.Button, list []gateway.Button) []slack
 	var choices []slack.Block
 	for i, row := range buttons {
 		choices = append(choices, slack.NewActionBlock(fmt.Sprintf("row%d", i), row...))
-	}
-	parts := pieces(strs.Filled(text, "Pick an answer."), blockLimit)
-	if room := max(mostBlocks-len(choices), 1); len(parts) > room {
-		parts = append(parts[:room-1], strs.Fit(strings.Join(parts[room-1:], "\n"), blockLimit, "..."))
 	}
 	out := make([]slack.Block, 0, len(parts)+len(choices))
 	for _, part := range parts {
@@ -633,16 +631,19 @@ func (a *app) Rename(ctx context.Context, place gateway.Chat, _, to string) erro
 	return nil
 }
 
-// Names a thread of a direct chat where the profile has threads named: as a session of an agent of Slack's, otherwise as a thread of an app
-// that is an assistant of Slack's
+// title sets a direct chat thread's title when the profile asks for thread titles: as a Slack agent session, otherwise as a Slack
+// assistant thread.
+// The agent session title is cut at Slack's 200 character limit, because a title can't be split. The assistant thread title has no
+// documented limit and gets the full name.
 func (a *app) title(ctx context.Context, place gateway.Chat, name string) error {
-	name = strs.Fit(strs.Line(name), titleLimit, "...")
+	name = strs.Line(name)
 	if place.Kind != gateway.Direct || place.Thread == "" || name == "" || strings.HasPrefix(name, "/") ||
 		!a.link.Config.GetBool(slackconfig.ThreadTitles) {
 		return nil
 	}
 	w := a.at(place)
-	_, err := w.api.RenameAgentSessionContext(ctx, slack.AgentSessionRenameParameters{Title: name, ChannelID: place.ID, ThreadTS: place.Thread})
+	_, err := w.api.RenameAgentSessionContext(ctx, slack.AgentSessionRenameParameters{Title: strs.Fit(name, titleLimit, "..."), ChannelID: place.ID,
+		ThreadTS: place.Thread})
 	if err == nil {
 		return nil
 	}

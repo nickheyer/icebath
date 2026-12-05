@@ -15,12 +15,12 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Telegram's limits on a menu command's name and description, on inline answers and their descriptions, and on kept answers
+// Telegram's documented limits: 32 characters in a menu command's name, 256 in its description, and 50 results in one inline answer.
+// inlineKept is how many inline answers are remembered.
 const (
 	commandName  = 32
 	commandAbout = 256
 	inlinePage   = 50
-	inlineAbout  = 100
 	inlineKept   = 10
 )
 
@@ -79,6 +79,7 @@ func (b *bot) listed(commands []gateway.Command) ([]listing, map[string]string) 
 			continue
 		}
 		spelled[name] = command.Name
+		// A command description can't be split, so one over Telegram's limit is cut at the limit
 		about := strs.Fit(strs.Line(dashes.Replace(strs.Filled(command.Help, command.Usage, "/"+command.Name))), commandAbout, "...")
 		out = append(out, listing{Command: name, Description: about})
 	}
@@ -117,7 +118,7 @@ func (b *bot) forum(id int64) {
 	go func() {
 		params := map[string]any{"commands": menu, "scope": map[string]any{"type": "chat", "chat_id": id}}
 		if err := b.call(b.link.Context(), "setMyCommands", params, nil); err != nil {
-			b.link.Log().Debug().Int64("chat", id).Err(err).Msg("The menu of the bot could not be set for a forum")
+			b.link.Log().Debug().Int64("chat", id).Err(err).Msg("A forum's bot menu could not be set")
 			b.mu.Lock()
 			delete(b.forums, id)
 			b.mu.Unlock()
@@ -189,8 +190,8 @@ func (b *bot) picks(query, offset string) ([]map[string]any, string) {
 	for i, command := range found[start:end] {
 		text := strings.TrimSpace("/" + command.Name + " " + args)
 		results = append(results, map[string]any{"type": "article", "id": strconv.Itoa(start + i), "title": "/" + command.Name,
-			"description":           strs.Fit(strs.Filled(command.Help, command.Usage), inlineAbout, "..."),
-			"input_message_content": map[string]any{"message_text": strs.Fit(text, messageLimit, "...")}})
+			"description":           strs.Filled(command.Help, command.Usage),
+			"input_message_content": map[string]any{"message_text": text}})
 	}
 	return results, next
 }

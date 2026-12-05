@@ -46,7 +46,7 @@ func (c checks) setup(_ context.Context, cfg *config.Config) ([]doctor.Finding, 
 	}
 	if len(out) == 0 {
 		out = append(out, doctor.Finding{Status: doctor.Good, Text: "Teams meetings are summarized",
-			Detail: strs.Count(len(standing.Subscriptions), "subscription") + " live, through the app of " + standing.Creds.From})
+			Detail: strs.Count(len(standing.Subscriptions), "subscription") + " live, through the app registration from " + standing.Creds.From})
 	}
 	return out, nil
 }

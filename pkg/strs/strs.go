@@ -1,5 +1,6 @@
-// Text helpers every part of icebath shares: cuts by characters, sentences, numbers, sizes and lengths of time in words, first filled values,
-// sets and random tokens
+// Package strs has the text helpers that every part of icebath shares: sentences, numbers, sizes and lengths of time in words, first filled
+// values, sets, random tokens, and cuts by characters for the limits of other systems. Text that a person reads in icebath is never cut:
+// a screen wraps it, or leaves a piece out whole where the full text is one step away.
 package strs
 
 import (
@@ -13,7 +14,8 @@ import (
 	"unicode/utf8"
 )
 
-// First n characters of a text, its bytes kept as they are
+// Head returns the first n characters of a text, its bytes unchanged. It serves a hard limit of another system, such as a platform's
+// message or field length, the model's context budget, or a log field. It never shortens text that a person reads in icebath.
 func Head(s string, n int) string {
 	i := 0
 	for ; n > 0 && i < len(s); n-- {
@@ -23,7 +25,8 @@ func Head(s string, n int) string {
 	return s[:i]
 }
 
-// Last n characters of a text, its bytes kept as they are
+// Tail returns the last n characters of a text, its bytes unchanged. It serves a hard limit of another system, the model's context budget,
+// or a log field, such as the end of a long output that a tool result keeps. It never shortens text that a person reads in icebath.
 func Tail(s string, n int) string {
 	i := len(s)
 	for ; n > 0 && i > 0; n-- {
@@ -61,7 +64,9 @@ func Opening(text string) string {
 	return text
 }
 
-// First n characters of a text with an ellipsis after them when it was longer
+// Clip returns the first n characters of a text, with three periods after them when the text was longer. It serves a hard limit of another
+// system, such as a platform's message length, the model's context budget, or a log field. It never shortens text that a person reads in
+// icebath.
 func Clip(s string, n int) string {
 	if head := Head(s, n); len(head) < len(s) {
 		return head + "..."
@@ -69,8 +74,9 @@ func Clip(s string, n int) string {
 	return s
 }
 
-// Text in at most n characters, such as a preview with room for so many: a longer one cut, the spaces the cut leaves at its end trimmed,
-// and tail, such as ..., ending it within the n
+// Fit returns a text in at most n characters: a longer text cut, the spaces the cut leaves at its end trimmed, and tail, such as three
+// periods, ending it within the n. It serves a hard limit of another system, such as a title field's length on a chat platform, the model's
+// context budget, or a log field. It never shortens text that a person reads in icebath.
 func Fit(s string, n int, tail string) string {
 	if utf8.RuneCountInString(s) <= n {
 		return s
@@ -82,8 +88,10 @@ func Fit(s string, n int, tail string) string {
 	return strings.TrimRightFunc(Head(s, keep), unicode.IsSpace) + tail
 }
 
-// Text keeping head characters of its start and tail of its end once it is longer than both, with the mark between them that mark makes of
-// how many characters were left out of how many, such as a notice that the middle of a long output was cut
+// Middle returns a text with head characters of its start and tail characters of its end once it is longer than both, and between them the
+// mark that mark makes of how many characters were left out of how many. It serves the model's context budget, such as the middle of a long
+// output that a tool result leaves out with a notice to the model, a hard limit of another system, or a log field. It never shortens text
+// that a person reads in icebath.
 func Middle(text string, head, tail int, mark func(omitted, total int) string) string {
 	total := utf8.RuneCountInString(text)
 	if total <= head+tail {
@@ -153,8 +161,9 @@ func And(items []string) string { return joined(items, "and") }
 // Items as a user lists them, the last after "or": a, b or c
 func Or(items []string) string { return joined(items, "or") }
 
-// Items as a user lists them in at most the parts given: all of them when they fit, otherwise the first ones and how many more, such as a,
-// b and 6 more
+// AndMore lists items in at most the parts given: all of them when they fit, otherwise the first ones and how many more, such as a, b and 6
+// more. It serves the model's context budget, such as a tool result that names the first files it touched, and never shortens a list that
+// a person reads in icebath.
 func AndMore(items []string, parts int) string {
 	if len(items) <= parts || parts < 2 {
 		return And(items)

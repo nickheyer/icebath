@@ -109,12 +109,12 @@ func (s *Store) SaveLink(ctx context.Context, link Link) error {
 			return ErrNoRoom
 		}
 		if member, seated := found.Member(link.Member); !seated || !member.Remote() {
-			return refuse(causeInvalid, "The room %s seats no member %s of another icebath.", link.Room, link.Member)
+			return refuse(causeInvalid, "The room %s has no member %s from another icebath.", link.Room, link.Member)
 		}
 		_, err = t.ExecContext(ctx, `INSERT INTO links (`+linkColumns+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (room_id, member_id) `+
 			`DO UPDATE SET url = excluded.url, grant_token = excluded.grant_token, catalog = excluded.catalog, status = excluded.status, `+
 			`error = excluded.error, updated_at = excluded.updated_at`, link.Room, link.Member, link.URL, link.Grant, link.Catalog, status,
-			strs.Clip(link.Error, 1000), t.stamp())
+			link.Error, t.stamp())
 		return err
 	})
 }
@@ -129,7 +129,7 @@ func (s *Store) MarkLink(ctx context.Context, room, member, status, why string) 
 	}
 	return s.write(ctx, func(t *tx) error {
 		_, err := t.ExecContext(ctx, `UPDATE links SET status = ?, error = ?, updated_at = ? WHERE room_id = ? AND member_id = ? AND `+
-			`(status != ? OR error != ?)`, status, strs.Clip(why, 1000), t.stamp(), room, member, status, strs.Clip(why, 1000))
+			`(status != ? OR error != ?)`, status, why, t.stamp(), room, member, status, why)
 		return err
 	})
 }

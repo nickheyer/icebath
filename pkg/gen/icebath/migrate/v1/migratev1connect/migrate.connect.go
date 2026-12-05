@@ -101,11 +101,11 @@ type MigrateServiceClient interface {
 	Plan(context.Context, *v1.PlanRequest) (*v1.PlanResponse, error)
 	// Brings in what the plan takes: lines as it goes, each thing as it lands, then what came of it
 	Apply(context.Context, *v1.ApplyRequest) (MigrateServiceApplyClientStream, error)
-	// Brings in again what changed at the source of the newest import of a program since, as the person asked of it then
+	// Brings in again what changed at the source of the newest import of a program since, as the user asked of it then
 	Again(context.Context, *v1.AgainRequest) (MigrateServiceAgainClientStream, error)
 	// Takes an import back, each thing through the feature that took it in, leaving what changed since
 	Undo(context.Context, *v1.UndoRequest) (MigrateServiceUndoClientStream, error)
-	// Puts the folder of a program aside at the person's ask, or says where it would go and what it holds
+	// Puts the folder of a program aside at the user's ask, or says where it would go and what it holds
 	Clean(context.Context, *v1.CleanRequest) (*v1.CleanResponse, error)
 	// The setups the profile brought in, and, when asked to look, how each stands against its source now
 	Imports(context.Context, *v1.ImportsRequest) (*v1.ImportsResponse, error)
@@ -186,11 +186,11 @@ type MigrateServiceHandler interface {
 	Plan(context.Context, *v1.PlanRequest) (*v1.PlanResponse, error)
 	// Brings in what the plan takes: lines as it goes, each thing as it lands, then what came of it
 	Apply(context.Context, *v1.ApplyRequest, MigrateServiceApplyServerStream) error
-	// Brings in again what changed at the source of the newest import of a program since, as the person asked of it then
+	// Brings in again what changed at the source of the newest import of a program since, as the user asked of it then
 	Again(context.Context, *v1.AgainRequest, MigrateServiceAgainServerStream) error
 	// Takes an import back, each thing through the feature that took it in, leaving what changed since
 	Undo(context.Context, *v1.UndoRequest, MigrateServiceUndoServerStream) error
-	// Puts the folder of a program aside at the person's ask, or says where it would go and what it holds
+	// Puts the folder of a program aside at the user's ask, or says where it would go and what it holds
 	Clean(context.Context, *v1.CleanRequest) (*v1.CleanResponse, error)
 	// The setups the profile brought in, and, when asked to look, how each stands against its source now
 	Imports(context.Context, *v1.ImportsRequest) (*v1.ImportsResponse, error)

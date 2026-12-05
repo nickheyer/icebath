@@ -180,7 +180,7 @@ func (b bitwarden) setup() *cobra.Command {
 				for _, row := range preview.GetRows() {
 					rows = append(rows, []string{c.Paint(row.GetName(), cli.Cyan), status(c, row.GetAction())})
 				}
-				c.Table([]string{"Variable", "What happens"}, rows)
+				c.Table([]string{"Variable", "Action"}, rows)
 			}
 			for _, warning := range preview.GetWarnings() {
 				c.Warning(strs.Sentence(warning))
@@ -445,7 +445,7 @@ func (b bitwarden) sync() *cobra.Command {
 					set++
 				}
 			}
-			c.Table([]string{"Variable", "What happens"}, rows)
+			c.Table([]string{"Variable", "Action"}, rows)
 			for _, warning := range preview.GetWarnings() {
 				c.Warning(strs.Sentence(warning))
 			}

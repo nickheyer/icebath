@@ -21,12 +21,12 @@ type Line struct {
 	State State
 }
 
-// Puts right what the report finds wrong: the command icebath of the folder of commands leading to this program (on Windows the program's
-// folder first on the user PATH), the marked line in the startup files of every family of shells the user uses that do not put that
-// folder on PATH, the folder of the profiles' commands on PATH when there are some, the lines icebath added for a folder that is gone and
-// the commands of profiles that are gone taken out, the completions written, and what it added recorded in the stamp of the install so an
-// uninstall removes it. What it did, line by line, and the words for the shell the user is in. An error when there is no program to set up.
-// It writes only the given files, which the report's rows named (Report.Files).
+// SetUp fixes what the report finds wrong: the icebath command in the command folder points to this program (on Windows, the program's
+// folder comes first on the user PATH), every shell family's startup files that lack it get the marked PATH line, the profile command
+// folder goes on PATH when there are profile commands, lines icebath added for a missing folder and commands of deleted profiles are
+// removed, the completions are written, and the install stamp records what was added so an uninstall removes it. It returns each step,
+// and the words for the user's current shell, or an error when there is no program to set up. It writes only the given files, which the
+// report's rows list (Report.Files).
 func (s *ShellPath) SetUp(ctx context.Context, files []string) ([]Line, string, error) {
 	s.changing.Lock()
 	defer s.changing.Unlock()
@@ -67,7 +67,7 @@ func (s *ShellPath) SetUp(ctx context.Context, files []string) ([]Line, string, 
 			case err != nil:
 				say(Bad, err.Error())
 			case changed:
-				say(Good, "The command "+fsx.Tilde(l.launcher)+" runs "+in.Program+" now.")
+				say(Good, "The command "+filepath.Clean(l.launcher)+" runs "+in.Program+" now.")
 			}
 			if err == nil {
 				launchers = append(launchers, l.launcher)
@@ -85,9 +85,9 @@ func (s *ShellPath) SetUp(ctx context.Context, files []string) ([]Line, string, 
 				continue
 			}
 			if removed, err := install.RemoveShellLine(gone.rc, gone.line); err != nil {
-				say(Bad, "The line of "+gone.dir+" could not be taken out of "+fsx.Tilde(gone.rc)+": "+said(err))
+				say(Bad, "The line of "+gone.dir+" could not be taken out of "+filepath.Clean(gone.rc)+": "+said(err))
 			} else if removed {
-				say(Good, "Took the line of "+gone.dir+", which is gone, out of "+fsx.Tilde(gone.rc)+".")
+				say(Good, "Took the line of "+gone.dir+", which is gone, out of "+filepath.Clean(gone.rc)+".")
 			}
 		}
 	}
@@ -137,9 +137,9 @@ func windowsFolders(l look, aliasDir string, aliases bool) []string {
 	return out
 }
 
-// Puts the folder on the PATH of every family of shells the user uses, through the marked line in each file of the family that does not
-// put it there, or, for root and the folder of commands of everyone, through the startup script of /etc/profile.d when no sign-in has it on
-// PATH: the files it changed. It writes only the files may allows
+// putOnPath puts the folder on PATH for every shell family the user uses, with the marked line in each of the family's files that lacks it,
+// or, for root and the shared command folder, with the /etc/profile.d startup script when no sign-in has it on PATH. It returns the
+// changed files, and writes only the files that may allows.
 func (s *ShellPath) putOnPath(l look, dir string, say func(State, string), may func(string) bool) []string {
 	var changed []string
 	// Termux puts its bin folder on the PATH of every shell it starts
@@ -165,7 +165,7 @@ func (s *ShellPath) putOnPath(l look, dir string, say func(State, string), may f
 		}
 		line := install.PathLine(shell, dir, l.home)
 		if line == "" {
-			say(Warn, dir+" holds characters no line of a startup file takes plainly, so put it on the PATH of "+shell.Title()+" yourself.")
+			say(Warn, dir+" has characters that can't be written plainly in a startup file, so add it to the "+shell.Title()+" PATH yourself.")
 			continue
 		}
 		for _, rc := range shell.Finds(dir, l.home, l.base).Lacking {
@@ -175,10 +175,10 @@ func (s *ShellPath) putOnPath(l look, dir string, say func(State, string), may f
 			added, err := install.AddShellLine(rc, line)
 			switch {
 			case err != nil:
-				say(Bad, fsx.Tilde(rc)+" could not be given the line that puts "+fsx.Tilde(dir)+" on PATH: "+said(err))
+				say(Bad, filepath.Clean(rc)+" could not be given the line that puts "+filepath.Clean(dir)+" on PATH: "+said(err))
 			case added:
 				changed = append(changed, rc)
-				say(Good, fsx.Tilde(rc)+" puts "+fsx.Tilde(dir)+" on the PATH of "+shell.Title()+" now.")
+				say(Good, filepath.Clean(rc)+" now puts "+filepath.Clean(dir)+" on the "+shell.Title()+" PATH.")
 			}
 		}
 	}

@@ -31,7 +31,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Name of a variable as config set takes one: upper case letters, digits and underscores
+// envShape matches a variable name that config set accepts: upper case letters, digits and underscores
 var envShape = regexp.MustCompile(`^[A-Z][A-Z0-9_]*$`)
 
 // Endings and starts of names that make a key without dots a variable of the .env
@@ -493,7 +493,8 @@ func (s *service) Put(ctx context.Context, request *configv1.PutRequest) (*confi
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInvalidArgument, err.Error())
 	}
-	// What an input stores, as the settings screen's does: an empty one the empty value of a setting that has one, refused for any other
+	// The input is stored like a settings screen input: an empty input stores the setting's empty value when the setting has an empty
+	// value, and is refused for any other setting
 	if known {
 		if value, err = setting.Input(value); err != nil {
 			return nil, connect.NewError(connect.CodeInvalidArgument, err.Error())

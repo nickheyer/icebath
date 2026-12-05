@@ -21,9 +21,6 @@ import (
 // Longest a quick command's shell command may run before it is stopped
 const quickTimeout = 30 * time.Second
 
-// Longest output of a quick command shown, the end kept
-const quickOutput = 4000
-
 // The quick command of the setting's value under the name: its kind and command. false when it has none by that name or no command
 func quickEntry(raw map[string]any, name string) (kind, command string, ok bool) {
 	entry, _ := raw[name].(map[string]any)
@@ -120,9 +117,6 @@ func (a *Agent) runQuick(r *run, command string) string {
 			return fmt.Sprintf("✗ The quick command exited with code %d and printed nothing.", ran.Code)
 		}
 		return "The quick command printed nothing."
-	}
-	if tail := strs.Tail(output, quickOutput); tail != output {
-		output = "..." + tail
 	}
 	note := "```\n" + output + "\n```"
 	if ran.Code != 0 {

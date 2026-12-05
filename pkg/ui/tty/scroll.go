@@ -121,9 +121,11 @@ func (pl *planner) scratchRow(w int) []Cell {
 	return pl.scratch[:w]
 }
 
-// Shift regions that make the terminal rows cheapest to bring to the target, found by a DP over rows. Only rows the terminal does not show
-// as the target wants them need a source, so a frame changing no row plans nothing, and the hash of a row is taken once until it changes
-func (pl *planner) scrollPlan(s *screen, tgt []want) []region {
+// scrollPlan finds the shift regions that make the terminal rows cheapest to bring to the target, by a DP over rows. Only rows the terminal
+// does not show the way the target wants them need a source, so a frame changing no row plans nothing, and each row hash is taken once
+// until the row changes. A pinned row lies under a picture that the terminal moves with any row it shifts, so no region holds it. A
+// region's rows take their content from rows in the same region, which keeps every pinned row out of the scroll as a source too.
+func (pl *planner) scrollPlan(s *screen, tgt []want, pinned []bool) []region {
 	h, w := s.h, s.w
 	if h < 3 {
 		return nil
@@ -194,6 +196,9 @@ func (pl *planner) scrollPlan(s *screen, tgt []want) []region {
 		return st.mode == vFree || (st.mode == vUsed && st.k < 0) || (st.mode == vLost && st.r == 1)
 	}
 	push := func(y int, st vstate, cost, parent int) {
+		if st.mode != vFree && y < len(pinned) && pinned[y] {
+			return
+		}
 		for i := range layers[y] {
 			if layers[y][i].st == st {
 				if cost < layers[y][i].cost {
@@ -276,12 +281,17 @@ func (pl *planner) scrollPlan(s *screen, tgt []want) []region {
 	return slices.Clip(out)
 }
 
-// Writes each planned scroll by the shorter of an IL DL pair and DECSTBM with LF or RI
-func (pl *planner) emitScroll(s *screen, regions []region) {
+// emitScroll writes each planned scroll by the shorter way: an IL DL pair, or DECSTBM with LF or RI. The pair moves every row from the
+// region down to the last row and back, so where a guarded row lies under the region, under a picture that stays, the margins scroll the
+// region alone.
+func (pl *planner) emitScroll(s *screen, regions []region, guard []bool) {
 	for _, g := range regions {
 		a, b, k := g.top, g.bot, g.k
 		pair := pairCost(s, a, b, k)
 		margins := marginCost(s, a, b, k)
+		if b+1 < len(guard) && slices.Contains(guard[b+1:], true) {
+			pair = margins + 1
+		}
 		switch {
 		case pair <= margins && k > 0:
 			s.deleteLines(a, k)

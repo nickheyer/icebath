@@ -124,7 +124,8 @@ var spellings = map[string]string{
 	"llms": "LLMs", "macos": "macOS", "mcp": "MCP", "ml": "ML", "mlops": "MLOps", "pdf": "PDF", "sql": "SQL", "ui": "UI", "ux": "UX",
 }
 
-// What a category of skills holds, as the DESCRIPTION.md of its folder says in the first skills folder that has one. Empty when none does
+// CategoryAbout returns a skill category's description from the DESCRIPTION.md in its folder, taken from the first skills folder with
+// that file. It is empty when no skills folder has the file.
 func (s *Scope) CategoryAbout(category string) string {
 	return s.CategoryAbouts()(category)
 }

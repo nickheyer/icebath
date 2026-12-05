@@ -134,7 +134,7 @@ func Supported(token string) (bool, string) {
 			return true, "OK"
 		}
 	}
-	return false, "Copilot does not take this kind of GitHub token. Use one that starts with " + strings.Join(prefixes, ", ") + "."
+	return false, "Copilot does not accept this kind of GitHub token. Use a token that starts with " + strings.Join(prefixes, ", ") + "."
 }
 
 // Variables whose token was told to be one the Copilot API does not take, by the variable and a hash of the token, so it is told once

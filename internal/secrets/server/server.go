@@ -171,7 +171,7 @@ func (s *service) Forget(ctx context.Context, request *secretsv1.ForgetRequest) 
 	if !removed {
 		return nil, connect.NewError(connect.CodeNotFound, "Your keys file has no token for "+s.label(cfg, request.GetName())+".")
 	}
-	return &secretsv1.ChangeResponse{Note: "Removed the token of " + s.label(cfg, request.GetName()) + " from your keys file."}, nil
+	return &secretsv1.ChangeResponse{Note: "Removed the " + s.label(cfg, request.GetName()) + " token from your keys file."}, nil
 }
 
 func (s *service) Preview(ctx context.Context, request *secretsv1.PreviewRequest) (*secretsv1.PreviewResponse, error) {

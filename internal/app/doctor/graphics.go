@@ -19,9 +19,9 @@ import (
 // How long ago a window told what its terminal draws for the doctor still to judge it
 const drawnWithin = 30 * 24 * time.Hour
 
-// What the terminals of this computer draw and why that way was picked, as their windows last told: GNU screen, which passes no image on;
-// tmux, which passes kitty's images on to kitty and Ghostty only while its allow-passthrough option is on. A protocol a terminal refused;
-// Images set to a way a terminal does not draw. And a terminal that did not answer what it draws
+// graphics reports how each terminal on this computer draws images, and why, from the last report of each window. GNU screen blocks
+// images, and tmux forwards kitty's images only to kitty and Ghostty while its allow-passthrough option is on. It also reports protocols
+// that a terminal refused, an Images setting unsupported by a terminal, and terminals that did not report their image support.
 func graphics(ctx context.Context, cfg *config.Config) ([]doctor.Finding, error) {
 	drawn := app.Drawn(cfg.Dir())
 	mode := gfx.Mode(cfg.GetString(toolsconfig.InlineImages))

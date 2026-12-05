@@ -38,7 +38,7 @@ func providerState(instance provider.Instance, message *providerv1.Provider, cre
 		}
 		return "Not connected", standing
 	case credential.APIKey == "" && credential.Sign == nil:
-		return "Ready", label + " needs no account."
+		return "Ready", "No account needed."
 	}
 	for _, account := range message.GetAccounts() {
 		if account.GetName() != message.GetUsing() {

@@ -14,9 +14,6 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Rows of one kind /agents lists before it says how many more there are
-const agentRows = 20
-
 // What /agents says: the agents running, the background processes and delegations. Or the spawn pause set, or how delegation stands
 func (a *Agent) Agents(ctx context.Context, id, argument string) (string, error) {
 	self, err := a.run(id)
@@ -70,11 +67,8 @@ func (a *Agent) Agents(ctx context.Context, id, argument string) (string, error)
 		busy = append(busy, row)
 	}
 	lines = append(lines, "**Agents replying:** "+strs.Number(float64(len(busy))))
-	for i, row := range capped(busy) {
-		if i < agentRows {
-			row = fmt.Sprintf("%d. %s", i+1, row)
-		}
-		lines = append(lines, row)
+	for i, row := range busy {
+		lines = append(lines, fmt.Sprintf("%d. %s", i+1, row))
 	}
 	var processes []string
 	if a.terminal != nil {
@@ -82,29 +76,21 @@ func (a *Agent) Agents(ctx context.Context, id, argument string) (string, error)
 			// Only the processes of this session's profile, whose sessions started them
 			if view.Status == "running" && view.Profile == self.profileName() {
 				processes = append(processes, fmt.Sprintf("- `%s` · running for %s · `%s`", view.ID, strs.About(now.Sub(view.Started)),
-					strs.Clip(strs.Line(view.Command), 90)))
+					strs.Line(view.Command)))
 			}
 		}
 	}
 	lines = append(lines, "", "**Background processes running:** "+strs.Number(float64(len(processes))))
-	lines = append(lines, capped(processes)...)
+	lines = append(lines, processes...)
 	units := a.async.listed(self.profileName())
 	if len(units) > 0 {
 		lines = append(lines, "", "**Subagents working in the background:** "+strs.Number(float64(len(units))))
-		lines = append(lines, capped(units)...)
+		lines = append(lines, units...)
 	}
 	if len(busy) == 0 && len(processes) == 0 && len(units) == 0 {
 		lines = append(lines, "", "No agent, subagent or background process is working right now.")
 	}
 	return strings.Join(lines, "\n"), nil
-}
-
-// Rows up to the cap, the rest counted
-func capped(rows []string) []string {
-	if len(rows) <= agentRows {
-		return rows
-	}
-	return append(slices.Clone(rows[:agentRows]), "And "+strs.Number(float64(len(rows)-agentRows))+" more")
 }
 
 // Lines of the background units the sessions of the profile run: their id and goal, how long they went quiet, and each subagent's calls
@@ -139,7 +125,7 @@ func (g *delegations) listed(profile string) []string {
 			row += " · quiet for " + strs.About(quiet)
 		}
 		if len(u.b.tasks) > 0 {
-			row += " · " + strs.Clip(strs.Line(u.b.tasks[0].goal), 70)
+			row += " · " + strs.Line(u.b.tasks[0].goal)
 		}
 		lines = append(lines, row)
 		lines = append(lines, children...)
@@ -244,10 +230,5 @@ func (a *Agent) SteerMessage(ctx context.Context, id, text string) (string, erro
 	if err := a.kick(r); err != nil {
 		return "", err
 	}
-	return "No reply is running, so your message is sent as a new one: “" + steerPreview(text) + "”.", nil
-}
-
-// Start of the text a steer's reply quotes
-func steerPreview(text string) string {
-	return strs.Clip(text, 50)
+	return "No reply is running, so your message is sent as a new one: “" + strs.Line(text) + "”.", nil
 }

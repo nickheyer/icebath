@@ -384,7 +384,7 @@ func (p *providers) failed(route provider.Route, model string, err error) error 
 		return failure
 	}
 	return &provider.APIError{Provider: cmp.Or(route.Provider, route.Spec), Model: model, Kind: provider.ErrServer, Own: true,
-		Message: "The extension that carries the requests of " + cmp.Or(route.Provider, route.Spec) + " failed: " + err.Error(), Err: err}
+		Message: "The extension handling " + cmp.Or(route.Provider, route.Spec) + " requests failed: " + err.Error(), Err: err}
 }
 
 func (p *providers) Factories() map[provider.APIMode]provider.Factory {
@@ -600,6 +600,11 @@ func (p *providers) model(ctx context.Context, env *models.Env) (*protocolv1.Pro
 func (p *providers) ContextLength(ctx context.Context, env *models.Env) (int, bool) {
 	model, _, ok := p.model(ctx, env)
 	return int(model.GetContext()), ok && model.GetContext() > 0
+}
+
+func (p *providers) StartShare(ctx context.Context, env *models.Env) (provider.StartShare, bool) {
+	model, _, ok := p.model(ctx, env)
+	return provider.StartShare{Share: model.GetStartShare(), Floor: model.GetStartFloor()}, ok && model.GetStartShare() > 0
 }
 
 func (p *providers) Prices(ctx context.Context, env *models.Env) (map[string]provider.Price, bool) {

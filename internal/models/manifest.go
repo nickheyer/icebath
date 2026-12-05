@@ -253,7 +253,7 @@ func CheckCatalog(raw []byte) error {
 			}
 		}
 		if defaults > 1 {
-			return fmt.Errorf("The provider %s names %d defaults, and a provider has one at most.", kind, defaults)
+			return fmt.Errorf("The provider %s has %d defaults, but a provider can have only a single default.", kind, defaults)
 		}
 	}
 	return nil

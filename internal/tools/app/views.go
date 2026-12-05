@@ -9,11 +9,13 @@ import (
 	"sync/atomic"
 	"time"
 
+	tea "charm.land/bubbletea/v2"
 	"connectrpc.com/connect/v2"
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/nickheyer/icebath/v2/internal/tools"
 	"github.com/nickheyer/icebath/v2/pkg/ui/render"
+	"github.com/nickheyer/icebath/v2/pkg/ui/space"
 	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
 )
 
@@ -52,7 +54,7 @@ type Call struct {
 	Settings map[string]string
 }
 
-// Result shown as rows under a head that folds them
+// Shown is a result shown as rows under a head that folds them.
 type Shown struct {
 	Head string
 	// Head while the rows are folded, Head when empty
@@ -60,9 +62,22 @@ type Shown struct {
 	Rows   []string
 	// The rows show until the user folds them
 	Open bool
+	// Keep is the number of rows that show under the head while it is folded, followed by a row that counts the rest and opens the fold,
+	// for output long by nature. Zero shows the head alone while folded
+	Keep int
+	// Kept lists the files with the full text behind runs of rows, such as a command's whole output when the rows are only the part the
+	// model got. The window reads each file once the fold opens and shows every line in place of its run. It is empty when the rows are the
+	// whole result
+	Kept []KeptText
 	// Pictures among the rows, each drawn before the row it names by the window through the kit's picture element, as its terminal draws
 	// pictures and Images asks. None for rows of text alone
 	Pictures []*Picture
+}
+
+// KeptText is a file that keeps the full text of the rows from From up to To, ordered by From and apart from the other runs.
+type KeptText struct {
+	Path     string
+	From, To int
 }
 
 // Picture of a result and the row it is drawn before
@@ -84,16 +99,22 @@ type Registrant interface {
 // every second and a half while the session works or something docked counts by the second, and otherwise only when the session tells
 // something
 type Dock struct {
-	// Reads what the dock shows of the session, off the UI loop, for the profile of the window that shows it, which may be another than its
-	// window's. nil shows nothing
-	Load func(ctx context.Context, profile, session string) (Docked, error)
+	// Load reads what the dock shows of the window's conversation, off the UI loop, for the profile of the window that shows it, which may be
+	// another than its window's. Sessions has every session the conversation went through, oldest first and the one the window shows now
+	// last, so what the earlier sessions left stays in the dock after a compression continued the conversation in a new session. nil shows
+	// nothing
+	Load func(ctx context.Context, profile string, sessions []string) (Docked, error)
+	// Screen is the screen that a click on the dock's head opens, which lists everything the dock shows. It is empty when the head opens
+	// nothing.
+	Screen string
 }
 
 // What a dock shows of a session at a moment
 type Docked interface {
-	// Rows at the width, at most limit of what it lists, one line when folded. None when there is nothing to show. Asked on the UI loop on
-	// every frame the window is drawn, so it lays out what Load read and reads nothing itself
-	Rows(width, limit int, now time.Time, t theme.Theme, folded bool) []string
+	// Rows returns the dock's rows at the width: its head, which always shows, and every row it lists under the head, which the window
+	// scrolls beside a scrollbar when they run past the dock's share of rows. A folded dock is only its head. It returns nil when there is
+	// nothing to show. The window asks on the UI loop on every frame it draws, so Rows lays out what Load read without reading anything.
+	Rows(width int, now time.Time, t theme.Theme, folded bool) (head, items []string)
 	// Whether something it shows counts by the second, such as a process still running
 	Live(now time.Time) bool
 }
@@ -158,15 +179,21 @@ const (
 	bandLeavesRows = 4
 )
 
-// Room a stack of boxes cols wide and height high takes beside a transcript of the width and rows: the columns of a gutter at its right,
-// the stack at its foot, while the transcript keeps 72 columns. Otherwise the rows of a band under it while it keeps 24 columns and 4 rows;
-// none when it fits neither way
+// FlankPad is the number of blank columns at the left side of the boxes beside a transcript, the same blank that separates the
+// transcript's text and its scrollbar.
+const FlankPad = space.Rail - 1
+
+// Room returns the room that a stack of boxes cols wide and height high takes beside a transcript with the width and rows: a gutter's
+// columns at the transcript's right while the transcript keeps gutterLeaves columns, with FlankPad blank columns at the stack's left and the
+// gutter's own scrollbar rail at its right, so a stack taller than the rows scrolls beside its scrollbar. Otherwise it returns a band's rows
+// under the transcript while the transcript keeps bandLeaves columns and bandLeavesRows rows, and zero when the stack fits neither way.
 func Room(width, rows, cols, height int) (gutter, band int) {
+	side := FlankPad + cols + space.Rail
 	switch {
 	case cols <= 0 || height <= 0:
-	case width-cols-2 >= gutterLeaves && rows >= height:
-		return cols + 2, 0
-	case width-cols-2 >= bandLeaves && rows-height >= bandLeavesRows:
+	case width-side >= gutterLeaves:
+		return side, 0
+	case width-cols-2*FlankPad >= bandLeaves && rows-height >= bandLeavesRows:
 		return 0, height
 	}
 	return 0, 0
@@ -178,11 +205,25 @@ type Seated interface {
 	Seated(x, y int, shown bool)
 }
 
-// Corners of the transcript a window lays boxes over, by the place each is
-var corners = []struct {
+// cornerAt is a transcript corner for boxes, with its place.
+type cornerAt struct {
 	place  string
 	corner render.Corner
-}{{TopLeft, render.TopLeft}, {TopRight, render.TopRight}, {BottomLeft, render.BottomLeft}, {BottomRight, render.BottomRight}}
+}
+
+// corners lists every transcript corner for boxes.
+var corners = []cornerAt{{TopLeft, render.TopLeft}, {TopRight, render.TopRight}, {BottomLeft, render.BottomLeft}, {BottomRight, render.BottomRight}}
+
+// Pointed is an Ambient with boxes that take the pointer, such as a box with lines that scroll beside its own scrollbar. Each method gets
+// a cell counted from the first cell in the ambient's last drawn rows for the place. A drag that leaves those rows gets cells outside them.
+type Pointed interface {
+	// Pointer delivers a mouse message at the cell and reports whether what the ambient shows changed
+	Pointer(place string, x, y int, msg tea.MouseMsg) bool
+	// Grabs reports whether a press at the cell grabs a control, such as a scrollbar thumb, so the drag goes to the ambient
+	Grabs(place string, x, y int) bool
+	// Hover puts the pointer on the cell, or off every box for -1, -1, and reports whether what the ambient shows changed
+	Hover(place string, x, y int) bool
+}
 
 // What a window shows around its transcript besides the docks of its session, such as the ambient widgets of extensions. Only the window in
 // view, the one focused last, shows it
@@ -217,25 +258,48 @@ func (r *Registry) Ambients(conn *connect.Client) []Ambient {
 	return out
 }
 
-// Sizes a surround keeps the rows of before it lets go of them all, as a window drawn at many sizes in turn would grow it without end
-const surroundKept = 32
-
 // What the ambients show around a window: their rows kept and drawn again only once one of them changed, or at a size or look not drawn yet
 type Surround struct {
 	ambients []Ambient
-	// Versions of the ambients the kept rows were drawn at, and those rows by where, at what size and in what look
+	// seen has each ambient's version for the kept rows, and kept has the rows by place with their size and look. A place keeps only the
+	// rows for its last size, so each ambient's notes from its last drawing, such as the box spots for the pointer, always match the screen
 	seen []uint64
-	kept map[surroundAt][]string
-	// Where the boxes of each ambient beside the transcript were last laid in the stack of them: the row each starts at and the columns
-	// each leaves at its left, the stack being as wide as its widest
-	seats [][2]int
+	kept map[string]surroundRows
+	// seats has each ambient's last spot in the stack of boxes beside the transcript: its first row, its blank columns at the left side in a
+	// stack as wide as its widest box, and its rows
+	seats [][3]int
+	// areas has each ambient's last laid rows around the transcript by region: the corners over the transcript's rows, and each dock's band.
+	// held is the area with the ambient that has a drag, and it is nil between drags. lit is the area under the pointer at its last move.
+	areas     map[string][]area
+	held, lit *area
 }
 
-// Where and how the rows of a surround were drawn
+// surroundRows is a place's rows as drawn at a size and in a look, every ambient's rows one after the other, with the number of rows each
+// ambient gave.
+type surroundRows struct {
+	at     surroundAt
+	rows   []string
+	counts []int
+}
+
+// area is where one ambient's rows for a place were laid in a region around the transcript: the ambient, the place, and the rectangle in
+// the region's cells.
+type area struct {
+	ambient    int
+	place      string
+	x, y, w, h int
+}
+
+// RegionCorners is the region over the transcript's rows, where the corner boxes are laid. Each dock's band is a region too, by the dock's
+// place.
+const RegionCorners = "corners"
+
+// surroundAt keys a surround's drawn rows: their place, size and look, and the margin's columns for a corner stack with its margin.
 type surroundAt struct {
 	place       string
 	width, rows int
 	look        theme.ID
+	inset       int
 }
 
 func NewSurround(ambients []Ambient) *Surround {
@@ -264,24 +328,136 @@ func (s *Surround) Awake() bool {
 	return !s.Empty() && slices.ContainsFunc(s.ambients, Ambient.Awake)
 }
 
-// Rows of the place at the width with the rows given under it, those of every ambient one after the other
-func (s *Surround) rows(place string, width, rows int, t theme.Theme) []string {
-	if s.stale() || len(s.kept) >= surroundKept {
+// rows returns the place's rows at the width with the rows given under it, every ambient's rows one after the other, and each ambient's row
+// count.
+func (s *Surround) rows(place string, width, rows int, t theme.Theme) surroundRows {
+	if s.stale() {
 		clear(s.kept)
 	}
 	at := surroundAt{place: place, width: width, rows: rows, look: t.ID()}
-	if kept, ok := s.kept[at]; ok {
+	if kept, ok := s.kept[place]; ok && kept.at == at {
 		return kept
 	}
-	var out []string
+	out := surroundRows{at: at}
 	for _, ambient := range s.ambients {
-		out = append(out, ambient.Rows(place, width, rows, t)...)
+		given := ambient.Rows(place, width, rows, t)
+		out.rows = append(out.rows, given...)
+		out.counts = append(out.counts, len(given))
 	}
 	if s.kept == nil {
-		s.kept = map[surroundAt][]string{}
+		s.kept = map[string]surroundRows{}
 	}
-	s.kept[at] = out
+	s.kept[place] = out
 	return out
+}
+
+// place notes where a place's rows were laid in a region: from the region's cell x, y, w columns wide, each ambient's rows under the one
+// before.
+func (s *Surround) place(region, place string, drawn surroundRows, x, y, w int) {
+	if s.areas == nil {
+		s.areas = map[string][]area{}
+	}
+	for i, n := range drawn.counts {
+		if n > 0 {
+			s.areas[region] = append(s.areas[region], area{ambient: i, place: place, x: x, y: y, w: w, h: n})
+		}
+		y += n
+	}
+}
+
+// areaAt returns the area laid on the region's cell x, y, nil when none is there.
+func (s *Surround) areaAt(region string, x, y int) *area {
+	for i := range s.areas[region] {
+		a := &s.areas[region][i]
+		if x >= a.x && x < a.x+a.w && y >= a.y && y < a.y+a.h {
+			return a
+		}
+	}
+	return nil
+}
+
+// pointed returns the area's ambient when it takes the pointer.
+func (s *Surround) pointed(a *area) (Pointed, bool) {
+	if a == nil || a.ambient >= len(s.ambients) {
+		return nil, false
+	}
+	p, ok := s.ambients[a.ambient].(Pointed)
+	return p, ok
+}
+
+// On reports whether the region's cell x, y lies on an ambient's rows that take the pointer, as last laid.
+func (s *Surround) On(region string, x, y int) bool {
+	if s.Empty() {
+		return false
+	}
+	_, ok := s.pointed(s.areaAt(region, x, y))
+	return ok
+}
+
+// Pointer delivers a mouse message at the region's cell x, y to the ambient with rows there. A move or a release goes to the ambient that
+// has a drag, wherever the pointer is. It reports whether the ambients changed. A press that the ambient grabs keeps the drag with that
+// ambient until the button comes up.
+func (s *Surround) Pointer(region string, x, y int, msg tea.MouseMsg) bool {
+	if s.Empty() {
+		return false
+	}
+	switch msg.(type) {
+	case tea.MouseMotionMsg, tea.MouseReleaseMsg:
+		a := s.held
+		if a == nil {
+			return false
+		}
+		if _, up := msg.(tea.MouseReleaseMsg); up {
+			s.held = nil
+		}
+		p, ok := s.pointed(a)
+		return ok && p.Pointer(a.place, x-a.x, y-a.y, msg)
+	}
+	a := s.areaAt(region, x, y)
+	p, ok := s.pointed(a)
+	if !ok {
+		return false
+	}
+	if click, pressed := msg.(tea.MouseClickMsg); pressed && click.Button == tea.MouseLeft && p.Grabs(a.place, x-a.x, y-a.y) {
+		held := *a
+		s.held = &held
+	}
+	return p.Pointer(a.place, x-a.x, y-a.y, msg)
+}
+
+// Grabs reports whether a press at the region's cell x, y grabs a control in an ambient's rows, so the drag goes to that ambient.
+func (s *Surround) Grabs(region string, x, y int) bool {
+	if s.Empty() {
+		return false
+	}
+	a := s.areaAt(region, x, y)
+	p, ok := s.pointed(a)
+	return ok && p.Grabs(a.place, x-a.x, y-a.y)
+}
+
+// Hover puts the pointer on the region's cell x, y, or off every ambient's rows when the region is "", and reports whether the ambients
+// changed. The ambient that the pointer left gets the cell -1, -1.
+func (s *Surround) Hover(region string, x, y int) bool {
+	if s.Empty() {
+		return false
+	}
+	var now *area
+	if region != "" {
+		now = s.areaAt(region, x, y)
+	}
+	changed := false
+	if was := s.lit; was != nil && (now == nil || was.ambient != now.ambient || was.place != now.place) {
+		if p, ok := s.pointed(was); ok {
+			changed = p.Hover(was.place, -1, -1)
+		}
+		s.lit = nil
+	}
+	if p, ok := s.pointed(now); ok {
+		lit := *now
+		s.lit = &lit
+		changed = p.Hover(now.place, x-now.x, y-now.y) || changed
+	}
+	return changed
 }
 
 // Whether an ambient changed since its rows were drawn, the versions seen now kept
@@ -298,16 +474,23 @@ func (s *Surround) stale() bool {
 	return changed
 }
 
-// Rows of a dock at the width, those of every ambient one after the other
+// Band returns a dock's rows at the width, every ambient's rows one after the other, and notes them as laid from the first cell in the
+// dock's region, which is the place itself.
 func (s *Surround) Band(place string, width int, t theme.Theme) []string {
 	if s.Empty() {
 		return nil
 	}
-	return s.rows(place, width, 0, t)
+	drawn := s.rows(place, width, 0, t)
+	if s.areas != nil {
+		s.areas[place] = s.areas[place][:0]
+	}
+	s.place(place, place, drawn, 0, 0, width)
+	return drawn.rows
 }
 
-// Boxes of every ambient beside a transcript of the width and rows, one after the other, each row as wide as the widest, and the room they
-// take as Room says. None when they fit neither way
+// Beside returns every ambient's boxes beside a transcript with the width and rows, each ambient's boxes space.Gap blank rows apart from
+// the next ambient's boxes and every row as wide as the widest, and the room they take by Room's measure. When they fit neither way it returns
+// none, and tells every Seated ambient at once that its boxes are not drawn.
 func (s *Surround) Beside(width, rows int, t theme.Theme) (stack []string, gutter, band int) {
 	if s.Empty() {
 		return nil, 0, 0
@@ -316,14 +499,20 @@ func (s *Surround) Beside(width, rows int, t theme.Theme) (stack []string, gutte
 	widths := make([]int, len(s.ambients))
 	cols := 0
 	for i, ambient := range s.ambients {
-		s.seats = append(s.seats, [2]int{len(stack), 0})
-		for _, row := range ambient.Rows(Beside, width, rows, t) {
+		boxes := ambient.Rows(Beside, width, rows, t)
+		if len(stack) > 0 && len(boxes) > 0 {
+			stack = append(stack, make([]string, space.Gap)...)
+		}
+		s.seats = append(s.seats, [3]int{len(stack), 0, len(boxes)})
+		for _, row := range boxes {
 			widths[i] = max(widths[i], ansi.StringWidth(row))
 			stack = append(stack, row)
 		}
 		cols = max(cols, widths[i])
 	}
 	if gutter, band = Room(width, rows, cols, len(stack)); gutter == 0 && band == 0 {
+		s.seats = s.seats[:0]
+		s.Seat(0, 0, 0, 0)
 		return nil, 0, 0
 	}
 	for i := range s.seats {
@@ -335,9 +524,10 @@ func (s *Surround) Beside(width, rows int, t theme.Theme) (stack []string, gutte
 	return stack, gutter, band
 }
 
-// Tells every ambient that is Seated where its boxes beside the transcript are drawn on the screen, the stack of them starting at the
-// cell x, y, or that they are not drawn
-func (s *Surround) Seat(x, y int, shown bool) {
+// Seat gives every Seated ambient its boxes' screen spot beside the transcript. The stack starts at the cell x, y, and only the screen
+// rows from top up to bottom show it, because a stack that scrolls beside its scrollbar shows only some rows. An ambient with boxes wholly
+// outside those rows learns that its boxes are not drawn, and so does every ambient when no row shows.
+func (s *Surround) Seat(x, y, top, bottom int) {
 	if s.Empty() {
 		return
 	}
@@ -346,7 +536,7 @@ func (s *Surround) Seat(x, y int, shown bool) {
 		if !ok {
 			continue
 		}
-		if !shown || i >= len(s.seats) {
+		if i >= len(s.seats) || s.seats[i][2] == 0 || y+s.seats[i][0] >= bottom || y+s.seats[i][0]+s.seats[i][2] <= top {
 			seated.Seated(0, 0, false)
 			continue
 		}
@@ -354,18 +544,78 @@ func (s *Surround) Seat(x, y int, shown bool) {
 	}
 }
 
-// Rows of a transcript with the boxes of every corner laid over them, a corner's stack cut to the rows there are. The rows given are
-// left as they are
-func (s *Surround) Corners(body []string, width int, t theme.Theme) []string {
+// Corners returns the transcript rows with every corner's boxes laid over them, and leaves the given rows unchanged. Each corner stack
+// takes a margin of blank cells on the sides that face the transcript: inset columns beside it and space.InsetY rows above or under it.
+// The margin hides the transcript text there, so no text meets a box edge. A stack that does not fit the rows and the width with its
+// margin is left out whole. Corners notes each ambient's box spots in the RegionCorners region, which has the same cells as the transcript's
+// rows.
+func (s *Surround) Corners(body []string, width, inset int, t theme.Theme) []string {
 	if s.Empty() {
 		return body
 	}
+	if s.areas != nil {
+		s.areas[RegionCorners] = s.areas[RegionCorners][:0]
+	}
 	for _, c := range corners {
-		if stack := s.rows(c.place, width, len(body), t); len(stack) > 0 {
-			body = render.Lay(body, stack, c.corner, width)
+		stack := s.margined(c, width, len(body), inset, t)
+		if len(stack) == 0 {
+			continue
 		}
+		body = render.Lay(body, stack, c.corner, width)
+		// The boxes start past the margin on the sides that face the transcript
+		cols := ansi.StringWidth(stack[0])
+		x, y := 0, 0
+		if c.corner == render.TopRight || c.corner == render.BottomRight {
+			x = width - cols + inset
+		}
+		if c.corner == render.BottomLeft || c.corner == render.BottomRight {
+			y = len(body) - len(stack) + space.InsetY
+		}
+		s.place(RegionCorners, c.place, s.rows(c.place, width, len(body), t), x, y, cols-inset)
 	}
 	return body
+}
+
+// margined returns a corner stack with its margin, cached with the stack's rows until they change. It returns nil when the stack and its
+// margin do not fit in rows rows and width columns.
+func (s *Surround) margined(c cornerAt, width, rows, inset int, t theme.Theme) []string {
+	stack := s.rows(c.place, width, rows, t).rows
+	if len(stack) == 0 {
+		return nil
+	}
+	at := surroundAt{place: c.place + ":margin", width: width, rows: rows, look: t.ID(), inset: inset}
+	if kept, ok := s.kept[at.place]; ok && kept.at == at {
+		return kept.rows
+	}
+	cols := 0
+	for _, row := range stack {
+		cols = max(cols, ansi.StringWidth(row))
+	}
+	var out []string
+	if len(stack)+space.InsetY <= rows && cols+inset <= width {
+		side := strings.Repeat(" ", inset)
+		left := c.corner == render.TopLeft || c.corner == render.BottomLeft
+		blank := strings.Repeat(" ", cols+inset)
+		for _, row := range stack {
+			row += strings.Repeat(" ", cols-ansi.StringWidth(row))
+			if left {
+				out = append(out, row+side)
+				continue
+			}
+			out = append(out, side+row)
+		}
+		margin := make([]string, space.InsetY)
+		for i := range margin {
+			margin[i] = blank
+		}
+		if c.corner == render.TopLeft || c.corner == render.TopRight {
+			out = append(out, margin...)
+		} else {
+			out = append(margin, out...)
+		}
+	}
+	s.kept[at.place] = surroundRows{at: at, rows: out}
+	return out
 }
 
 // Keys of every setting the views read

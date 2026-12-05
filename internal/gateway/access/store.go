@@ -122,9 +122,9 @@ func Folder(cfg *config.Config) string {
 	return filepath.Join(cfg.ProfileDir(cfg.Profile()), folder)
 }
 
-// The file of the name as it stands, read again only when its version changed since, and on each load while it changed a moment ago, as a
-// change right after it may keep its version: who may write must never be read from a file older than it is. A file that is missing holds
-// nothing, and one that does not read is an error that names it
+// load returns the named file's current contents. It reads the file again only when its version changed, and on every load shortly after
+// a change, because a change right after another may keep the version: access must never be read from an outdated file. A missing file
+// is empty, and an unreadable one is an error that names it.
 func load[T any](s *store, name string) (T, error) {
 	var zero T
 	path := filepath.Join(s.dir, name)
@@ -150,7 +150,7 @@ func load[T any](s *store, name string) (T, error) {
 	var held T
 	if len(bytes.TrimSpace(data)) > 0 {
 		if err := json.Unmarshal(data, &held); err != nil {
-			return zero, fmt.Errorf("The file %s can't be read: %v. Fix or move it, then try again.", fsx.Tilde(path), err)
+			return zero, fmt.Errorf("The file %s can't be read: %v. Fix or move it, then try again.", filepath.Clean(path), err)
 		}
 	}
 	s.mu.Lock()
@@ -205,8 +205,8 @@ func (s *store) people() (people, error) {
 	return load[people](s, peopleFile)
 }
 
-// Changes the people and what waits under the lock of the folder, saving each when change returned no error and changed it. The values
-// handed to change are its own to write in
+// change applies the change function to the people and pending codes under the folder lock, and saves each file the function modified
+// when it returns without an error. The function owns the values it receives and may write to them.
 func (s *store) change(ctx context.Context, change func(p *people, w *waiting) error) error {
 	release, err := s.lock(ctx)
 	if err != nil {

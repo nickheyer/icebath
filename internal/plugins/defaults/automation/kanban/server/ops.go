@@ -429,7 +429,7 @@ func (v *Verbs) assignees(c *call) (string, error) {
 		return jsonText(out)
 	}
 	if len(found) == 0 {
-		return "(no profiles, create one on the Profiles screen, /profiles)", nil
+		return "(no profiles yet)", nil
 	}
 	lines := []string{fmt.Sprintf("%-20s  %-8s  COUNTS", "NAME", "ON DISK")}
 	for _, assignee := range found {
@@ -550,10 +550,10 @@ func (v *Verbs) runs(c *call) (string, error) {
 		lines = append(lines, fmt.Sprintf("%3d  %-12s  %-16s  %8s  %s", number, outcome, cmp.Or(run.Profile, "-"), took(ended.Sub(run.Started)),
 			when(run.Started)))
 		if run.Summary != "" {
-			lines = append(lines, "     → "+opening(run.Summary, 100))
+			lines = append(lines, indented("     → ", run.Summary))
 		}
 		if run.Error != "" {
-			lines = append(lines, "     ✖ "+opening(run.Error, 100))
+			lines = append(lines, indented("     ✖ ", run.Error))
 		}
 	}
 	return strings.Join(lines, "\n"), nil
@@ -704,7 +704,7 @@ func (v *Verbs) target(c *call) (board.Subscription, string, error) {
 		return board.Subscription{}, "", err
 	}
 	return board.Subscription{Place: app, Chat: chat, Thread: thread, Kind: strings.ToLower(c.Value("kind")), Profile: as,
-		Mode: board.ModeNotify}, fmt.Sprintf("in the chat %s of %s", chat, app), nil
+		Mode: board.ModeNotify}, fmt.Sprintf("in the %s chat %s", app, chat), nil
 }
 
 // Has the chat or the session the words were typed in follow the task, or the one the words name
@@ -719,7 +719,7 @@ func (v *Verbs) subscribe(c *call) (string, error) {
 		return "", err
 	case where == "":
 		return "", errors.New("There is no chat or session here to follow the task. Run /kanban subscribe in the chat or session to notify, or " +
-			"set one with --app and --chat, or with --session.")
+			"give a chat with --app and --chat, or a session with --session.")
 	}
 	sub.Task = id
 	if mode := c.Value("mode"); mode != "" {
@@ -988,12 +988,12 @@ func (v *Verbs) repair(c *call) (string, error) {
 		return strings.Join(append(lines, "  integrity_check now ok."), "\n"), nil
 	}
 	lines := []string{report.File + ": CORRUPT."}
-	for _, message := range report.Messages[:min(len(report.Messages), 10)] {
+	for _, message := range report.Messages {
 		lines = append(lines, "  "+message)
 	}
 	if len(report.Reindexed) > 0 {
 		lines = append(lines, "  REINDEX ("+strings.Join(report.Reindexed, ", ")+") attempted but integrity_check is still failing:")
-		for _, message := range report.After[:min(len(report.After), 10)] {
+		for _, message := range report.After {
 			lines = append(lines, "    "+message)
 		}
 	} else {

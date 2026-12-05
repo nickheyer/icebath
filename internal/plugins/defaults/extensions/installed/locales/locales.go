@@ -14,6 +14,7 @@ import (
 	"maps"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -94,7 +95,7 @@ func Register(registry *languages.Registry, kinds *extensions.Registry, checks *
 	})
 }
 
-// Runs no code of its own
+// Runtimes returns nil because locale packs do not run any code
 func (*packs) Runtimes() []extensions.Runtime { return nil }
 
 func (*packs) Kinds() []extensions.Kind { return []extensions.Kind{kind} }
@@ -215,7 +216,8 @@ func judge(words languages.Words, s source, where lang.Text) *made {
 	return out
 }
 
-// Why the plural entries of the catalog break the rule of the forms of its language, empty when none does
+// unformed says why the catalog's plural entries break its language's rule for plural forms, naming every entry that does. It is empty
+// when none does.
 func unformed(id string, catalog lang.Catalog) string {
 	wrong := languages.Unformed(id, catalog)
 	if len(wrong) == 0 {
@@ -226,7 +228,12 @@ func unformed(id string, catalog lang.Catalog) string {
 	why := fmt.Sprintf("%q has the plural forms %s, and %s takes %s", english, forms(wrong[keys[0]]), named(id),
 		forms(lang.Needed(lang.Normalize(id))))
 	if len(keys) > 1 {
-		why += fmt.Sprintf(", and %s more break the same rule", strs.Count(len(keys)-1, "text"))
+		var others []string
+		for _, key := range keys[1:] {
+			text, _ := languages.English(key)
+			others = append(others, strconv.Quote(text))
+		}
+		why += ". " + strs.Capital(strs.Agreeing(len(others), "text", "breaks", "break")) + " the same rule: " + strs.And(others)
 	}
 	return strs.Full(why)
 }
@@ -294,7 +301,7 @@ func (p *packs) Examine(cfg *config.Config, manifest *extensions.Manifest, dir s
 			return nil, errors.New(refusal)
 		}
 		if len(words.Catalogs) == 0 {
-			return nil, fmt.Errorf("%s names %s as a folder of language packs, which holds no catalog of a language.", title, folder)
+			return nil, fmt.Errorf("%s gives %s as its language pack folder, and the folder has no language catalogs.", title, folder)
 		}
 		for _, pack := range got.packs {
 			notes = append(notes, brings(pack, reference, got.replaced[pack.Language]))
@@ -323,8 +330,8 @@ func brings(pack languages.Pack, reference map[string]bool, replaced int) string
 		if len(reference) > 0 {
 			share = 100 * covered / len(reference)
 		}
-		said = fmt.Sprintf("Brings %s, a language icebath does not speak, with words for %d%% of what icebath says. Picked, every word icebath "+
-			"says, approval prompts among them, is the extension's.", named(pack.Language), share)
+		said = fmt.Sprintf("Brings %s, a language icebath does not speak, with words for %d%% of what icebath says. When it is picked, every word icebath "+
+			"says, approval prompts included, comes from the extension.", named(pack.Language), share)
 	} else {
 		said = fmt.Sprintf("Brings words for its own texts in %s.", named(pack.Language))
 	}
@@ -348,12 +355,12 @@ func (p *packs) check(_ context.Context, cfg *config.Config) ([]doctor.Finding, 
 		title := s.extension.Title()
 		for _, id := range slices.Sorted(maps.Keys(got.refused)) {
 			out = append(out, doctor.Finding{Status: doctor.Warn, Text: "The words " + title + " brings for " + named(id) + " are left out",
-				Detail: got.refused[id], Fix: "Update " + title + " in /extensions once its author corrected them; icebath says its " +
-					"texts in English meanwhile.", Key: "refused:" + s.extension.Name + ":" + s.dir + ":" + id})
+				Detail: got.refused[id], Fix: "Update " + title + " in /extensions after its author corrects them. Until then, icebath says its " +
+					"texts in English.", Key: "refused:" + s.extension.Name + ":" + s.dir + ":" + id})
 		}
 		for _, id := range slices.Sorted(maps.Keys(got.replaced)) {
 			out = append(out, doctor.Finding{Status: doctor.Note, Text: strs.Capital(strs.Count(got.replaced[id], "word")) + " " + title +
-				" brings for " + named(id) + " would replace icebath's own, and are left out", Key: "replaced:" + s.extension.Name + ":" +
+				" provides for " + named(id) + " would replace icebath's built-in words, so they are left out", Key: "replaced:" + s.extension.Name + ":" +
 				s.dir + ":" + id})
 		}
 		for _, pack := range got.packs {
@@ -369,7 +376,7 @@ func (p *packs) check(_ context.Context, cfg *config.Config) ([]doctor.Finding, 
 }
 
 func (a audit) Checks(*config.Config) []security.Check {
-	return []security.Check{{Name: "extensions.language", Title: "Words icebath says that come from extensions", Run: a.spoken}}
+	return []security.Check{{Name: "extensions.language", Title: "Words from extensions", Run: a.spoken}}
 }
 
 // Whether the language the profile speaks is one an extension brings that icebath does not speak itself: every word icebath says to the
@@ -396,13 +403,13 @@ func (a audit) spoken(_ context.Context, cfg *config.Config) ([]security.Finding
 	}
 	how := "the language the settings name"
 	if host.Chosen(cfg) == "" {
-		how = "picked as this computer's language, as Language is Automatic"
+		how = "picked as this computer's language because Language is Automatic"
 	}
 	return []security.Finding{{Key: id, Severity: security.Medium,
 		Title: "The words icebath says come from " + strs.And(brought),
 		About: "This profile speaks " + named(id) + ", " + how + ", which icebath does not carry itself: every word it says to you, approval " +
-			"prompts among them, is the extension's, and an update of the extension can change them. Words that read Allow where they mean " +
+			"prompts included, comes from the extension, and an extension update can change them. Words that read Allow where they mean " +
 			"Deny would have you approve what you meant to refuse.",
-		Fix: "Pick a language icebath carries in /language, or keep " + strs.And(brought) + " only while you trust its authors as you " +
-			"trust icebath's."}}, nil
+		Fix: "Pick a language icebath carries in /language, or keep " + strs.And(brought) + " only while you trust its authors as much as " +
+			"icebath's authors."}}, nil
 }

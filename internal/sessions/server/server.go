@@ -36,9 +36,6 @@ const saveChunk = 1 << 20
 // Days insights read when the request names none
 const insightDays = 30
 
-// Conversations of another agent a listing of them holds when the request names no limit
-const importable = 50
-
 // Sessions of a backup a restore stores at a time
 const restoreBatch = 20
 
@@ -115,7 +112,7 @@ func (s *service) resolved(ctx context.Context, store sessions.Store, name, ref 
 	}
 	session, err := store.Resolve(ctx, profile, ref)
 	if errors.Is(err, sessions.ErrNotFound) {
-		return nil, connect.NewError(connect.CodeNotFound, "No session of "+profile+" matches “"+strings.TrimSpace(ref)+"”. Your sessions are in /sessions.")
+		return nil, connect.NewError(connect.CodeNotFound, "No session in "+profile+" matches “"+strings.TrimSpace(ref)+"”. Your sessions are in /sessions.")
 	}
 	return session, failure(err)
 }
@@ -500,11 +497,11 @@ func (s *service) Importable(ctx context.Context, request *sessionsv1.Importable
 	}
 	importer, ok := s.sessions.Importer(request.GetImporter())
 	if !ok {
-		return nil, connect.NewError(connect.CodeNotFound, "icebath imports no agent named "+request.GetImporter()+".")
+		return nil, connect.NewError(connect.CodeNotFound, "icebath does not import sessions from an agent named "+request.GetImporter()+".")
 	}
 	root := importer.Root(cfg.Getenv)
 	response := &sessionsv1.ImportableResponse{Folder: root}
-	for _, f := range importer.Discover(root, cmp.Or(int(request.GetLimit()), importable)) {
+	for _, f := range importer.Discover(root, int(request.GetLimit())) {
 		response.Sessions = append(response.Sessions, &sessionsv1.Importable{Path: f.Path, Title: f.Title, Directory: f.Directory,
 			Modified: timestamppb.New(f.Modified), Messages: int32(f.Turns())})
 	}
@@ -526,7 +523,7 @@ func (s *service) Adopt(ctx context.Context, request *sessionsv1.AdoptRequest) (
 	if name := request.GetImporter(); name != "" {
 		importer, ok := s.sessions.Importer(name)
 		if !ok {
-			return nil, connect.NewError(connect.CodeNotFound, "icebath imports no agent named "+name+".")
+			return nil, connect.NewError(connect.CodeNotFound, "icebath does not import sessions from an agent named "+name+".")
 		}
 		claimed = []sessions.Importer{importer}
 	}

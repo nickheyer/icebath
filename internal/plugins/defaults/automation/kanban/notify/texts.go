@@ -26,36 +26,36 @@ var wakes = []string{board.EventCompleted, board.EventGaveUp, board.EventCrashed
 // What a ping says of one event: its line, and what a wake of the session that follows the task carries of it, empty for nothing
 type told struct {
 	line string
-	// First line of the handoff, and the words of the reviewer who asked for changes
+	// The full handoff, and the words from the reviewer who asked for changes
 	handoff, review string
 }
 
 // What a follow is pinged with for the event of the task on the board. false for a kind it is told of in silence
 func ping(slug string, task board.Task, event board.Event) (told, bool) {
-	title, named := strs.Head(task.Title, 120), head(slug, task)
+	title, named := task.Title, head(slug, task)
 	payload := event.Payload
 	switch event.Kind {
 	case board.EventCompleted:
 		handoff := ""
 		if summary := value(payload, "summary"); summary != nil {
-			handoff = firstLine(text(summary), 200)
+			handoff = strings.TrimSpace(text(summary))
 		} else if task.Result != "" {
-			handoff = firstLine(task.Result, 160)
+			handoff = strings.TrimSpace(task.Result)
 		}
 		return told{line: "✔ " + named + " done — " + title + below(handoff), handoff: handoff}, true
 	case board.EventReview:
-		shown, handoff := "", ""
+		handoff := ""
 		if summary := value(payload, "summary"); summary != nil {
-			shown, handoff = strs.Head(text(summary), 200), firstLine(text(summary), 200)
+			handoff = strings.TrimSpace(text(summary))
 		}
-		return told{line: "👀 " + named + " ready for review — " + title + below(shown), handoff: handoff}, true
+		return told{line: "👀 " + named + " ready for review — " + title + below(handoff), handoff: handoff}, true
 	case board.EventChanges:
-		reason := cmp.Or(reviewed(payload["reason"], 160), "reviewer feedback requires changes")
+		reason := cmp.Or(reviewed(payload["reason"]), "reviewer feedback requires changes")
 		provenance := ""
-		if reviewer := reviewed(payload["reviewer"], 48); reviewer != "" {
+		if reviewer := reviewed(payload["reviewer"]); reviewer != "" {
 			provenance = " — reviewer @" + reviewer
 		}
-		if implementer := reviewed(payload["implementer"], 48); implementer != "" {
+		if implementer := reviewed(payload["implementer"]); implementer != "" {
 			provenance += " → implementer @" + implementer
 		}
 		return told{line: "🛑 " + tag(slug) + "Kanban " + task.ID + " review requested changes/BLOCK: " + reason + provenance,
@@ -65,14 +65,14 @@ func ping(slug string, task board.Task, event board.Event) (told, bool) {
 		if kind, _ := payload["kind"].(string); kind == board.NeedsInput {
 			why = "needs a human decision"
 		}
-		recurrences := clip(payload, "recurrences", " (blocked %sx for the same cause)", 200)
-		return told{line: "🛑 " + named + " routed to TRIAGE — " + why + recurrences + clip(payload, "reason", ": %s", 160)}, true
+		recurrences := filled(payload, "recurrences", " (blocked %sx for the same cause)")
+		return told{line: "🛑 " + named + " routed to TRIAGE — " + why + recurrences + filled(payload, "reason", ": %s")}, true
 	case board.EventGaveUp:
 		count := "it kept failing"
 		if times := value(payload, "failures"); times != nil {
 			count = fmt.Sprintf("it failed %d times in a row", whole(times))
 		}
-		last := clip(payload, "error", " (last: %s)", 160)
+		last := filled(payload, "error", " (last: %s)")
 		return told{line: "⛔ " + named + " is now blocked: " + count + last + ". Fix the cause, then /kanban unblock " + task.ID +
 			" (or /kanban reassign " + task.ID + " <profile>). Its log: /kanban log " + task.ID + "."}, true
 	case board.EventTimedOut:
@@ -82,7 +82,7 @@ func ping(slug string, task board.Task, event board.Event) (told, bool) {
 		}
 		return told{line: "⏱ " + named + " ran past " + span + " and was stopped. It will be retried automatically."}, true
 	case board.EventBlocked:
-		return told{line: "⏸ " + named + " blocked" + clip(payload, "reason", ": %s", 160)}, true
+		return told{line: "⏸ " + named + " blocked" + filled(payload, "reason", ": %s")}, true
 	case board.EventCrashed:
 		return told{line: "✖ " + named + ": its worker stopped unexpectedly. It will be retried automatically."}, true
 	case board.EventStatus:
@@ -167,7 +167,7 @@ func wake(slug string, task board.Task, events []board.Event) string {
 	if task.Assignee != "" {
 		assignee = "@" + task.Assignee
 	}
-	out := "[kanban] Task " + task.ID + " " + strings.Join(status, ", ") + ".\nTitle: " + strs.Head(task.Title, 120) + "\nAssignee: " +
+	out := "[kanban] Task " + task.ID + " " + strings.Join(status, ", ") + ".\nTitle: " + task.Title + "\nAssignee: " +
 		assignee + "\nBoard: " + slug + "\n\nCheck the result or decide the next step."
 	if handoff != "" {
 		out += "\nResult: " + handoff
@@ -199,9 +199,9 @@ func trouble(event board.Event) bool {
 // Paths of this computer a reviewer's words may name, from the start of a word
 var localPath = regexp.MustCompile(`/(?:Users|home|private|tmp|var|etc|workspace)/[^\s,;]+|[A-Za-z]:\\[^\s,;]+`)
 
-// Words of a reviewer as a chat is shown them: their secrets masked, the values of secret named assignments such as password=... among
-// them, each path of this computer they name shown as [local path], on one line and at most limit characters
-func reviewed(said any, limit int) string {
+// reviewed gives a reviewer's words for a chat, in full on one line: their secrets masked, including the values of secret named assignments
+// such as password=..., and each local path shown as [local path].
+func reviewed(said any) string {
 	words := redact.File(text(said), true)
 	var out strings.Builder
 	last := 0
@@ -216,16 +216,16 @@ func reviewed(said any, limit int) string {
 		last = at[1]
 	}
 	out.WriteString(words[last:])
-	return strs.Fit(strs.Line(out.String()), limit, "...")
+	return strs.Line(out.String())
 }
 
-// The form filled with the first limit characters of the value the payload holds under the key, nothing when it holds none
-func clip(payload map[string]any, key, form string, limit int) string {
+// filled gives the form filled with the full value the payload has under the key, and nothing when the payload has no value there.
+func filled(payload map[string]any, key, form string) string {
 	given := value(payload, key)
 	if given == nil {
 		return ""
 	}
-	return fmt.Sprintf(form, strs.Head(text(given), limit))
+	return fmt.Sprintf(form, text(given))
 }
 
 // Value the payload holds under the key when it is set: true, a number other than zero, or text, a list or an object that is not empty;
@@ -279,10 +279,4 @@ func whole(given any) int {
 		return n
 	}
 	return 0
-}
-
-// First line of the text once trimmed, at most limit characters
-func firstLine(s string, limit int) string {
-	line, _, _ := strings.Cut(strings.TrimSpace(s), "\n")
-	return strs.Head(strings.TrimRight(line, "\r"), limit)
 }

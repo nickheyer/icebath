@@ -36,13 +36,6 @@ func (p *page) variablesPage(name string) tea.Cmd {
 		Context: cards.HubContext,
 		Primary: "hub.use",
 		Pick:    true,
-		Intro: func() []string {
-			lines := []string{"The variables " + label + " fills, each from the reference that holds its value."}
-			if len(bindings) == 0 {
-				lines = append(lines, "No variables yet.")
-			}
-			return lines
-		},
 		Columns: []render.Column{{}, {Flex: 1}},
 		Rows: func() [][]string {
 			bindings = nil
@@ -179,7 +172,7 @@ func (p *page) renameVariable(name string, binding *secretsv1.Binding, view *car
 		}
 		value, err := renamedTable(source.GetBindings(), variable, renamed)
 		if err != nil {
-			return p.hub.Fail(err.Error())
+			return p.hub.Fail(tui.Reason(err))
 		}
 		return p.change(func() (*secretsv1.ChangeResponse, error) {
 			request := &configv1.SetRequest{Key: secretsconfig.Of(name, secretsconfig.Env), Value: value, Profile: p.profile}

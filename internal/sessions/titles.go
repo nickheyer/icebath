@@ -11,23 +11,19 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/rivo/uniseg"
-
 	"github.com/nickheyer/icebath/v2/internal/auxiliary"
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/provider"
+	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 const (
 	// Longest title a session keeps
 	MaxTitle = 100
-	// Characters of the opening message a title is made from
+	// Characters of the opening message the title model reads, its budget in the helper's request: a longer message is cut and marked "..."
+	// for it, as a title needs only the start
 	titleInput = 1000
-	// derivedCells is the widest instant title in terminal cells, as a Han character takes two.
-	derivedCells = 48
-	// Widest title the model writes, in terminal cells
-	modelChars = 80
 	// More words than this is an answer, not a title
 	titleWords     = 12
 	titleMaxTokens = 512
@@ -175,46 +171,92 @@ func attachmentOnly(message string) bool {
 	return strings.TrimSpace(contextReference.ReplaceAllString(contextFooter.ReplaceAllString(message, ""), "$1")) == ""
 }
 
-// Text a title is made from: what was typed, with the start of a paste after it when there is one
+// titleSource returns the text a title is made from: what was typed, with the start of a paste after it when there is one, within
+// titleInput characters, each part cut there marked "...".
 func titleSource(message, preview string) string {
 	message = typed(message)
 	if preview = strings.TrimSpace(preview); preview == "" {
-		return strs.Head(message, titleInput)
+		return strs.Clip(message, titleInput)
 	}
 	message = strings.TrimSpace(contextFooter.ReplaceAllString(message, ""))
 	if strings.TrimSpace(attachmentRef.ReplaceAllString(message, "")) == "" {
-		return strs.Head(preview, titleInput)
+		return strs.Clip(preview, titleInput)
 	}
 	budget := min(utf8.RuneCountInString(message), titleInput/2)
 	rest := titleInput - budget - utf8.RuneCountInString(pasteLabel)
 	if rest <= 0 {
-		return strs.Head(message, titleInput)
+		return strs.Clip(message, titleInput)
 	}
-	return strs.Head(message, budget) + pasteLabel + strs.Head(preview, rest)
+	return strs.Clip(message, budget) + pasteLabel + strs.Clip(preview, rest)
 }
 
-// DeriveTitle returns the instant title, the first line fit to title a session, cut near 48 cells.
-// It is empty when nothing can be titled.
+// DeriveTitle returns the instant title, always a whole text: the message's first line fit to title a session when it is at most
+// MaxTitle characters, otherwise that line's first sentence when that is. It is empty when nothing can be titled that way, and the session
+// waits for a title the model writes or the user gives.
 func DeriveTitle(message, preview string) string {
 	if strings.TrimSpace(preview) == "" && attachmentOnly(message) {
 		return ""
 	}
-	line := ""
-	for _, candidate := range strings.Split(titleSource(message, preview), "\n") {
-		if candidate = strs.Line(candidate); titleWorthy(candidate) {
-			line = candidate
-			break
+	// A title is looked for in what was typed, then in the paste after it, in titleSource's order
+	lines := strings.Split(typed(message), "\n")
+	if strings.TrimSpace(preview) != "" {
+		lines = nil
+		stripped := strings.TrimSpace(contextFooter.ReplaceAllString(typed(message), ""))
+		if strings.TrimSpace(attachmentRef.ReplaceAllString(stripped, "")) != "" {
+			lines = strings.Split(stripped, "\n")
 		}
+		lines = append(lines, strings.Split(preview, "\n")...)
 	}
-	if uniseg.StringWidth(line) <= derivedCells {
-		return line
+	for _, candidate := range lines {
+		if candidate = strs.Line(candidate); !titleWorthy(candidate) {
+			continue
+		}
+		for _, whole := range []string{candidate, strs.Opening(candidate)} {
+			if utf8.RuneCountInString(whole) <= MaxTitle {
+				return whole
+			}
+		}
+		return ""
 	}
-	// The cut falls between two graphemes, and steps back to a space only where one is past half the width
-	cut := fitCells(line, derivedCells-len("..."))
-	if at := strings.LastIndex(cut, " "); at >= 0 && uniseg.StringWidth(cut[:at]) > derivedCells/2 {
-		cut = cut[:at]
+	return ""
+}
+
+// Named returns the name that the running sessions list gives the session: its title, otherwise the opening words in the first message
+// the user sent it. When the session has neither, the name is empty, and the list then calls the session by its place.
+func Named(session *sessionsv1.Session) string {
+	if title := strs.Line(session.GetTitle()); title != "" {
+		return title
 	}
-	return strings.TrimRight(cut, " ,.;:—-") + "..."
+	return openingWords(session.GetPreview())
+}
+
+// inlineFooter matches the context attached after a message once the message is on one line.
+var inlineFooter = regexp.MustCompile(`(?s)\s*--- (?:Context Warnings|Attached Context) ---.*`)
+
+// openingWords returns the first words in a message the user wrote, on one line: whole words within MaxTitle characters, and the first
+// word whole even when it is longer. The references to attached files and the context attached after the message are left out, and when
+// icebath wrote the message the result is empty.
+func openingWords(message string) string {
+	if !Titleable(message) {
+		return ""
+	}
+	text := inlineFooter.ReplaceAllString(contextFooter.ReplaceAllString(typed(message), ""), "")
+	text = contextReference.ReplaceAllString(text, "$1")
+	var b strings.Builder
+	length := 0
+	for _, word := range strings.Fields(text) {
+		size := utf8.RuneCountInString(word)
+		if length > 0 {
+			if length+1+size > MaxTitle {
+				break
+			}
+			b.WriteByte(' ')
+			length++
+		}
+		b.WriteString(word)
+		length += size
+	}
+	return b.String()
 }
 
 // titleWorthy reports whether a line is fit to title a session.
@@ -224,21 +266,6 @@ func titleWorthy(line string) bool {
 		return false
 	}
 	return strings.IndexFunc(line, func(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) }) >= 0
-}
-
-// fitCells returns the start of text that fits in cells, cut between two graphemes.
-func fitCells(text string, cells int) string {
-	rest, state, width, end := text, -1, 0, 0
-	for rest != "" {
-		var cluster string
-		var w int
-		cluster, rest, w, state = uniseg.FirstGraphemeClusterInString(rest, state)
-		if width+w > cells {
-			break
-		}
-		width, end = width+w, end+len(cluster)
-	}
-	return text[:end]
 }
 
 // System prompt of the title model, in the language asked for or the user's
@@ -320,13 +347,9 @@ func dropTitlePrefix(text string) string {
 	return text
 }
 
-// Model title tidied: whitespace collapsed, quotes, a Title: prefix and trailing punctuation dropped, cut at 80 cells between graphemes
+// cleanTitle returns the model's title tidied and whole: whitespace collapsed, quotes, a Title: prefix and trailing punctuation dropped.
 func cleanTitle(text string) string {
-	title := strings.TrimRight(dropTitlePrefix(strings.TrimSpace(strings.Trim(strs.Line(text), `"'`))), ".!,;:")
-	if uniseg.StringWidth(title) <= modelChars {
-		return title
-	}
-	return strings.TrimRightFunc(fitCells(title, modelChars-len("...")), unicode.IsSpace) + "..."
+	return strings.TrimRight(dropTitlePrefix(strings.TrimSpace(strings.Trim(strs.Line(text), `"'`))), ".!,;:")
 }
 
 func titleEdges(title string) string {
@@ -367,7 +390,7 @@ func GenerateTitle(ctx context.Context, aux *auxiliary.Client, request TitleRequ
 	}
 	title := cleanTitle(replyTitle(reply))
 	switch {
-	case title == "", len(strings.Fields(title)) > titleWords, slices.Contains(echoes, titleEdges(title)):
+	case title == "", len(strings.Fields(title)) > titleWords, utf8.RuneCountInString(title) > MaxTitle, slices.Contains(echoes, titleEdges(title)):
 		return "", "", nil
 	case slices.Contains(greetings, titleEdges(title)):
 		return title, TitleDerived, nil

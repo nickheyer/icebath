@@ -24,7 +24,7 @@ import (
 const (
 	// The SkillEvaluator command looked up on the path
 	evaluator = "skillevaluator"
-	// Its checks that need no key and give the same answer each time, run at install
+	// tier1Checks lists the SkillEvaluator checks that run at install: they do not need a key and always give the same answer
 	tier1Checks = "pii,unicode,lint,license,security"
 	// Longest one run may take
 	tier1Timeout = 120 * time.Second
@@ -89,7 +89,7 @@ func tier1(ctx context.Context, dir, scratch string, env map[string]string) (tie
 	}
 	reports, _ := filepath.Glob(filepath.Join(out, "skillevaluator-output-*.json"))
 	if len(reports) == 0 {
-		return tier1Report{}, false, "scanner produced no JSON report", nil
+		return tier1Report{}, false, "scanner did not produce a JSON report", nil
 	}
 	slices.Sort(reports)
 	data, err := os.ReadFile(reports[len(reports)-1])
@@ -137,14 +137,14 @@ func tier1(ctx context.Context, dir, scratch string, env map[string]string) (tie
 				severity = "info"
 			}
 			report.findings = append(report.findings, tier1Finding{check: text("check_name"), validator: validator, severity: severity,
-				message: strs.Head(text("message"), 200), file: text("file_path"), line: int64(line)})
+				message: text("message"), file: text("file_path"), line: int64(line)})
 		}
 	}
 	return report, true, "", nil
 }
 
-// The report as the user reads it, at most limit findings, those that may be credentials first
-func (r tier1Report) text(limit int) string {
+// text gives the report for the user: every finding, with possible credentials first.
+func (r tier1Report) text() string {
 	var lines []string
 	if len(r.findings) == 0 {
 		if len(r.incomplete) > 0 {
@@ -155,15 +155,12 @@ func (r tier1Report) text(limit int) string {
 	} else {
 		lines = append(lines, fmt.Sprintf("The quick advice check found %s. They are only advice, so check them before you rely on this skill.", strs.Count(len(r.findings), "thing")))
 		shown := r.ordered()
-		for _, f := range head(shown, limit) {
+		for _, f := range shown {
 			label := strs.Capital(f.severity) + " risk"
 			if f.secret() {
 				label = "Possible secret"
 			}
 			lines = append(lines, fmt.Sprintf("  %s at %s: %s", label, f.location(), f.message))
-		}
-		if len(shown) > limit {
-			lines = append(lines, fmt.Sprintf("  And %s more.", strs.Number(float64(len(shown)-limit))))
 		}
 	}
 	if len(r.incomplete) > 0 {
@@ -181,7 +178,7 @@ func (r *run) advise(ctx context.Context, dir string) {
 	if err != nil || !available {
 		return
 	}
-	text := report.text(10)
+	text := report.text()
 	if len(report.findings) == 0 {
 		r.line(Dim, text)
 		return

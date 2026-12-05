@@ -2,7 +2,6 @@ package server
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"slices"
 	"strconv"
@@ -13,9 +12,6 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/slash"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
-
-// Most characters an answer to /bots typed in a session or a chat app holds, which one message of a chat app takes
-const chatLength = 3800
 
 // Messages /bots messages and /bots show list, and most seconds /bots send waits for an answer
 const (
@@ -86,24 +82,10 @@ func (v *Verbs) catalog() []verb {
 	}
 }
 
-// Runs the words that follow /bots: what they answered, or ok false with what the verb takes when they are not understood. Typed in a
-// session or a chat app, the answer is cut to what one message of a chat app takes
+// Run runs the words that follow /bots: their full answer, or ok false with the verb's usage when they are not understood. A chat
+// app's gateway splits a long answer into as many messages as it needs, so nothing is cut here.
 func (v *Verbs) Run(ctx context.Context, from From, words string) (string, bool, error) {
-	said, ok, err := v.answered(ctx, from, words)
-	if !from.Chat {
-		return said, ok, err
-	}
-	if err != nil {
-		return "", ok, errors.New(clipped(err.Error()))
-	}
-	return clipped(said), ok, nil
-}
-
-// The answer as a session or a chat app shows it: at most chatLength characters, its start and its end kept and the cut said between them
-func clipped(text string) string {
-	return strs.Middle(text, chatLength*3/4, chatLength/4, func(omitted, _ int) string {
-		return fmt.Sprintf("\n... (%d characters omitted. The Bots screen in the terminal app shows the full answer)\n", omitted)
-	})
+	return v.answered(ctx, from, words)
 }
 
 // What the line answers, uncut
@@ -218,8 +200,7 @@ func standing(d mail.Delivery) string {
 
 // One line of a message in a list
 func line(d mail.Delivery) string {
-	return fmt.Sprintf("- `%s` %s %s → @%s, %s: %s", d.ID[:12], when(d.Created), d.From(), d.To(), standing(d),
-		strs.Clip(strs.Line(d.Message), 60))
+	return fmt.Sprintf("- `%s` %s %s → @%s, %s: %s", d.ID, when(d.Created), d.From(), d.To(), standing(d), strs.Line(d.Message))
 }
 
 // How the bot stands, in a few words: what it does now, what waits for it and whether its loop guard holds
@@ -274,7 +255,7 @@ func (v *Verbs) listing(c *call) (string, error) {
 		}
 	}
 	if len(here) == 0 {
-		b.WriteString("No profile on this icebath is a bot yet. `/bots add <profile>` makes one.")
+		b.WriteString("No local bots yet.")
 	} else {
 		b.WriteString("**Local bots**\n" + strings.Join(here, "\n"))
 	}
@@ -321,10 +302,10 @@ func (v *Verbs) showing(c *call) (string, error) {
 				b.WriteString("\nNewest: " + bot.Preview)
 			}
 		} else {
-			b.WriteString("\nNo Bot Session yet: its first message makes one.")
+			b.WriteString("\nNo Bot Session yet.")
 		}
 		if newest := bot.Newest; newest != nil {
-			fmt.Fprintf(&b, "\nNewest session: %s, last active %s.", strs.Filled(newest.GetTitle(), strs.Clip(strs.Line(newest.GetPreview()), 60),
+			fmt.Fprintf(&b, "\nNewest session: %s, last active %s.", strs.Filled(newest.GetTitle(), strs.Line(newest.GetPreview()),
 				newest.GetId()), when(newest.GetUpdated().AsTime()))
 		}
 	}
@@ -432,8 +413,8 @@ func (v *Verbs) sending(c *call) (string, error) {
 	if mail.Ended(sent.Status) {
 		return whole(sent), nil
 	}
-	return fmt.Sprintf("Sent to @%s as `%s`. It %s. `/bots message %s` shows its answer when it arrives.", sent.To(), sent.ID[:12],
-		standing(sent), sent.ID[:12]), nil
+	return fmt.Sprintf("Sent to @%s as `%s`. It %s. `/bots message %s` shows its answer when it arrives.", sent.To(), sent.ID,
+		standing(sent), sent.ID), nil
 }
 
 // Stops the message of the id
@@ -462,7 +443,7 @@ func (v *Verbs) resending(c *call) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return fmt.Sprintf("Sent to @%s again as `%s`. It %s.", sent.To(), sent.ID[:12], standing(sent)), nil
+	return fmt.Sprintf("Sent to @%s again as `%s`. It %s.", sent.To(), sent.ID, standing(sent)), nil
 }
 
 // Makes the profile a bot, with the title given
@@ -545,7 +526,7 @@ func (v *Verbs) freshening(c *call) (string, error) {
 		return "", err
 	}
 	if !had {
-		return "@" + bot.Handle + " has no Bot Session yet: its first message makes one.", nil
+		return "@" + bot.Handle + " has no Bot Session yet.", nil
 	}
 	return "Archived the Bot Session for @" + bot.Handle + ". Its next message starts a new one.", nil
 }

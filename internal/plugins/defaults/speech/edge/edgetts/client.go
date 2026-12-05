@@ -38,7 +38,7 @@ const (
 )
 
 // Returned when the service ends a synthesis without sending sound
-var ErrNoAudio = errors.New("edge speech service returned no audio, check the voice name and the text")
+var ErrNoAudio = errors.New("edge speech service did not return any audio, so check the voice name and the text")
 
 // HTTP status the service answered the socket handshake with
 type StatusError struct {

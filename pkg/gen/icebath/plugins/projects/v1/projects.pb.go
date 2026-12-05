@@ -89,7 +89,7 @@ type Project struct {
 	Id    string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
 	Slug  string                 `protobuf:"bytes,2,opt,name=slug,proto3" json:"slug,omitempty"`
 	Name  string                 `protobuf:"bytes,3,opt,name=name,proto3" json:"name,omitempty"`
-	// Name as a person reads it, its mark before it
+	// Name as a user reads it, its mark before it
 	Title string `protobuf:"bytes,4,opt,name=title,proto3" json:"title,omitempty"`
 	// What it is for
 	Description string `protobuf:"bytes,5,opt,name=description,proto3" json:"description,omitempty"`
@@ -414,7 +414,7 @@ type ChangeResponse struct {
 	List *ListResponse `protobuf:"bytes,1,opt,name=list,proto3" json:"list,omitempty"`
 	// Id of the project made or changed
 	Project string `protobuf:"bytes,2,opt,name=project,proto3" json:"project,omitempty"`
-	// What the change did besides, for the person, empty for nothing more
+	// What the change did besides, for the user, empty for nothing more
 	Message string `protobuf:"bytes,3,opt,name=message,proto3" json:"message,omitempty"`
 	// Folder the session moved to, empty when it stayed where it was
 	Folder        string `protobuf:"bytes,4,opt,name=folder,proto3" json:"folder,omitempty"`
@@ -699,7 +699,7 @@ type FolderRequest struct {
 	Project string                 `protobuf:"bytes,2,opt,name=project,proto3" json:"project,omitempty"`
 	// Whole path
 	Path string `protobuf:"bytes,3,opt,name=path,proto3" json:"path,omitempty"`
-	// For AddFolder and Label: what the folder is to the project; for AddFolder, whether it becomes the main folder
+	// For AddFolder and Label: what the folder is to the project. For AddFolder, whether it becomes the main folder
 	Label         string `protobuf:"bytes,4,opt,name=label,proto3" json:"label,omitempty"`
 	Main          bool   `protobuf:"varint,5,opt,name=main,proto3" json:"main,omitempty"`
 	Session       string `protobuf:"bytes,6,opt,name=session,proto3" json:"session,omitempty"`

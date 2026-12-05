@@ -23,7 +23,7 @@ const (
 	tidyLongest = time.Hour
 	// Wait after a cleanup that left the chat as long as it was, which counts as no failure
 	tidyRetry = time.Minute
-	// Share of its tokens a cleanup must free to count as having shortened a chat it dropped no message of
+	// tidyGain is the share of a chat's tokens that a cleanup must free to count as shortening the chat when it did not drop any messages
 	tidyGain = 0.05
 )
 

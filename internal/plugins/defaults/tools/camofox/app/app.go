@@ -16,12 +16,8 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
 )
 
-const (
-	// Most rows of a page's text shown before the rest is counted
-	pageRows = 200
-	// Most rows a result shows open before it folds
-	openRows = 12
-)
+// openRows is the number of rows a result shows open before it folds.
+const openRows = 12
 
 func Register(registry *toolsapp.Registry) {
 	registry.Register(views{})
@@ -102,19 +98,23 @@ func landed(call toolsapp.Call) string {
 	return plain(p.URL)
 }
 
-// Rows of a page's text and a last row counting what was left out, with the file the whole of it is in when it was kept
-func pageText(snapshot string, look theme.Theme) []string {
+// pageText returns every line of a page's text that the model got, and the file that keeps the whole snapshot when the model got only its
+// start. A snapshot cut with no file kept ends in one plain line that says how many lines were not kept.
+func pageText(snapshot string, look theme.Theme) ([]string, string) {
 	text, left, stored := camofoxtools.Cut(snapshot)
-	lines := toolsapp.Text(text)
-	rows := lines[:min(len(lines), pageRows)]
-	if more := len(lines) - len(rows) + left; more > 0 {
-		note := strs.Count(more, "more line")
-		if stored != "" {
-			note += " in " + stored
-		}
-		rows = append(rows, render.Dim(note, look))
+	rows := toolsapp.Text(text)
+	if left > 0 && stored == "" {
+		rows = append(rows, render.Dim(strs.Count(left, "more line")+" were not kept.", look))
 	}
-	return rows
+	return rows, stored
+}
+
+// kept returns a page's run of rows that a kept file has in full, starting at from, or none when the page has no kept file.
+func kept(stored string, from, to int) []toolsapp.KeptText {
+	if stored == "" {
+		return nil
+	}
+	return []toolsapp.KeptText{{Path: stored, From: from, To: to}}
 }
 
 // The page opened under its title and how many things on it can be used, what to note of it and where to watch it, then its text
@@ -131,8 +131,11 @@ func opened(call toolsapp.Call, _ int, look theme.Theme) *toolsapp.Shown {
 	if vnc := plain(p.VNC); vnc != "" {
 		shown.Rows = append(shown.Rows, render.Dim("Watch it live at ", look)+vnc)
 	}
-	shown.Rows = append(shown.Rows, pageText(p.Snapshot, look)...)
-	shown.Open = len(shown.Rows) <= openRows
+	text, stored := pageText(p.Snapshot, look)
+	from := len(shown.Rows)
+	shown.Rows = append(shown.Rows, text...)
+	shown.Kept = kept(stored, from, len(shown.Rows))
+	shown.Open = len(shown.Rows) <= openRows && stored == ""
 	return shown
 }
 
@@ -142,7 +145,7 @@ func read(call toolsapp.Call, _ int, look theme.Theme) *toolsapp.Shown {
 	if !ok {
 		return nil
 	}
-	rows := pageText(p.Snapshot, look)
+	rows, stored := pageText(p.Snapshot, look)
 	head := "Nothing on the page"
 	switch n := count(p.Elements); {
 	case n > 0:
@@ -150,7 +153,7 @@ func read(call toolsapp.Call, _ int, look theme.Theme) *toolsapp.Shown {
 	case len(rows) > 0:
 		head = strs.Count(len(rows), "line")
 	}
-	return &toolsapp.Shown{Head: render.Dim(head, look), Rows: rows, Open: len(rows) <= openRows}
+	return &toolsapp.Shown{Head: render.Dim(head, look), Rows: rows, Open: len(rows) <= openRows && stored == "", Kept: kept(stored, 0, len(rows))}
 }
 
 // Where the page is after the click
@@ -194,8 +197,8 @@ func pressed(call toolsapp.Call, _ int, look theme.Theme) *toolsapp.Shown {
 	return &toolsapp.Shown{Head: render.Dim(strings.TrimSpace("Pressed "+plain(p.Pressed)), look)}
 }
 
-// The images of the page, each its description and its address
-func images(call toolsapp.Call, _ int, look theme.Theme) *toolsapp.Shown {
+// images returns the page's images as bulleted items at the width, each its description over its address.
+func images(call toolsapp.Call, width int, look theme.Theme) *toolsapp.Shown {
 	p, ok := decoded(call)
 	if !ok {
 		return nil
@@ -205,12 +208,12 @@ func images(call toolsapp.Call, _ int, look theme.Theme) *toolsapp.Shown {
 	}
 	shown := &toolsapp.Shown{Head: render.Dim(strs.Count(len(p.Images), "image"), look)}
 	for _, image := range p.Images {
-		// An image without a description is listed by its address alone
-		row := render.Dim(plain(image.Src), look)
+		// An image without a description is listed by its address only
+		lines := []string{render.Dim(plain(image.Src), look)}
 		if about := plain(image.Alt); about != "" {
-			row = about + render.Dim("  "+plain(image.Src), look)
+			lines = append([]string{about}, lines...)
 		}
-		shown.Rows = append(shown.Rows, row)
+		shown.Rows = append(shown.Rows, render.Item(render.Dim(look.Glyphs.Bullet, look), lines, width)...)
 	}
 	shown.Open = len(shown.Rows) <= openRows
 	return shown

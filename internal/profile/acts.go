@@ -315,14 +315,14 @@ func (p *Profiles) stop(a act) {
 	}
 }
 
-// Takes up again what this process stopped for an act that was called off
+// resume restarts the work this process stopped for an act that was canceled
 func (p *Profiles) resume(a act) {
 	p.Registry.unhalt(a.Profile)
 	if a.Kind == actCreate || !p.Using(a.Profile) {
 		return
 	}
 	if err := p.Registry.Use(a.Profile); err != nil {
-		log.Warn().Str("profile", a.Profile).Err(err).Msg("What runs for a profile could not all be taken up again")
+		log.Warn().Str("profile", a.Profile).Err(err).Msg("A profile's services could not all be resumed")
 	}
 }
 
@@ -376,7 +376,7 @@ func (p *Profiles) act(kind string, names []string, to string, by Asking, check 
 	// Wait for the shared lock first, so this process keeps applying other acts while it waits
 	release, err := fsx.Lock(context.Background(), filepath.Join(p.config.Dir(), actsLock), actWait)
 	if errors.Is(err, os.ErrDeadlineExceeded) {
-		return 0, &ValueError{"Another terminal is changing a profile. Try again once it finishes."}
+		return 0, &ValueError{"The change did not start because another terminal is changing a profile. Try again when it finishes."}
 	}
 	if err != nil {
 		return 0, err

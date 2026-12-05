@@ -125,7 +125,7 @@ func (b backends) search(ctx context.Context, cfg *config.Config, query string, 
 	limit = max(1, min(limit, 100))
 	tool, ok := filtered(cfg)
 	if !ok {
-		return web.Failed("Allowed and Excluded on the xAI web search page of /web cannot both be set, as xAI refuses that."), nil
+		return web.Failed("Allowed and Excluded on the /web xAI web search page cannot both be set, because xAI refuses that."), nil
 	}
 	call := web.Request{
 		Method: http.MethodPost,
@@ -153,7 +153,7 @@ func (b backends) search(ctx context.Context, cfg *config.Config, query string, 
 		return web.Failed("Could not reach xAI: " + err.Error()), nil
 	}
 	if !response.OK() {
-		message := fmt.Sprintf("xAI web search returned HTTP %d: %s", response.Status, strs.Head(response.Text(), 300))
+		message := fmt.Sprintf("xAI web search returned HTTP %d: %s", response.Status, response.Text())
 		return web.Failed(strings.TrimRightFunc(message, unicode.IsSpace)), nil
 	}
 	text := web.Decoded(response.Header.Get("Content-Type"), response.Body)

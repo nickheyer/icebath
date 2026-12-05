@@ -223,7 +223,7 @@ func (j *Job) Opus(ctx context.Context, source, output string) string {
 	captured, err := Run(ctx, argv, 30*time.Second, j.Environ(nil))
 	if err != nil {
 		os.Remove(work)
-		log.Warn().Msgf("ffmpeg Ogg/Opus transcode of %s failed: %s", source, strs.Head(Detail(captured, err), 500))
+		log.Warn().Msgf("An ffmpeg Ogg/Opus transcode failed for %s: %s", source, strs.Head(Detail(captured, err), 500))
 		return ""
 	}
 	if info, err := os.Stat(work); err != nil || info.Size() == 0 {
@@ -297,7 +297,7 @@ func (j *Job) VoiceNote(ctx context.Context, source, format string) (string, boo
 	captured, err := Run(ctx, argv, time.Minute, j.Environ(nil))
 	if err != nil {
 		os.Remove(made.Name())
-		log.Warn().Msgf("ffmpeg could not make a voice message of %s: %s", source, strs.Head(Detail(captured, err), 500))
+		log.Warn().Msgf("A voice message could not be created from %s with ffmpeg: %s", source, strs.Head(Detail(captured, err), 500))
 		return "", false
 	}
 	if info, err := os.Stat(made.Name()); err != nil || info.Size() == 0 {
@@ -368,7 +368,7 @@ func (j *Job) WriteWAV(ctx context.Context, wav []byte, output string) (string, 
 	}
 	argv = append(argv, "-y", "-loglevel", "error", output)
 	if captured, err := Run(ctx, argv, 30*time.Second, j.Environ(nil)); err != nil {
-		return "", fmt.Errorf("ffmpeg conversion failed: %s", strs.Head(Detail(captured, err), 300))
+		return "", fmt.Errorf("ffmpeg conversion failed: %s", Detail(captured, err))
 	}
 	return output, nil
 }

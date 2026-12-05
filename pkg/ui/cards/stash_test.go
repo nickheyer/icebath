@@ -4,9 +4,7 @@ import (
 	"os"
 	"slices"
 	"strconv"
-	"strings"
 	"testing"
-	"unicode/utf8"
 
 	tea "charm.land/bubbletea/v2"
 
@@ -153,20 +151,6 @@ func TestStash(t *testing.T) {
 			if _, ok := threeStashed().Pop(i); ok {
 				t.Fatalf("a pop of %d gave a prompt back", i)
 			}
-		}
-	})
-	t.Run("the preview is one line of alpha's", func(t *testing.T) {
-		for text, want := range map[string]string{"": "", "hello world": "hello world", "a\nb": "a ⏎ b", "a\r\nb": "a ⏎ b",
-			"a     b\t\tc": "a b c"} {
-			if got := StashPreview(text, stashPreview); got != want {
-				t.Fatalf("%q previewed as %q, want %q", text, got, want)
-			}
-		}
-		if got := StashPreview(strings.Repeat("x\n", 30), 200); strings.Contains(got, "\n") {
-			t.Fatalf("%q holds a line break", got)
-		}
-		if got := StashPreview(strings.Repeat("y", 500), 20); utf8.RuneCountInString(got) != 20 || !strings.HasSuffix(got, "...") {
-			t.Fatalf("%q is not cut to 20 with an ellipsis", got)
 		}
 	})
 }

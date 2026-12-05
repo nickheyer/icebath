@@ -75,7 +75,7 @@ func (p *Pipeline) Subscribe(ctx context.Context, cfg *config.Config, resource s
 	if refusals, _ := p.Graph().Refusals(cfg, ownerOf(resource)); len(refusals) > 0 {
 		return msgraph.Subscription{}, errors.New(strs.Full(refusals[0].Problem))
 	}
-	return msgraph.Subscription{}, errors.New("Microsoft did not take the subscription of " + resource + ". /doctor msgraph says why.")
+	return msgraph.Subscription{}, errors.New("Microsoft did not accept the subscription for " + resource + ". /doctor msgraph shows the reason.")
 }
 
 // Extends the subscription until the time given, or as long as Graph lets its resource last

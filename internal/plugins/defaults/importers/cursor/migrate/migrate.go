@@ -129,7 +129,7 @@ func read(_ context.Context, cfg *config.Config, place migrate.Place, _ migrate.
 		}
 		if entries := migrate.Entries(text); len(entries) > 0 {
 			rel, _ := filepath.Rel(root, path)
-			setup.Things = append(setup.Things, migrate.Thing{Key: "memory/" + filepath.ToSlash(rel), Title: "Notes of " + filepath.ToSlash(rel),
+			setup.Things = append(setup.Things, migrate.Thing{Key: "memory/" + filepath.ToSlash(rel), Title: filepath.ToSlash(rel) + " notes",
 				From: fsx.Tilde(path), Option: instructions, Value: migrate.Memory{Entries: entries}})
 		}
 	}

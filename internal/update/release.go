@@ -17,9 +17,9 @@ import (
 // Most bytes of the checksums of a release and of their signature
 const checksumsLimit = 1 << 20
 
-// Fetches the program of the plan's release for this OS and architecture into the staged file beside the program: its checksums
-// checked by their signature when this build carries a key, its archive by the checksum and by the digest GitHub publishes, which must
-// agree, and the program unpacked from it by its own build info, which must name the release, this OS and architecture
+// fetchRelease downloads the plan's release program for this OS and architecture into the staged file beside the program. Its checksums
+// are checked against their signature when this build has a key, and its archive against the checksum and the digest GitHub publishes,
+// which must agree. The program unpacked from it is checked by its own build info, which must give the release, this OS and architecture.
 func (r *run) fetchRelease(ctx context.Context) (string, error) {
 	p, b := r.plan, r.plan.Build
 	rel := p.Target.release
@@ -53,7 +53,7 @@ func (r *run) fetchRelease(ctx context.Context) (string, error) {
 		if err := install.Verify("the release "+rel.Tag, body, sig, rel.Published); err != nil {
 			return "", fmt.Errorf("%v Nothing changed.", err)
 		}
-		r.step("signature", true, "The checksums of "+rel.Tag+" carry a signature made with a key this build trusts.")
+		r.step("signature", true, "The "+rel.Tag+" checksums are signed with a key trusted by this build.")
 	} else {
 		r.step("signature", true, install.Checked())
 	}
@@ -89,7 +89,7 @@ func (r *run) fetchRelease(ctx context.Context) (string, error) {
 		}
 		return "", fmt.Errorf("%s could not be downloaded: %w", name, err)
 	}
-	r.step("download", true, "Downloaded "+name+", sha256 "+sum[:12]+".")
+	r.step("download", true, "Downloaded "+name+", sha256 "+sum+".")
 	program, err := install.Unpack(dest, work, b.OS)
 	if err != nil {
 		return "", err
@@ -114,9 +114,9 @@ func matches(built, running install.Build, rel *release) error {
 	case built.Version != rel.Tag:
 		return fmt.Errorf("The program from %s reports the version %s, so it was not installed.", rel.Tag, built.Version)
 	case built.Commit != "" && rel.Commit != "" && built.Commit != rel.Commit:
-		return fmt.Errorf("The program of %s was built from %s, not the commit its tag names, so it was not taken.", rel.Tag, built.Commit)
+		return fmt.Errorf("The %s program was built from %s, not from its tag's commit, so it was not installed.", rel.Tag, built.Commit)
 	case built.OS != running.OS || built.Arch != running.Arch:
-		return fmt.Errorf("The program of %s is built for %s/%s, not for %s/%s, so it was not taken.", rel.Tag, built.OS, built.Arch,
+		return fmt.Errorf("The %s program is built for %s/%s, not for %s/%s, so it was not installed.", rel.Tag, built.OS, built.Arch,
 			running.OS, running.Arch)
 	}
 	return nil

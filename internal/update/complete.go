@@ -94,15 +94,16 @@ func (r *run) owe(built install.Build) {
 		o.Steps = append(o.Steps, stepChannel)
 	}
 	if err := r.u.keepOwed(o); err != nil {
-		r.receipt.owe("completion", "What the new program owes at its first start could not be written: "+err.Error(), "")
+		r.receipt.owe("completion", "The new program's owed first-start steps could not be written: "+err.Error(), "")
 		return
 	}
 	r.receipt.step("owed", true, "The new program settles what the update owes when it first starts.")
 }
 
-// Settles what an update owes once the program this process runs is the one it put in place: each step tried in turn, a failed one tried
-// again at a later look, after the first tries no sooner than a while after the last, and given up after some, then a finding of the
-// doctor whose repair tries it again. The programs it fetches wait for the computer to be plugged in as On battery says of downloads
+// complete settles an update's owed steps once this process runs the newly installed program. Each step is tried in turn, and a failed
+// step is tried again at a later check, with a wait between tries after the first few. After the maximum number of tries, the step is
+// given up and reported as a doctor finding with a repair that tries it again. Program downloads wait for the computer to be plugged
+// in, following the On battery setting for downloads
 func (u *Updater) complete(ctx context.Context) {
 	u.settleOwed(ctx, false)
 }

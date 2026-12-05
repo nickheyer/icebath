@@ -198,7 +198,7 @@ func (l *Loop) runs() string {
 // One line of how the loop stands
 func (l *Loop) status() string {
 	if l == nil {
-		return "No loop is set. Start one with /loop [interval] <prompt>."
+		return "No loop is set."
 	}
 	switch l.Status {
 	case active:
@@ -218,7 +218,7 @@ func (l *Loop) status() string {
 // One line of how the heartbeat stands
 func (h *Heartbeat) status() string {
 	if h == nil {
-		return "No heartbeat is set. Set one with /heartbeat every <interval> <prompt>."
+		return "No heartbeat is set."
 	}
 	fired := ""
 	if h.Count > 0 {

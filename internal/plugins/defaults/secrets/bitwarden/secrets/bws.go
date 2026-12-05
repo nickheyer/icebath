@@ -210,7 +210,7 @@ func (b *Bws) list(ctx context.Context, binary string, p Pull) (map[string]strin
 		if text == "" {
 			text = out.Stdout
 		}
-		return nil, nil, fmt.Errorf("bws stopped with exit code %d: %s", out.Code, strs.Sentence(strs.Head(summarize(text), 200)))
+		return nil, nil, fmt.Errorf("bws stopped with exit code %d: %s", out.Code, strs.Sentence(summarize(text)))
 	}
 	raw := strings.TrimSpace(out.Stdout)
 	if raw == "" {
@@ -288,7 +288,6 @@ func (b *Bws) Projects(ctx context.Context, binary, token, server string, env ma
 		if text == "" {
 			text = strings.TrimSpace(out.Stdout)
 		}
-		text = strs.Head(text, 300)
 		return nil, &Refusal{Text: "Bitwarden refused to list the projects: " + strs.Sentence(text), Cause: cause(text)}
 	}
 	raw := strings.TrimSpace(out.Stdout)

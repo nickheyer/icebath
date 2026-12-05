@@ -415,7 +415,7 @@ func opus(data []byte) (time.Duration, []int) {
 			}
 			body += int(lace)
 		}
-		// A page that ends no packet says so with a position of all ones
+		// A page that does not end any packet has a granule position with all bits set
 		if granule != math.MaxUint64 {
 			last = granule
 		}

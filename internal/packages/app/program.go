@@ -26,12 +26,26 @@ func (p *page) programPage(name string) tea.Cmd {
 		Key:     Screen + ":" + name,
 		Context: cards.HubContext,
 		Primary: "hub.use",
-		Intro: func() []string {
-			if program := p.program(name); program != nil {
-				return detail(program, t)
+		// The intro describes the program, and its state shows under each row with its versions, so no row moves when an install or an
+		// update changes it
+		Intro: func() []string { return []string{p.program(name).GetAbout() + "."} },
+		Detail: func(i int) []string {
+			if i < 0 || i >= len(jobs) {
+				return nil
 			}
-			return []string{render.Dim("It is no longer listed.", t)}
+			var lines []string
+			if program := p.program(name); program != nil {
+				lines = detail(program, t)[1:]
+			}
+			return append(lines, jobs[i].about+".")
 		},
+		Facts: func(int) []render.Fact {
+			if program := p.program(name); program != nil {
+				return programFacts(program)
+			}
+			return nil
+		},
+		Empty:   func() string { return "No actions yet." },
 		Columns: []render.Column{{}, {Flex: 1}},
 		Rows: func() [][]string {
 			jobs = p.programJobs(name)
@@ -144,8 +158,9 @@ func (p *page) programJobs(name string) []*job {
 	return jobs
 }
 
-// Whether the profile can remove a program: an optional one or a Python set nothing installed needs, which the profile uses, or whose files
-// no profile uses
+// removable reports whether the profile can remove a program. A required program, or an optional program that another installed program
+// needs, can't be removed. Any other program or Python set can be removed when the profile uses it, or when it is installed and not shared
+// with other profiles.
 func removable(program *packagesv1.Program) bool {
 	switch {
 	case !program.GetPython() && (!program.GetOptional() || len(program.GetNeededBy()) > 0):
@@ -169,7 +184,7 @@ func (p *page) removeJob(program *packagesv1.Program) *job {
 		about, question = "Stop using it in this profile. Other profiles keep it", "Stop using "+title+" in this profile? Other profiles keep it "+
 			"on this computer."
 	case program.GetPython():
-		about, question = "Delete its Python packages", "Delete the Python packages of "+title+"?"
+		about, question = "Delete its Python packages", "Delete the Python packages for "+title+"?"
 	case program.GetDefault() && installed(program):
 		about = "Delete it from this computer, and skip it in this profile's installs"
 	case program.GetDefault():
@@ -227,7 +242,7 @@ func (p *page) updateSet(l *cards.List, name, title string) tea.Cmd {
 func move(newer *packagesv1.Newer) string {
 	switch name := newer.GetName(); {
 	case newer.GetRebuilt():
-		return "take the newer downloads of " + name + " " + newer.GetNewest()
+		return "take the newer downloads for " + name + " " + newer.GetNewest()
 	case newer.GetPinned() == "":
 		return "pin " + name + " at " + newer.GetNewest()
 	default:

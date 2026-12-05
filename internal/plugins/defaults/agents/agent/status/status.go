@@ -128,7 +128,8 @@ func (r report) Sections(ctx context.Context, ask status.Ask) []status.Section {
 	case len(goals) > 0:
 		row := status.Row{Label: "Goals", Value: strs.Count(len(goals), "goal") + " held"}
 		for _, goal := range goals {
-			title := strs.Filled(goal.GetSessionTitle(), goal.GetSessionId())
+			// A goal of a session without a title is named by the goal itself, never by the session's id
+			title := strs.Filled(goal.GetSessionTitle(), strs.Line(goal.GetText()))
 			value := strs.Capital(goal.GetStatus()) + ", " + strs.Number(float64(goal.GetTurnsUsed())) + " of " +
 				strs.Count(int(goal.GetMaxTurns()), "turn")
 			if waits := goal.GetWaiting(); waits != "" {

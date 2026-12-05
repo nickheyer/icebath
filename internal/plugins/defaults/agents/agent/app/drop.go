@@ -37,10 +37,11 @@ func referenceTo(path string, folder bool) string {
 	return prefix + strings.ReplaceAll(path, " ", `\ `)
 }
 
-// The images a message of the user handed the model, under it beside what its references attached: each drawn as a picture, otherwise a
-// line saying how many where none is drawn, as with Images off or the plain style
+// images adds the images that a user's message gave the model, under the message after the reference attachments: each drawn as a picture,
+// otherwise a line a block apart with their count where no picture is drawn, such as with Images off or in the plain style.
 func (d *drawer) images(message *sessionsv1.Message) {
 	if n := len(message.GetMedia()); n > 0 && !d.media(message) {
+		d.gap()
 		d.text("", "Attached "+strs.Count(n, "image"), d.dim)
 	}
 }

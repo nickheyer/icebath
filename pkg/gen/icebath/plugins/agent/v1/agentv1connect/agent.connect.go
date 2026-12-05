@@ -477,7 +477,7 @@ type AgentServiceClient interface {
 	Watch(context.Context, *v1.WatchRequest) (AgentServiceWatchClientStream, error)
 	// Sessions the server runs on the profile, and what each is doing
 	Live(context.Context, *v1.LiveRequest) (*v1.LiveResponse, error)
-	// Stops running a session here, stopping its turn; it stays stored
+	// Stops running a session here, stopping its turn. It stays stored
 	Shut(context.Context, *v1.ShutRequest) (*v1.ShutResponse, error)
 	// Takes back a message the user sent and everything after it, then sends the text in its place
 	Edit(context.Context, *v1.EditRequest) (*v1.EditResponse, error)
@@ -498,7 +498,7 @@ type AgentServiceClient interface {
 	// Sends guidance to the reply running, read at its next step: by the session's agent and every subagent running under it, or by one
 	// subagent of its spawn tree
 	Steer(context.Context, *v1.SteerRequest) (*v1.SteerResponse, error)
-	// Blocks or lets through new subagents of the session's spawn tree, those running going on; answers the state set
+	// Blocks or lets through new subagents of the session's spawn tree, those running going on. Answers the state set
 	Pause(context.Context, *v1.PauseRequest) (*v1.PauseResponse, error)
 	// Newest part of the live transcript of a subagent the session's spawn tree ran, running or finished
 	Tail(context.Context, *v1.TailRequest) (*v1.TailResponse, error)
@@ -512,7 +512,7 @@ type AgentServiceClient interface {
 	SetAccount(context.Context, *v1.SetAccountRequest) (*v1.SetAccountResponse, error)
 	// Sends the session's last turn again when its account's limit resets, or now, or drops a retry that waits
 	WaitAccount(context.Context, *v1.WaitAccountRequest) (*v1.WaitAccountResponse, error)
-	// Ends the sessions as their hooks know it, such as those of an app that exits, and gives what the hooks have to tell the person
+	// Ends the sessions as their hooks know it, such as those of an app that exits, and gives what the hooks have to tell the user
 	Finalize(context.Context, *v1.FinalizeRequest) (*v1.FinalizeResponse, error)
 	// Tells the session's pre_command hooks of a slash command the app runs itself
 	Observe(context.Context, *v1.ObserveRequest) (*v1.ObserveResponse, error)
@@ -548,7 +548,7 @@ type AgentServiceClient interface {
 	AddGate(context.Context, *v1.AddGateRequest) (*v1.AddGateResponse, error)
 	RemoveGate(context.Context, *v1.RemoveGateRequest) (*v1.RemoveGateResponse, error)
 	ClearGates(context.Context, *v1.ClearGatesRequest) (*v1.ClearGatesResponse, error)
-	// Messages the person sent that the agent has not read yet, in the order they go
+	// Messages the user sent that the agent has not read yet, in the order they go
 	ListQueue(context.Context, *v1.ListQueueRequest) (*v1.ListQueueResponse, error)
 	// Gives a message that waits new text, its attachments kept
 	EditQueued(context.Context, *v1.EditQueuedRequest) (*v1.EditQueuedResponse, error)
@@ -619,7 +619,7 @@ type AgentServiceHandler interface {
 	Watch(context.Context, *v1.WatchRequest, AgentServiceWatchServerStream) error
 	// Sessions the server runs on the profile, and what each is doing
 	Live(context.Context, *v1.LiveRequest) (*v1.LiveResponse, error)
-	// Stops running a session here, stopping its turn; it stays stored
+	// Stops running a session here, stopping its turn. It stays stored
 	Shut(context.Context, *v1.ShutRequest) (*v1.ShutResponse, error)
 	// Takes back a message the user sent and everything after it, then sends the text in its place
 	Edit(context.Context, *v1.EditRequest) (*v1.EditResponse, error)
@@ -640,7 +640,7 @@ type AgentServiceHandler interface {
 	// Sends guidance to the reply running, read at its next step: by the session's agent and every subagent running under it, or by one
 	// subagent of its spawn tree
 	Steer(context.Context, *v1.SteerRequest) (*v1.SteerResponse, error)
-	// Blocks or lets through new subagents of the session's spawn tree, those running going on; answers the state set
+	// Blocks or lets through new subagents of the session's spawn tree, those running going on. Answers the state set
 	Pause(context.Context, *v1.PauseRequest) (*v1.PauseResponse, error)
 	// Newest part of the live transcript of a subagent the session's spawn tree ran, running or finished
 	Tail(context.Context, *v1.TailRequest) (*v1.TailResponse, error)
@@ -654,7 +654,7 @@ type AgentServiceHandler interface {
 	SetAccount(context.Context, *v1.SetAccountRequest) (*v1.SetAccountResponse, error)
 	// Sends the session's last turn again when its account's limit resets, or now, or drops a retry that waits
 	WaitAccount(context.Context, *v1.WaitAccountRequest) (*v1.WaitAccountResponse, error)
-	// Ends the sessions as their hooks know it, such as those of an app that exits, and gives what the hooks have to tell the person
+	// Ends the sessions as their hooks know it, such as those of an app that exits, and gives what the hooks have to tell the user
 	Finalize(context.Context, *v1.FinalizeRequest) (*v1.FinalizeResponse, error)
 	// Tells the session's pre_command hooks of a slash command the app runs itself
 	Observe(context.Context, *v1.ObserveRequest) (*v1.ObserveResponse, error)
@@ -690,7 +690,7 @@ type AgentServiceHandler interface {
 	AddGate(context.Context, *v1.AddGateRequest) (*v1.AddGateResponse, error)
 	RemoveGate(context.Context, *v1.RemoveGateRequest) (*v1.RemoveGateResponse, error)
 	ClearGates(context.Context, *v1.ClearGatesRequest) (*v1.ClearGatesResponse, error)
-	// Messages the person sent that the agent has not read yet, in the order they go
+	// Messages the user sent that the agent has not read yet, in the order they go
 	ListQueue(context.Context, *v1.ListQueueRequest) (*v1.ListQueueResponse, error)
 	// Gives a message that waits new text, its attachments kept
 	EditQueued(context.Context, *v1.EditQueuedRequest) (*v1.EditQueuedResponse, error)

@@ -80,9 +80,17 @@ func (s *servers) page(name string) tea.Cmd {
 		Shared:  []string{serversContext},
 		Primary: "hub.use",
 		Free:    map[string]bool{"mcp.reload": true},
-		Intro: func() []string {
+		// The frame's trailer shows the server's status, so a change to it does not move any row.
+		// The server's extension never changes while the page is open.
+		Status: func() string {
 			if server := s.find(name); server != nil {
-				return s.state(server)
+				return state(server)
+			}
+			return ""
+		},
+		IntroFacts: func() []render.Fact {
+			if server := s.find(name); server != nil {
+				return []render.Fact{{Label: "Extension", Value: server.GetExtension()}}
 			}
 			return nil
 		},
@@ -99,9 +107,15 @@ func (s *servers) page(name string) tea.Cmd {
 			if i < 0 || i >= len(lines) {
 				return nil
 			}
-			return s.entryDetail(lines[i], view.Cut(i, 2))
+			return s.entryDetail(lines[i])
 		},
-		Empty: func() string { return "No MCP server is called " + name + " now." },
+		Facts: func(i int) []render.Fact {
+			if i < 0 || i >= len(lines) {
+				return nil
+			}
+			return s.options.Facts(lines[i].setting)
+		},
+		Empty: func() string { return "There is no MCP server " + name + " now." },
 		// Back in view, it reads its server again and goes on following it
 		OnFocus: func(*cards.List) tea.Cmd { return tea.Batch(s.load(""), s.watch()) },
 		Hints: func(_ *cards.List, i int) []wm.Hint {
@@ -135,43 +149,28 @@ func (s *servers) page(name string) tea.Cmd {
 	return s.hub.Push(view)
 }
 
-// The state of a server as a sentence, then in the warm colour what went wrong, and the extension it comes with
-func (s *servers) state(server *mcpv1.Server) []string {
-	t := s.kit.Env.Theme
-	var said string
+// state returns a server page's trailer: the server's state in words.
+func state(server *mcpv1.Server) string {
 	switch server.GetShown() {
 	case "Connected":
-		said = "Connected."
 		if n := server.GetTools(); n > 0 {
-			said = "Connected, with " + strs.Count(int(n), "tool") + "."
+			return "Connected, with " + strs.Count(int(n), "tool")
 		}
+		return "Connected"
 	case "Not connected":
-		said = "Not connected yet. It connects when a session needs its tools."
-	case "Connecting":
-		said = "Connecting."
+		return "Not connected yet, connects when a session needs its tools"
 	case "Failed":
-		said = "Couldn't connect."
+		return "Couldn't connect"
 	case "Off":
-		said = "Disabled for new sessions."
+		return "Disabled for new sessions"
 	case "Needs values":
-		said = "Needs values that are not set: " + strings.Join(server.GetMissing(), ", ") + "."
-	case "Not signed in":
-		said = "Not signed in."
+		return "Needs values that are not set: " + strings.Join(server.GetMissing(), ", ")
 	case "Starts on first use":
-		said = "Starts the first time the agent uses one of its tools."
+		return "Starts the first time the agent uses one of its tools"
 	case "Resting until used":
-		said = "Idle. Starts when the agent needs a tool."
-	default:
-		said = strs.Full(server.GetShown())
+		return "Idle, starts when the agent needs a tool"
 	}
-	lines := []string{said}
-	if e := server.GetError(); e != "" {
-		lines = append(lines, render.Warm(strs.Full(e), t))
-	}
-	if extension := server.GetExtension(); extension != "" {
-		lines = append(lines, render.Dim("It comes with the extension "+extension+".", t))
-	}
-	return lines
+	return server.GetShown()
 }
 
 // Rows of a server's page as it stands now
@@ -278,10 +277,10 @@ func (s *servers) advancedSettings(server *mcpv1.Server) []*configv1.Setting {
 }
 
 // Lines under a server's page about the row in hand
-func (s *servers) entryDetail(e entry, cut bool) []string {
+func (s *servers) entryDetail(e entry) []string {
 	switch {
 	case e.setting != nil:
-		return s.options.Detail(e.setting, cut)
+		return s.options.Detail(e.setting)
 	case e.act != nil:
 		return []string{e.act.about}
 	case e.tools:
@@ -471,7 +470,13 @@ func (s *servers) optionList(title, key, about string, settings func() []*config
 			if i < 0 || i >= len(shown) {
 				return nil
 			}
-			return s.options.Detail(shown[i], view.Cut(i, 2))
+			return s.options.Detail(shown[i])
+		},
+		Facts: func(i int) []render.Fact {
+			if _, ok := part(i); ok || i < 0 || i >= len(shown) {
+				return nil
+			}
+			return s.options.Facts(shown[i])
 		},
 		Hints: func(_ *cards.List, i int) []wm.Hint {
 			if _, ok := part(i); ok {

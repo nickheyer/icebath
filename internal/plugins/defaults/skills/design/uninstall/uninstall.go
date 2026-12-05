@@ -2,7 +2,6 @@ package uninstall
 
 import (
 	"context"
-	"path/filepath"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/skills/design/packs"
@@ -16,8 +15,8 @@ func Register(registry *uninstall.Registry) {
 	registry.Register(left{})
 }
 
-// The engines of Impeccable icebath downloaded outside its folder, where Impeccable's launchers keep them, each with the stamp that says it
-// was checked: they go with the program
+// Leftovers returns each Impeccable engine icebath downloaded outside its own folders, where Impeccable's launchers expect it, with the
+// stamp that marks it verified. Each is removed with the program.
 func (left) Leftovers(_ context.Context, cfg *config.Config) []uninstall.Leftover {
 	var out []uninstall.Leftover
 	for _, program := range packs.Downloads(cfg) {
@@ -25,8 +24,7 @@ func (left) Leftovers(_ context.Context, cfg *config.Config) []uninstall.Leftove
 		if stamp := program + ".verified"; fsx.IsFile(stamp) {
 			paths = append(paths, stamp)
 		}
-		out = append(out, uninstall.Leftover{Title: "Engine of Impeccable icebath downloaded", Where: filepath.Dir(program),
-			Part: uninstall.Program, Paths: paths})
+		out = append(out, uninstall.Leftover{Title: "Impeccable engine", Where: program, Part: uninstall.Program, Paths: paths})
 	}
 	return out
 }

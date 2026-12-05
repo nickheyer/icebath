@@ -19,8 +19,8 @@ service BrowserService {
   rpc Installed(InstalledRequest) returns (InstalledResponse);
 }
 
-// Names no profile: what it lists are facts of the computer the server runs on, read from no profile's settings, the same for every
-// terminal
+// InstalledRequest has no profile field: the installed list describes the server's computer, does not depend on any profile's settings,
+// and is the same for every terminal.
 message InstalledRequest {}
 
 // A browser installed on this computer

@@ -21,6 +21,12 @@ type Scrollbar = render.Scrollbar
 // ScrollHit is the request that a click on a scrollbar makes.
 type ScrollHit = render.ScrollHit
 
+// ScrollPart is a part of a scrollbar, which lights while the pointer is on it.
+type ScrollPart = render.ScrollPart
+
+// Grip is a scrollbar's pointer state, which every scrolling pane keeps beside its bar.
+type Grip = render.Grip
+
 const (
 	ScrollNone     = render.ScrollNone
 	ScrollPageUp   = render.ScrollPageUp
@@ -35,8 +41,8 @@ type detailPane struct {
 	top    int
 	rows   int
 	total  int
-	// held is one past the thumb row held through a drag, and zero between drags
-	held int
+	// grip is the scrollbar's pointer state: the part under the pointer and the thumb held through a drag
+	grip render.Grip
 	// said is the last shown detail, saidW its wrapping width and body its wrapped lines, kept while the detail and the width stay the same
 	saidOK bool
 	said   []string
@@ -51,23 +57,30 @@ func (d *detailPane) by(n int) {
 	d.scroll = min(max(d.scroll+n, 0), max(d.total-d.rows, 0))
 }
 
-// hide gives the pane zero rows, for a view without a detail.
-func (d *detailPane) hide() { d.rows, d.total = 0, 0 }
+// hide gives the pane zero rows, for a view without a detail, and drops the pointer's light and the held thumb.
+func (d *detailPane) hide() {
+	d.rows, d.total = 0, 0
+	d.grip.Drop()
+}
 
 // overflows reports whether the pane has more lines than it shows.
 func (d *detailPane) overflows() bool { return d.total > d.rows }
 
-// gutter returns the pane's scrollbar, capped with the pane's paging keys.
+// gutter returns the pane's scrollbar, capped with the pane's paging keys and lit where the pointer is on it.
 func (d *detailPane) gutter(env *Env) Scrollbar {
-	return Scrollbar{Height: d.rows, Total: d.total, Offset: d.scroll, Visible: d.rows, Up: env.Keys.First("detail.scroll.up"),
-		Down: env.Keys.First("detail.scroll.down")}
+	return d.grip.On(Scrollbar{Height: d.rows, Total: d.total, Offset: d.scroll, Visible: d.rows, Up: env.Keys.First("detail.scroll.up"),
+		Down: env.Keys.First("detail.scroll.down")})
 }
 
-// wrap returns the lines of a detail wrapped to the text width of a pane w columns wide, each set at the pane's text column.
+// lit returns the lit part on the pane's scrollbar, which the views that show the pane keep in their cache keys.
+func (d *detailPane) lit(env *Env) ScrollPart { return d.gutter(env).Lit() }
+
+// wrap returns the lines of a detail wrapped to the text width of a pane w columns wide, each set at the pane's text column. Tabs become
+// blanks first, because a tab has no width until the terminal draws it and would push the text past its column.
 func (d *detailPane) wrap(lines []string, w int) []string {
 	var body []string
 	for _, line := range lines {
-		for _, part := range strings.Split(render.Wrap(line, textWidth(w)), "\n") {
+		for _, part := range strings.Split(render.Wrap(render.Untab(line), textWidth(w)), "\n") {
 			body = append(body, leadPad+part)
 		}
 	}
@@ -106,10 +119,10 @@ func (d *detailPane) act(id string) bool {
 	return true
 }
 
-// onBar reports whether the cell lies on the pane's scrollbar rail.
+// onBar reports whether the cell lies on the pane's scrollbar rail while the pane's lines run past its rows.
 func (d *detailPane) onBar(x, y, w int) bool {
 	row := y - d.top
-	return d.rows > 0 && row >= 0 && row < d.rows && x >= w-space.Rail
+	return d.rows > 0 && d.overflows() && row >= 0 && row < d.rows && x >= w-space.Rail
 }
 
 // grabs reports whether a press at the cell grabs the scrollbar.
@@ -122,33 +135,36 @@ func (d *detailPane) click(x, y, w int, env *Env) bool {
 	if !d.covers(y) {
 		return false
 	}
-	row := y - d.top
 	if d.onBar(x, y, w) {
-		g := d.gutter(env)
-		switch hit, _ := g.Hit(row); hit {
+		switch hit, top := d.grip.Press(d.gutter(env), y-d.top); hit {
 		case ScrollPageUp:
 			d.by(-max(d.rows-1, 1))
 		case ScrollPageDown:
 			d.by(max(d.rows-1, 1))
 		case ScrollJump:
-			d.held = g.Grab(row) + 1
-			d.scroll = g.DragTo(row, d.held-1)
+			d.scroll = top
 		}
 	}
 	return true
 }
 
-// drag follows a thumb drag to row y and reports whether a drag is active.
-func (d *detailPane) drag(y int, env *Env) bool {
-	if d.held <= 0 {
-		return false
+// drag follows a thumb drag to row y, wherever the pointer is, and reports whether a drag is active. pressed is false when the pointer
+// moved with no button down, and then the thumb is released.
+func (d *detailPane) drag(y int, pressed bool, env *Env) bool {
+	top, held := d.grip.Drag(d.gutter(env), y-d.top, pressed)
+	if held {
+		d.scroll = top
 	}
-	d.scroll = d.gutter(env).DragTo(y-d.top, d.held-1)
-	return true
+	return held
 }
 
-// release releases the thumb.
-func (d *detailPane) release() { d.held = 0 }
+// release releases the thumb and reports whether it was held.
+func (d *detailPane) release() bool { return d.grip.Release() }
+
+// hover puts the pointer on the cell, which lights the part of the scrollbar under it, and reports whether the lit part changed.
+func (d *detailPane) hover(x, y, w int, env *Env) bool {
+	return d.grip.Hover(d.gutter(env), y-d.top, d.onBar(x, y, w))
+}
 
 // wheel scrolls by n for a wheel turn at row y and reports whether the wheel was over the pane.
 func (d *detailPane) wheel(y, n int) bool {
@@ -244,31 +260,36 @@ func (b *searchBar) CursorX() int {
 }
 
 // View returns the bar's row in a pane w columns wide: the search glyph in the mark column, what was typed at the text column, and the count
-// ending at the last text column. While it takes typing and its list has the keys, it is lit from the mark column to the last text column.
-func (b *searchBar) View(w int, count string, keyed bool, t theme.Theme) string {
+// ending at the last text column, a column gap after the room for what was typed. The typed text keeps room for a count room columns wide
+// whether or not a count shows, so the text never moves when the count comes, goes or changes length. A text column too narrow for the
+// count and a typed character leaves the count out, and the typed text takes the full text column. While it takes typing and its list
+// has the keys, it is lit as wide as a highlighted row, with a blank after the count inside the light.
+func (b *searchBar) View(w int, count string, room int, keyed bool, t theme.Theme) string {
 	base := lipgloss.NewStyle()
 	lit := b.active && keyed
 	if lit {
 		base = base.Background(t.Ghost)
 	}
-	lw := lineWidth(w)
-	right, rw := "", ansi.StringWidth(count)
+	tw := textWidth(w)
+	right, rw := "", max(room, ansi.StringWidth(count))
+	if rw > 0 {
+		rw += render.ColumnGap
+	}
+	if tw-rw < textLeast {
+		rw, count = 0, ""
+	}
 	if count != "" {
 		right = base.Foreground(t.TextDim).Render(count)
-		rw++
 	}
-	b.room = max(lw-space.Lead-rw, 1)
+	b.room = max(tw-rw, 1)
 	query, _ := b.input().Line(b.room)
 	mark := t.TextDim
 	if lit || b.Query() != "" {
 		mark = t.Accent
 	}
-	glyph := padRight(t.Glyphs.Search, space.Lead)
-	left := base.Foreground(mark).Render(glyph) + base.Foreground(t.Text).Render(query)
-	if pad := lw - ansi.StringWidth(left) - ansi.StringWidth(count); pad >= 0 {
-		return left + base.Render(strings.Repeat(" ", pad)) + right
-	}
-	return render.Fit(left, lw, t)
+	glyph := markLead(t.Glyphs.Search, func(s string) string { return base.Foreground(mark).Render(s) })
+	pad := max(tw-ansi.StringWidth(query)-ansi.StringWidth(count), 0)
+	return glyph + base.Foreground(t.Text).Render(query) + base.Render(strings.Repeat(" ", pad)) + right + base.Render(edgePad)
 }
 
 // Type puts text into the query as if typed, with line breaks folded into spaces.

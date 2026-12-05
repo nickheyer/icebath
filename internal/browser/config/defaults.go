@@ -11,7 +11,7 @@ func Register(cfg *config.Config, services func(values *config.Config) []config.
 	cfg.Register(config.Sections{{
 		Key:   Key,
 		Title: "Browser",
-		About: "The browser the agent uses to open web pages",
+		About: "Local or cloud browser for web pages",
 		Group: config.GroupAbilities,
 		Order: 40,
 		Settings: []config.Setting{
@@ -31,7 +31,7 @@ func Register(cfg *config.Config, services func(values *config.Config) []config.
 				Help: "Closing the browser loses unsaved tabs. Only matters while Profile is on.", Default: false, Advanced: true},
 			{Key: TabMarker, Title: "Marker", About: "Mark the agent's active tab.", Default: true,
 				Env: []string{TabMarkerEnv}, Advanced: true},
-			{Key: DialogPolicy, Title: "Pop-ups", About: "What happens when a page shows an alert, confirm or prompt pop-up.", Default: MustRespond,
+			{Key: DialogPolicy, Title: "Pop-ups", About: "Response to a page's alert, confirm or prompt pop-up.", Default: MustRespond,
 				Options: config.Options(
 					config.Option{Value: MustRespond, Title: "Agent", About: "The agent answers each pop-up"},
 					config.Option{Value: AutoDismiss, Title: "Dismiss", About: "Close each pop-up without accepting it"},

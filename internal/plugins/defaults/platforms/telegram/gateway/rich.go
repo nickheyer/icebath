@@ -20,15 +20,13 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/gateway"
 	telegramconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/telegram/config"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Most characters a rich message holds, how many of the rich messages the bot posted are remembered for when one is answered, and most
-// of what one said that is kept
+// richLimit is the character limit for a rich message, and richKept is how many of the bot's rich messages are remembered in full for
+// when a user answers one.
 const (
 	richLimit = 32768
 	richKept  = 1000
-	richHeld  = 2000
 )
 
 const richHint = "Telegram lays out rich Markdown in your replies, so use it where it makes an answer clearer: real tables with pipes, " +
@@ -240,7 +238,7 @@ func (s *sayings) keep(chat, id, markdown string) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.Said[chat+":"+id] = saying{Text: strs.Clip(markdown, richHeld), At: time.Now().Unix()}
+	s.Said[chat+":"+id] = saying{Text: markdown, At: time.Now().Unix()}
 	if over := len(s.Said) - richKept; over > 0 {
 		keys := slices.SortedFunc(maps.Keys(s.Said), func(x, y string) int { return cmp.Compare(s.Said[x].At, s.Said[y].At) })
 		for _, key := range keys[:over] {

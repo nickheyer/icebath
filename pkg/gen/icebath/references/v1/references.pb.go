@@ -105,7 +105,7 @@ func (x *CompleteRequest) GetLimit() int32 {
 // One completion of the word
 type Offer struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Text that takes the place of the word, such as @file:src/main.go
+	// Text that replaces the word, such as @file:src/main.go
 	Text string `protobuf:"bytes,1,opt,name=text,proto3" json:"text,omitempty"`
 	// What the row shows, the text when empty
 	Display string `protobuf:"bytes,2,opt,name=display,proto3" json:"display,omitempty"`
@@ -261,7 +261,7 @@ type Prefix struct {
 	Name string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
 	// What a reference with it attaches
 	About string `protobuf:"bytes,2,opt,name=about,proto3" json:"about,omitempty"`
-	// The prefix as a person types it, such as @git:5
+	// The prefix as a user types it, such as @git:5
 	Written string `protobuf:"bytes,3,opt,name=written,proto3" json:"written,omitempty"`
 	// Written alone, with no value after a colon
 	Bare bool `protobuf:"varint,4,opt,name=bare,proto3" json:"bare,omitempty"`

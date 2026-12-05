@@ -394,11 +394,11 @@ func certificate(raw []byte, password string) (*rsa.PrivateKey, []*x509.Certific
 func workloadIdentity(env environment, tenant, client, file string) (*principal, error) {
 	switch {
 	case tenant == "":
-		return nil, errors.New("A tenant ID is needed. Give one, or set AZURE_TENANT_ID.")
+		return nil, errors.New("Workload identity needs a tenant ID. Set Tenant ID or AZURE_TENANT_ID.")
 	case client == "":
-		return nil, errors.New("A client ID is needed. Give one, or set AZURE_CLIENT_ID.")
+		return nil, errors.New("Workload identity needs a client ID. Set Client ID or AZURE_CLIENT_ID.")
 	case file == "":
-		return nil, errors.New("A federated token file is needed. Set AZURE_FEDERATED_TOKEN_FILE.")
+		return nil, errors.New("Workload identity needs a federated token file. Set AZURE_FEDERATED_TOKEN_FILE.")
 	}
 	if err := validTenant(tenant); err != nil {
 		return nil, err
@@ -1023,11 +1023,11 @@ func (c *shared) token(ctx context.Context, scopes []string) (token, error) {
 	}
 	switch {
 	case len(accounts) == 0 && len(store["Account"]) == 0:
-		return none("The shared Azure sign-in cache holds no accounts.")
+		return none("The shared Azure sign-in cache has no accounts.")
 	case len(accounts) == 0:
-		return none("The shared Azure sign-in cache holds no account with that user name and tenant.")
+		return none("The shared Azure sign-in cache has no account with that user name and tenant.")
 	case len(accounts) > 1:
-		return none("The shared Azure sign-in cache holds several accounts. Set AZURE_USERNAME and AZURE_TENANT_ID to pick one.")
+		return none("The shared Azure sign-in cache has several accounts. Set AZURE_USERNAME and AZURE_TENANT_ID to choose the account.")
 	}
 	account := accounts[0]
 	home, realm := fmt.Sprint(account["home_account_id"]), fmt.Sprint(account["realm"])
@@ -1264,7 +1264,7 @@ func (c *chain) token(ctx context.Context, scopes []string) (token, error) {
 	}
 	message := "No Azure sign-in on this computer gave a token."
 	if attempts.Len() > 0 {
-		message += "\nWhat each one said:" + attempts.String()
+		message += "\nErrors by sign-in method:" + attempts.String()
 	}
 	return token{}, errors.New(message + troubleshoot)
 }

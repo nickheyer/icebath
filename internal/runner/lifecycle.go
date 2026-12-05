@@ -318,10 +318,12 @@ func (r *Runner) Holds(profile string) string {
 	return ""
 }
 
-// Why the profile can't be renamed or deleted now because another process runs jobs of it. Empty when none does
+// Elsewhere returns a refusal when the profile can't be renamed or deleted now because another process is running the profile's jobs. It
+// is empty when no other process is running them
 func (r *Runner) Elsewhere(profile string) string {
 	if r.runsElsewhere(profile) {
-		return "Another terminal or the server is running jobs of " + profile + ". Stop them in Runs there, or wait for them to finish."
+		return "Another terminal or the server is running jobs for the " + profile + " profile. Stop them in Runs there, or wait for them to " +
+			"finish."
 	}
 	return ""
 }

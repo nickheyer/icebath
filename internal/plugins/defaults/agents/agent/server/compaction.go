@@ -4,9 +4,6 @@ import (
 	"cmp"
 	"context"
 	"fmt"
-	"math"
-	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -23,8 +20,6 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/tokenizers"
 	tokenizersconfig "github.com/nickheyer/icebath/v2/internal/tokenizers/config"
 	"github.com/nickheyer/icebath/v2/internal/tools"
-	"github.com/nickheyer/icebath/v2/pkg/fsx"
-	agentv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/agent/v1"
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
@@ -204,6 +199,16 @@ func (a *Agent) window(ctx context.Context, settings *config.Config, route provi
 	return 0
 }
 
+// startShare returns the window share at which the route's provider wants sessions on its model summarized, given the model's window. It is
+// zero when the provider follows the profile's Start at.
+func (a *Agent) startShare(ctx context.Context, settings *config.Config, route provider.Route, window int) provider.StartShare {
+	if host := a.models.Host(); host != nil && route.Model != "" {
+		start, _ := host.StartShare(ctx, settings, route, window)
+		return start
+	}
+	return provider.StartShare{}
+}
+
 // What the session's engine works with for a step of its turn on the route
 func (a *Agent) contextEnv(ctx context.Context, r *run, settings *config.Config, instance provider.Instance, route provider.Route,
 	aux *auxiliary.Client) *contexts.Env {
@@ -213,19 +218,21 @@ func (a *Agent) contextEnv(ctx context.Context, r *run, settings *config.Config,
 		location = zone
 	}
 	counter := a.counter(settings, route)
+	window := a.window(ctx, settings, route)
 	r.mu.Lock()
 	id, oneshot, native := r.sessionID(), r.oneshot, !r.cx.nativeOff
 	r.cx.counter = counter
 	r.mu.Unlock()
 	return &contexts.Env{
-		Tokens:  counter,
-		Config:  settings,
-		Session: id,
-		Store:   store,
-		Aux:     aux,
-		Route:   route,
-		Window:  a.window(ctx, settings, route),
-		Reserve: instance.Spec.DefaultMaxTokens,
+		Tokens:     counter,
+		Config:     settings,
+		Session:    id,
+		Store:      store,
+		Aux:        aux,
+		Route:      route,
+		Window:     window,
+		Reserve:    instance.Spec.DefaultMaxTokens,
+		StartShare: a.startShare(ctx, settings, route, window),
 		Measure: func(ctx context.Context, route provider.Route) int {
 			if host := a.models.Host(); host != nil {
 				return host.ContextLength(ctx, settings, route)
@@ -246,8 +253,7 @@ func (a *Agent) engine(r *run, env *contexts.Env) contexts.Engine {
 		return nil
 	}
 	engine := a.contexts.Engine(env.Session)
-	opened := engine == nil
-	if opened {
+	if engine == nil {
 		engine = a.contexts.Open(env)
 		if env.Config.GetBool(contextsconfig.CheckpointRequired) && !a.contexts.Checkpointed(env.Config) {
 			log.Warn().Msgf("%s is on but this profile's memory service does not save session checkpoints, so summaries are disabled. "+
@@ -257,41 +263,11 @@ func (a *Agent) engine(r *run, env *contexts.Env) contexts.Engine {
 	} else {
 		engine.Bind(env)
 	}
-	if engine != nil {
-		a.raisedNotice(r, env, engine)
-	}
 	return engine
 }
 
-// Tells the profile once that a capped Codex model raised the trigger, and how to opt out
-func (a *Agent) raisedNotice(r *run, env *contexts.Env, engine contexts.Engine) {
-	raised := engine.Status().Raised
-	if raised[1] == 0 || !env.Config.GetBool(contextsconfig.Enabled) || !env.Config.GetBool(contextsconfig.CodexAutoraiseNotice) {
-		return
-	}
-	model := env.Route.Model[strings.LastIndex(env.Route.Model, "/")+1:]
-	state := fmt.Sprintf("%s:%d:%d", model, int(math.RoundToEven(raised[0]*100)), int(math.RoundToEven(raised[1]*100)))
-	marker := filepath.Join(env.Config.ProfileDir(env.Config.Profile()), ".codex_gpt55_autoraise_notice")
-	if seen, err := os.ReadFile(marker); err == nil && strings.TrimSpace(string(seen)) == state {
-		return
-	}
-	limit := "272,000"
-	switch {
-	case env.Window > 0:
-		limit = strs.Thousands(env.Window)
-	case strings.HasPrefix(model, "gpt-5.3-codex-spark"):
-		limit = "128,000"
-	}
-	a.tell(r, fmt.Sprintf("Codex %s reads at most %s tokens, so this session is summarized at %d%% of it instead of %d%%, to use more of "+
-		"the window first. Turn off Later for Codex with /settings later for codex to go back.", model, limit,
-		int(math.RoundToEven(raised[1]*100)), int(math.RoundToEven(raised[0]*100))))
-	if err := fsx.Write(marker, []byte(state), 0o644); err != nil {
-		log.Debug().Err(err).Msg("Could not record the Codex autoraise notice")
-	}
-}
-
-// Shows what the session does besides the reply, empty once it is done. A line marked as a row, and with progress notices on any line, is
-// kept in the transcript as well
+// activity shows what the session's context compaction does, empty once it is done, and the windows then see the session's other activity
+// (activityNow). A line marked as a row, and with progress notices on any line, is kept in the transcript as well.
 func (a *Agent) activity(r *run, settings *config.Config, text string, row bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -299,7 +275,7 @@ func (a *Agent) activity(r *run, settings *config.Config, text string, row bool)
 		return
 	}
 	r.cx.status = text
-	r.publish(&agentv1.WatchResponse{Event: &agentv1.WatchResponse_Activity{Activity: text}})
+	r.publish(activityEvent(r.activityNow()))
 	if text != "" && (row || settings.GetBool(contextsconfig.ProgressNotices)) {
 		a.notify(r, text)
 	}

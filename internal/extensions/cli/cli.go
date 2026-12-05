@@ -113,7 +113,7 @@ func list(cmd *cobra.Command, service extensionsv1connect.ExtensionServiceClient
 		c.Warning("Safe mode is on, so no extension loads.")
 	}
 	if len(response.GetExtensions()) == 0 {
-		c.Say("The profile has no extensions yet. Find one with icebath extensions catalog, and install it with icebath extensions install.")
+		c.Say("No extensions yet.")
 		return nil
 	}
 	var rows [][]string
@@ -172,7 +172,7 @@ func show(service extensionsv1connect.ExtensionServiceClient) *cobra.Command {
 			}
 			from := origin(e)
 			if commit := e.GetCommit(); commit != "" {
-				from += " at " + extensions.Short(commit)
+				from += " at " + commit
 			}
 			add("From", from)
 			if at := e.GetInstalled(); at != nil {
@@ -182,7 +182,7 @@ func show(service extensionsv1connect.ExtensionServiceClient) *cobra.Command {
 				add("Updated", render.When(at.AsTime()))
 			}
 			if available := e.GetUpdate(); available != nil {
-				add("Update", "Ready, to "+extensions.Short(available.GetTo()))
+				add("Update", "Ready, to "+available.GetTo())
 			}
 			for _, kind := range e.GetAdds() {
 				names := kind.GetNames()
@@ -310,7 +310,7 @@ func review(c *cli.Console, r *extensionsv1.Review) {
 	}
 	from := r.GetUrl()
 	if commit := r.GetCommit(); commit != "" {
-		from = strings.TrimSpace(from + " at " + extensions.Short(commit))
+		from = strings.TrimSpace(from + " at " + commit)
 	}
 	if r.GetSource() == extensions.FromCatalog && from != "" {
 		from = "The catalog, " + from
@@ -432,7 +432,7 @@ func updates(service extensionsv1connect.ExtensionServiceClient) *cobra.Command 
 				if at := available.GetChecked(); at != nil {
 					checked = render.When(at.AsTime())
 				}
-				rows = append(rows, []string{found.GetName(), extensions.Short(available.GetFrom()), extensions.Short(available.GetTo()), checked})
+				rows = append(rows, []string{found.GetName(), available.GetFrom(), available.GetTo(), checked})
 			}
 			c.Table([]string{"Extension", "From", "To", "Checked"}, rows)
 			c.Blank()
@@ -514,7 +514,7 @@ func remove(service extensionsv1connect.ExtensionServiceClient) *cobra.Command {
 			if e == nil {
 				return c.Fail("No extension is called " + args[0] + ".")
 			}
-			question := "Remove " + e.GetTitle() + "? What it adds goes with it."
+			question := "Remove " + e.GetTitle() + "? Everything it adds is removed too."
 			if purge {
 				question = "Remove " + e.GetTitle() + " with its settings and the files it kept?"
 			}
@@ -602,7 +602,7 @@ func widgets(service extensionsv1connect.ExtensionServiceClient) *cobra.Command 
 				spec := w.GetSpec()
 				rows = append(rows, []string{w.GetExtension(), "/" + spec.GetId(), w.GetKey(), shows(spec), plain(spec.GetHelp())})
 			}
-			c.Table([]string{"Extension", "Command", "Key", "Shows", "What it is"}, rows)
+			c.Table([]string{"Extension", "Command", "Key", "Shows", "Description"}, rows)
 			return nil
 		},
 	}

@@ -37,7 +37,7 @@ type Notifier struct {
 	Screen bool
 }
 
-// Warp's releases of each channel up to which Warp advertised its agent protocol yet rendered no payload, as alpha has them
+// warpBroken maps each Warp channel to its last release that advertised the agent protocol but did not render payloads, taken from alpha
 var warpBroken = map[string]string{"stable": "v0.2026.03.25.08.24.stable_05", "preview": "v0.2026.03.25.08.24.preview_05"}
 
 // Version of Warp's agent protocol icebath speaks

@@ -226,7 +226,7 @@ func carried(env *contexts.Env) *protocolv1.EngineEnv {
 		return &protocolv1.EngineEnv{}
 	}
 	out := &protocolv1.EngineEnv{Session: env.Session, Provider: env.Route.Provider, Model: env.Route.Model, Window: int32(env.Window),
-		Reserve: int32(env.Reserve), Native: env.Native, Ending: env.Ending}
+		Reserve: int32(env.Reserve), Native: env.Native, Ending: env.Ending, StartShare: env.StartShare.Share, StartFloor: env.StartShare.Floor}
 	if env.Location != nil {
 		out.Zone = env.Location.String()
 	}
@@ -241,7 +241,7 @@ func (g *engine) take(state *protocolv1.EngineState) {
 	g.mu.Lock()
 	g.state = contexts.Status{Prompt: int(state.GetPrompt()), Window: int(state.GetWindow()), Threshold: int(state.GetThreshold()),
 		Percent: state.GetPercent(), Compressions: int(state.GetCompressions()), Savings: state.GetSavings(), Measured: state.GetMeasured(),
-		Blocked: state.GetBlocked(), Raised: [2]float64{state.GetRaisedFrom(), state.GetRaisedTo()}, Awaiting: state.GetAwaiting(),
+		Blocked: state.GetBlocked(), Awaiting: state.GetAwaiting(),
 		After: int(state.GetAfter()), Target: state.GetTarget(), Lines: state.GetLines()}
 	g.stated = true
 	env := g.env

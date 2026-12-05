@@ -66,7 +66,9 @@ func conflicts(page string) int {
 	return min(opens, len(conflictClose.FindAllStringIndex(page, -1)))
 }
 
-// Page cut to its last whole line within the budget, its first line cut short when even that does not fit, with the lines kept
+// cutToBudget cuts a page to its last complete line within the read result's budget in the model's context, and returns it with the count
+// of lines kept. When even the first line does not fit, that line is cut short and marked "...". The result says it was cut and where the
+// next read starts.
 func cutToBudget(content string, budget int) (string, int, bool) {
 	if runes(content) <= budget {
 		if content == "" {
@@ -89,7 +91,7 @@ func cutToBudget(content string, budget int) (string, int, bool) {
 		used += add
 	}
 	if len(kept) == 0 {
-		kept = []string{strs.Head(lines[0], budget)}
+		kept = []string{strs.Clip(lines[0], budget)}
 	}
 	return strings.Join(kept, "\n"), len(kept), true
 }

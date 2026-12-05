@@ -10,7 +10,7 @@ import (
 
 type decoder func(tokens []string) ([]string, error)
 
-// Length of the longest run at the head of b that begins no valid encoding
+// invalidLen returns the length of the longest run at the head of b that does not begin a valid encoding.
 func invalidLen(b []byte) int {
 	need, lo, hi := 0, byte(0x80), byte(0xBF)
 	switch c := b[0]; {
@@ -37,7 +37,8 @@ func invalidLen(b []byte) int {
 	return n
 }
 
-// Bytes as text, each run that begins no valid encoding one replacement character, as Rust's from_utf8_lossy reads them
+// lossyUTF8 returns the bytes as text, with one replacement character for each run that does not begin a valid encoding, like Rust's
+// from_utf8_lossy.
 func lossyUTF8(b []byte) string {
 	if utf8.Valid(b) {
 		return string(b)

@@ -41,6 +41,11 @@ type Sizer interface {
 	ContextLength(ctx context.Context, env *Env) (int, bool)
 }
 
+// Starter is a registrant that reads the start share for a model from its provider's own listing.
+type Starter interface {
+	StartShare(ctx context.Context, env *Env) (provider.StartShare, bool)
+}
+
 // Registrant keeping a public directory of models with their windows and prices, in which a route of any kind can look its model up
 type Directory interface {
 	Lookup(ctx context.Context, env *Env, model string) (Row, bool)
@@ -172,6 +177,18 @@ func (r *Registry) sized(ctx context.Context, env *Env) (int, bool) {
 	return 0, false
 }
 
+// started returns the start share for the route's model from the first registrant that knows it.
+func (r *Registry) started(ctx context.Context, env *Env) (provider.StartShare, bool) {
+	for _, registrant := range r.root().registrants {
+		if starter, ok := registrant.(Starter); ok {
+			if start, ok := starter.StartShare(ctx, env); ok && start.Share > 0 && start.Share <= 1 {
+				return start, true
+			}
+		}
+	}
+	return provider.StartShare{}, false
+}
+
 // Row of the model in the first public directory that lists it
 func (r *Registry) lookup(ctx context.Context, env *Env, model string) (Row, bool) {
 	for _, registrant := range r.root().registrants {
@@ -261,6 +278,21 @@ func (m *Models) Thinking(ctx context.Context, cfg *config.Config, route provide
 	return m.Registry.thought(ctx, m.env(cfg, route, false))
 }
 
+// StartShare returns the context window share at which sessions on the route's model are summarized in place of the profile's Start at,
+// given the model's window on the route. The route's kind answers first, then a plugin that reads the provider's listing, then the model's
+// family. It returns false when the model follows the setting.
+func (m *Models) StartShare(ctx context.Context, cfg *config.Config, route provider.Route, window int) (provider.StartShare, bool) {
+	if declared := m.Spec(route).StartShare; declared != nil {
+		if start, ok := declared(route.Model, window); ok && start.Share > 0 && start.Share <= 1 {
+			return start, true
+		}
+	}
+	if start, ok := m.Registry.started(Routed(ctx, cfg, route), m.env(cfg, route, false)); ok {
+		return start, true
+	}
+	return provider.FamilyStartShare(route.Model)
+}
+
 // What is known of the models of every provider: their catalogs, the details models.dev keeps, the windows and prices providers state,
 // what requests cost and what accounts may still spend. Each profile keeps its own caches in its folder
 type Models struct {
@@ -311,8 +343,8 @@ func (m *Models) env(cfg *config.Config, route provider.Route, refresh bool) *En
 	return &Env{Host: m, Config: cfg, Route: route, Refresh: refresh}
 }
 
-// Model of the route's kind that sees images, from its plugin when it names one, and whether it does: one that answers but finds none
-// leaves the kind out of side jobs on images
+// VisionModel returns the image model from the plugin for the route's kind, and whether the plugin gave a model. A plugin that answers
+// without a model leaves the kind out of image side jobs.
 func (m *Models) VisionModel(ctx context.Context, cfg *config.Config, route provider.Route) (string, bool) {
 	return m.Registry.seen(ctx, m.env(cfg, route, false))
 }

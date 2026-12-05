@@ -122,7 +122,7 @@ func (p *page) eventTicks(ticked map[string]bool, add func(events []string) tea.
 		Context: cards.HubContext,
 		Primary: "hub.use",
 		Intro:   func() []string { return []string{"The events posted to the address."} },
-		Columns: []render.Column{{}, {}, {Flex: 1, Whole: true}},
+		Columns: []render.Column{{}, {Rank: render.Stays}, {Flex: 1}},
 		Rows: func() [][]string {
 			rows := make([][]string, len(choices), len(choices)+1)
 			for i, choice := range choices {

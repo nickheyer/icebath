@@ -157,7 +157,7 @@ func TestDiscordTools(t *testing.T) {
 	set(discordconfig.ServerTools, discordconfig.ToolsManage)
 	for platform, want := range map[string]bool{"discord": true, "Discord": true, "tui": true, "": true, "telegram": false} {
 		if chat, manage := on(platform); chat != want || manage != want {
-			t.Errorf("in a session of %q the tools are offered as %v, %v", platform, chat, manage)
+			t.Errorf("in a %q session the tools are offered as %v, %v", platform, chat, manage)
 		}
 	}
 	set(discordconfig.Token, "")

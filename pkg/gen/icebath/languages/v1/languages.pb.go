@@ -31,7 +31,7 @@ type Language struct {
 	English string `protobuf:"bytes,3,opt,name=english,proto3" json:"english,omitempty"`
 	// Written right to left
 	Rtl bool `protobuf:"varint,4,opt,name=rtl,proto3" json:"rtl,omitempty"`
-	// Where its words come from, as a person reads each: the catalogs icebath carries, the profile's own, a pack of an extension
+	// Where its words come from, as a user reads each: the catalogs icebath carries, the profile's own, a pack of an extension
 	Sources []string `protobuf:"bytes,5,rep,name=sources,proto3" json:"sources,omitempty"`
 	// Texts it says in its own words, of all those icebath says that the profile knows of
 	Said          int32 `protobuf:"varint,6,opt,name=said,proto3" json:"said,omitempty"`

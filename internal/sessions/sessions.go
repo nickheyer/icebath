@@ -159,6 +159,13 @@ func (e *Elsewhere) Unwrap() error {
 	return connect.NewError(connect.CodeFailedPrecondition, e.Error())
 }
 
+// Note is a line that a session showed its windows outside its messages, such as a refusal or a command's answer. After is the last
+// message id shown before it, 0 when it came before every message.
+type Note struct {
+	After int64
+	Text  string
+}
+
 // Refusal of a transcript write to a session this process does not run
 var ErrNotOwned = errors.New("This session is not running here, so nothing was saved to it.")
 
@@ -180,6 +187,7 @@ type Store interface {
 	Compression
 	Gateway
 	Tallies
+	Delegations
 	// Tells the channel the ids of sessions as they are made, changed or deleted, by this process or another, none for when anything may
 	// have changed, until stop
 	Subscribe() (changes <-chan []string, stop func())
@@ -189,6 +197,35 @@ type Store interface {
 	// Lets go of the files it holds open and of what it found of them, opening the files then there on its next use, as a restore of a
 	// backup writes over them
 	LetGo() error
+}
+
+// Delegations keeps the records of finished background delegations with the session that started them, so they stay listed and reachable
+// for as long as that session exists, and go when it is deleted. A record is the agent's own JSON, read only when someone asks for it.
+type Delegations interface {
+	// KeepDelegation stores the finished delegation's record, replacing one stored under its id. It returns ErrNotFound when the session
+	// that started the delegation was deleted.
+	KeepDelegation(ctx context.Context, kept KeptDelegation) error
+	// KeptDelegations returns the records stored for the conversations that the sessions with the given ids are in, oldest first, so a
+	// record is found from every session that continued the session that started it. It returns only the records of the extension or other
+	// starter named by By when it is set, and only those with a failed task when Failed is set.
+	KeptDelegations(ctx context.Context, filter DelegationFilter) ([][]byte, error)
+}
+
+// KeptDelegation is a finished background delegation in the store's form: its id, the session that started it, the extension or other
+// starter that started it when the agent did not, its end time, whether one of its tasks failed, and its record.
+type KeptDelegation struct {
+	ID, Session, By string
+	Completed       time.Time
+	Failed          bool
+	Record          []byte
+}
+
+// DelegationFilter selects kept delegation records by conversation: the conversations that the sessions with the ids are in. By narrows
+// them to one starter's records, and Failed to the records with a failed task.
+type DelegationFilter struct {
+	Sessions []string
+	By       string
+	Failed   bool
 }
 
 // Who runs each session: one live process at a time, which alone writes its transcript
@@ -216,6 +253,9 @@ type Records interface {
 	// Makes a session holding the messages given. A session with a parent names its relation
 	Create(ctx context.Context, session *sessionsv1.Session, messages ...*sessionsv1.Message) (*sessionsv1.Session, error)
 	Get(ctx context.Context, id string) (*sessionsv1.Session, error)
+	// Sessions returns the session records for the given ids, whichever process runs each session, each with the first message the user
+	// sent as its preview. An id with no session is left out.
+	Sessions(ctx context.Context, ids []string) ([]*sessionsv1.Session, error)
 	// Session of the profile an id, the unique start of one among the profile's, or a title names, a title followed to its newest numbered
 	// continuation. An empty profile takes a session of any profile, and of a title the newest of any that holds it
 	Resolve(ctx context.Context, profile, ref string) (*sessionsv1.Session, error)
@@ -274,6 +314,11 @@ type Transcripts interface {
 	Append(ctx context.Context, id string, messages ...*sessionsv1.Message) error
 	// Takes back the user's message and everything after it in the session this process runs, returning how many messages went
 	Rewind(ctx context.Context, id string, message int64) (int, error)
+	// Note stores a notice that the session this process runs showed its windows outside its messages, placed after the message with the
+	// given id, or before every message for 0, so a window that opens the session later shows it in the same place.
+	Note(ctx context.Context, id string, after int64, text string) error
+	// Notes returns the notices stored for the session, oldest first.
+	Notes(ctx context.Context, id string) ([]Note, error)
 	// Replaces what is kept of the messages a user sent the session under the id a chat app knows them by, and of every copy of them a
 	// branch or a compaction made: their text becomes the text given and what they carried is dropped. Reworded names lines that other
 	// messages of the user's quote, such as what a chat of several people was shown of a message, each with what takes its place.
@@ -357,7 +402,7 @@ type Admissions interface {
 	Settle(ctx context.Context, id string) error
 	// Admissions not settled: queued, started or lost
 	Pending(ctx context.Context, session string) ([]*sessionsv1.Admission, error)
-	// Admissions not settled of sessions no live process runs, for the server that takes them up
+	// Stranded returns unsettled admissions for sessions that are not running in any live process, for the server to take up
 	Stranded(ctx context.Context) ([]*sessionsv1.Admission, error)
 	Discard(ctx context.Context, session string, ids []string) ([]string, error)
 }
@@ -395,7 +440,8 @@ type Compression interface {
 	Lineage(ctx context.Context, id string) ([]string, error)
 }
 
-// Failures of compression in a row and how long they hold it off
+// Cooldown holds the failures of compression in a row and how long they hold it off. Compressions is how many times the session's
+// conversation was compressed so far, which the store counts as each compression is stored and SetCompressionCooldown never changes.
 type Cooldown struct {
 	Until            time.Time
 	Error            string
@@ -403,6 +449,7 @@ type Cooldown struct {
 	IneffectiveCount int
 	RecoveryDeadline time.Time
 	OverloadStreak   int
+	Compressions     int
 }
 
 // Start of the keys of a profile's chats, which the stores move and remove a profile's chats by: agent:main: for the default profile,
@@ -479,7 +526,7 @@ type Registrant interface {
 	Stores() map[string]Store
 }
 
-// A store that names itself where a user picks one: its title and what it keeps sessions in
+// Described is a store that describes itself in the storage picker with a title and an About text
 type Described interface {
 	Title() string
 	About() string
@@ -491,7 +538,7 @@ type Registry struct {
 	releases    []func(ctx context.Context, session string)
 	// Refusals of a write of a session by the window of the request, such as one another window of this server holds. The host's keeps them
 	guards []func(ctx context.Context, session string) error
-	// Functions that name the folder a new session of a profile starts in when nothing names one, kept by the host's own registry
+	// places has the functions that choose a profile's default folder for new sessions, kept by the host's own registry
 	places []func(cfg *config.Config) string
 	// What hears that this process took a session to run or let one go, kept by the host's own registry
 	owning []func()
@@ -631,8 +678,8 @@ func (r *Registry) Guard(ctx context.Context, session string) error {
 	return nil
 }
 
-// Has the function name the folder a new session of a profile starts in when nothing names one, such as the main folder of the project the
-// profile works in. The first function that names one wins
+// Placing registers a function that chooses a profile's default folder for new sessions, such as the main folder of the profile's
+// project. The first function that returns a folder wins
 func (r *Registry) Placing(place func(cfg *config.Config) string) {
 	if r.host != nil {
 		r.host.Registry.Placing(place)
@@ -641,8 +688,8 @@ func (r *Registry) Placing(place func(cfg *config.Config) string) {
 	r.places = append(r.places, place)
 }
 
-// Folder a new session of the profile of the settings starts in when nothing names one: what a function given to Placing names, otherwise
-// the home folder
+// Folder returns the settings profile's default folder for new sessions: the first folder from a Placing function, otherwise the home
+// folder
 func (r *Registry) Folder(cfg *config.Config) (string, error) {
 	if r.host != nil {
 		return r.host.Registry.Folder(cfg)
@@ -687,7 +734,7 @@ func (r *Registry) Stores() map[string]Store {
 func (r *Registry) Store(name string) (Store, error) {
 	store, ok := r.Stores()[name]
 	if !ok {
-		return nil, fmt.Errorf("There is no session storage named %s. Pick one with Storage under Session storage.", name)
+		return nil, fmt.Errorf("There is no session storage named %s. Set Storage under Session storage to an available storage.", name)
 	}
 	return store, nil
 }
@@ -705,7 +752,7 @@ func (r *Registry) Of(cfg *config.Config) (Store, error) {
 // are not set
 func (r *Registry) unnamed(cfg *config.Config) error {
 	written := strings.TrimSpace(cast.ToString(cfg.Written(sessionsconfig.Store)))
-	said := fmt.Sprintf("There is no session storage named %s. Pick one with Storage under Session storage.", written)
+	said := fmt.Sprintf("There is no session storage named %s. Set Storage under Session storage to an available storage.", written)
 	if _, setting, ok := cfg.Setting(sessionsconfig.Store); ok {
 		if unset := cfg.Unset(setting, written); unset != "" {
 			said += " " + unset
@@ -727,7 +774,7 @@ func (r *Registry) Profile(ctx context.Context, cfg *config.Config, session stri
 	return cfg.In(found.GetProfile()), nil
 }
 
-// What runs when a long-lived server starts: the start of every registrant that has one, then the functions given to OnStart
+// Start runs when a long-lived server starts: every registrant's Start method, then the functions given to OnStart
 func (r *Registry) Start(ctx context.Context) {
 	for _, registrant := range r.registrants {
 		if starter, ok := registrant.(interface{ Start(ctx context.Context) }); ok {

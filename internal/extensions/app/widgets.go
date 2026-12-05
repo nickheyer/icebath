@@ -81,6 +81,15 @@ type widgets struct {
 	listed bool
 	styles string
 	styled bool
+	// boxes has each ambient widget box's last spot in its place's rows. held is the box that has a drag, and it is nil between drags.
+	boxes map[string][]boxSpot
+	held  *boxSpot
+}
+
+// boxSpot is an ambient widget box's spot in its place's rows: its first cell and its size.
+type boxSpot struct {
+	card       *widgetCard
+	x, y, w, h int
 }
 
 func newWidgets(service extensionsv1connect.ExtensionServiceClient) *widgets {
@@ -294,7 +303,7 @@ type reading struct {
 // What went wrong, as sentences, empty when nothing did
 func (r reading) problem() string { return strings.Join(r.problems, " ") }
 
-// What was read, as a sentence
+// said returns the toast after the extensions were read again on request, with the widgets and styles they add.
 func (r reading) said() string {
 	var parts []string
 	if n := len(r.widgets); n > 0 {
@@ -304,9 +313,9 @@ func (r reading) said() string {
 		parts = append(parts, strs.Count(n, "style"))
 	}
 	if len(parts) == 0 {
-		return "Your extensions have no widgets or styles."
+		return "Read your extensions again."
 	}
-	return "Read " + strs.And(parts) + "."
+	return "Read your extensions again, with " + strs.And(parts) + "."
 }
 
 // Reads the widgets and styles of the extensions again, each widget's slash command added and those gone dropped with what they showed. A
@@ -555,8 +564,9 @@ var places = map[protocolv1.Zone]string{
 	protocolv1.Zone_ZONE_DOCK_BOTTOM:  toolsapp.DockBottom,
 }
 
-// Rows of the ambient widgets of a place around the transcript of the window in view: a stack of boxes in a corner, boxes side by side at the
-// right of a dock. Each box is kept as drawn until what it shows, its size or the look changes
+// Rows returns the ambient widgets' rows for a place around the visible window's transcript: a stack of boxes in a corner, or boxes side
+// by side at a dock's right end, the frame inset apart. Each box keeps its drawing until its content, its size, its first visible line or
+// the theme changes. Rows notes each box's spot for the pointer.
 func (w *widgets) Rows(place string, width, rows int, t theme.Theme) []string {
 	dock := place == toolsapp.DockTop || place == toolsapp.DockBottom
 	height := dockRows
@@ -564,15 +574,35 @@ func (w *widgets) Rows(place string, width, rows int, t theme.Theme) []string {
 		height = max(rows/2, 4)
 	}
 	var boxes [][]string
+	var cards []*widgetCard
 	for _, c := range w.ambient {
 		if c.place() == place {
 			if box := c.boxAt(width, height, t); len(box) > 0 {
-				boxes = append(boxes, box)
+				boxes, cards = append(boxes, box), append(cards, c)
 			}
 		}
 	}
+	if w.boxes == nil {
+		w.boxes = map[string][]boxSpot{}
+	}
+	spots := w.boxes[place][:0]
 	if dock {
-		return render.Beside(boxes, width)
+		// The boxes sit side by side at the right end, the inset apart, so the first starts where their total width leaves off
+		gap, total := w.kit.Env.InsetX(), 0
+		for i, box := range boxes {
+			if i > 0 {
+				total += gap
+			}
+			total += ansi.StringWidth(box[0])
+		}
+		x := max(width-total, 0)
+		for i, box := range boxes {
+			cols := ansi.StringWidth(box[0])
+			spots = append(spots, boxSpot{card: cards[i], x: x, y: 0, w: cols, h: len(box)})
+			x += cols + gap
+		}
+		w.boxes[place] = spots
+		return render.Beside(boxes, width, gap)
 	}
 	// Boxes stacked in a corner are a block apart from each other
 	var stack []string
@@ -580,9 +610,65 @@ func (w *widgets) Rows(place string, width, rows int, t theme.Theme) []string {
 		if i > 0 {
 			stack = append(stack, make([]string, space.Gap)...)
 		}
+		spots = append(spots, boxSpot{card: cards[i], x: 0, y: len(stack), w: ansi.StringWidth(box[0]), h: len(box)})
 		stack = append(stack, box...)
 	}
+	w.boxes[place] = spots
 	return stack
+}
+
+// spotAt returns the box laid on the cell x, y in the place's rows. It returns nil when no box is there.
+func (w *widgets) spotAt(place string, x, y int) *boxSpot {
+	for i := range w.boxes[place] {
+		b := &w.boxes[place][i]
+		if x >= b.x && x < b.x+b.w && y >= b.y && y < b.y+b.h {
+			return b
+		}
+	}
+	return nil
+}
+
+// Pointer delivers a mouse message at a cell in the place's rows to the box laid there. A move or a release goes to the box that has a drag,
+// wherever the pointer is. It reports whether the boxes changed.
+func (w *widgets) Pointer(place string, x, y int, msg tea.MouseMsg) bool {
+	b := w.spotAt(place, x, y)
+	switch msg.(type) {
+	case tea.MouseMotionMsg, tea.MouseReleaseMsg:
+		b = w.held
+		if _, up := msg.(tea.MouseReleaseMsg); up {
+			w.held = nil
+		}
+	case tea.MouseClickMsg:
+		if b != nil && b.card.boxScroll.Grabs(x-b.x, y-b.y) {
+			held := *b
+			w.held = &held
+		}
+	}
+	if b == nil {
+		return false
+	}
+	return b.card.boxPointer(x-b.x, y-b.y, msg)
+}
+
+// Grabs reports whether a press at a cell in the place's rows grabs the thumb on the scrollbar in the box laid there.
+func (w *widgets) Grabs(place string, x, y int) bool {
+	b := w.spotAt(place, x, y)
+	return b != nil && b.card.boxScroll.Grabs(x-b.x, y-b.y)
+}
+
+// Hover puts the pointer on a cell in the place's rows. The scrollbar part under the pointer lights, every other box's scrollbar goes dark,
+// and Hover reports whether the boxes changed.
+func (w *widgets) Hover(place string, x, y int) bool {
+	changed := false
+	for _, b := range w.boxes[place] {
+		if b.card.boxScroll.Hover(x-b.x, y-b.y) {
+			changed = true
+		}
+	}
+	if changed {
+		w.changed()
+	}
+	return changed
 }
 
 func (w *widgets) Version() uint64 {

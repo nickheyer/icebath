@@ -67,7 +67,7 @@ func TestDeclaredRoutesReadOrSayWhyByTheirKey(t *testing.T) {
 		t.Fatalf("alpha's INSECURE_NO_AUTH read %+v", local)
 	}
 	if teams := routes["webhooks.routes.teams"]; len(teams.Problems) > 0 || teams.Kind != "graph" || len(teams.Resources) != 1 {
-		t.Fatalf("a route of Microsoft Graph, which needs no secret given, read %+v", teams)
+		t.Fatalf("a Microsoft Graph route, which does not need a secret, read %+v", teams)
 	}
 	if off := routes["webhooks.routes.off"]; off.Enabled || len(off.Problems) > 0 {
 		t.Fatalf("a route turned off read %+v", off)

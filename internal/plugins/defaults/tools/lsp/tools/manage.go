@@ -248,7 +248,7 @@ func checkEntry(id string, entry, before map[string]any) error {
 	}
 	if command, ok := entry[lspconfig.Command].(string); ok && !lacked(lspconfig.Command) {
 		if _, err := strs.Shell(command); err != nil {
-			return fmt.Errorf("The command of %s can't be read. %s", id, err.Error())
+			return fmt.Errorf("The command for %s is invalid. %s", id, err.Error())
 		}
 	}
 	if len(commandOf(entry[lspconfig.Command])) == 0 && !lacked(lspconfig.Command) {

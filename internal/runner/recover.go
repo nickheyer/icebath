@@ -361,7 +361,7 @@ func (r *Runner) taking(ctx context.Context, cfg *config.Config, cut Cut) (takin
 	}
 	defer func() {
 		if p := recover(); p != nil {
-			log.Error().Str("source", cut.Record.Source).Interface("panic", p).Msg("What takes up cut runs broke")
+			log.Error().Str("source", cut.Record.Source).Interface("panic", p).Msg("A cut run's take-up handler panicked")
 			taking = Taking{Way: TakeFail}
 		}
 	}()

@@ -364,7 +364,7 @@ func untitled(name string) string {
 		return "Other shared files"
 	case strings.HasPrefix(name, profilesPart+"/"):
 		profile, _, _ := strings.Cut(strings.TrimPrefix(name, profilesPart+"/"), "/")
-		return "Other files of " + profile
+		return "Other files in the " + profile + " profile"
 	}
 	return "Files outside the settings folder"
 }

@@ -149,7 +149,8 @@ func TestAck(t *testing.T) {
 	} {
 		cases = append(cases, ackCase{reply: reply, asked: "launch the session", agents: agent, want: false})
 	}
-	// A launch on an agent names one that runs as a provider here, by its name, alias or program, and no other provider or word
+	// A launch counts only when it targets an agent that runs as a provider here, by the agent's name, alias or program, and not another
+	// provider or word
 	named := []string{"acme-acp", "acme", "acmecli"}
 	for reply, want := range map[string]bool{
 		"Launching it on acme-acp via acpx.":    true,

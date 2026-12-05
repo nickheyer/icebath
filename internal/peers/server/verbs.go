@@ -190,7 +190,7 @@ func (v *Verbs) listed(c *call) (string, error) {
 	}
 	var lines []string
 	if len(listed) == 0 {
-		lines = append(lines, "No peers yet. Add one: /peers add <name> <address>, then give it its key on the Peers screen.")
+		lines = append(lines, "No peers yet.")
 	}
 	for _, peer := range listed {
 		line := fmt.Sprintf("• **%s** %s", peer.Name, peer.URL)

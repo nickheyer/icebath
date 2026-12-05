@@ -45,7 +45,7 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 			row.Notes = append(row.Notes, strs.Full(problem))
 		}
 	case !listener.GetServed():
-		row.Value, row.Mark = row.Value+", no icebath takes the events of "+cfg.Profile(), status.Warn
+		row.Value, row.Mark = row.Value+", events for "+cfg.Profile()+" are not accepted", status.Warn
 	default:
 		row.Value += ", listening at " + listener.GetAddress()
 	}

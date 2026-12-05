@@ -1,6 +1,6 @@
 # What a build of the image never reads. The repository (.git) and every tracked file stay in the context: Go stamps the version and the
 # commit from them, and a tracked file left out would make the build read as one of a changed tree
-scripts/ib-tour/catalog/
+e2e/shots/
 _work/
 dev/
 dist/

@@ -17,8 +17,6 @@ const (
 	pickQuestion = "pick"
 	// What a user picks, or writes, to have the session take the setting of new sessions again, as the commands take it
 	resetPick = "reset"
-	// Most models of one provider a session offers to pick from. Any other is written as the answer
-	pickedModels = 50
 )
 
 // One thing a user may pick from the question a command asks: what the session shows, and what the command takes for it
@@ -156,19 +154,15 @@ func (a *Agent) pickModel(ctx context.Context, r *run, instance provider.Instanc
 		return fmt.Sprintf("%s has no model list. Type /model with a model name and --provider %s.", instance.Label(),
 			instance.ID), false
 	}
-	offers := make([]offer, 0, min(len(ids), pickedModels))
-	for i, model := range ids[:min(len(ids), pickedModels)] {
+	offers := make([]offer, 0, len(ids))
+	for i, model := range ids {
 		label := model
 		if i < len(labels) {
 			label = labels[i]
 		}
 		offers = append(offers, offer{label: marked(label, model == now), value: model})
 	}
-	text := "Pick the model of " + instance.Label() + " that answers in this session."
-	if len(ids) > pickedModels {
-		text += fmt.Sprintf(" %d more are not listed: type /model with the name of one and --provider %s to have it.", len(ids)-pickedModels,
-			instance.ID)
-	}
+	text := "Pick the " + instance.Label() + " model for this session."
 	asked := a.choose(r, text, offers, func(ctx context.Context, value string) (string, error) {
 		// How far the pick reaches is asked before it takes effect
 		return a.pickReach(ctx, r, instance.ID, value)
@@ -213,7 +207,7 @@ const modelPick = ":model"
 func (a *Agent) pickModelEffort(r *run) string {
 	model, now := a.effortModel(r, false), a.modelEffort(r)
 	if model == "" {
-		return "This session has no model yet, so there is no model to set the effort of. Pick one with /model."
+		return "This session has no model yet, so its reasoning effort can't be set. Pick a model with /model."
 	}
 	var offers []offer
 	for _, level := range provider.LadderOptions() {

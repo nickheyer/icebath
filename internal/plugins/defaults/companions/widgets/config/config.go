@@ -29,5 +29,5 @@ const (
 // Switch of a source of the ticker whose terms forbid programs, off until the user turns it on: widgets.ticker.yahoo
 func SourceOn(name string) string { return Ticker + "." + name }
 
-// Key of a source of the ticker that needs one: widgets.ticker.finnhub_key
+// SourceKey returns the API key setting for a ticker source that needs a key: widgets.ticker.finnhub_key
 func SourceKey(name string) string { return Ticker + "." + name + "_key" }

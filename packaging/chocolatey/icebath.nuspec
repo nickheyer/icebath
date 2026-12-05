@@ -22,10 +22,10 @@
 icebath runs coding and research agents in a terminal app of tiled windows, serves them to chat apps and other programs, and keeps
 their sessions, schedules and memory on this computer.
 
-## What the package does
+## Installation
 
-- Downloads the release archive of icebath for the architecture of this Windows (x64 or ARM64) from the GitHub release of this version
-  and checks it against its SHA-256 before it is unpacked.
+- Downloads the icebath release archive for this Windows architecture (x64 or ARM64) from this version's GitHub release, and checks
+  the archive against its SHA-256 before unpacking it.
 - Puts `icebath` on the PATH through the shim Chocolatey makes.
 - Run `icebath` in a new terminal: its first start sets up a model.
 

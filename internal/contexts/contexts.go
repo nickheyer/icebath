@@ -42,6 +42,9 @@ type Env struct {
 	// Tokens the main model takes in at once, and those kept for its reply
 	Window  int
 	Reserve int
+	// StartShare is the window share at which the main model's provider wants the session summarized in place of the profile's Start at. It
+	// is zero when the provider follows the setting.
+	StartShare provider.StartShare
 	// Tokens a model takes in at once as icebath knows them, such as the summarising model's. nil where nothing is known of models
 	Measure func(ctx context.Context, route provider.Route) int
 	// Counts tokens for the main model with its own tokenizer where one is at hand. nil where nothing counts them
@@ -154,8 +157,6 @@ type Status struct {
 	Measured bool
 	// Why compression is held off now, empty when it isn't
 	Blocked string
-	// Trigger share the settings gave and the higher one the model raised it to, zero when it was not raised
-	Raised [2]float64
 	// A compaction was stored whose first real count is still awaited, and the rough size it left; 0 before any
 	Awaiting bool
 	After    int

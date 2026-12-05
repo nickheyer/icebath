@@ -12,7 +12,7 @@ func Register(cfg *config.Config) {
 	cfg.Register(config.Sections{{
 		Key:   Key,
 		Title: "Chat apps",
-		About: "Messaging apps connected to the agent",
+		About: "Timeouts, receipts and chat sessions",
 		Group: config.GroupSessions,
 		Order: 50,
 		Settings: []config.Setting{
@@ -248,17 +248,6 @@ var tiers = func() map[string]map[string]any {
 		TierMinimal: low}
 }()
 
-// preview returns PreviewBuiltIn for every app, an app's own length, or 0 to follow every app.
-func preview(name string, has Has) any {
-	if name == EveryName {
-		return PreviewBuiltIn
-	}
-	if own, ok := has.Display[LeafPreview]; ok {
-		return own
-	}
-	return 0
-}
-
 // Default of the setting of the leaf for an app that has what has says: the app's own, otherwise its tier's, otherwise the one every app
 // has
 func displayed(has Has, leaf string, every any) any {
@@ -362,10 +351,6 @@ func display(name string, has Has) []config.Setting {
 		{Key: ProgressCleanup(name), Title: "Remove progress", About: "Delete progress messages after the final reply.",
 			Help:    "Requires message deletion support. Keep progress messages after failures.",
 			Default: displayed(has, LeafCleanup, false), Env: variable(LeafCleanup), Advanced: true},
-		{Key: ProgressPreview(name), Title: "Progress preview",
-			About:   "Maximum characters in each tool progress preview.",
-			Default: preview(name, has), Counts: "characters", Empty: true, Least: config.Num(1),
-			Env: variable(LeafPreview), Advanced: true, Apply: config.NextMessage},
 		{Key: Display(name, LeafStreaming), Title: "Live replies",
 			About:   "Stream replies in this app when streaming is enabled.",
 			Default: displayed(has, LeafStreaming, true), Env: variable(LeafStreaming), Apply: config.NextMessage},

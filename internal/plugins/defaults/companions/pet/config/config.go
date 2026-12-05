@@ -7,8 +7,8 @@ const DefaultSleep = 10 * time.Minute
 
 const (
 	Key = "pet"
-	// The pet shows, which installed pet it is, how it is drawn, how large and how wide in text blocks, how long nothing happens before it
-	// falls asleep, and whether it looks toward the pointer and what happens
+	// Enabled through Look are the pet's settings: whether it shows, the chosen pet, its rendering, its size and text width, its sleep
+	// delay, and whether it follows activity.
 	Enabled = Key + ".enabled"
 	Chosen  = Key + ".chosen"
 	Drawing = Key + ".drawing"
@@ -16,10 +16,9 @@ const (
 	Width   = Key + ".width"
 	Sleep   = Key + ".sleep"
 	Look    = Key + ".look"
-	// Address of the index of pets that can be installed
+	// Index is the pet index's address, the source for installing pets.
 	Index = Key + ".index"
-	// How /hatch draws a pet: the image service it draws with, the style it asks for, the first looks drawn to pick from, and whether it
-	// draws the ways the pet looks too
+	// Hatch has the /hatch settings: the image service, the style, the first looks to pick from, and the looking poses.
 	Hatch        = Key + ".hatch"
 	HatchService = Hatch + ".service"
 	HatchStyle   = Hatch + ".style"
@@ -27,10 +26,10 @@ const (
 	HatchLooking = Hatch + ".looking"
 )
 
-// Most first looks a hatch draws to pick from
+// MostLooks is the limit for a hatch's first looks.
 const MostLooks = 4
 
-// Ways Drawing draws the pet: the best the terminal is found to draw, one way named, text blocks, or not at all
+// Rendering setting values: the best method the terminal supports, one named protocol, text blocks, or no drawing.
 const (
 	DrawAuto  = "auto"
 	DrawKitty = "kitty"

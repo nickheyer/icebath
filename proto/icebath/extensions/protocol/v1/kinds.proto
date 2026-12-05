@@ -518,7 +518,7 @@ message Voice {
   // so speech starts before the whole sentence is made
   bool streams = 7;
   int32 rate = 8;
-  // It lists the voices it speaks with, which a user picks from on its page, and the model may pick one for each call
+  // lists means a user can pick from the service's voices on its page, and picks means the model can pick a voice for each call.
   bool lists = 9;
   bool picks = 10;
   // Models a user can pick, and the one it speaks with when none is picked
@@ -1606,6 +1606,10 @@ message EngineEnv {
   bool ending = 7;
   // Time zone the dates of a summary are told in, as the IANA database names it
   string zone = 8;
+  // The window share at which the model's provider wants the session summarized in place of the profile's Start at. It is 0 when the provider
+  // follows the setting. start_floor is set when a Start at that is later than the share stays in force
+  double start_share = 9;
+  bool start_floor = 10;
 }
 
 // Figures of an engine, which every answer of it carries, for the views of a session's context
@@ -1623,9 +1627,8 @@ message EngineState {
   bool measured = 7;
   // Why compression is held off now, empty when it isn't
   string blocked = 8;
-  // Trigger share the settings gave and the higher one the model raised it to, zero when it was not raised
-  double raised_from = 9;
-  double raised_to = 10;
+  reserved 9, 10;
+  reserved "raised_from", "raised_to";
   // A compaction was stored whose first real count is still awaited, and the rough size it left
   bool awaiting = 11;
   int32 after = 12;
@@ -2058,6 +2061,10 @@ message ProviderModel {
   // Efforts of reasoning it takes, none for a model that takes none
   repeated string efforts = 6;
   ProviderPrice price = 7;
+  // The window share at which its sessions are summarized in place of the profile's Start at. It is 0 when the model follows the setting.
+  // start_floor is set when a Start at that is later than the share stays in force
+  double start_share = 8;
+  bool start_floor = 9;
 }
 
 // Price of a model in USD for a million tokens, as decimal text, and of each request. Empty for what is not known
@@ -2442,8 +2449,8 @@ message TerminalBackend {
   string about = 3;
   // Where commands run, as the agent is told it, such as "a Kubernetes pod (Linux)"
   string where = 4;
-  // Commands run off this computer, its files are rooted away from this computer's, and it keeps commands away from this computer, so risky
-  // ones need no approval there
+  // remote means commands run on another computer, with files rooted there, and the terminal keeps commands off this computer, so risky
+  // commands there do not need approval.
   bool remote = 5;
   bool container = 6;
   bool isolated = 7;
@@ -3005,7 +3012,7 @@ message ApprovalPresent {
   int64 deadline = 9;
   // The smart reviewer judged it dangerous, so allowing it overrides that verdict
   bool smart_denied = 10;
-  // Changes to files the action makes, none for an action that changes no file
+  // edits lists the action's file changes. It is empty when the action does not change any file.
   repeated ApprovalEdit edits = 11;
   // Session it is asked in, its profile, and where the session runs, such as tui or telegram
   string session = 12;

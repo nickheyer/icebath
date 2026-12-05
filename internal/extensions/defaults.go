@@ -43,7 +43,7 @@ func (h *Extensions) attend(profile string) {
 		if h.looksAfter(profile) {
 			h.Guests(cfg)
 		}
-		if waits && power.Wait(h.ctx, cfg, power.Downloads, "The default extensions of "+profile) == nil && h.looksAfter(profile) {
+		if waits && power.Wait(h.ctx, cfg, power.Downloads, "The default extension download for "+profile) == nil && h.looksAfter(profile) {
 			h.defaults(h.ctx, cfg)
 			h.rouse()
 			h.Guests(cfg)

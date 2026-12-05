@@ -141,9 +141,9 @@ func (t *Terminal) SudoKnown(cfg *config.Config, session string) string {
 	return t.SudoPassword(cfg, session)
 }
 
-// Asks a person for the sudo password the command needs: through the place's own way of asking where it has one, otherwise at every window
-// of icebath of the profile listening, the first answer taken. Kept for the session once given. Empty when they declined, the time ran out
-// or nobody listens
+// AskSudo asks the user for the command's sudo password: through the place's own prompt when the place has a prompt, otherwise in every
+// listening icebath window on the profile, and it uses the first answer. The session keeps the password after the user gives it. It
+// returns an empty string when the user declined, the time ran out or no window is listening
 func (t *Terminal) AskSudo(ctx context.Context, cfg *config.Config, session, command string, ask SudoAsker) string {
 	if ask == nil {
 		password, _ := t.askWindows(ctx, cfg, session, command, false)
@@ -269,11 +269,12 @@ func (t *Terminal) SudoRefused(cfg *config.Config, session, output string) bool 
 	return true
 }
 
-// The program a feature runs with sudo for work of no session, such as a fix of the doctor or a restart of a service, as it can run here,
-// and what goes on its stdin: as it is without sudo. Without sudo for icebath running as root. Through sudo -n where sudo runs it now
-// without a password. Otherwise with the password known, or one a user types at a window of the profile as AskSudo asks, checked with sudo
-// first: one sudo turns down is forgotten and asked again, up to three times, and the program never reads a password on its stdin that
-// sudo did not take. An error says why it can't run: no sudo on this computer, no password given and why, or one sudo turned down
+// Sudo returns the command line that a feature runs with sudo for work outside a session, such as a doctor repair or a service restart,
+// and the text for its stdin. The command runs without sudo when icebath runs as root, through sudo -n when sudo does not need a password
+// now, and otherwise with the known password or a password that the user types in a profile window when AskSudo asks, checked with sudo
+// first. A password that sudo refuses is forgotten and requested again, up to three times, and the program never receives a refused
+// password on its stdin. An error describes the failure: sudo is missing on this computer, the user did not give a
+// password, with the cause, or sudo refused the password.
 func (t *Terminal) Sudo(ctx context.Context, cfg *config.Config, argv []string) ([]string, string, error) {
 	const session = ""
 	if len(argv) == 0 || argv[0] != "sudo" {
@@ -310,7 +311,7 @@ func (t *Terminal) Sudo(ctx context.Context, cfg *config.Config, argv []string) 
 			return nil, "", sudoUnanswered(command, sudoCancelled)
 		case !SudoWrongPassword(said):
 			return nil, "", fmt.Errorf("Sudo did not take the password for `%s`: %s", command,
-				strs.Sentence(cmp.Or(strs.Last(said), err.Error())))
+				strs.Sentence(cmp.Or(strings.TrimSpace(said), err.Error())))
 		case cfg.GetString(terminalconfig.SudoPassword) != "":
 			return nil, "", errors.New("Sudo turned down the password the setting Sudo keeps, so `" + command + "` did not run. Change it " +
 				"in /sandbox.")

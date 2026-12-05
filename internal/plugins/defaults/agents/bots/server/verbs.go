@@ -27,9 +27,6 @@ const peerWait = time.Minute
 // Messages of a bot its page shows when the caller names no count
 const shown = 20
 
-// Most characters of the preview of the newest message of a Bot Session
-const previewChars = 80
-
 // The bots as the screens, /bots, the HTTP API and other icebaths reach them: each verb on the roster, the relay and the messages
 type Verbs struct {
 	config *config.Config
@@ -202,7 +199,8 @@ func (v *Verbs) newest(ctx context.Context, name string) *sessionsv1.Session {
 	return listed[0]
 }
 
-// Newest message of the session a person or the bot wrote, on one line and cut to a preview. Empty for none, or one that can't be read
+// preview returns the session's newest message from a person or the bot, whole on one line. It is empty when there is none or the session
+// can't be read.
 func (v *Verbs) preview(ctx context.Context, name, session string) string {
 	store, err := v.host.Store(v.config.In(name))
 	if err != nil {
@@ -215,7 +213,7 @@ func (v *Verbs) preview(ctx context.Context, name, session string) string {
 	for _, message := range slices.Backward(messages) {
 		role := message.GetRole()
 		if (role == sessionsv1.Role_ROLE_USER || role == sessionsv1.Role_ROLE_ASSISTANT) && strings.TrimSpace(message.GetText()) != "" {
-			return strs.Clip(strs.Line(message.GetText()), previewChars)
+			return strs.Line(message.GetText())
 		}
 	}
 	return ""

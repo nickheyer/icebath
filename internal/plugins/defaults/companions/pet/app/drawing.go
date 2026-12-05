@@ -4,46 +4,79 @@ import (
 	"image"
 	"image/color"
 	"math"
+	"slices"
+	"strings"
+
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/nickheyer/icebath/v2/pkg/pet"
 	"github.com/nickheyer/icebath/v2/pkg/ui/gfx"
 )
 
-// One state of a pet as it is drawn: a picture of its frames over a box of cells, which the kit lays out as the terminal draws and the
-// pet's own setting asks, kitty cells, pixels the terminal places over the box or text blocks
+// look draws one of a pet's states: a picture of its frames over a block of cols by rows cells. The kit lays the picture out the
+// way the terminal draws and the pet's setting asks: kitty cells, pixels that the terminal places over the block, or text blocks.
 type look struct {
-	picture *gfx.Picture
-	// Cells across and down the box the pet takes
+	picture    *gfx.Picture
 	cols, rows int
 }
 
-// Count of frames the look goes through
+// count returns the number of frames the look goes through, and zero when the look has nothing to draw.
 func (l *look) count() int {
-	if l.picture == nil {
+	if l == nil || l.picture == nil {
 		return 0
 	}
 	return l.picture.Count()
 }
 
-// Rows of the frame over the surface as the kit lays the picture out, those standing in for it while it is laid out off the UI loop
-func (l *look) at(frame int, surface color.Color) []string {
-	if l.picture == nil {
-		return nil
+// show moves the look's picture to the frame and reports whether its rows changed with it. Only a text-block look draws each frame in
+// other rows. A kitty or positional look keeps its rows, and the kit writes the new frame's picture with the next frame the window
+// writes, so a frame of such a look never draws the window again.
+func (l *look) show(frame int) bool {
+	if l == nil || l.picture == nil {
+		return false
 	}
-	l.picture.Show(frame)
-	rows, _ := l.picture.Rows(l.cols, l.rows, surface)
-	return rows
+	return l.picture.Show(frame)
 }
 
-// Lets go of the look, the terminal letting go of its images
+// at returns the shown frame's rows over the surface in a block of exactly the look's own cols by rows cells.
+func (l *look) at(surface color.Color) []string {
+	return l.block(l.cols, l.rows, surface)
+}
+
+// block returns the shown frame's rows over the surface in a block of exactly cols by rows cells: the picture shrunk into the block with
+// its proportions kept and set in its middle, blank cells around it. The block keeps its size whatever the picture gives: blank rows while
+// the picture is laid out off the UI loop, a smaller picture after the terminal's cell size changed, and blank cells when it can't be
+// drawn. So a box drawn around the block never changes size, and the picture never reaches past it. Drawing the block never moves the
+// frame, which show does on the caller's clock.
+func (l *look) block(cols, rows int, surface color.Color) []string {
+	cols, rows = max(cols, 0), max(rows, 0)
+	blank := strings.Repeat(" ", cols)
+	out := slices.Repeat([]string{blank}, rows)
+	if l == nil || l.picture == nil || cols == 0 || rows == 0 {
+		return out
+	}
+	drawn, _ := l.picture.Rows(cols, rows, surface)
+	if len(drawn) > rows {
+		drawn = drawn[:rows]
+	}
+	top := (rows - len(drawn)) / 2
+	for i, row := range drawn {
+		wide := min(ansi.StringWidth(row), cols)
+		left := (cols - wide) / 2
+		out[top+i] = strings.Repeat(" ", left) + row + "\x1b[m" + strings.Repeat(" ", cols-wide-left)
+	}
+	return out
+}
+
+// close has the terminal delete the look's images.
 func (l *look) close() {
-	if l.picture != nil {
+	if l != nil && l.picture != nil {
 		l.picture.Close()
 	}
 }
 
-// What a look is made for: the sheet by its revision, the state, the way it is drawn as the pet's setting and the terminal give it, the
-// size of a cell, the size of the pet and the columns of text blocks
+// lookKey is what a look is made for: the sheet by its revision, the state, the protocol that the pet's setting and the terminal give,
+// the cell size in pixels, the pet's scale and the columns of text blocks.
 type lookKey struct {
 	revision string
 	state    pet.State
@@ -53,15 +86,22 @@ type lookKey struct {
 	width    int
 }
 
-// Draws one state of a sheet whose frames fill the box as a picture of its frames drawn as the mode asks: in pixels at the size of the pet,
-// scaled to whole cells of the terminal, or in text blocks the columns of Text pet width across. A state without frames is drawn as the pet
-// at rest. It scales every frame, so it runs off the UI loop
+// stale reports whether the key differs from now in its sheet, protocol, cell size, scale or text width, regardless of state.
+func (k lookKey) stale(now lookKey) bool {
+	now.state = k.state
+	return k != now
+}
+
+// makeLook draws the state's frames from the sheet as one picture in the mode: in pixels at the pet's scale rounded to whole cells, or
+// in text blocks as wide as the Text width setting. Every state is cut to the sheet's common box, so every look takes the same block of
+// cells. A state without frames draws the idle frames, and a sheet with nothing to draw makes an empty look. It scales every frame, so it
+// runs off the UI loop.
 func makeLook(g *gfx.Terminal, sheet *pet.Sheet, box image.Rectangle, key lookKey, mode string) *look {
 	frames := sheet.Frames(key.state)
 	if len(frames) == 0 {
 		frames = sheet.Frames(pet.Idle)
 	}
-	if len(frames) == 0 || box.Dx() <= 0 || box.Dy() <= 0 {
+	if len(frames) == 0 || box.Empty() {
 		return &look{}
 	}
 	cw, ch := max(key.cw, 1), max(key.ch, 1)

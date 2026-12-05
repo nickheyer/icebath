@@ -43,7 +43,8 @@ func (c checks) files(_ context.Context, _ *config.Config) ([]doctor.Finding, er
 				if err := c.tokenizers.Remove(k); err != nil {
 					return "", err
 				}
-				return "The files of " + k.Title() + " were removed, and they are downloaded again when a model counts with it.", nil
+				return "Removed the files for " + k.Title() + ". They are downloaded again the next time a model counts tokens with this " +
+					"tokenizer.", nil
 			}})
 	}
 	if len(out) > 0 || len(kept) == 0 {

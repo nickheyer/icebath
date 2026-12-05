@@ -83,13 +83,13 @@ func icebath(pid int) bool {
 	return len(args) > 0 && strings.HasPrefix(filepath.Base(args[0]), "icebath")
 }
 
-// Command line of the process, cut to 80 characters
+// commandLine returns the process's whole command line.
 func commandLine(pid int) string {
 	data, err := os.ReadFile(filepath.Join("/proc", strconv.Itoa(pid), "cmdline"))
 	if err != nil {
 		return "an unknown command"
 	}
-	return strs.Head(strings.TrimSpace(strings.ReplaceAll(string(data), "\x00", " ")), 80)
+	return strings.TrimSpace(strings.ReplaceAll(string(data), "\x00", " "))
 }
 
 // Processes holding write locks on the database or its shared memory, named by what each lock is, for the log when a write gives up
@@ -131,7 +131,7 @@ func lockHolders(path string) []string {
 		if pid, err := strconv.Atoi(fields[4]); err == nil && pid > 0 {
 			owner = fmt.Sprintf("PID %d (%s)", pid, commandLine(pid))
 		}
-		out = append(out, fmt.Sprintf("%s holds %s lock on %s", owner, lockKind(file, start, end), file))
+		out = append(out, fmt.Sprintf("%s has %s lock on %s", owner, lockKind(file, start, end), file))
 	}
 	return out
 }
@@ -199,10 +199,10 @@ func refusal(task, path string, holders []holder, force bool) string {
 	lines := []string{fmt.Sprintf("%s did not start, because another process is using %s.", task, path)}
 	for _, h := range holders {
 		if h.unsure {
-			lines = append(lines, "  icebath can't tell whether the database is in use, because "+strs.Sentence(strs.Head(h.target, 200)))
+			lines = append(lines, "  icebath can't tell whether the database is in use, because "+strs.Sentence(h.target))
 			continue
 		}
-		lines = append(lines, fmt.Sprintf("  Process %d, %s, holds %s.", h.pid, commandLine(h.pid), h.target))
+		lines = append(lines, fmt.Sprintf("  Process %d, %s, has %s.", h.pid, commandLine(h.pid), h.target))
 	}
 	return strings.Join(append(lines,
 		"Changing the database while another process writes to it can stop every agent from replying. Nothing was lost.",

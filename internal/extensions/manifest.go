@@ -619,7 +619,7 @@ func readPortable(files fs.FS, dir string) (*Manifest, error) {
 		m.Servers = map[string]Server{}
 		for server, settings := range servers.Servers {
 			if strings.EqualFold(settings.Type, "sse") {
-				return nil, fmt.Errorf("The MCP server %s of %s speaks SSE, which the Agent Plugins format leaves out.", server, m.Name)
+				return nil, fmt.Errorf("The MCP server %s in %s uses SSE, which the Agent Plugins format does not support.", server, m.Name)
 			}
 			m.Servers[server] = settings.Server
 		}

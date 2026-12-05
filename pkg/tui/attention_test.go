@@ -42,7 +42,7 @@ func TestWhenANotificationGoes(t *testing.T) {
 	}{
 		{"all, the terminal looked away from", done, NotifyAll, false, true, true, true},
 		{"all, the terminal looked at", done, NotifyAll, false, false, true, false},
-		{"all, a terminal that reports no focus", done, NotifyAll, false, false, false, true},
+		{"all, a terminal without focus reports", done, NotifyAll, false, false, false, true},
 		{"waiting covers a wait", waits, NotifyWaiting, false, true, true, true},
 		{"waiting leaves out a reply that ended", done, NotifyWaiting, false, true, true, false},
 		{"off", waits, NotifyOff, false, true, true, false},

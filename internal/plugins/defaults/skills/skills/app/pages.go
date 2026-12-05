@@ -12,6 +12,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 	"github.com/nickheyer/icebath/v2/pkg/tui"
 	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
+	"github.com/nickheyer/icebath/v2/pkg/ui/render"
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
@@ -45,7 +46,7 @@ func readPages(kit *tui.Kit, service skillsv1connect.SkillsServiceClient, name s
 	for _, category := range response.GetCategories() {
 		about := strings.TrimSuffix(category.GetAbout(), ".")
 		if about == "" {
-			about = "Skills of " + category.GetTitle()
+			about = category.GetTitle() + " skills"
 		}
 		pages = append(pages, tui.Page{Title: category.GetTitle(), About: about, Words: "skills category", Argument: categoryOf + category.GetName()})
 	}
@@ -55,7 +56,7 @@ func readPages(kit *tui.Kit, service skillsv1connect.SkillsServiceClient, name s
 	}
 	if bundled, err := service.Bundles(kit.Env.Ctx, &skillsv1.BundlesRequest{Scope: scope}); err == nil {
 		for _, b := range bundled.GetBundles() {
-			pages = append(pages, tui.Page{Title: "/" + b.GetSlug(), Trail: []string{"Bundles"}, About: "A bundle of " + strs.And(b.GetSkills()),
+			pages = append(pages, tui.Page{Title: "/" + b.GetSlug(), Trail: []string{"Bundles"}, About: "Skill bundle with " + strs.And(b.GetSkills()),
 				Words: "bundle " + b.GetName(), Argument: bundleOf + b.GetName()})
 		}
 	}
@@ -92,13 +93,8 @@ func (s *screen) sectionPage(key string) tea.Cmd {
 		Key:     Screen + ":" + key,
 		Context: cards.HubContext,
 		Primary: "hub.use",
-		Intro: func() []string {
-			lines := []string{described(info.GetDescription())}
-			if len(shown) == 0 && !advanced {
-				lines = append(lines, "None of your skills asks for one yet.")
-			}
-			return lines
-		},
+		Intro:   func() []string { return []string{described(info.GetDescription())} },
+		Empty:   func() string { return "No settings yet." },
 		Columns: configapp.Columns,
 		Rows: func() [][]string {
 			everyday, rare := s.options.Own(key)
@@ -121,7 +117,13 @@ func (s *screen) sectionPage(key string) tea.Cmd {
 			if i >= len(shown) {
 				return nil
 			}
-			return s.options.Detail(shown[i], view.Cut(i, 2))
+			return s.options.Detail(shown[i])
+		},
+		Facts: func(i int) []render.Fact {
+			if i >= len(shown) {
+				return nil
+			}
+			return s.options.Facts(shown[i])
 		},
 		Hints: func(_ *cards.List, i int) []wm.Hint {
 			switch {

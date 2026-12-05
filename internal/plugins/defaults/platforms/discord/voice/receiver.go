@@ -139,7 +139,7 @@ func (r *Receiver) Refresh(reason string) {
 		return
 	}
 	if err := r.resolve(); err != nil {
-		r.call.log.Warn().Str("reason", reason).Err(err).Msg("What decrypts the call could not be read again")
+		r.call.log.Warn().Str("reason", reason).Err(err).Msg("A call's decryption keys could not be reloaded")
 		return
 	}
 	r.mu.Lock()

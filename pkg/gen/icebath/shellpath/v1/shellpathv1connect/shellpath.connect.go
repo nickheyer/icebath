@@ -51,7 +51,7 @@ var (
 type ShellPathServiceClient interface {
 	// How the shells of the computer find icebath, the commands of the profiles and the completions, changing nothing
 	Report(context.Context, *v1.ReportRequest) (*v1.ReportResponse, error)
-	// Puts right what the report finds wrong, then says what it did and what to do for the shell the person is in
+	// Puts right what the report finds wrong, then says what it did and what to do for the shell the user is in
 	SetUp(context.Context, *v1.SetUpRequest) (*v1.SetUpResponse, error)
 }
 
@@ -66,7 +66,7 @@ func NewShellPathServiceClient(client *connect.Client) ShellPathServiceClient {
 type ShellPathServiceHandler interface {
 	// How the shells of the computer find icebath, the commands of the profiles and the completions, changing nothing
 	Report(context.Context, *v1.ReportRequest) (*v1.ReportResponse, error)
-	// Puts right what the report finds wrong, then says what it did and what to do for the shell the person is in
+	// Puts right what the report finds wrong, then says what it did and what to do for the shell the user is in
 	SetUp(context.Context, *v1.SetUpRequest) (*v1.SetUpResponse, error)
 }
 

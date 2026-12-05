@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/packages"
@@ -26,8 +27,18 @@ const (
 	ReadyTimeout = 60.0
 )
 
-// Characters of a command's output a result keeps, from its end
+// tailChars is the number of characters at the end of a command's output that a result keeps, its budget in the model's context.
 const tailChars = 2000
+
+// tail returns the end of a command's output within tailChars. A longer output starts with a line that says how much is left out and that
+// running the command again shows all of it, which the model and the window both read.
+func tail(output string) string {
+	total := utf8.RuneCountInString(output)
+	if total <= tailChars {
+		return output
+	}
+	return fmt.Sprintf("[%d earlier characters were not kept. Run the command again to see all of it.]\n...", total-tailChars) + strs.Tail(output, tailChars)
+}
 
 // Phases that run commands, in their order. Start runs the app after them
 var Phases = []string{"bootstrap", "build", "test"}
@@ -237,7 +248,7 @@ func runPhase(ctx context.Context, phase, command, root string, o Options) (*Pha
 	}
 	child.Output().Close()
 	result.Duration = time.Since(started).Seconds()
-	result.Tail = strs.Tail(decode(output), tailChars)
+	result.Tail = tail(decode(output))
 	return result, nil
 }
 
@@ -282,7 +293,7 @@ func runStart(ctx context.Context, recipe *Recipe, root string, o Options) (*Rea
 		output = <-collected
 	}
 	child.Output().Close()
-	return &Readiness{URL: url, Ready: ready, Status: status, Duration: time.Since(started).Seconds(), Error: failure, Tail: strs.Tail(decode(output), tailChars)},
+	return &Readiness{URL: url, Ready: ready, Status: status, Duration: time.Since(started).Seconds(), Error: failure, Tail: tail(decode(output))},
 		ctx.Err()
 }
 

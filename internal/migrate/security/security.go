@@ -23,7 +23,7 @@ func Register(host *security.Security) {
 
 func (checks) Checks(*config.Config) []security.Check {
 	return []security.Check{
-		{Name: "migrate.kept", Title: "What imports kept for you", Run: kept},
+		{Name: "migrate.kept", Title: "Files stored by imports", Run: kept},
 		{Name: "migrate.sources", Title: "Setups brought in from other agents", Run: sources},
 	}
 }
@@ -31,8 +31,8 @@ func (checks) Checks(*config.Config) []security.Check {
 // Size beyond which the check passes a kept file over unread
 const largest = 4 << 20
 
-// Files an import kept for the user, such as settings with no place here, that hold what reads as a key, which every kept file is
-// written without, and the folder of them when others may open it
+// kept reports files an import saved for the user, such as settings without a place here, that contain what looks like a key, which no
+// kept file should contain, and their folder when others can open it.
 func kept(_ context.Context, cfg *config.Config) ([]security.Finding, error) {
 	folder := filepath.Join(cfg.ProfileDir(cfg.Profile()), "migrate")
 	if !fsx.IsDir(folder) {
@@ -41,12 +41,12 @@ func kept(_ context.Context, cfg *config.Config) ([]security.Finding, error) {
 	var out []security.Finding
 	if reach, err := security.Others(folder); err == nil && reach.Open() {
 		out = append(out, security.Finding{Key: folder, Severity: security.Medium,
-			Title: "Others may open what imports kept for you",
-			About: reach.Subject() + " may " + reach.Said() + " " + fsx.Tilde(folder) + ", where imports store other agents' settings " +
+			Title: "Others can open the files stored by imports",
+			About: reach.Subject() + " may " + reach.Said() + " " + filepath.Clean(folder) + ", where imports store other agents' settings " +
 				"that icebath can't use. They may mention your accounts and servers.",
-			Fix: "Make the folder the owner's alone.", Repairs: "Makes " + fsx.Tilde(folder) + " the owner's alone.",
+			Fix: "Make the folder the owner's alone.", Repairs: "Makes " + filepath.Clean(folder) + " the owner's alone.",
 			Repair: func(context.Context) (string, error) {
-				return "Made " + fsx.Tilde(folder) + " the owner's alone.", security.Private(folder)
+				return "Made " + filepath.Clean(folder) + " the owner's alone.", security.Private(folder)
 			}})
 	}
 	err := filepath.WalkDir(folder, func(path string, entry fs.DirEntry, err error) error {
@@ -63,9 +63,9 @@ func kept(_ context.Context, cfg *config.Config) ([]security.Finding, error) {
 		}
 		out = append(out, security.Finding{Key: path, Severity: security.High,
 			Title: "A file stored by an import appears to contain a key",
-			About: fsx.Tilde(path) + " was stored when another agent's setup was imported. It appears to contain a plaintext key or token, " +
+			About: filepath.Clean(path) + " was stored when another agent's setup was imported. It appears to contain a plaintext key or token, " +
 				"which anyone who reads the file can use.",
-			Fix: "Mask the key in the file, or remove the file.", Repairs: "Masks what reads as a key in " + fsx.Tilde(path) + ".",
+			Fix: "Mask the key in the file, or remove the file.", Repairs: "Masks what reads as a key in " + filepath.Clean(path) + ".",
 			Repair: func(context.Context) (string, error) {
 				current, err := os.ReadFile(path)
 				if err != nil {
@@ -74,15 +74,15 @@ func kept(_ context.Context, cfg *config.Config) ([]security.Finding, error) {
 				if err := fsx.Replace(path, migrate.Masked(path, current), 0o600); err != nil {
 					return "", err
 				}
-				return "Masked what read as a key in " + fsx.Tilde(path) + ".", nil
+				return "Masked what read as a key in " + filepath.Clean(path) + ".", nil
 			}})
 		return nil
 	})
 	return out, err
 }
 
-// Folders and files setups were brought in from that others may change: what they put there the next import brings in, such as an MCP
-// server that runs a program of theirs
+// sources reports the import source folders and files that others can change: the next import brings in whatever they put there, such as an
+// MCP server that runs their program.
 func sources(_ context.Context, cfg *config.Config) ([]security.Finding, error) {
 	record, err := migrate.Read(cfg)
 	if err != nil {
@@ -97,21 +97,21 @@ func sources(_ context.Context, cfg *config.Config) ([]security.Finding, error) 
 		if err != nil || !reach.Write {
 			if above, err := security.Replaceable(imp.Place); err == nil && above != "" {
 				out = append(out, security.Finding{Key: imp.Place, Severity: security.Medium,
-					Title: "Others may swap the setup of " + imp.Title + " that icebath brings in again",
-					About: "Others may change the contents of " + fsx.Tilde(above) + ", so they could replace " +
-						fsx.Tilde(imp.Place) + " with their own setup, with servers and hooks that run their programs, and the next import would bring it in.",
-					Fix: "Take write from others on " + fsx.Tilde(above) + ", or take the import back with /migrate undo " + imp.Source + "."})
+					Title: "Others can replace the " + imp.Title + " setup that icebath brings in again",
+					About: "Others may change the contents of " + filepath.Clean(above) + ", so they could replace " +
+						filepath.Clean(imp.Place) + " with their own setup, with servers and hooks that run their programs, and the next import would bring it in.",
+					Fix: "Take write from others on " + filepath.Clean(above) + ", or take the import back with /migrate undo " + imp.Source + "."})
 			}
 			continue
 		}
 		place := imp.Place
 		out = append(out, security.Finding{Key: place, Severity: security.High,
-			Title: reach.Subject() + " may change the setup of " + imp.Title + " that icebath brings in again",
-			About: reach.Subject() + " may change " + fsx.Tilde(place) + ", so they could add their own servers, hooks or keys, " +
+			Title: reach.Subject() + " can change the " + imp.Title + " setup that icebath brings in again",
+			About: reach.Subject() + " may change " + filepath.Clean(place) + ", so they could add their own servers, hooks or keys, " +
 				"which the next import brings into this profile as if you had made them.",
-			Fix: "Take write from others on " + fsx.Tilde(place) + ".", Repairs: "Takes write from others on " + fsx.Tilde(place) + ".",
+			Fix: "Take write from others on " + filepath.Clean(place) + ".", Repairs: "Takes write from others on " + filepath.Clean(place) + ".",
 			Repair: func(context.Context) (string, error) {
-				return "Took write from others on " + fsx.Tilde(place) + ".", security.Unwritable(place)
+				return "Took write from others on " + filepath.Clean(place) + ".", security.Unwritable(place)
 			}})
 	}
 	return out, nil

@@ -85,7 +85,7 @@ func answered(response *http.Response, data []byte) string {
 	var body any
 	if json.Unmarshal(data, &body) == nil {
 		if message := httpx.Message(body); message != "" {
-			said += ": " + strs.Clip(strs.Line(message), 200)
+			said += ": " + strs.Line(message)
 		}
 	}
 	return said
@@ -99,7 +99,7 @@ func call(ctx context.Context, web *http.Client, target Target, method, path str
 	}
 	request, err := http.NewRequestWithContext(ctx, method, target.Base+path, bytes.NewReader(payload))
 	if err != nil {
-		return &refusal{said: "The address of Langfuse, " + target.Shown + ", is not one a request can go to."}
+		return &refusal{said: "The Langfuse address " + target.Shown + " is not a valid request address."}
 	}
 	headers(request, target)
 	request.Header.Set("Content-Type", "application/json")
@@ -174,14 +174,15 @@ func (t *Traces) upload(ctx context.Context, cfg *config.Config, target Target, 
 		}
 		response, err := web.Do(put)
 		if err != nil {
-			return &refusal{said: "The storage of Langfuse's media can't be reached: " + httpx.Unaddressed(err).Error() + "."}
+			return &refusal{said: "Langfuse's media storage can't be reached: " + httpx.Unaddressed(err).Error() + "."}
 		}
 		defer response.Body.Close()
 		data, _ := io.ReadAll(io.LimitReader(response.Body, answerRead))
 		status, said = response.StatusCode, ""
 		if response.StatusCode < 200 || response.StatusCode >= 300 {
+			// The storage's answer goes to Langfuse as a trace field, the upload's error log, cut like other logged text
 			said = strs.Clip(string(data), 2000)
-			return &refusal{status: response.StatusCode, said: "The storage of Langfuse's media answered " + response.Status + "."}
+			return &refusal{status: response.StatusCode, said: "Langfuse's media storage answered " + response.Status + "."}
 		}
 		return nil
 	})

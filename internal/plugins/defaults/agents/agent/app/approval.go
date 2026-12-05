@@ -11,6 +11,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	approvalsconfig "github.com/nickheyer/icebath/v2/internal/approvals/config"
+	toolsapp "github.com/nickheyer/icebath/v2/internal/tools/app"
 	agentv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/agent/v1"
 	"github.com/nickheyer/icebath/v2/pkg/tui"
 	"github.com/nickheyer/icebath/v2/pkg/ui/keys"
@@ -25,10 +26,10 @@ const approvalContext = "agent.approval"
 var approvalKeys = []keys.Action{
 	{ID: "agent.approve", Context: approvalContext, Label: "allow once", Doc: "Allow this command once", Default: []string{"y"}},
 	{ID: "agent.deny", Context: approvalContext, Label: "deny", Doc: "Deny this command", Default: []string{"n"}},
-	{ID: "agent.approve.session", Context: approvalContext, Label: "allow session", Doc: "Allow commands like this for the rest of the session", Default: []string{"s"}},
-	{ID: "agent.approve.always", Context: approvalContext, Label: "always allow", Doc: "Allow commands like this from now on, without asking", Default: []string{"a"}},
-	{ID: "agent.approval.page", Context: approvalContext, Label: "expand", Doc: "Page through a long command", Default: []string{"v", "V"}},
-	{ID: "agent.approval.top", Context: approvalContext, Label: "top", Doc: "Jump to a long command's first page", Default: []string{"g", "home"}, Quiet: true},
+	{ID: "agent.approve.session", Context: approvalContext, Label: "allow session", Doc: "Allow commands like this for the rest of the session"},
+	{ID: "agent.approve.always", Context: approvalContext, Label: "always allow", Doc: "Always allow commands like this, without asking"},
+	{ID: "agent.approval.page", Context: approvalContext, Label: "next page", Doc: "Scroll a long question down a page", Default: []string{"v", "V"}},
+	{ID: "agent.approval.top", Context: approvalContext, Label: "top", Doc: "Go back to the top of a long question", Default: []string{"g", "home"}, Quiet: true},
 	{ID: "agent.approval.down", Context: approvalContext, Label: "move down", Doc: "Move to the next answer", Default: []string{"j"}, Quiet: true},
 	{ID: "agent.approval.up", Context: approvalContext, Label: "move up", Doc: "Move to the answer before", Default: []string{"k"}, Quiet: true},
 	{ID: "agent.approval.scroll.down", Context: approvalContext, Label: "scroll down", Doc: "Scroll the session behind the question down a page", Default: []string{"pgdown"}, Quiet: true},
@@ -36,52 +37,119 @@ var approvalKeys = []keys.Action{
 	{ID: "agent.yolo", Context: keys.Session, Label: "skip approvals", Doc: "Run commands without asking in this session, or ask again"},
 }
 
-// Rows of a long command shown at once, the page key bringing the rest
-const commandPage = 10
-
-// Approval prompt asked in the window in place of the prompt: what it was flagged as, the command a page at a time, the answers it takes
-// picked with the arrows and enter or their number, and the row that goes to the prompt to deny and tell the agent what to do instead.
-// Enter on an untouched prompt denies
+// Flag reason, full command, and answers
 type approval struct {
 	chat    *chat
 	request *agentv1.Approval
-	// Prompts waiting, this one the oldest
-	waiting int
+
+	waiting int // Prompts waiting, this one the oldest
 	// Row under the cursor: a choice, or the last row to tell the agent what to do
-	row  int
-	page int
+	row int
 	// Line of the row under the cursor, kept in view
 	cursor int
 	// Count that moves with every change of the prompt or of where it stands, and its lines as last drawn with what they were drawn for
 	version int
 	drawn   sheetLines
+	// picks has the answer on each line of the last drawing, -1 for a line without an answer, so a click picks the answer under the pointer
+	picks  []int
+	scroll sheetScroll
 }
 
-// Lines of a sheet asked in the window as last drawn: the change of the sheet, the width and look they were drawn for and the key a long
-// command pages with, whether a deadline they name had passed, and the line of the row under the cursor among them
+// sheetLines has a sheet's last drawn lines and their inputs: the sheet's change count, the width, the look and whether a named deadline
+// passed, with the highlighted answer's last line and the answer on each line, and for a question asking for a secret the cursor's line and
+// column after the masks.
 type sheetLines struct {
 	version, width int
 	look           theme.ID
-	key            string
 	late           bool
 	lines          []string
 	cursor         int
+	picks          []int
+	caret          [2]int
+	typing         bool
 }
 
 // Whether the lines were drawn for all of what they show now
 func (s sheetLines) holds(now sheetLines) bool {
-	return s.lines != nil && s.version == now.version && s.width == now.width && s.look == now.look && s.key == now.key && s.late == now.late
+	return s.lines != nil && s.version == now.version && s.width == now.width && s.look == now.look && s.late == now.late
 }
 
-// The rows in view of the lines from the row given, padded with blank rows to h, in rows of their own so the lines kept stay as drawn
-func sheetView(lines []string, start, h int) string {
-	out := make([]string, 0, h)
-	out = append(out, lines[start:min(start+h, len(lines))]...)
-	for len(out) < h {
-		out = append(out, "")
-	}
-	return strings.Join(out, "\n")
+// sheetScroll scrolls a sheet's lines beside the sheet's scrollbar, in the rail at the sheet's right edge while the sheet is wide enough for
+// one. As the cursor moves, the answer under the cursor stays visible.
+type sheetScroll struct {
+	scroll toolsapp.Scroller
+	// kept is the cursor's line that the sheet last made visible. The sheet follows the cursor only when the cursor moves, so the wheel and
+	// the scrollbar can move it elsewhere.
+	kept int
 }
+
+// view returns the sheet's visible rows, h rows w columns wide: the lines from the first visible line, beside the scrollbar. When the cursor
+// moved since the last view, the sheet scrolls just enough to show the cursor's answer, from its first line to the cursor's line, which is
+// its last. A cursor below 0 has nothing to keep visible.
+func (s *sheetScroll) view(lines []string, picks []int, cursor, w, h int, t theme.Theme) string {
+	if cursor >= 0 && cursor != s.kept {
+		s.kept = cursor
+		first := cursor
+		for cursor < len(picks) && first > 0 && picks[first-1] >= 0 && picks[first-1] == picks[cursor] {
+			first--
+		}
+		s.scroll.Reveal(first, cursor, h)
+	}
+	if lineWidth(w) < w {
+		return strings.Join(s.scroll.Lay(lines, 0, 0, w, h, "", "", nil, t), "\n")
+	}
+	return strings.Join(s.scroll.Bare(lines, 0, 0, w, h), "\n")
+}
+
+// act pages the sheet for the paging keys and reports whether the action was one of them.
+func (s *sheetScroll) act(id string) bool {
+	switch id {
+	case "palette.page.up":
+		s.scroll.Scroll(-s.scroll.Page())
+	case "palette.page.down":
+		s.scroll.Scroll(s.scroll.Page())
+	default:
+		return false
+	}
+	return true
+}
+
+// top returns the first visible line.
+func (s *sheetScroll) top() int { return s.scroll.Top() }
+
+// page scrolls the lines down a page, and back to the first page after the last page.
+func (s *sheetScroll) page() {
+	if !s.scroll.Scroll(s.scroll.Page()) {
+		s.scroll.ScrollTo(0)
+	}
+}
+
+// mouse scrolls the sheet for a mouse message. A wheel turn scrolls a row, a press on a cap pages, a press on the track grabs the thumb, and
+// a drag moves the grabbed thumb until the button comes up. It reports whether it took the message, so a press that it took does not pick an
+// answer.
+func (s *sheetScroll) mouse(msg tea.Msg) bool {
+	switch msg := msg.(type) {
+	case tea.MouseWheelMsg:
+		switch msg.Button {
+		case tea.MouseWheelUp:
+			s.scroll.Scroll(-1)
+		case tea.MouseWheelDown:
+			s.scroll.Scroll(1)
+		}
+		return true
+	case tea.MouseClickMsg:
+		return msg.Button == tea.MouseLeft && s.scroll.Press(msg.X, msg.Y)
+	case tea.MouseMotionMsg:
+		return s.scroll.Drag(msg.Y, msg.Button != tea.MouseNone)
+	case tea.MouseReleaseMsg:
+		s.scroll.Release()
+		return true
+	}
+	return false
+}
+
+// hover puts the pointer on the sheet's cell x, y and reports whether the scrollbar's lit part changed.
+func (s *sheetScroll) hover(x, y int) bool { return s.scroll.Hover(x, y) }
 
 func newApproval(c *chat, request *agentv1.Approval, waiting int) *approval {
 	a := &approval{chat: c, request: request, waiting: waiting}
@@ -99,6 +167,12 @@ func (a *approval) Title() string {
 	}
 	return title
 }
+
+// Grabs reports whether a press on the cell grabs the thumb on the sheet's scrollbar, so the drag moves the thumb.
+func (a *approval) Grabs(x, y int) bool { return a.scroll.scroll.Grabs(x, y) }
+
+// Hover lights the part of the sheet's scrollbar under the pointer and reports whether that changed.
+func (a *approval) Hover(x, y int) bool { return a.scroll.hover(x, y) }
 
 func (a *approval) Key() string               { return a.chat.key + ":approval" }
 func (a *approval) Init() tea.Cmd             { return nil }
@@ -130,9 +204,11 @@ var answers = []struct{ value, action, verb string }{
 	{"deny", "agent.deny", "deny"},
 }
 
-// Buttons of the prompt: what enter does on the row under the cursor, then the key of every other answer it takes, then going to the prompt
-// to tell the agent what to do instead, each once
+// Hints returns the prompt's buttons: what enter does on the row under the cursor, then every other answer that the prompt takes, then
+// going to the prompt to tell the agent what to do instead, each once. An answer's button shows y or n when its action has that key, and
+// otherwise the answer's row number, so the number on the button is the number in front of the answer.
 func (a *approval) Hints() []wm.Hint {
+	km := a.chat.kit.Env.Keys
 	choices := a.request.GetChoices()
 	picked := ""
 	if a.row < len(choices) {
@@ -149,17 +225,26 @@ func (a *approval) Hints() []wm.Hint {
 	}
 	hints := []wm.Hint{enter}
 	for _, answer := range answers {
-		if answer.value != picked && a.offers(answer.value) {
-			hints = append(hints, wm.Hint{Action: answer.action})
+		at := slices.IndexFunc(choices, func(choice *agentv1.Choice) bool { return choice.GetValue() == answer.value })
+		if answer.value == picked || at < 0 {
+			continue
 		}
+		hint := wm.Hint{Action: answer.action}
+		if km.Pressed(answer.action) == "" {
+			hint.Key = rowKey(at + 1)
+		}
+		hints = append(hints, hint)
 	}
 	if picked != "" {
 		hints = append(hints, wm.Hint{Action: "palette.close", Label: "tell agent"})
 	}
-	return hints
+	return keyed(km, a.rows(), hints)
 }
 
 func (a *approval) Update(msg tea.Msg) (wm.Card, tea.Cmd) {
+	if a.scroll.mouse(msg) {
+		return a, nil
+	}
 	switch msg := msg.(type) {
 	case wm.ActionMsg:
 		a.version++
@@ -169,7 +254,7 @@ func (a *approval) Update(msg tea.Msg) (wm.Card, tea.Cmd) {
 		case "palette.down", "agent.approval.down":
 			a.row = (a.row + 1) % a.rows()
 		case "agent.approval.top":
-			a.page = 0
+			a.scroll.scroll.ScrollTo(0)
 		case "agent.approval.scroll.up":
 			return a, a.chat.action("session.scroll.up")
 		case "agent.approval.scroll.down":
@@ -185,13 +270,19 @@ func (a *approval) Update(msg tea.Msg) (wm.Card, tea.Cmd) {
 		case "agent.deny":
 			return a, a.choose("deny")
 		case "agent.approval.page":
-			a.page++
+			a.scroll.page()
 		case "palette.close":
 			return a, a.chat.reply()
 		}
 	case tea.KeyPressMsg:
 		if n, err := strconv.Atoi(msg.String()); err == nil && n >= 1 && n <= a.rows() {
 			a.row, a.version = n-1, a.version+1
+			return a, a.pick()
+		}
+	case tea.MouseClickMsg:
+		// A click on an answer picks it, like its number key
+		if row, ok := pickAt(a.picks, a.scroll.top(), msg.Y); ok && msg.Button == tea.MouseLeft {
+			a.row, a.version = row, a.version+1
 			return a, a.pick()
 		}
 	}
@@ -217,67 +308,152 @@ func (a *approval) choose(value string) tea.Cmd {
 	return a.chat.decide(a.request.GetId(), scope, "")
 }
 
-// choiceRows lays out one numbered answer of a sheet: the cursor in the mark column while the answer is under it, the number at space.Lead
-// set right in the room of the widest number, and the label after it, wrapped under itself. The answer under the cursor is painted warm.
+// choiceRows lays out one numbered answer in a sheet: the cursor in the mark column while the answer is under it, the number at space.Lead
+// set right in the widest number's room, and the label render.ColumnGap columns after it, wrapped under itself. The answer under the cursor
+// is painted warm.
 func choiceRows(number, count int, label string, picked bool, w int, look theme.Theme) []string {
 	mark, paint := "", func(text string) string { return text }
 	if picked {
 		mark, paint = look.Glyphs.Forward, func(text string) string { return render.Warm(text, look) }
 	}
 	digits := strconv.Itoa(number)
-	head := markCell(mark) + paint(strings.Repeat(" ", len(strconv.Itoa(count))-len(digits))+digits) + "  "
+	head := markCell(mark) + paint(strings.Repeat(" ", len(strconv.Itoa(count))-len(digits))+digits) + strings.Repeat(" ", render.ColumnGap)
 	return hanging(head, label, w, paint)
 }
 
-// Page of the command in view, at space.Lead, with the line counting its rows when it runs past one page
-func (a *approval) command(w int) []string {
-	look := a.chat.kit.Env.Theme
+// choices lays out a sheet's numbered answers, each a block space.Gap rows apart from the next. It returns them with the answer on each
+// line, -1 for a gap line, and the row that ends the highlighted answer, which the sheet keeps visible.
+func choices(labels []string, picked, w int, look theme.Theme) ([]string, []int, int) {
 	var lines []string
-	for _, line := range strings.Split(a.request.GetCommand(), "\n") {
-		lines = append(lines, strings.Split(ansi.Hardwrap(line, max(w-space.Lead, 1), true), "\n")...)
-	}
-	size := commandPage
-	if len(lines) <= size+1 {
-		size = len(lines)
-	}
-	pages := (len(lines) + size - 1) / size
-	start := a.page % pages * size
-	end := min(start+size, len(lines))
-	var out []string
-	for _, line := range lines[start:end] {
-		out = append(out, indent+line)
-	}
-	if pages > 1 {
-		key := a.chat.kit.Env.Keys.Display("agent.approval.page")
-		text := fmt.Sprintf("Lines %d to %d of %d. %s shows the next lines.", start+1, end, len(lines), key)
-		if end == len(lines) {
-			text = fmt.Sprintf("Lines %d to %d of %d. %s goes back to the first lines.", start+1, end, len(lines), key)
+	var picks []int
+	end := 0
+	for r, label := range labels {
+		if r > 0 {
+			for range space.Gap {
+				lines, picks = append(lines, ""), append(picks, -1)
+			}
 		}
-		out = append(out, atLead("", text, w, func(part string) string { return render.Warm(part, look) })...)
+		for _, line := range choiceRows(r+1, len(labels), label, r == picked, w, look) {
+			lines, picks = append(lines, line), append(picks, r)
+		}
+		if r == picked {
+			end = len(lines) - 1
+		}
+	}
+	return lines, picks, end
+}
+
+// unpicked returns n entries of -1, for the lines of a sheet without an answer.
+func unpicked(n int) []int {
+	picks := make([]int, n)
+	for i := range picks {
+		picks[i] = -1
+	}
+	return picks
+}
+
+// pickAt returns the answer on a row in a sheet's view, which starts at line start of the lines that picks describes. It reports false when
+// the row has no answer.
+func pickAt(picks []int, start, y int) (int, bool) {
+	at := start + y
+	if y < 0 || at < 0 || at >= len(picks) || picks[at] < 0 {
+		return 0, false
+	}
+	return picks[at], true
+}
+
+// rowKey returns the number key that picks a sheet's answer on row n, counted from 1. It is empty for a row past 9, because a number key
+// picks only rows 1 to 9.
+func rowKey(n int) string {
+	if n < 1 || n > 9 {
+		return ""
+	}
+	return strconv.Itoa(n)
+}
+
+// spareKeys returns the number keys that pick no answer on a sheet with answers numbered 1 to rows: the digits after the last answer, then
+// 0, which picks no answer.
+func spareKeys(rows int) []string {
+	var spare []string
+	for n := rows + 1; n <= 9; n++ {
+		spare = append(spare, strconv.Itoa(n))
+	}
+	return append(spare, "0")
+}
+
+// keyed returns a sheet's buttons with keys that never pick an answer, on a sheet with answers numbered 1 to rows. A button keeps the key
+// that the sheet gave it and its action's own enter, esc, y or n, and each other button takes the next spare number (spareKeys) in the
+// buttons' order. The window manager numbers a button without a key from 1, which could be an answer's number, so a button without a spare
+// number is left out. A button for an action with keys of its own is left out first, because those keys still press the action, and a
+// button for an action without keys is left out only when other such buttons took every spare number.
+func keyed(km *keys.Map, rows int, hints []wm.Hint) []wm.Hint {
+	spare := slices.DeleteFunc(spareKeys(rows), func(key string) bool {
+		return slices.ContainsFunc(hints, func(hint wm.Hint) bool { return hint.Key == key })
+	})
+	// numbered reports whether the button takes a spare number: it presses an action, and neither the sheet nor that action gives it a key
+	numbered := func(hint wm.Hint) bool { return hint.Action != "" && hint.Key == "" && km.Pressed(hint.Action) == "" }
+	// room counts the spare numbers left for buttons for actions with keys, after each button for an action without keys took one
+	room := len(spare)
+	for _, hint := range hints {
+		if numbered(hint) && len(km.Sendable(hint.Action)) == 0 {
+			room--
+		}
+	}
+	out := make([]wm.Hint, 0, len(hints))
+	for _, hint := range hints {
+		if numbered(hint) {
+			if len(km.Sendable(hint.Action)) > 0 {
+				if room <= 0 {
+					continue
+				}
+				room--
+			}
+			if len(spare) == 0 {
+				continue
+			}
+			hint.Key, spare = spare[0], spare[1:]
+		}
+		out = append(out, hint)
 	}
 	return out
 }
 
-// Lines of the prompt at the width, drawn again only once the prompt, where it stands, the width, the look, the key a long command pages
-// with or whether its deadline passed changed
+// command returns the full command at space.Lead, each line wrapped to the sheet's text columns. A sheet too narrow for one column of text
+// past space.Lead sets the command at the first column.
+func (a *approval) command(w int) []string {
+	lead, room := indent, w-space.Lead
+	if room < 1 {
+		lead, room = "", max(w, 1)
+	}
+	var out []string
+	for _, line := range strings.Split(a.request.GetCommand(), "\n") {
+		for _, part := range strings.Split(ansi.Hardwrap(line, room, true), "\n") {
+			out = append(out, lead+part)
+		}
+	}
+	return out
+}
+
+// lines returns the prompt's lines at the width, drawn again only when the prompt, its state, the width, the look or the deadline's passing
+// changed.
 func (a *approval) lines(w int) []string {
 	look := a.chat.kit.Env.Theme
 	deadline := a.request.GetDeadline()
-	now := sheetLines{version: a.version, width: w, look: look.ID(), key: a.chat.kit.Env.Keys.Display("agent.approval.page"),
-		late: deadline != nil && !deadline.AsTime().After(time.Now())}
+	now := sheetLines{version: a.version, width: w, look: look.ID(), late: deadline != nil && !deadline.AsTime().After(time.Now())}
 	if a.drawn.holds(now) {
-		a.cursor = a.drawn.cursor
+		a.cursor, a.picks = a.drawn.cursor, a.drawn.picks
 		return a.drawn.lines
 	}
 	now.lines = a.draw(w)
-	now.cursor = a.cursor
+	now.cursor, now.picks = a.cursor, a.picks
 	a.drawn = now
 	return now.lines
 }
 
-// Rows of the prompt at the width: what the command was flagged as, then the command, then the answers, each block a row apart from the
-// next, every block's text at space.Lead and the cursor in the mark column
+// draw returns the prompt's rows in a sheet w columns wide: the reason for the flag, then the command, then the answers, each block
+// space.Gap rows apart from the next, every block's text from space.Lead to the sheet's last text column and the cursor in the mark column.
 func (a *approval) draw(w int) []string {
+	w = lineWidth(w)
 	look := a.chat.kit.Env.Theme
 	paint := func(tint func(string, theme.Theme) string) func(string) string {
 		return func(text string) string { return tint(text, look) }
@@ -302,19 +478,15 @@ func (a *approval) draw(w int) []string {
 		labels = append(labels, choice.GetLabel())
 	}
 	labels = append(labels, "No, and tell the agent what to do instead ›")
-	for r, label := range labels {
-		lines = append(lines, choiceRows(r+1, len(labels), label, r == a.row, w, look)...)
-		// The selected answer's last row stays visible, so the whole answer shows
-		if r == a.row {
-			a.cursor = len(lines) - 1
-		}
-	}
-	return lines
+	answered, picks, end := choices(labels, a.row, w, look)
+	// The selected answer's last row stays visible, so the whole answer shows
+	a.cursor, a.picks = len(lines)+end, append(unpicked(len(lines)), picks...)
+	return append(lines, answered...)
 }
 
 func (a *approval) View(w, h int) string {
 	lines := a.lines(w)
-	return sheetView(lines, min(max(a.cursor-h+1, 0), len(lines)), h)
+	return a.scroll.view(lines, a.picks, a.cursor, w, h, a.chat.kit.Env.Theme)
 }
 
 func (c *chat) SheetArea(w, _ int) wm.Box {

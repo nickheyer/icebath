@@ -35,6 +35,8 @@ func TerminalID() string {
 	return ""
 }
 
+// clean returns a terminal's name made safe for its breadcrumb's file name: unsafe characters become dashes, and the name keeps at most 120
+// bytes, well under the 255-byte limit file systems put on a name.
 func clean(name string) string {
 	name = strings.Trim(unsafeName.ReplaceAllString(name, "-"), "/")
 	if len(name) > 120 {

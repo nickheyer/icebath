@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/kanban/board"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
@@ -29,16 +30,6 @@ var endings = []string{"running", board.OutcomeCompleted, board.OutcomeBlocked, 
 
 // Mark of each severity of a warning, the longer the more urgent
 var alarms = map[string]string{board.Warning: "⚠", board.Error: "!!", board.Critical: "!!!"}
-
-// Most characters an answer to /kanban typed in a session or a chat app holds, which one message of a chat app takes
-const chatLength = 3800
-
-// The answer as a session or a chat app shows it: at most chatLength characters, its start and its end kept and the cut said between them
-func clipped(text string) string {
-	return strs.Middle(text, chatLength*3/4, chatLength/4, func(omitted, _ int) string {
-		return fmt.Sprintf("\n... (%d characters omitted. The Kanban screen in the terminal app shows the full answer)\n", omitted)
-	})
-}
 
 // Time as the lines of /kanban give it, to the minute in the zone of this computer. Empty for none
 func when(at time.Time) string {
@@ -299,10 +290,9 @@ func carried(payload map[string]any) string {
 	return " " + jsonOf(payload)
 }
 
-// First line of the text, at most n characters
-func opening(text string, n int) string {
-	first, _, _ := strings.Cut(strings.TrimSpace(text), "\n")
-	return strs.Head(strings.TrimSpace(first), n)
+// indented gives the full text after the lead, with its later lines set in under its first line.
+func indented(lead, text string) string {
+	return lead + strings.ReplaceAll(strings.TrimSpace(text), "\n", "\n"+strings.Repeat(" ", utf8.RuneCountInString(lead)))
 }
 
 // A value of the data of a warning as its line shows it: the items of a list joined by commas, null for none

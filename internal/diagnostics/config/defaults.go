@@ -11,7 +11,7 @@ func Register(cfg *config.Config) {
 		Key:    Key,
 		Global: true,
 		Title:  "Diagnostics",
-		About:  "Performance profiles and memory diagnostics",
+		About:  "Performance profiles and memory dumps",
 		Group:  config.GroupApp,
 		Order:  65,
 		Settings: []config.Setting{

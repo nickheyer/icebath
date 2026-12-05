@@ -224,7 +224,7 @@ func (v *Verbs) deep(c *call) (string, error) {
 	lines := []string{said}
 	if ask := plan.Of(cleanup.Ask); len(ask) > 0 {
 		lines = append(lines, block("\n{n} item(s) need confirmation ({size}):", ask, "  ")...)
-		lines = append(lines, "\nRun `/disk-cleanup delete <path>` to delete one, or `/disk-cleanup forget <path>` to skip it.")
+		lines = append(lines, "\nRun `/disk-cleanup delete <path>` to delete an item, or `/disk-cleanup forget <path>` to skip it.")
 	}
 	return strings.Join(lines, "\n"), nil
 }

@@ -12,7 +12,7 @@ func Register(cfg *config.Config, services func() []config.Option) {
 		Key:    Key,
 		Global: true,
 		Title:  "Debug report",
-		About:  "Report contents and sharing",
+		About:  "Log lines and paste services",
 		Group:  config.GroupApp,
 		Order:  63,
 		Settings: []config.Setting{

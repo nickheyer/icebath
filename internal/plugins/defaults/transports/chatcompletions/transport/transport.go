@@ -118,7 +118,7 @@ func (c *client) tier(ctx context.Context, request *provider.Request, fn provide
 		failure, _ := errors.AsType[*provider.APIError](err)
 		if _, already := c.r.refused.Load(c.base()); attempt == 0 && !already && failure != nil && rejectsStreamOptions(failure) {
 			c.r.refused.Store(c.base(), true)
-			log.Info().Msgf("Endpoint rejected stream_options (HTTP %d); retrying without it for this client.", failure.StatusCode)
+			log.Info().Msgf("Endpoint rejected stream_options (HTTP %d), so it is retried without them for this client.", failure.StatusCode)
 			continue
 		}
 		// A llama.cpp server that can't make a grammar of a tool's schema takes it without its regular expressions and formats, from then on
@@ -126,9 +126,9 @@ func (c *client) tier(ctx context.Context, request *provider.Request, fn provide
 			if plain, changed := grammarless(p.body); changed {
 				c.r.grammarless.Store(c.base(), true)
 				p.body, p.tokens = plain, transport.Tokens(plain)
-				log.Info().Msgf("A llama.cpp server could not make a grammar of the tools' schemas (HTTP %d); sending them without patterns "+
+				log.Info().Msgf("A llama.cpp server could not make a grammar from the tools' schemas (HTTP %d), so they are sent without patterns "+
 					"and formats.", failure.StatusCode)
-				transport.Say(fn, provider.EventStatus, "The local server could not follow the patterns of a tool's arguments, so the tools go "+
+				transport.Say(fn, provider.EventStatus, "The local server could not follow the tools' argument patterns, so the tools are sent "+
 					"without them. Trying again.")
 				continue
 			}
@@ -136,15 +136,15 @@ func (c *client) tier(ctx context.Context, request *provider.Request, fn provide
 		if !p.llamacpp {
 			if stream, ok := errors.AsType[*transport.StreamError](err); ok && streamCode(stream) == transport.CodeEmptyFrame {
 				c.r.unstreamed.Store(c.key(), true)
-				log.Warn().Msgf("Provider stream returned an empty SSE frame (keepalive, no payload) before any delta — switching %s/%s "+
+				log.Warn().Msgf("Provider stream returned an empty SSE frame (keepalive, no payload) before any delta, so %s/%s switches "+
 					"to non-streaming for this session.", cmp.Or(c.route.Provider, "unknown"), cmp.Or(c.route.Model, "unknown"))
-				transport.Say(fn, provider.EventStatus, "The provider's reply held an empty piece, so this session gets whole replies instead of "+
-					"streamed ones. Trying again.")
+				transport.Say(fn, provider.EventStatus, "The provider's reply had an empty piece, so this session gets complete replies instead of "+
+					"streamed replies. Trying again.")
 				return c.complete(ctx, p, fn)
 			}
 			if failure != nil && unsupportedStreaming(failure) {
 				c.r.unstreamed.Store(c.key(), true)
-				transport.Say(fn, provider.EventStatus, "This model can't stream its replies here, so they come whole instead.")
+				transport.Say(fn, provider.EventStatus, "This model can't stream its replies here, so they arrive complete instead.")
 				return c.complete(ctx, p, fn)
 			}
 			if response, done, err := c.unmask(ctx, p, fn, failure, err); done {
@@ -155,8 +155,9 @@ func (c *client) tier(ctx context.Context, request *provider.Request, fn provide
 	}
 }
 
-// One request without streaming after a server error broke the stream before it delivered anything, once a minute per session: its
-// answer when it gives one, its own refusal when that names the cause. Done false leaves the stream's error standing
+// unmask sends one non-streaming request after a server error broke the stream before any output, at most once a minute per session. It
+// returns that request's answer when there is an answer, or its refusal when the refusal gives the cause. When its bool result is false,
+// the stream's error is kept
 func (c *client) unmask(ctx context.Context, p *prepared, fn provider.StreamFunc, failure *provider.APIError, cause error) (*provider.Response,
 	bool, error) {
 	if failure == nil || failure.StatusCode < 500 {
@@ -181,7 +182,7 @@ func (c *client) unmask(ctx context.Context, p *prepared, fn provider.StreamFunc
 	}
 	log.Info().Msgf("Streaming 5xx re-issued non-streaming successfully for %s/%s (not latched: the 5xx may be transient).",
 		cmp.Or(c.route.Provider, "unknown"), cmp.Or(c.route.Model, "unknown"))
-	transport.Say(fn, provider.EventStatus, "Streaming the reply failed on the provider's side, so it came whole instead.")
+	transport.Say(fn, provider.EventStatus, "Streaming the reply failed on the provider's side, so it arrived complete instead.")
 	return response, true, transport.Replay(response, fn)
 }
 
@@ -312,7 +313,7 @@ func (c *client) final(ctx context.Context, p *prepared, fn provider.StreamFunc,
 			return nil, false, p.refused.HTTP(response.StatusCode, data, response.Header)
 		}
 	}
-	log.Info().Msgf("Streaming request returned a final response object instead of an iterator; switching %s/%s to non-streaming for "+
+	log.Info().Msgf("Streaming request returned a final response object instead of an iterator, so %s/%s switches to non-streaming for "+
 		"this session.", cmp.Or(c.route.Provider, "unknown"), cmp.Or(c.route.Model, "unknown"))
 	c.r.unstreamed.Store(c.key(), true)
 	reply, err := c.normalize(p, payload, response.Header)
@@ -391,7 +392,7 @@ func (c *client) once(ctx context.Context, p *prepared, payload []byte, timeouts
 	var reply map[string]any
 	if err := json.Unmarshal(data, &reply); err != nil {
 		failure := p.refused.HTTP(response.StatusCode, data, response.Header)
-		failure.Message = "Provider returned a non-JSON completion body: " + strs.Head(strings.TrimSpace(transport.FrameError(string(data), nil).Text), 300)
+		failure.Message = "Provider returned a non-JSON completion body: " + strings.TrimSpace(transport.FrameError(string(data), nil).Text)
 		failure.Err = err
 		return nil, failure
 	}

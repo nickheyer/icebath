@@ -26,7 +26,7 @@ const (
 type File struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Path  string                 `protobuf:"bytes,1,opt,name=path,proto3" json:"path,omitempty"`
-	// What a person calls it
+	// What a user calls it
 	Title string `protobuf:"bytes,2,opt,name=title,proto3" json:"title,omitempty"`
 	// What made it: turns and failed for the sessions saved, batch for a batch's, compressed for a compression's
 	Kind string `protobuf:"bytes,3,opt,name=kind,proto3" json:"kind,omitempty"`
@@ -359,7 +359,7 @@ func (x *UploadRequest) GetToken() string {
 
 type UploadResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// What a person is told of it, and whether it went
+	// What a user is told of it, and whether it went
 	Message       string `protobuf:"bytes,1,opt,name=message,proto3" json:"message,omitempty"`
 	Sent          bool   `protobuf:"varint,2,opt,name=sent,proto3" json:"sent,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -417,16 +417,16 @@ type CompressOptions struct {
 	Input string `protobuf:"bytes,1,opt,name=input,proto3" json:"input,omitempty"`
 	// File or folder the compressed ones go to, beside the input with the name ending of the settings when empty
 	Output string `protobuf:"bytes,2,opt,name=output,proto3" json:"output,omitempty"`
-	// Tokenizer the tokens are counted with, the budget and the size of a summary; the settings' when empty or zero
+	// Tokenizer the tokens are counted with, the budget and the size of a summary. The settings' when empty or zero
 	Tokenizer string `protobuf:"bytes,3,opt,name=tokenizer,proto3" json:"tokenizer,omitempty"`
 	Target    int32  `protobuf:"varint,4,opt,name=target,proto3" json:"target,omitempty"`
 	Summary   int32  `protobuf:"varint,5,opt,name=summary,proto3" json:"summary,omitempty"`
-	// Percent of the trajectories compressed, chosen at random with the seed; every one when zero
+	// Percent of the trajectories compressed, chosen at random with the seed. Every one when zero
 	Sample float64 `protobuf:"fixed64,6,opt,name=sample,proto3" json:"sample,omitempty"`
 	Seed   int64   `protobuf:"varint,7,opt,name=seed,proto3" json:"seed,omitempty"`
 	// Only counts and plans, asking for no summary and writing no trajectory
 	Dry bool `protobuf:"varint,8,opt,name=dry,proto3" json:"dry,omitempty"`
-	// Provider and model of the profile, provider:model, every summary is asked of; the helper models of Trajectory summaries when empty
+	// Provider and model of the profile, provider:model, every summary is asked of. The helper models of Trajectory summaries when empty
 	Model         string `protobuf:"bytes,9,opt,name=model,proto3" json:"model,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

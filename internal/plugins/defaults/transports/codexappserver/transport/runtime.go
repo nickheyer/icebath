@@ -463,7 +463,7 @@ func (t *thread) signIn(ctx context.Context, prog *appserver.Program, route prov
 		err := prog.Call(asking, appserver.MethodAccountLogin, appserver.LoginParams{Type: appserver.LoginTokens, AccessToken: how.token,
 			AccountID: how.account, PlanType: chatGPTPlan(how.token)}, &answered)
 		if err != nil {
-			return own(route, provider.ErrAuth, "Codex did not take the ChatGPT sign-in of "+route.Provider+": "+strs.Full(err.Error()))
+			return own(route, provider.ErrAuth, "Codex did not accept the "+route.Provider+" ChatGPT sign-in: "+strs.Full(err.Error()))
 		}
 		t.mu.Lock()
 		t.signed = mark
@@ -482,8 +482,8 @@ func (t *thread) signIn(ctx context.Context, prog *appserver.Program, route prov
 			return own(route, provider.ErrServer, "Codex did not say what it is signed in with: "+strs.Full(err.Error()))
 		}
 		if account.Account == nil && account.RequiresOpenAIAuth {
-			return own(route, provider.ErrAuth, "Codex is not signed in. Sign it in with /codex signin, or have it use the account of "+
-				route.Provider+" by setting Sign-in to The provider's account in /codexapp.")
+			return own(route, provider.ErrAuth, "Codex is not signed in. Sign in with /codex signin, or use the "+route.Provider+
+				" account by setting Sign-in to The provider's account in /codexapp.")
 		}
 		t.mu.Lock()
 		t.signed = "own"

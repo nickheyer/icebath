@@ -13,7 +13,7 @@ func Register(cfg *config.Config, labels func() []config.Option) {
 			Key:    Key,
 			Global: true,
 			Title:  "Monitoring",
-			About:  "Metrics and events for monitoring icebath",
+			About:  "OpenTelemetry metrics and events",
 			Group:  config.GroupApp,
 			Order:  64,
 		},

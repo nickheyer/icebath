@@ -19,8 +19,8 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// The places results are delivered to that need no chat app, each inside the profile of the run whose result it is: a session's
-// transcript, a notice in the app, a file, a comment on a GitHub pull request and a service's webhook
+// targets are the result destinations that do not need a chat app, each inside the run's own profile: a session's transcript, a notice
+// in the app, a file, a comment on a GitHub pull request and a service's webhook.
 type targets struct {
 	registry *runner.Registry
 	// Host whose environment of the profile's commands gh is found and run in
@@ -98,7 +98,7 @@ func (t targets) note(ctx context.Context, cfg *config.Config, rest string, deli
 // Notice to the windows of the run's profile alone
 func (t targets) notice(_ context.Context, cfg *config.Config, _ string, delivery runner.Delivery) error {
 	t.host().Tell(cfg, headed(runner.Delivery{Title: delivery.Title, Failure: delivery.Failure, Bare: delivery.Bare,
-		Text: strs.Clip(strs.Line(delivery.Text), 300)}, "%s: %s"))
+		Text: strs.Line(delivery.Text)}, "%s: %s"))
 	return nil
 }
 

@@ -326,8 +326,8 @@ func RequestID(ctx context.Context) json.RawMessage {
 	return id
 }
 
-// The answer of the handler to a request, a panic of the handler the failure the request is refused with, so one request that breaks
-// ends no other
+// requested returns the handler's answer to a request. A panic in the handler becomes the request's refusal error, so one request that
+// breaks does not end any other requests.
 func (c *Conn) requested(ctx context.Context, method string, params json.RawMessage) (result any, err error) {
 	defer func() {
 		if p := recover(); p != nil {

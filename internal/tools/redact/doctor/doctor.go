@@ -18,7 +18,7 @@ func Register(host *doctor.Doctor, r *redact.Redaction) {
 }
 
 func (c checks) Checks(*config.Config) []doctor.Check {
-	return []doctor.Check{{Name: "redaction.patterns", Title: "What is masked in logs and what leaves this computer", Area: doctor.AreaSafety,
+	return []doctor.Check{{Name: "redaction.patterns", Title: "Log masking and data leaving this computer", Area: doctor.AreaSafety,
 		Order: 30, Run: c.patterns}}
 }
 

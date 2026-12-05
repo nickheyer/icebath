@@ -23,8 +23,8 @@ type Gate struct {
 	// own window and asked of them only on a surface they reach from elsewhere, such as a chat app, or when ICEBATH_EXEC_ASK says to ask,
 	// the smart reviewer first. Subject says what the code may do in the refusal of a context nobody watches
 	Code bool
-	// Changes to files the action makes, which a surface that draws changes shows as such beside the target, such as a code editor; none
-	// for an action that changes no file
+	// Edits lists the action's file changes, which a surface that draws diffs, such as a code editor, shows beside the target. It is
+	// empty when the action does not change any file.
 	Edits []Edit
 }
 

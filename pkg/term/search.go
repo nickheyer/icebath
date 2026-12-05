@@ -49,7 +49,7 @@ func (e *Emulator) Refind(query string, old []Match, since uint64) ([]Match, int
 	return out, gone, base
 }
 
-// First row of the logical row holding the row, up the soft wraps no further than the oldest row kept
+// logicalStart returns the logical row's first row for the given row, following soft wraps back to at most the oldest kept row
 func (e *Emulator) logicalStart(row uint64) uint64 {
 	for row > e.first {
 		prev, ok := e.row(row - 1)

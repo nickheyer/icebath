@@ -9,7 +9,6 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/logs"
 	"github.com/nickheyer/icebath/v2/internal/security"
-	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
@@ -39,8 +38,8 @@ func (c checks) shared(_ context.Context, cfg *config.Config) ([]security.Findin
 	return readable(cfg, c.logs.Folder(), "the shared logs")
 }
 
-// Whether others can read the logs in the folder or the folder itself: of Low severity where the icebath folder above already shuts others
-// out, as it does on Linux and macOS, of Medium otherwise. Repair makes each the owner's alone
+// readable reports whether others can read the folder or the logs in it: Low severity when the icebath folder above already blocks
+// others, which it does on Linux and macOS, and Medium otherwise. Repair makes each one private to its owner.
 func readable(cfg *config.Config, dir, what string) ([]security.Finding, error) {
 	home, err := security.Others(cfg.Dir())
 	if err != nil {
@@ -72,7 +71,7 @@ func readable(cfg *config.Config, dir, what string) ([]security.Finding, error) 
 		severity = security.Low
 	}
 	return []security.Finding{{Key: dir, Severity: severity, Title: reach.Subject() + " can read " + what,
-		About: strs.Count(len(open), "file or folder") + " in " + fsx.Tilde(dir) + " can be read by " + strs.Lower(reach.Subject()) + ". The " +
+		About: strs.Count(len(open), "file or folder") + " in " + filepath.Clean(dir) + " can be read by " + strs.Lower(reach.Subject()) + ". The " +
 			"logs contain the agent's actions, the messages it answered and key suffixes.",
 		Fix: "Restrict " + dir + " and its contents to your user.", Repairs: "Makes " + dir + " and every log in it readable only by you.",
 		Repair: func(context.Context) (string, error) {

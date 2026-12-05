@@ -36,7 +36,8 @@ const sessionLimit = 200
 const sessionsSpacing = 500 * time.Millisecond
 
 var sessionsKeys = []keys.Action{
-	// Typing filters the list, so these keys follow the leader. The list's text keys leave ctrl+t free for clone.
+	// Most of these actions have no keys of their own, because a dialog gives their buttons number keys and More lists every action. The
+	// list's text keys leave ctrl+t free for clone.
 	{ID: "agent.sessions.beside", Context: sessionsContext, Label: "open beside", Doc: "Open the session in a new window beside this one"},
 	{ID: "agent.sessions.space", Context: sessionsContext, Label: "new space", Doc: "Open the session in a new space"},
 	{ID: "agent.sessions.clone", Context: sessionsContext, Label: "clone", Doc: "Clone the session into a new session in this terminal", Default: []string{"ctrl+t"}},
@@ -47,14 +48,6 @@ var sessionsKeys = []keys.Action{
 	{ID: "agent.sessions.prune", Context: sessionsContext, Label: "delete old", Doc: "Delete sessions you have not used for a while"},
 	{ID: "agent.sessions.new", Context: sessionsContext, Label: "new session", Doc: "Start a new session"},
 	{ID: "agent.sessions.more", Context: sessionsContext, Label: "more", Doc: "Show everything you can do with the session and the list", Default: []string{"ctrl+o"}},
-	keys.Leading("sessions", "agent.sessions.beside", "open beside", "Open the session in a new window beside this one", "V"),
-	keys.Leading("sessions", "agent.sessions.space", "new space", "Open the session in a new space", "ctrl+o"),
-	keys.Leading("sessions", "agent.sessions.pin", "pin", "Pin the session, or unpin it", "ctrl+p"),
-	keys.Leading("sessions", "agent.sessions.archive", "archive", "Archive the session, or bring it back", "ctrl+a"),
-	keys.Leading("sessions", "agent.sessions.archived", "show archived", "Show archived sessions too, or hide them", "ctrl+v"),
-	keys.Leading("sessions", "agent.sessions.export", "export", "Save the session to a file", "ctrl+f"),
-	keys.Leading("sessions", "agent.sessions.prune", "delete old", "Delete sessions you have not used for a while", "ctrl+d"),
-	keys.Leading("sessions", "agent.sessions.new", "new session", "Start a new session", "ctrl+n"),
 }
 
 // Session the screen lists, with what the server that answers says it does when it runs it, the words a search reads besides its cells
@@ -79,6 +72,8 @@ type browser struct {
 	archived bool
 	loaded   bool
 	err      error
+	// failing reports whether the last read failed, so a failure raises its toast once, when the read before it went well or the user asked
+	failing bool
 	// Count that moves each time the sessions are read again, and the rows as last made of them
 	version int
 	memo    rowsMemo
@@ -100,17 +95,19 @@ type sessionDetail struct {
 	lines              []string
 }
 
-// What a session is called in a note or a question: its title, otherwise "this session"
+// name returns what a session is called in its row, a note or a question, the same everywhere in this terminal (desk.nameFor).
 func (b *browser) name(row listing) string {
-	return cmp.Or(strs.Line(row.session.GetTitle()), "this session")
+	return b.desk.nameFor(row.session.GetId(), row.session.GetTitle(), row.session.GetPreview())
 }
 
-// What a session is called in its row: its title, and for one that has none yet the word for that. Its first message stands beside it
+// titled returns what a session is called in its row (name), dim while the session has no title, so a name made from its first message
+// or its plain name looks different from a title.
 func (b *browser) titled(row listing) string {
-	if title := row.session.GetTitle(); title != "" {
-		return title
+	name := b.name(row)
+	if strs.Line(row.session.GetTitle()) == "" && b.desk.showing(row.session.GetId()) == nil {
+		return render.Dim(name, b.desk.kit.Env.Theme)
 	}
-	return render.Dim("Untitled", b.desk.kit.Env.Theme)
+	return name
 }
 
 // What the server that answers says of the session while it runs it, nil while it does not
@@ -133,8 +130,8 @@ func (b *browser) running(row listing) bool {
 }
 
 // Columns of the list: the name, what the session is doing, the first message, how many messages and when it was last used
-var sessionColumns = []render.Column{{Title: "Session"}, {}, {Title: "First message", Flex: 1, Whole: true}, {Title: "Messages", Right: true},
-	{Title: "Last used", Right: true}}
+var sessionColumns = []render.Column{{Title: "Session"}, {}, {Title: "First message", Flex: 1, Rank: -3}, {Title: "Messages", Right: true, Rank: -2},
+	{Title: "Last used", Right: true, Rank: -1}}
 
 func (b *browser) open(filter string) tea.Cmd {
 	kit := b.desk.kit
@@ -151,7 +148,6 @@ func (b *browser) open(filter string) tea.Cmd {
 		Primary: "hub.use",
 		Pick:    true,
 		Columns: sessionColumns,
-		Yield:   []int{3, 4},
 		// Made again only once the sessions were read again, what the server runs changed, a window opened or closed here, the look changed
 		// or the day turned. The details said of the rows before are forgotten then
 		Rows: func() [][]string {
@@ -195,12 +191,7 @@ func (b *browser) open(filter string) tea.Cmd {
 			}
 			return ""
 		},
-		Empty: func() string {
-			if b.err != nil {
-				return "Your sessions could not be read. " + tui.Reason(b.err) + " " + kit.Env.Keys.Display("hub.refresh") + " tries again."
-			}
-			return tui.Waiting(b.loaded, nil, "No sessions yet. "+kit.Env.Keys.Reach("agent.sessions.new")+" starts one.")
-		},
+		Empty: func() string { return tui.Waiting(b.loaded, b.err, "No sessions yet.") },
 		Free: map[string]bool{"hub.refresh": true, "agent.sessions.new": true, "agent.sessions.archived": true, "agent.sessions.prune": true,
 			"agent.sessions.more": true},
 		Hints: func(_ *cards.List, i int) []wm.Hint {
@@ -293,7 +284,7 @@ func (b *browser) pinHint(row listing) wm.Hint {
 }
 
 // Everything the screen does, with the highlighted session and with the list, in a view of its own, each row with the key that does it
-// straight from the list
+// straight from the list when its action has a key
 func (b *browser) more(row *listing) tea.Cmd {
 	var deeds []deed
 	title := "Sessions"
@@ -636,9 +627,11 @@ func (b *browser) read() tea.Cmd {
 	})
 }
 
-// Takes in the sessions read, the cursor kept on its session. Nothing when the archived sessions were shown or hidden since they were
-// asked for, which the read that follows answers
+// take takes in the sessions read, with the cursor kept on its session. It does nothing when the archived sessions were shown or hidden
+// since they were asked for, which the read that follows answers. A failed read raises its reason as a toast when the read before it went
+// well or the user asked for it, so the reads on every store change do not repeat it.
 func (b *browser) take(rows []listing, archived bool, err error) tea.Cmd {
+	asked := b.noted
 	if b.noted && !b.again {
 		b.noted = false
 		if b.hub.Waiting() {
@@ -665,8 +658,13 @@ func (b *browser) take(rows []listing, archived bool, err error) tea.Cmd {
 			b.list.Select(i)
 		}
 	}
-	if err != nil && len(rows) > 0 {
+	told := err != nil && (!b.failing || asked)
+	b.failing = err != nil
+	switch {
+	case told && len(rows) > 0:
 		return b.hub.Fail("Your stored sessions could not be read, so only sessions open in windows are listed. " + tui.Reason(err))
+	case told:
+		return b.hub.Fail(tui.Reason(err))
 	}
 	return nil
 }
@@ -831,9 +829,7 @@ func (b *browser) archive(row listing) tea.Cmd {
 	}, func(*sessionsv1.MarkResponse) tea.Cmd {
 		done := b.name(row) + " is now archived."
 		if !b.archived {
-			if key := kit.Env.Keys.Reach("agent.sessions.archived"); key != "" {
-				done += " " + key + " shows archived sessions."
-			}
+			done += " To see archived sessions, choose More, then Show archived sessions too."
 		}
 		if !archived {
 			done = b.name(row) + " is back from the archive."
@@ -888,8 +884,8 @@ type deed struct {
 	run                        func() tea.Cmd
 }
 
-// View over the hub of everything a screen does, under headings, each row with the key that does it straight from the screen. Enter does
-// the highlighted one, the view closing first
+// View over the hub of everything a screen does, under headings, each row with the key that does it straight from the screen when its
+// action has a key. Enter does the highlighted one, the view closing first
 func showDeeds(kit *tui.Kit, hub *cards.Hub, title string, deeds []deed) tea.Cmd {
 	t := kit.Env.Theme
 	var view *cards.List
@@ -909,7 +905,7 @@ func showDeeds(kit *tui.Kit, hub *cards.Hub, title string, deeds []deed) tea.Cmd
 			return rows
 		},
 		Group: func(i int) string { return deeds[i].group },
-		Empty: func() string { return "Nothing to do here." },
+		Empty: func() string { return "No actions yet." },
 		Hints: func(_ *cards.List, i int) []wm.Hint {
 			if i < 0 {
 				return nil

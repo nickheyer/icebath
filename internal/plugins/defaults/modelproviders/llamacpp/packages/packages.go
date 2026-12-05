@@ -23,7 +23,6 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/packages"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	"github.com/nickheyer/icebath/v2/pkg/proc"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
 	"github.com/nickheyer/icebath/v2/pkg/termux"
 )
 
@@ -77,7 +76,7 @@ func declare(b Backend, pin packages.Pin) packages.Package {
 	gaps := map[string]string{}
 	for _, target := range packages.Targets {
 		if _, ok := b.Builds[target]; !ok {
-			gaps[target] = fmt.Sprintf("llama.cpp publishes no %s build for %s", b.Title, Words(target))
+			gaps[target] = fmt.Sprintf("llama.cpp does not publish the %s build for %s", b.Title, Words(target))
 		}
 	}
 	// Termux on the processors ggml-org builds nothing for: Termux's own llama.cpp serves on x86_64, the one of them its repository builds
@@ -86,7 +85,7 @@ func declare(b Backend, pin packages.Pin) packages.Package {
 		if _, ok := b.Builds[target]; ok || gaps[target] != "" {
 			continue
 		}
-		gaps[target] = fmt.Sprintf("llama.cpp publishes no %s build for %s", b.Title, Words(target))
+		gaps[target] = fmt.Sprintf("llama.cpp does not publish the %s build for %s", b.Title, Words(target))
 		if target == "linux-x64-bionic" {
 			gaps[target] += ", and Termux's own llama.cpp installs in Termux with " + termux.Install("llama-cpp")
 		}
@@ -111,13 +110,13 @@ func declare(b Backend, pin packages.Pin) packages.Package {
 	}
 }
 
-// Addresses of the files of a version of the backend for the target, in the order they unpack: the build, the runtime of its toolkit
-// where it has one, and the OpenMP library of an Ubuntu build. A version is the build's number, with the version of its toolkit after a
-// plus where that differs from the one the backend was declared with
+// files returns the download addresses for a backend version on the target, in unpack order: the build, its toolkit runtime when the
+// build uses a toolkit, and the OpenMP library for an Ubuntu build. A version is the build number, followed by a plus and the toolkit
+// version when that differs from the backend's declared toolkit version.
 func files(b Backend, version, target string) ([]string, error) {
 	build, ok := b.Builds[target]
 	if !ok {
-		return nil, fmt.Errorf("llama.cpp publishes no %s build for %s.", b.Title, Words(target))
+		return nil, fmt.Errorf("llama.cpp does not publish the %s build for %s.", b.Title, Words(target))
 	}
 	number, toolkit, _ := strings.Cut(version, "+")
 	if toolkit == "" {
@@ -269,7 +268,7 @@ func stage(b Backend, build *packages.Build) error {
 	if fsx.IsDir(openMPFiles) {
 		libs, _ := filepath.Glob(filepath.Join(openMPFiles, "usr", "lib", "*", "libgomp.so.1"))
 		if len(libs) == 0 {
-			return packages.Failure(b.Package, "The OpenMP package holds no libgomp.so.1.", "")
+			return packages.Failure(b.Package, "The OpenMP package does not contain libgomp.so.1.", "")
 		}
 		if err := fsx.Copy(libs[0], filepath.Join(build.Dir, "libgomp.so.1")); err != nil {
 			return err
@@ -369,7 +368,7 @@ func smoke(entry, target string) string {
 	cmd.Stdout, cmd.Stderr = &out, &out
 	proc.HideWindow(cmd)
 	err := cmd.Run()
-	said := strs.Tail(strings.TrimSpace(strings.ToValidUTF8(out.String(), "�")), 300)
+	said := strings.TrimSpace(strings.ToValidUTF8(out.String(), "�"))
 	switch {
 	case ctx.Err() != nil:
 		return "`llama-server --version` did not finish within 60 seconds"
@@ -401,7 +400,7 @@ func remedy(b Backend, reason string) string {
 	case strings.Contains(lower, "opencl"):
 		return missing("opencl")
 	case strings.Contains(lower, "glibc_") || strings.Contains(lower, "glibcxx_"):
-		return "The C library of this system is older than the one llama.cpp's builds need. Use a newer system to run local models."
+		return "This system's C library is older than the one llama.cpp's builds need. Use a newer system to run local models."
 	case strings.Contains(lower, "libgomp"):
 		return "The OpenMP library that came with it is missing. Choose Check on its page in /programs, which installs it again."
 	}

@@ -17,8 +17,8 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/terminal"
 )
 
-// permanent for failures no retry mends: sign in, an address that is no MCP endpoint, a bad address, a missing command, a native addon of
-// another Node. Transient otherwise
+// classify returns permanent for failures that a retry can't fix: a sign-in failure, an address that is not an MCP endpoint, an invalid
+// address, an unset value, a missing command, or a native addon built for another Node version. It returns transient otherwise
 func classify(err error) string {
 	if err == nil {
 		return "transient"

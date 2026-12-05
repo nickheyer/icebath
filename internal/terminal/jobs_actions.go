@@ -14,7 +14,6 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	terminalconfig "github.com/nickheyer/icebath/v2/internal/terminal/config"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
 	"github.com/nickheyer/icebath/v2/pkg/term"
 )
 
@@ -106,7 +105,7 @@ func (r *Jobs) Poll(cfg *config.Config, session, id string) *Report {
 	}
 	r.reconcile(j, true)
 	j.mu.Lock()
-	preview := j.tailLocked(1000)
+	preview := j.tailNoted(1000)
 	exited := j.exited
 	report := j.headLocked()
 	if exited {
@@ -176,7 +175,7 @@ func slice(start, stop, n int) (int, int) {
 	return a, max(a, b)
 }
 
-// Waits until the job ends, the timeout passes, the call is stopped or the user asks the tool to let go
+// Wait waits until the job ends, the timeout passes, the call is stopped or the user asks the tool to stop waiting.
 func (r *Jobs) Wait(ctx context.Context, cfg *config.Config, session, id string, timeout *int, yield func() bool) *Report {
 	limit := cfg.GetDuration(terminalconfig.Timeout)
 	if timeout != nil && *timeout <= 0 {
@@ -206,7 +205,7 @@ func (r *Jobs) Wait(ctx context.Context, cfg *config.Config, session, id string,
 		if exited {
 			report = j.snapshotLocked("exited")
 		}
-		tail := j.tailLocked(1000)
+		tail := j.tailNoted(1000)
 		j.mu.Unlock()
 		switch {
 		case exited:
@@ -225,7 +224,7 @@ func (r *Jobs) Wait(ctx context.Context, cfg *config.Config, session, id string,
 		j.completed.wait(min(time.Second, time.Until(deadline)))
 	}
 	j.mu.Lock()
-	tail := j.tailLocked(1000)
+	tail := j.tailNoted(1000)
 	notify := j.notify
 	j.mu.Unlock()
 	base := fmt.Sprintf("Wait window of %gs elapsed. The process is still running. This is not an error. Uptime: %ds.", effective.Seconds(), *uptime(j))
@@ -524,7 +523,8 @@ func (r *Jobs) EOF(cfg *config.Config, session, id string) *Report {
 	return r.stdin(cfg, session, id, func(p *ptyProc) error { return p.SendEOF() }, func(*HostProc) error { return nil }, &Report{Status: "ok", Message: message})
 }
 
-// Jobs of the session, running and recently finished, receipts it kept included when receipts is set. Every job for no session
+// List returns the session's running and recently finished jobs, with their saved receipts when receipts is set. An empty session lists
+// every job.
 func (r *Jobs) List(cfg *config.Config, session string, receipts bool) []*Report {
 	var order []string
 	jobs := map[string]*Job{}
@@ -556,11 +556,11 @@ func (r *Jobs) List(cfg *config.Config, session string, receipts bool) []*Report
 		r.reconcile(j, false)
 		j.mu.Lock()
 		report := j.headLocked()
-		report.Command = strs.Head(j.Command, 200)
+		report.Command = j.Command
 		report.Cwd, report.Pid, report.Owner = j.Cwd, j.Pid, j.Session
 		report.StartedAt = j.StartedAt.Local().Format("2006-01-02T15:04:05")
 		report.Uptime = uptime(j)
-		report.OutputPreview = ptr(strs.Tail(j.output, 200))
+		report.OutputPreview = ptr(j.tailNoted(200))
 		if j.wsl {
 			report.Wsl, report.WslNote = true, wslNote
 		}

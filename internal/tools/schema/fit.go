@@ -1,6 +1,6 @@
-// Package schema holds what is done to a JSON schema before a model is sent it, the one place of the tools host for it: the repair of
-// values no provider takes, the sanitizing of every tool's parameters that the one assembly runs, the subsets one provider takes, and the
-// keys a sanitized schema renamed, which a call of the tool is read back through
+// Package schema prepares JSON schemas before a model receives them, and is the tools host's only place for this work: it repairs values
+// that providers reject, sanitizes every tool's parameters during the single assembly run, builds the subsets that a single provider
+// accepts, and records the keys that a sanitized schema renamed, so a tool call can be read back with the original keys.
 package schema
 
 import (

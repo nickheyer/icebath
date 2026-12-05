@@ -3,6 +3,8 @@ package uninstall
 import (
 	"context"
 
+	"github.com/rs/zerolog/log"
+
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/profile"
 	"github.com/nickheyer/icebath/v2/internal/uninstall"
@@ -17,13 +19,13 @@ func Register(host *uninstall.Uninstall, va *vault.Vault) {
 	host.Register(left{vault: va})
 }
 
-// The keys the vaults of the profiles keep in the keychain of this computer, which outlive the folders of the profiles: each goes with the
-// data of its profile
+// Leftovers returns the key each profile's vault stores in this computer's keychain, which outlives the profile folder. Each is removed
+// with its profile's data.
 func (l left) Leftovers(_ context.Context, cfg *config.Config) []uninstall.Leftover {
 	names, err := profile.Names(cfg)
 	if err != nil {
-		return []uninstall.Leftover{{Title: "Vault keys in the keychain", Where: "This computer's keychain", Part: uninstall.Data,
-			Kept: "The profiles could not be listed, so their vaults could not be looked at: " + err.Error() + "."}}
+		log.Warn().Err(err).Msg("The profiles could not be listed to find their vault keys for an uninstall")
+		return []uninstall.Leftover{{Title: "Vault keychain keys", Part: uninstall.Data, Kept: "The profile list could not be read."}}
 	}
 	var out []uninstall.Leftover
 	for _, name := range names {
@@ -31,8 +33,8 @@ func (l left) Leftovers(_ context.Context, cfg *config.Config) []uninstall.Lefto
 		if account == "" {
 			continue
 		}
-		out = append(out, uninstall.Leftover{Title: "Vault key in the keychain", Where: account, Part: uninstall.Data,
-			Profile: name, Remove: func(context.Context) error { return l.vault.ForgetKey(name) }})
+		out = append(out, uninstall.Leftover{Title: "Vault keychain key", Where: account, Part: uninstall.Data, Profile: name,
+			Remove: func(context.Context) error { return l.vault.ForgetKey(name) }})
 	}
 	return out
 }

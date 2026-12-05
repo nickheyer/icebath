@@ -118,7 +118,7 @@ func authCommands(conn *connect.Client, signins *SignIns) []*cobra.Command {
 			"when the current account reaches its limit.",
 		Example: "  icebath auth rotation anthropic on work home",
 		Args:    cobra.MinimumNArgs(1), RunE: run(func(a *auth, args []string) error { return a.rotation(args[0], args[1:], onExhausted) })}
-	rotation.Flags().StringVar(&onExhausted, "on-exhausted", "", "What happens when the account in use reaches its limit: fail or rotate")
+	rotation.Flags().StringVar(&onExhausted, "on-exhausted", "", "Action when the active account reaches its limit: fail or rotate")
 
 	var all bool
 	logout := &cobra.Command{Use: "logout <provider>", Short: "Remove a provider's default account, or all with --all",
@@ -419,8 +419,8 @@ func (a *auth) values(p *providerv1.Provider) map[string]string {
 
 // ---- add ----
 
-// Signs a new account of the provider in, or an account already there again when --name names one. The server names a new one as the app
-// does, after the name given, who signed in, or the way it signs in
+// add signs in a new account for the provider, or signs an existing account in again when --name matches it. The server picks a new
+// account's name the same way the app does: from the given name, the signed-in user, or the sign-in method.
 func (a *auth) add(name string, opts adding) error {
 	found, spec, specs, err := a.find(name)
 	if err != nil {
@@ -683,8 +683,8 @@ func (a *auth) warnSame(p *providerv1.Provider, name string, signed credentials.
 	}
 	for i, account := range p.GetAccounts() {
 		if account.GetName() != name && account.GetIdentity() == signed.Identity {
-			fmt.Fprintf(a.errw, "⚠ This is the same OpenAI account as number %d, “%s”, and OpenAI then cancels the older sign-in, so you gain no "+
-				"extra usage. Sign in to a different account instead, or keep one with `icebath auth remove %s %d`.\n", i+1, account.GetTitle(),
+			fmt.Fprintf(a.errw, "⚠ This is the same OpenAI account as number %d, “%s”, and OpenAI then cancels the older sign-in, so you do not "+
+				"gain any extra usage. Sign in to a different account instead, or remove the older account with `icebath auth remove %s %d`.\n", i+1, account.GetTitle(),
 				p.GetName(), i+1)
 			return
 		}
@@ -719,12 +719,12 @@ func (a *auth) list(name string) error {
 		a.leftOut(p)
 	}
 	if shown == 0 {
-		a.say("No accounts yet. Add one with `icebath auth add <provider>`.")
+		a.say("No accounts yet. Add an account with `icebath auth add <provider>`.")
 	}
 	return nil
 }
 
-// Says which keys and sign-ins found outside its accounts the provider leaves out, and how to use one again
+// leftOut lists the keys and sign-ins outside its accounts that the provider ignores, each with the command that uses it again.
 func (a *auth) leftOut(p *providerv1.Provider) {
 	for _, source := range p.GetIgnored() {
 		a.say("%s leaves out %s. Use it again with `icebath auth outside %s %s on`.", p.GetDisplayName(), outsideWords(source), p.GetName(),
@@ -732,12 +732,12 @@ func (a *auth) leftOut(p *providerv1.Provider) {
 	}
 }
 
-// A key or sign-in found outside the accounts as a sentence names it
+// outsideWords returns a phrase for a key or sign-in found outside the accounts, for use in a sentence.
 func outsideWords(source string) string {
 	if config.EnvName(source) {
 		return "the API key in " + source
 	}
-	return "the sign-in of " + source
+	return "the " + source + " sign-in"
 }
 
 // Header of a provider's credentials: how many, the one it uses or how it takes turns, and what it does when one runs out
@@ -1005,7 +1005,7 @@ func (a *auth) rotation(name string, args []string, onExhausted string) error {
 			rows = append(rows, []string{account.GetTitle(), account.GetName(), state})
 		}
 		if len(rows) == 0 {
-			a.say("%s has no accounts yet. Add one with `icebath auth add %s`.", p.GetDisplayName(), p.GetName())
+			a.say("%s has no accounts yet. Add an account with `icebath auth add %s`.", p.GetDisplayName(), p.GetName())
 			return nil
 		}
 		a.console.Table([]string{"Account", "Key", "Rotation"}, rows)
@@ -1021,7 +1021,7 @@ func (a *auth) rotation(name string, args []string, onExhausted string) error {
 		}
 		keep := p.GetUsing()
 		if keep == "" {
-			return a.fail("No %s account is ready to keep. Pick one with `icebath auth use %s <account>`.", p.GetName(), p.GetName())
+			return a.fail("No %s account is ready to keep. Pick an account with `icebath auth use %s <account>`.", p.GetName(), p.GetName())
 		}
 		if _, err := a.service.UseAccount(a.ctx, &providerv1.UseAccountRequest{Profile: a.profile, Provider: p.GetName(), Account: keep}); err != nil {
 			return a.fail("%s", tui.Reason(err))
@@ -1059,7 +1059,7 @@ func (a *auth) reset(name, raw string) error {
 		if err != nil {
 			return a.fail("%s", tui.Reason(err))
 		}
-		a.say("✓ Cleared the limits of %s of %s.", strs.Count(int(cleared.GetCleared()), "account"), p.GetName())
+		a.say("✓ Cleared the limits on %s for %s.", strs.Count(int(cleared.GetCleared()), "account"), p.GetName())
 		return nil
 	}
 	index, row, refused := target(p, raw)
@@ -1099,7 +1099,7 @@ func (a *auth) refresh(name, raw string) error {
 	var row login
 	switch {
 	case len(rows) == 0:
-		return a.fail("%s has no accounts. Add one with `icebath auth add %s`.", p.GetName(), p.GetName())
+		return a.fail("%s has no accounts. Add an account with `icebath auth add %s`.", p.GetName(), p.GetName())
 	case strings.TrimSpace(raw) == "" && len(rows) != 1:
 		return a.fail("%s has %s, so give the number or name for the account to renew. Run `icebath auth list %s` to see them.", p.GetName(),
 			strs.Count(len(rows), "account"), p.GetName())
@@ -1201,7 +1201,7 @@ func (a *auth) logout(name string, all bool) error {
 	if !all {
 		switch {
 		case p.GetRotate():
-			a.say("%s takes turns between several accounts. Remove one with `icebath auth remove %s <target>`, or all with `icebath logout %s --all`.",
+			a.say("%s takes turns between several accounts. Remove an account with `icebath auth remove %s <target>`, or all accounts with `icebath logout %s --all`.",
 				label, p.GetName(), p.GetName())
 			return nil
 		case p.GetAccount() != "":

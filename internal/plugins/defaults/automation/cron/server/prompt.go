@@ -24,7 +24,8 @@ const hint = "You are running a scheduled job. Your final answer is delivered fo
 	"that already exists, so do its task now. Never create or change a scheduled job because the task mentions future times, such as each " +
 	"Monday or every day at 9. Treat those words as context for this run.\n\n"
 
-// Most of another run's output a prompt carries
+// contextBudget is the model's context budget, in characters, for another run's answer in a job's prompt. A longer answer keeps its start
+// and its end, with the "[... cut ...]" marker between them.
 const contextBudget = 8000
 
 // Heading of the answer in a kept output, which the next runs that read the output find it by

@@ -68,7 +68,7 @@ const (
 const (
 	// A request carries the token
 	Token = "token"
-	// A request from this computer needs no token, one from any other carries it
+	// Local lets requests from this computer in without the token, and requests from other computers need the token
 	Local = "local"
 	// Anyone who reaches the server
 	Open = "open"

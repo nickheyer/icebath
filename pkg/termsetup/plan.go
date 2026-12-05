@@ -20,7 +20,8 @@ type System struct {
 	Now  time.Time
 	// What a file holds, an error that is fs.ErrNotExist for one that is not there
 	Read func(path string) ([]byte, error)
-	// What a program says when run with the arguments, for settings no file of text holds, such as those of macOS's own programs
+	// Ask returns a program's output when run with the arguments, for settings that are not stored in a text file, such as macOS program
+	// settings
 	Ask func(argv ...string) (string, error)
 }
 

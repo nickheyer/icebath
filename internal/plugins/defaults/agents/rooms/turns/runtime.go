@@ -34,7 +34,9 @@ const (
 	appendTries = 3
 	// How long a lost reply waits for a record of its run before it is put off
 	lostGrace = 60 * time.Second
-	// Most characters kept of why a reply failed, and of why one that could not be started waits
+	// Most characters kept of why a reply failed, and of why one that could not be started waits. Every icebath that holds a copy of the
+	// room refuses a longer wait reason (room.maxReason) and a reply's result past its size limit beside the reply's text, so a longer
+	// failure is cut with "..." and the result marked Truncated, which the room shows
 	maxError  = 4096
 	maxReason = 1000
 	// Tries of a reply cut off as the icebath that ran it went away after which it is put off for the user rather than started again,
@@ -225,9 +227,10 @@ func (r *Runtime) period() time.Duration {
 	return period
 }
 
-// One look at the rooms: each room that has something to do and no worker gets one, four at once, starting a room further each look
-// so none waits behind the others for ever. A room put off is passed over until its time, and one whose preparation stalled while
-// this icebath ran is left alone until the user moves it on, unless a reply of it waits to be run, stopped or found
+// pass checks the rooms once: each room with pending work and no worker gets a worker, four at a time, starting one room further on
+// each pass so no room waits behind the others forever. A delayed room is skipped until its time, and a room with a preparation that
+// stalled while this icebath ran is left alone until the user resumes it, unless a reply in that room is waiting to be run, stopped or
+// found
 func (r *Runtime) pass(ctx context.Context) {
 	if r.stopping() {
 		return

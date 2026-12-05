@@ -336,8 +336,8 @@ func (h *Hooks) Fire(ctx context.Context, cfg *config.Config, event Event) []Res
 	return results
 }
 
-// Runs the callbacks of the point, each its own copy of the event, under the point's policy: a bounded point's callbacks cut off past the
-// time limit, a fail closed point's failures and timeouts answered as blocks. The results and how many callbacks failed
+// fire runs the point's callbacks, each with its own copy of the event, under the point's policy: a bounded point's callbacks stop at the
+// time limit, and a fail-closed point's failures and timeouts become blocks. It returns the results and the number of failed callbacks.
 func (h *Hooks) fire(ctx context.Context, cfg *config.Config, event Event) ([]Result, int) {
 	hooks := h.set(cfg, event.Point())
 	if len(hooks) == 0 {
@@ -374,7 +374,7 @@ func (h *Hooks) fire(ctx context.Context, cfg *config.Config, event Event) ([]Re
 			h.report(point.Name, hook.Name, event, err)
 			if point.FailClosed {
 				results = append(results, Result{Action: Block, Message: fmt.Sprintf("The plugin hook %s on %s failed with %s, so the call is blocked: %s",
-					hook.Name, point.Name, kind(err), strings.TrimSuffix(strs.Head(err.Error(), 200), ".")+".")})
+					hook.Name, point.Name, kind(err), strs.Sentence(err.Error()))})
 			}
 			continue
 		}
@@ -470,8 +470,7 @@ func (h *Hooks) bounded(ctx context.Context, point Point, hook Hook, event Event
 
 // Logs a callback's failure once at warning level, each identical one after it at debug level
 func (h *Hooks) report(point, name string, event Event, err error) {
-	message := strs.Head(err.Error(), 200)
-	key := failure{point: point, name: name, kind: kind(err), message: message}
+	key := failure{point: point, name: name, kind: kind(err), message: err.Error()}
 	h.mu.Lock()
 	seen := h.reported[key]
 	h.reported[key] = true

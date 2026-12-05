@@ -35,7 +35,7 @@ func (s *specs) Specs() []provider.Spec {
 	return []provider.Spec{{
 		Name:               llamacppconfig.Name,
 		DisplayName:        llamacppconfig.Title,
-		Description:        "Models that run on this computer with llama.cpp, with no key and nothing sent away",
+		Description:        "Run by icebath with llama.cpp",
 		BaseURL:            fmt.Sprintf("http://127.0.0.1:%d/v1", llamacppconfig.DefaultPort),
 		Mode:               provider.ModeChatCompletions,
 		Auth:               provider.AuthNone,
@@ -141,18 +141,18 @@ func hint(status int, _, message string) []string {
 	text := strings.ToLower(message)
 	switch {
 	case strings.Contains(text, "exceeds the available context size") || strings.Contains(text, "exceed_context_size"):
-		return []string{"The session no longer fits the window of the local model. Type /compress to shorten it, or set Context size in " +
-			"/local to a larger window where this computer holds one."}
+		return []string{"The session no longer fits the local model's context window. Type /compress to shorten it, or raise Context " +
+			"size in /local if this computer has the memory."}
 	case status == http.StatusServiceUnavailable || strings.Contains(text, "loading model"):
 		return []string{"The local model is still loading into memory. Send your message again in a moment."}
 	case strings.Contains(text, "model") && strings.Contains(text, "not found"):
-		return []string{"The local server has no such model. Pick one in /local, which lists the models on this computer."}
+		return []string{"The local server does not have that model. Pick a model in /local."}
 	case strings.Contains(text, "error parsing grammar") || strings.Contains(text, "json-schema-to-grammar") ||
 		strings.Contains(text, "unable to generate parser"):
-		return []string{"The template of the local model can't take the shape of the tools' arguments. Pick another model in /local, or " +
-			"download a newer build of this one."}
+		return []string{"The local model's chat template can't handle the tool arguments. Pick another model in /local, or download a " +
+			"newer build of this model."}
 	case strings.Contains(text, "failed to load") || strings.Contains(text, "out of memory") || strings.Contains(text, "unable to allocate"):
-		return []string{"The local model did not fit in memory. Close programs that use the graphics, pick a smaller model in /local, or set " +
+		return []string{"The local model did not fit in memory. Close programs that use the GPU, pick a smaller model in /local, or set " +
 			"a smaller Context size there."}
 	}
 	return nil

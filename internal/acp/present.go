@@ -17,9 +17,6 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Longest title of a call of a tool
-const titleLimit = 100
-
 // How the transcript shows a message nobody reads: one the agent sent itself for the model alone, and what a reply said before the
 // hooks that rewrite replies were heard
 const (
@@ -82,8 +79,8 @@ func brief(value any) string {
 	return string(encoded)
 }
 
-// What a call of a tool is called in the editor: what the tool is called and what the call is about, the argument the tool names as
-// its subject or else the first of its arguments that is text
+// title returns a tool call's whole title in the editor: the tool's title and the call's subject, the argument the tool marks as its
+// subject or else its first text argument.
 func (a *ACP) title(call *sessionsv1.ToolCall, args map[string]any) string {
 	def, declared := a.tools.Def(call.GetName())
 	title := strs.Filled(def.Title, call.GetName())
@@ -110,9 +107,9 @@ func (a *ACP) title(call *sessionsv1.ToolCall, args map[string]any) string {
 		}
 	}
 	if about == "" {
-		return strs.Clip(title, titleLimit)
+		return title
 	}
-	return strs.Clip(title+": "+about, titleLimit)
+	return title + ": " + about
 }
 
 // A path a call names as an editor opens it: from the folder the session works in where it is no whole path
@@ -179,9 +176,9 @@ func held(path string) (string, bool) {
 	return strings.TrimPrefix(string(data), "\ufeff"), true
 }
 
-// The changes to files a unified diff tells of, as an editor draws them, the files named from the folder the session works in. A file
-// of this computer that is still as the change left it is told whole, before and after. Any other by the lines the change touched and
-// the ones around them
+// changes returns a unified diff's file changes for an editor to draw, with file paths resolved from the session's working folder. A local
+// file still unchanged since the edit is sent in full, before and after. Any other file is sent as the changed lines and their surrounding
+// lines.
 func changes(text, cwd string) []acp.ToolCallContent {
 	var out []acp.ToolCallContent
 	for _, file := range diff.Parse(text) {
@@ -216,7 +213,8 @@ func changes(text, cwd string) []acp.ToolCallContent {
 	return out
 }
 
-// Text as an editor shows it, cut to the most the profile shows of one result
+// clipped returns the text an editor shows: whole, unless the user set the "Tool result length" limit. A longer text is cut there and ends
+// with a line saying how many characters were omitted.
 func clipped(text string, limit int) string {
 	text = strings.TrimSpace(text)
 	if letters := []rune(text); limit > 0 && len(letters) > limit {
@@ -241,8 +239,8 @@ func outcome(result *sessionsv1.Message) string {
 	return result.GetText()
 }
 
-// What an editor is told once a tool gave its result: how the call ended, with the changes it made to files where it made some, the
-// image it made where it made one, and what a user reads of the result otherwise
+// ended returns the editor's update for a finished tool call: the call status, plus the call's file changes, its image, or otherwise its
+// result text.
 func (a *ACP) ended(result *sessionsv1.Message, cwd string, limit int) *acp.ToolCallUpdate {
 	update := &acp.ToolCallUpdate{ToolCallID: result.GetToolCallId(), Status: acp.ToolCompleted}
 	if result.GetFailed() {
@@ -340,7 +338,6 @@ func (a *ACP) asked(approval Approval) acp.ToolCallUpdate {
 			title += ": " + approval.Command
 		}
 	}
-	title = strs.Clip(title, titleLimit)
 	out.Title = &title
 	return out
 }

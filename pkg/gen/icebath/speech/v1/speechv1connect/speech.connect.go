@@ -143,7 +143,7 @@ var (
 type SpeechServiceClient interface {
 	// Voice settings of the profile and how its voice, its recognizer and its wake word stand
 	Voice(context.Context, *v1.VoiceRequest) (*v1.VoiceReply, error)
-	// One piece of text read aloud in the profile's voice: as PCM while it is made when live and the voice streams, else as whole audio files
+	// One piece of text read aloud in the profile's voice: as PCM while it is made when live and the voice streams, otherwise as whole audio files
 	Speak(context.Context, *v1.SpeakRequest) (SpeechServiceSpeakClientStream, error)
 	// A recording turned into text by the profile's recognizer, a known hallucination on silence read as nothing said
 	Transcribe(context.Context, *v1.TranscribeRequest) (*v1.Transcript, error)
@@ -218,7 +218,7 @@ func (s SpeechServiceListenClientStream) Close() error {
 type SpeechServiceHandler interface {
 	// Voice settings of the profile and how its voice, its recognizer and its wake word stand
 	Voice(context.Context, *v1.VoiceRequest) (*v1.VoiceReply, error)
-	// One piece of text read aloud in the profile's voice: as PCM while it is made when live and the voice streams, else as whole audio files
+	// One piece of text read aloud in the profile's voice: as PCM while it is made when live and the voice streams, otherwise as whole audio files
 	Speak(context.Context, *v1.SpeakRequest, SpeechServiceSpeakServerStream) error
 	// A recording turned into text by the profile's recognizer, a known hallucination on silence read as nothing said
 	Transcribe(context.Context, *v1.TranscribeRequest) (*v1.Transcript, error)

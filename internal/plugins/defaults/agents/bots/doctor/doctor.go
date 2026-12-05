@@ -90,14 +90,14 @@ func (c checks) chat(ctx context.Context, cfg *config.Config) ([]doctor.Finding,
 	}
 	chat, err := c.relay.Chat(ctx, name, false)
 	if err != nil {
-		return []doctor.Finding{{Status: doctor.Fail, Text: "The Bot Session of @" + bot.Handle + " can't be read", Detail: doctor.Said(err),
+		return []doctor.Finding{{Status: doctor.Fail, Text: "The Bot Session for @" + bot.Handle + " can't be read", Detail: doctor.Said(err),
 			Fix: "Check the profile's session storage in /doctor sessions.", Key: "unreadable"}}, nil
 	}
 	if chat == nil {
 		return []doctor.Finding{{Status: doctor.Note, Text: "@" + bot.Handle + " has no Bot Session yet",
-			Detail: "its first message makes one", Key: "none"}}, nil
+			Detail: "Its first message creates it", Key: "none"}}, nil
 	}
-	findings := []doctor.Finding{{Status: doctor.Good, Text: "The Bot Session of @" + bot.Handle + " is ready", Detail: chat.GetId(),
+	findings := []doctor.Finding{{Status: doctor.Good, Text: "The Bot Session for @" + bot.Handle + " is ready", Detail: chat.GetId(),
 		Key: "ready"}}
 	ruled, err := c.relay.Ruled(ctx, name)
 	if err != nil {
@@ -147,7 +147,7 @@ func (c checks) peers(ctx context.Context, cfg *config.Config) ([]doctor.Finding
 		for i, bot := range abroad {
 			handles[i] = "@" + bot.Handle
 		}
-		findings = append(findings, doctor.Finding{Status: doctor.Good, Text: fmt.Sprintf("The peers tell of %s", strs.Count(len(abroad),
+		findings = append(findings, doctor.Finding{Status: doctor.Good, Text: fmt.Sprintf("The peers report %s", strs.Count(len(abroad),
 			"bot")), Detail: strings.Join(handles, ", "), Key: "read"})
 	}
 	return findings, nil

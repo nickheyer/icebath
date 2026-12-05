@@ -291,10 +291,12 @@ func tags(v any) []string {
 	return out
 }
 
-// Width of a description in the skills index of the system prompt
+// IndexDescription is the system prompt's budget for one description in the skills index: clip cuts a longer one at a word and ends it
+// with "...", and skill_view gives the model the full description.
 const IndexDescription = 60
 
-// Longest name and description a listing shows
+// MaxName and MaxDescription are the Agent Skills specification's limits for a skill's name and description, which skill_manage enforces on
+// every write.
 const (
 	MaxName        = 64
 	MaxDescription = 1024
@@ -307,7 +309,7 @@ var (
 	clipTrail = regexp.MustCompile(`[` + spaceClass + `.,;:\-–—(/]+\n?\z`)
 )
 
-// Description fitted to the index width, cut at a word with an ellipsis
+// clip returns a description within the IndexDescription budget, cut at a word and ended with "..." when longer.
 func clip(description string) string {
 	if utf8.RuneCountInString(description) <= IndexDescription {
 		return description

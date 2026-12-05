@@ -92,10 +92,10 @@ func (r *run) place(q queued) {
 	r.queue = slices.Insert(r.queue, at, q)
 }
 
-// Whether the message may go in its turn: while a hold keeps what the user sent out of line the rest goes on, and while the account the
-// session is held to ran out nothing does, r.mu held
+// goes reports whether the message can start its turn, with r.mu held. A late background result never does before the user releases it.
+// A hold keeps the user's own messages back while the rest continues, and a hold for an account that ran out keeps everything back.
 func (r *run) goes(q queued) bool {
-	return r.held == "" || r.heldOn == "" && !q.mine()
+	return !q.late && (r.held == "" || r.heldOn == "" && !q.mine())
 }
 
 // Whether the session has a turn to run: the turn cut short going on, otherwise a message waiting that may go, r.mu held
@@ -138,19 +138,34 @@ func (r *run) hold(reason, provider string) {
 	r.publishQueue()
 }
 
-// Lets what the queue held go again in its order, r.mu held
+// release lets everything that waited for the user start again in queue order, with r.mu held: the messages that a hold kept back, and
+// each late background result, which then starts its reply like any other result.
 func (r *run) release() {
-	if r.held == "" {
+	freed := r.held != ""
+	for i := range r.queue {
+		if r.queue[i].late {
+			r.queue[i].late, freed = false, true
+		}
+	}
+	if !freed {
 		return
 	}
 	r.held, r.heldOn = "", ""
 	r.publishQueue()
 }
 
-// Name of the subagent as the user reads it: the first line of its goal, cut short
+// heldWhy returns the reason that listed messages wait for the user, in the words that follow "held because", with r.mu held: the hold's
+// reason, otherwise the reason for a late background result. It is empty when nothing waits for the user.
+func (r *run) heldWhy() string {
+	if r.held == "" && slices.ContainsFunc(r.queue, func(q queued) bool { return q.late }) {
+		return heldLate
+	}
+	return r.held
+}
+
+// named returns the subagent's name for the user: its full goal on one line.
 func (c *child) named() string {
-	line, _, _ := strings.Cut(strings.TrimSpace(c.goal), "\n")
-	return strs.Clip(strs.Line(line), 48)
+	return strs.Line(c.goal)
 }
 
 // Whether the subagent runs below the agent of the run, a child of it or deeper
@@ -198,7 +213,7 @@ const steeredLead = "The agent reads your message at its next step: "
 
 // Told a person whose message the reply running reads at its next step
 func steeredNote(text string) string {
-	return steeredLead + "“" + steerPreview(text) + "”."
+	return steeredLead + "“" + strs.Line(text) + "”."
 }
 
 // Gives the subagent its copy of the user's steer at the session's own agent, once and while the session's agent has not read it yet;
@@ -492,7 +507,7 @@ func (c *child) reached(top *run, s *steer) {
 	top.steering = slices.DeleteFunc(top.steering, func(other *steer) bool { return other == s })
 	c.a.settleAdmission(top, s.admission)
 	top.publishQueue()
-	c.a.notify(top, "“"+c.named()+"” read your message: “"+steerPreview(s.text)+"”.")
+	c.a.notify(top, "“"+c.named()+"” read your message: “"+strs.Line(s.text)+"”.")
 }
 
 // The user's steer for the subagent, which it finished before it read: read by the session's own agent at its next step instead, or sent
@@ -569,8 +584,8 @@ func steerMarker(text string) string {
 	return agentprompt.SteerOpen + "\n" + text + "\n" + agentprompt.SteerClose
 }
 
-// The messages the user sent that the agent has not read yet, in the order they go: those steering the reply first, then the queued and
-// held ones, r.mu held
+// waitingMessages returns the messages that the agent has not read yet, in queue order, with r.mu held: the user's messages that steer
+// the reply first, then their queued and held messages, with each late background result in its place among them, listed by its title.
 func (r *run) waitingMessages() []*agentv1.Pending {
 	var out []*agentv1.Pending
 	for _, s := range r.steering {
@@ -589,7 +604,10 @@ func (r *run) waitingMessages() []*agentv1.Pending {
 		state = agentv1.PendingState_PENDING_STATE_HELD
 	}
 	for _, q := range r.queue {
-		if q.mine() {
+		switch {
+		case q.late:
+			out = append(out, &agentv1.Pending{Id: pendingID(q.seq), Text: q.title, State: agentv1.PendingState_PENDING_STATE_HELD, Result: true})
+		case q.mine():
 			out = append(out, &agentv1.Pending{Id: pendingID(q.seq), Text: q.shown(), State: state})
 		}
 	}

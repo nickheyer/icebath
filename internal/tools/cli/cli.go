@@ -82,7 +82,7 @@ func (commands) Commands(conn *connect.Client) []*cobra.Command {
 				}
 				rows = append(rows, []string{tool.GetGroup(), tool.GetTitle(), tool.GetName(), state, tool.GetLacks()})
 			}
-			cli.NewConsole(cmd).Table([]string{"Group", "Tool", "Name", "State", "What it lacks"}, rows)
+			cli.NewConsole(cmd).Table([]string{"Group", "Tool", "Name", "State", "Missing"}, rows)
 			return nil
 		},
 	}

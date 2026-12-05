@@ -64,9 +64,9 @@ func (tasks) Tasks() []auxiliary.Task {
 			Vision: true, Inherit: auxiliaryconfig.Vision}}
 }
 
-// One question of an extension to a helper model of its profile, routed by the profile's own settings of the task: a question about
-// images to the task of them, its answer JSON checked against the schema the extension gives, and what it took counted to the extension
-// and to the session it names
+// complete sends one question to a helper model in the extension's profile, routed by the profile's task settings: a question about images
+// goes to the image task, its JSON answer is checked against the extension's schema, and its usage counts toward the extension and the
+// given session.
 func (h helpers) complete(ctx context.Context, asker extensions.Asker, request proto.Message) (proto.Message, error) {
 	asked := request.(*protocolv1.Complete)
 	if strings.TrimSpace(asked.GetPrompt()) == "" {
@@ -146,7 +146,8 @@ func (h helpers) complete(ctx context.Context, asker extensions.Asker, request p
 	return out, nil
 }
 
-// Name the model is told the schema of an answer by: the one the extension gives, kept to the letters, digits, _ and - providers take
+// formatName returns the title for an answer's schema in the model request: the extension's given title, limited to the letters, digits, _
+// and - that providers accept, and to 64 characters, OpenAI's documented length limit for a JSON schema name.
 func formatName(given string) string {
 	name := strings.Map(func(r rune) rune {
 		switch {
@@ -191,8 +192,8 @@ func pictures(asker extensions.Asker, given []*protocolv1.CompleteImage) ([]auxi
 	return out, nil
 }
 
-// Refusal of a question about images no helper model of the profile can see, in words: no route for the task of them, or a model it
-// takes that is known not to see images. nil when one may see them
+// seeing refuses a question about images when the profile's helper models can't see them: the images task has no route, or its model is
+// known to be unable to see images. It returns nil when the model can see images or is not known to be unable to.
 func seeing(ctx context.Context, client *auxiliary.Client) error {
 	route, err := client.Route(ctx, imagesTask)
 	if err != nil {
@@ -200,7 +201,7 @@ func seeing(ctx context.Context, client *auxiliary.Client) error {
 	}
 	if sees, known := client.Sees(ctx, route); known && !sees {
 		return wire.Unavailable("The question is about images, but %s, the model set for Extensions with images under Helper models, can't "+
-			"see them. Pick one that does in /settings.", strs.Filled(route.Provider+":"+route.Model, route.Model))
+			"see them. Pick a model that can see images in /settings.", strs.Filled(route.Provider+":"+route.Model, route.Model))
 	}
 	return nil
 }

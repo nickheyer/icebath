@@ -664,7 +664,7 @@ func (r *Registry) Checks(cfg *config.Config, path string) bool {
 	return false
 }
 
-// Diagnostics the edit brought in, the blocks of every registrant that checks writes one after another
+// Check returns the diagnostics that the edit introduced: the diagnostic blocks from every registrant that checks writes, joined in order.
 func (r *Registry) Check(ctx context.Context, cfg *config.Config, path string, before, after *string, owner string, started time.Time) string {
 	var blocks []string
 	for _, registrant := range r.registrants {
@@ -1064,10 +1064,11 @@ func Failed(result string) bool {
 	return ok && string(message) != "null"
 }
 
-// Longest error text a result carries before it is cut
+// ErrorChars is the number of characters of a tool's error text that the model reads in a result, a budget that keeps a runaway error, such
+// as a stack trace or a page of HTML, from filling the model's context.
 const ErrorChars = 2048
 
-// Error text of a result cut to the characters the model reads of an error
+// BoundError returns an error text within ErrorChars, a longer one cut and marked "... [truncated]" for the model.
 func BoundError(text string) string {
 	if head := strs.Head(text, ErrorChars); len(head) < len(text) {
 		return head + "... [truncated]"
@@ -1075,6 +1076,8 @@ func BoundError(text string) string {
 	return text
 }
 
+// Bound returns a text within limit bytes for a model's context, such as a command's output put into a prompt: its start and its end, with a
+// line in the middle saying how many bytes were left out.
 func Bound(text string, limit int) string {
 	if len(text) <= limit {
 		return text
@@ -1084,12 +1087,14 @@ func Bound(text string, limit int) string {
 	return output.String()
 }
 
+// Capture keeps the first and last half of what is written to it within a byte budget and counts the rest, for Bound.
 type Capture struct {
 	half       int
 	head, tail []byte
 	total      int
 }
 
+// NewCapture returns a capture that keeps limit bytes, less room for the line that counts what it left out.
 func NewCapture(limit int) *Capture {
 	return &Capture{half: max(limit-64, 0) / 2}
 }

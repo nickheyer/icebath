@@ -110,8 +110,8 @@ func (p *pass) signedOut(failure *provider.APIError) error {
 	failure.Kind = provider.ErrAuth
 	if p.cfg.GetString(codexappconfig.SignIn) == codexappconfig.ByCodex {
 		failure.Own = true
-		failure.Message = "Codex's own sign-in was refused or ran out. Sign it in again with /codex signin, or have it use the account of " +
-			p.route.Provider + " by setting Sign-in to The provider's account in /codexapp."
+		failure.Message = "Codex's own sign-in was refused or expired. Sign in again with /codex signin, or use the " + p.route.Provider +
+			" account by setting Sign-in to The provider's account in /codexapp."
 	}
 	return failure
 }

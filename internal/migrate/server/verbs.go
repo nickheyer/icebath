@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"slices"
 	"strings"
 
@@ -124,7 +125,7 @@ func (v *Verbs) Run(ctx context.Context, cfg *config.Config, from From, line str
 		if err != nil {
 			return "", err
 		}
-		return said("Took back the import of "+name, result), nil
+		return said("Took back the "+name+" import", result), nil
 	case "clean":
 		name, err := given.One("Give the program to rename the folder for.")
 		if err != nil {
@@ -143,9 +144,9 @@ func (v *Verbs) Run(ctx context.Context, cfg *config.Config, from From, line str
 		source, ok := v.migrate.Source(name)
 		switch {
 		case !ok:
-			return "", fmt.Errorf("icebath brings in no program named %s.", name)
+			return "", fmt.Errorf("icebath can't bring in a program named %s.", name)
 		case source.Prompt == "":
-			return "", fmt.Errorf("%s needs no export. icebath reads its files directly.", source.Title)
+			return "", fmt.Errorf("%s does not need an export. icebath reads its files directly.", source.Title)
 		}
 		return "Send " + source.Title + " this message, then paste its reply with /migrate paste " + source.Name + " or on the Migrate page:\n\n" +
 			source.Prompt, nil
@@ -430,7 +431,7 @@ func (v *Verbs) again(ctx context.Context, cfg *config.Config, given slash.Given
 	return strings.Join(lines, "\n\n"), nil
 }
 
-// What an import or an undo came to, as text: a line for what went well, each failure, and where the account is
+// said returns an import's or an undo's outcome as text: a line for the successes, each failure, and the account's location.
 func said(head string, result migrate.Result) string {
 	var b strings.Builder
 	done := len(result.Outcomes) - result.Failed
@@ -450,18 +451,18 @@ func said(head string, result migrate.Result) string {
 		b.WriteString("A snapshot was taken first: " + result.Snapshot + ".\n")
 	}
 	if result.Folder != "" && fsx.Exists(result.Folder) {
-		b.WriteString("The account and what was kept for you are in " + fsx.Tilde(result.Folder) + ".\n")
+		b.WriteString("The account and what was kept for you are in " + filepath.Clean(result.Folder) + ".\n")
 	}
 	return strings.TrimSpace(b.String())
 }
 
-// What a cleanup did or would do, as text
+// cleanSaid returns what a cleanup did or would do, as text.
 func cleanSaid(cleaned migrate.Cleaned, dry bool) string {
 	var b strings.Builder
 	if dry {
-		b.WriteString("The folder would be renamed to " + fsx.Tilde(cleaned.To) + ", nothing in it removed.\n")
+		b.WriteString("The folder would be renamed to " + filepath.Clean(cleaned.To) + ", nothing in it removed.\n")
 	} else {
-		b.WriteString("The folder was renamed to " + fsx.Tilde(cleaned.To) + ". Rename it back to use the program again.\n")
+		b.WriteString("The folder was renamed to " + filepath.Clean(cleaned.To) + ". Rename it back to use the program again.\n")
 	}
 	for _, held := range cleaned.Held {
 		b.WriteString("  " + held + "\n")

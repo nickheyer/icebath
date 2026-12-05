@@ -158,7 +158,7 @@ func TestChatAppsThatSpeak(t *testing.T) {
 		t.Fatal(err)
 	}
 	if talking, err := plain.serve(ctx, &protocolv1.ChatTalk{Chat: loft}); err != nil || talking.(*protocolv1.ChatTalking).GetTalk() != "" {
-		t.Fatalf("an app that plays no speech answered %v, %v", talking, err)
+		t.Fatalf("an app without speech answered %v, %v", talking, err)
 	}
 	if _, err := plain.serve(ctx, &protocolv1.ChatJoin{Chat: loft}); err == nil {
 		t.Fatal("an app without rooms joined one")

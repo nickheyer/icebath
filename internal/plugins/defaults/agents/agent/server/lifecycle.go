@@ -1,6 +1,7 @@
 package server
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"errors"
@@ -77,12 +78,15 @@ type agentLife struct {
 	owning keyedLocks
 	// Sessions being taken now, counted by profile, which stopping a profile waits for. Under the agent's lock
 	taking map[string]int
-	// The sentence that says the search for the first provider with credentials added one to the profile while a window without a session
-	// read what a new session takes, by profile, told in the profile's next new session
+	// adopted maps each profile to the sentence reporting that the search for the first provider with credentials added a provider to the
+	// profile while a window without a session read the new session settings. The sentence is shown in the profile's next new session
 	adopted map[string]string
 	// Sessions of subagents whose task holds their run, marked before the run is made and cleared as the task lets it go, so the run is never
 	// let go of to make room or after a grace meanwhile. Under the agent's lock
 	subagents map[string]bool
+	// remains has, by session, the details each run released without its session ending left of itself, until the session's next run here
+	// takes them back (revive) or the session is deleted. Under the agent's lock
+	remains map[string]runRemains
 }
 
 // Marks the session as a subagent's whose task holds its run, or clears the mark
@@ -140,7 +144,7 @@ func (k *keyedLocks) lock(key string) func() {
 
 func newAgentLife() *agentLife {
 	return &agentLife{turns: map[string]time.Time{}, compressing: map[string]bool{}, adopted: map[string]string{}, subagents: map[string]bool{},
-		taking: map[string]int{}}
+		taking: map[string]int{}, remains: map[string]runRemains{}}
 }
 
 // One turn at a time for each session id in this process, whatever run the turn is of: a run made for a session whose earlier run still
@@ -229,6 +233,22 @@ type runLife struct {
 	title func()
 	// Messages the store refused are kept in a file of their own, which the session was told of
 	diverted bool
+	// gone is the window that held the session until that window went away. It holds the session again when it comes back and watches
+	// it, unless another window took the session in the meantime. It is empty when no window went away
+	gone string
+	// reclaiming says that a look at the session's owner in the store is running (reclaim)
+	reclaiming bool
+	// left is the window that stopped watching the session last, and leftAt is when it stopped (rejoining)
+	left   string
+	leftAt time.Time
+}
+
+// runRemains is what a run released for want of use leaves of itself that the session's record does not keep, which the session's next
+// run here takes back (revive): whether its last turn failed, what its model calls took, and the window that held it.
+type runRemains struct {
+	failed bool
+	spent  spent
+	holder string
 }
 
 // Key of this process among the processes of the settings folder, empty when it has none
@@ -244,14 +264,16 @@ func (a *Agent) fits(session *sessionsv1.Session) error {
 	return nil
 }
 
-// Run of the session the record just read is of, taken for this process: the one it runs already, otherwise the session owned in the store
-// and a run made for it, whether it was made now. A session another live process runs is refused with *sessions.Elsewhere, and a dead
-// owner's session is taken over with what waited for its turns
+// take returns the run for the session in the record just read, taken for this process, and whether the run was made now: the run this
+// process has already, otherwise a new run after the session is owned in the store. A session run by another live process is refused with
+// *sessions.Elsewhere, and a dead owner's session is taken over with the messages that waited for its turns. A new run starts with the
+// notices that the session's earlier runs stored, and with the details that its earlier run here left when it was released (revive).
 func (a *Agent) take(store sessions.Store, session *sessionsv1.Session) (*run, bool, error) {
 	id := session.GetId()
 	a.mu.Lock()
 	r := a.runs[id]
 	closing := a.ctx.Err() != nil
+	_, released := a.life.remains[id]
 	a.mu.Unlock()
 	switch {
 	case r != nil:
@@ -259,7 +281,9 @@ func (a *Agent) take(store sessions.Store, session *sessionsv1.Session) (*run, b
 	case closing:
 		return nil, false, connect.NewError(connect.CodeUnavailable, "icebath is shutting down.")
 	}
-	if err := a.fits(session); err != nil {
+	// A session that ran here until it was released for want of use comes back regardless of its length, because the reopen limit is for
+	// sessions opened again, not for one this process ran all along
+	if err := a.fits(session); err != nil && !released {
 		return nil, false, err
 	}
 	// The taking is counted before the profile is tested, so an act on the profile either refuses it here or waits for it in StopProfile
@@ -301,18 +325,23 @@ func (a *Agent) take(store sessions.Store, session *sessionsv1.Session) (*run, b
 	if _, last, _, err := store.TranscriptMark(a.ctx, id); err == nil {
 		shown = last
 	}
+	// The notices that the session's earlier runs stored are read before the run is registered, so a notice it gives itself is never read
+	// twice
+	notices := noticesOf(a.ctx, store, id)
 	a.mu.Lock()
 	r = a.runs[id]
 	made := r == nil
 	if made {
 		// A session run again ends again, as its hooks know it
 		delete(a.ended, id)
-		r = &run{profile: session.GetProfile(), watchers: map[chan *agentv1.WatchResponse]struct{}{},
+		r = &run{profile: session.GetProfile(), watchers: map[chan *agentv1.WatchResponse]*backlog{},
 			life: runLife{active: time.Now(), route: recordedRoute(session)}, oneshot: session.GetSource() == oneshotSource,
 			delegated: session.GetRelation() == sessions.RelationSubagent,
 			client:    storedClient(session), overrides: sessions.OverridesOf(session), skills: storedSkills(session), shown: shown, stir: a.stir,
-			surface: surfaceOf(session), title: session.GetTitle()}
+			surface: surfaceOf(session), title: session.GetTitle(), notices: notices, known: session}
 		r.session.Store(&id)
+		// The details that the session's earlier run here left when it was released come back with the new run
+		a.revive(r, id)
 		// Checkpoints put back in its folder since it last did anything are told its agent at its next turn
 		r.restored = time.Now()
 		if updated := session.GetUpdated(); updated != nil {
@@ -335,8 +364,12 @@ func (a *Agent) take(store sessions.Store, session *sessionsv1.Session) (*run, b
 		return nil, false, connect.NewError(connect.CodeFailedPrecondition, "The profile "+session.GetProfile()+" is being renamed or "+
 			"deleted. Try again in a moment.")
 	}
-	// Titles a user gives the sessions this process runs elsewhere, such as in the sessions list, reach their windows
-	a.titling.Do(func() { a.aside(a.followTitles) })
+	// A title that a user gives a running session elsewhere, such as in the sessions list, reaches its windows, and a session with lapsed
+	// ownership is taken back
+	a.titling.Do(func() {
+		a.aside(a.followTitles)
+		a.aside(a.followOwners)
+	})
 	a.approvals.Watch(id, func() {
 		event := approvalsEvent(a.approvals.Pending(id))
 		r.mu.Lock()
@@ -373,16 +406,115 @@ func (a *Agent) taken(profile string) {
 	}
 }
 
+// recheckOwners asks for a look at the owner that the store has for each running session (followOwners). It returns immediately and
+// never blocks, because the store asks for it after a write.
+func (a *Agent) recheckOwners() {
+	select {
+	case a.rechecks <- struct{}{}:
+	default:
+	}
+}
+
+// followOwners looks at the owner that the store has for each running session each time a look is asked for (recheckOwners), until
+// icebath closes. The store asks for one after this process takes a session or releases one, and after it refuses a write that this
+// process made to a session it runs, which is how this process learns that its ownership lapsed. Nothing is renewed on a schedule.
+func (a *Agent) followOwners() {
+	for {
+		select {
+		case <-a.ctx.Done():
+			return
+		case <-a.rechecks:
+		}
+		runs := a.held()
+		if len(runs) == 0 {
+			continue
+		}
+		store, err := a.store()
+		if err != nil {
+			continue
+		}
+		ids := make([]string, len(runs))
+		for i, r := range runs {
+			ids[i] = r.sessionID()
+		}
+		read, err := store.Sessions(a.ctx, ids)
+		if err != nil {
+			continue
+		}
+		records := map[string]*sessionsv1.Session{}
+		for _, session := range read {
+			records[session.GetId()] = session
+		}
+		for _, r := range runs {
+			if session := records[r.sessionID()]; session != nil && lapsed(session) {
+				a.reclaim(r)
+			}
+		}
+	}
+}
+
+// reclaim takes the run's session back for this process, in the background, once its record no longer has this process as its owner
+// while this process still runs it. That happens when another process judged this one dead during a pause, such as a stop in a
+// debugger or a lock file deleted by hand while this process slept, and released its sessions. So ownership never lapses for a process that
+// is alive (I4). A session that another live process took over in the meantime belongs to that process: the run here is released, and
+// its windows show the session that the other process runs. A look that already runs for the run covers this one.
+func (a *Agent) reclaim(r *run) {
+	r.mu.Lock()
+	busy := r.life.reclaiming
+	r.life.reclaiming = true
+	r.mu.Unlock()
+	if busy {
+		return
+	}
+	done := func() {
+		r.mu.Lock()
+		r.life.reclaiming = false
+		r.mu.Unlock()
+	}
+	look := func() {
+		defer done()
+		id := r.sessionID()
+		store, err := a.store()
+		if err != nil {
+			return
+		}
+		// The taking back never interleaves with a release of the run, so a session this process just released is never owned again
+		unlock := a.life.owning.lock(id)
+		if a.here(id) != r {
+			unlock()
+			return
+		}
+		err = store.Own(a.ctx, id)
+		unlock()
+		var elsewhere *sessions.Elsewhere
+		switch {
+		case err == nil:
+			log.Info().Str("session", id).Msg("A running session's ownership was restored after another process released it")
+			a.stir()
+		case errors.As(err, &elsewhere):
+			log.Warn().Str("session", id).Str("owner", elsewhere.Owner.Key).
+				Msg("A running session was released here because another process took it over")
+			a.close(r, "")
+		case !errors.Is(err, sessions.ErrNotFound):
+			log.Warn().Str("session", id).Err(err).Msg("A running session's ownership could not be restored")
+		}
+	}
+	if !a.aside(look) {
+		done()
+	}
+}
+
 // Run of the session the record just read is of, taken for this process as take takes it
 func (a *Agent) runOf(store sessions.Store, session *sessionsv1.Session) (*run, error) {
 	r, _, err := a.take(store, session)
 	return r, err
 }
 
-// Run of the session a window's request writes. No run here: the session is owned, as the store allows, and the asking window holds the
-// new run. The asking window holds the run: it goes on. The server itself holds it: this process's own connection goes on, and a window
-// of another process takes a session a window left behind, made in the app or on the command line. Any other is refused. Another window
-// holds it: one that is gone gives it up to the asking window, one that is live keeps it
+// gate returns the run for the session that a window's request writes. Without a run here, the session is owned when the store allows it,
+// and the asking window holds the new run. When the asking window holds the run, the request continues. When the server itself holds it,
+// this process's own connection continues, and another process's window takes a session that a window left behind, made in the app or on
+// the command line. Any other request is refused. When another window holds the run, a window that went away passes it to the asking
+// window, and a live window keeps it.
 func (a *Agent) gate(ctx context.Context, profile, id string) (*run, error) {
 	session, err := a.inScope(ctx, profile, id)
 	if err != nil {
@@ -412,7 +544,7 @@ func (a *Agent) gate(ctx context.Context, profile, id string) (*run, error) {
 		return nil, connect.NewError(connect.CodeFailedPrecondition, "This session is open in another window. Clone it to continue here.")
 	}
 	if r.holder != window {
-		r.holder = window
+		r.holder, r.life.gone = window, ""
 		a.stir()
 	}
 	return r, nil
@@ -478,14 +610,15 @@ func (a *Agent) mayWrite(r *run, window string, own bool) bool {
 	return !a.windowLive(r.holder)
 }
 
-// Lets the runs the gone window held go to the next window that writes them. One no window watches is let go of after the grace a closed
-// window keeps it for
+// windowGone passes the runs that the window held to the next window that writes them, once the window stopped reaching the server for
+// longer than any reconnecting window takes (server.Windows). An unwatched run is released after the window close delay. The window that
+// comes back and watches one of these sessions, before another window took it, holds it again (attach, revive).
 func (a *Agent) windowGone(id string) {
 	for _, r := range a.held() {
 		r.mu.Lock()
 		gone := r.holder == id
 		if gone {
-			r.holder = ""
+			r.holder, r.life.gone = "", id
 			if len(r.life.clients) == 0 && !r.busy {
 				a.park(r, a.config.GetDuration(sessionsconfig.KeptAfterWindow))
 			}
@@ -498,8 +631,9 @@ func (a *Agent) windowGone(id string) {
 	a.stir()
 }
 
-// Lets go of the least recently active sessions no window watches and no turn runs while more are run than the live limit allows, never
-// the run given, which was just taken for whoever asked
+// evict releases sessions while the running count is over the live limit, in order of their last activity, earliest first: only a session
+// that nothing keeps here (closeIdle), and never the run given, which was just taken for whoever asked. A session shown in a connected
+// terminal's window, held by a live window, waiting on its user, or with work that outlives its turns is never released to make room (I1).
 func (a *Agent) evict(taken *run) {
 	limit := a.config.GetInt(sessionsconfig.MaxLive)
 	if limit <= 0 {
@@ -526,9 +660,10 @@ func (a *Agent) evict(taken *run) {
 		if r == taken {
 			continue
 		}
+		asking := len(a.approvals.Pending(r.sessionID())) > 0
 		r.mu.Lock()
 		holder := r.holder
-		free := len(r.life.clients) == 0 && !r.busy
+		free := len(r.life.clients) == 0 && !r.busy && !asking && !r.waitsOnUser() && !a.rejoining(r)
 		active := r.life.active
 		r.mu.Unlock()
 		if free && (holder == "" || !a.windowLive(holder)) {
@@ -536,7 +671,6 @@ func (a *Agent) evict(taken *run) {
 		}
 	}
 	slices.SortFunc(idle, func(x, y candidate) int { return x.active.Compare(y.active) })
-	// A session a live window holds, or whose work outlives its turns, is never let go of to make room. closeIdle tells as it lets go
 	for _, c := range idle {
 		if over <= 0 {
 			break
@@ -547,25 +681,29 @@ func (a *Agent) evict(taken *run) {
 	}
 }
 
-// Whether work that outlives the session's turns keeps its run here, r.mu and a.mu held: the run is a subagent's, from before its run
-// was made until its task lets it go, or background units of the session still work, whose results come back to it
+// heldByWork reports whether work that outlives the session's turns keeps its run here, with r.mu and a.mu held: the run belongs to a
+// subagent, from before its run was made until its task releases it, the session's background units still work and their results come back
+// to it, or background tasks it started with /background still run, which its windows count until they end.
 func (a *Agent) heldByWork(r *run) bool {
-	return r.child != nil || a.life.subagents[r.sessionID()] || a.async != nil && a.async.liveFor(r.sessionID()) > 0
+	return r.child != nil || a.life.subagents[r.sessionID()] || a.async != nil && a.async.liveFor(r.sessionID()) > 0 || r.background > 0
 }
 
-// Lets go of the run, as close does, while nothing keeps it here: no window watches it, no turn runs, no live window holds it and no work
-// outlives its turns. Whether it let it go. The test and the drop are one step under the run's lock and the agent's, which a turn takes to
-// start (start), a subagent's session to be marked (subagentOf) and a background unit to start (delegations.start), so none of them starts
-// between the test and the drop
+// closeIdle releases the run the same way close does while nothing keeps it here, and reports whether it released it. A run is kept while a
+// window watches it, a turn runs, a live window holds it, it waits on its user (an approval, answers to its questions, or a choice about an
+// account that ran out) or work outlives its turns. The time limits (park) and the live limit (evict) never override these (I1). The test
+// and the drop are one step under the run lock and the agent lock, which a turn takes to start (start), a subagent's session to be marked
+// (subagentOf) and a background unit to start (delegations.start), so none of them starts between the test and the drop.
 func (a *Agent) closeIdle(r *run) bool {
 	r.mu.Lock()
 	holder := r.holder
 	r.mu.Unlock()
 	live := holder != "" && a.windowLive(holder)
 	id := r.sessionID()
+	asking := len(a.approvals.Pending(id)) > 0
 	r.mu.Lock()
 	a.mu.Lock()
-	keep := len(r.life.clients) > 0 || r.busy || a.ctx.Err() != nil || r.holder != holder || live || a.heldByWork(r)
+	keep := len(r.life.clients) > 0 || r.busy || a.ctx.Err() != nil || r.holder != holder || live || asking || r.waitsOnUser() ||
+		a.heldByWork(r)
 	dropped := !keep && a.drop(r)
 	if dropped {
 		r.idled, r.idledSeq = true, r.seq
@@ -598,6 +736,18 @@ func (a *Agent) drop(r *run) bool {
 	}
 	delete(a.runs, id)
 	return true
+}
+
+// revive gives the session's new run the details that its earlier run here left when it was released (runRemains), with a.mu held while
+// nobody else has the new run yet: whether its last turn failed, what its model calls took, and the window that held it, which holds the
+// session again as soon as it watches it (attach).
+func (a *Agent) revive(r *run, id string) {
+	left, ok := a.life.remains[id]
+	if !ok {
+		return
+	}
+	delete(a.life.remains, id)
+	r.failed, r.spent, r.life.gone = left.failed, left.spent, left.holder
 }
 
 // Takes what was queued on a run let go of a moment before on to the session's next run, in the background, r.mu held. Nothing moves while
@@ -677,16 +827,31 @@ func (a *Agent) handOn(r *run) {
 	}
 }
 
-// What letting go of a dropped run does besides the drop, as close tells it
+// closed does what releasing a dropped run takes besides the drop (close): it stops the run's turn, ends its watchers, keeps what the run
+// leaves for the session's next run here (runRemains), and releases the session in the store once the turn is over (letGo).
 func (a *Agent) closed(r *run, id, reason string) {
 	// What is kept under the session's id belongs to a newer run of the session once one is made, so it is let go only while none is, in one
 	// step with the taking of the session
 	unlock := a.life.owning.lock(id)
+	r.mu.Lock()
+	left := runRemains{failed: r.failed, spent: r.spent, holder: cmp.Or(r.holder, r.life.gone)}
+	// Only a terminal's session is taken up again for a window that shows it (shown), so only its run leaves anything
+	terminal := leftBehind(r.surface) && !r.delegated
+	r.mu.Unlock()
 	a.mu.Lock()
 	_, again := a.runs[id]
 	ended := again || a.ended[id]
 	if !again {
 		a.ended[id] = true
+	}
+	// A run released without its session ending leaves what the record does not keep for the session's next run here (revive). A session
+	// that ended leaves nothing
+	switch {
+	case again:
+	case reason == "" && terminal && a.ctx.Err() == nil:
+		a.life.remains[id] = left
+	default:
+		delete(a.life.remains, id)
 	}
 	a.mu.Unlock()
 	if !again {
@@ -771,8 +936,9 @@ func (a *Agent) letGo(r *run, id, reason string) {
 	}
 }
 
-// Counts a terminal or a code editor watching the session, refused when it would hold more sessions open than one terminal or a profile
-// may
+// attach counts a terminal or a code editor watching the session. It is refused when it would open more sessions than a terminal or a
+// profile allows, unless the terminal holds the session already, because a limit never keeps a connected terminal from a session it holds.
+// A terminal that held the session until it went away holds it again when it comes back (windowGone).
 func (a *Agent) attach(r *run, client string) error {
 	if client == "" {
 		client = "-"
@@ -780,9 +946,10 @@ func (a *Agent) attach(r *run, client string) error {
 	r.mu.Lock()
 	watched := len(r.life.clients) > 0
 	_, mine := r.life.clients[client]
+	held := r.holder == client || r.life.gone == client
 	profile := r.profile
 	r.mu.Unlock()
-	if !mine {
+	if !mine && !held {
 		perTerminal, perProfile := a.config.GetInt(sessionsconfig.MaxOpenPerTerminal), a.config.GetInt(sessionsconfig.MaxLivePerProfile)
 		terminalCount, profileCount := 0, 0
 		for _, other := range a.held() {
@@ -821,6 +988,9 @@ func (a *Agent) attach(r *run, client string) error {
 	if r.life.closing != nil {
 		r.life.closing.Stop()
 		r.life.closing = nil
+	}
+	if r.holder == "" && r.life.gone == client {
+		r.holder, r.life.gone = client, ""
 	}
 	a.aside(func() { a.advise(r) })
 	a.stir()
@@ -867,8 +1037,9 @@ func (a *Agent) named(r *run, fallback string) string {
 	return "“" + session.GetTitle() + "”"
 }
 
-// Counts a window gone. Once none watches, the session is let go of after the grace a closed window keeps it for when no turn runs, or
-// once its turn ends and it sits idle past the time it is kept after a reply
+// detach counts a window's watch as ended. Once no window watches the session, it is released after the window close delay while no turn
+// runs, or once its turn ends and it stays idle past the reply close delay (park). The last window to leave is remembered with the time it
+// left, so a watch that ended only to open again, as after a dropped connection, never lets the session be released to make room (evict).
 func (a *Agent) detach(r *run, client string) {
 	if client == "" {
 		client = "-"
@@ -882,10 +1053,22 @@ func (a *Agent) detach(r *run, client string) {
 	if len(r.life.clients) > 0 {
 		return
 	}
+	r.life.left, r.life.leftAt = client, time.Now()
 	a.park(r, a.config.GetDuration(sessionsconfig.KeptAfterWindow))
 }
 
-// Schedules the letting go of a session no window watches, r.mu held. A grace of zero keeps it run here until it is watched again
+// rejoining reports whether the window that last stopped watching the run may still be about to watch it again, with r.mu held: its
+// terminal still reaches the server, and the window close delay since it left has not passed, or there is no such delay.
+func (a *Agent) rejoining(r *run) bool {
+	if r.life.left == "" || len(r.life.clients) > 0 {
+		return false
+	}
+	delay := a.config.GetDuration(sessionsconfig.KeptAfterWindow)
+	return (delay <= 0 || time.Since(r.life.leftAt) < delay) && a.windowLive(r.life.left)
+}
+
+// park schedules the release of a session that no window watches, after the delay a setting gives, r.mu held. A delay of zero keeps the
+// session running here until a window watches it again. The release happens only while nothing keeps the session here (closeIdle).
 func (a *Agent) park(r *run, after time.Duration) {
 	if after <= 0 {
 		return
@@ -900,11 +1083,20 @@ func (a *Agent) park(r *run, after time.Duration) {
 		// Sessions still run as icebath closes are given up by its shutdown, and one a live window holds stays, so what it waits on reaches
 		// the user. It is let go of once that window is gone. A subagent's session is let go of by its task as it ends, and a session whose
 		// background subagents still work stays for their results, its next reply parking it again
-		a.closeIdle(r)
+		if a.closeIdle(r) || !a.holds(r) {
+			return
+		}
+		// A session kept because it waits on its user is looked at again after the same delay, so it is released once it no longer waits
+		asking := len(a.approvals.Pending(r.sessionID())) > 0
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		if r.life.closing == nil && len(r.life.clients) == 0 && !r.busy && (asking || r.waitsOnUser()) {
+			a.park(r, after)
+		}
 	})
 }
 
-// Admission writes of a run, made in the order they were asked, outside every lock of the run
+// A ledger makes a run's writes to the store in the order they were asked, outside the run's locks, such as its admissions or its notices.
 type ledger struct {
 	mu      sync.Mutex
 	pending []func(ctx context.Context, store sessions.Store)
@@ -933,38 +1125,57 @@ func (l *ledger) settled(ctx context.Context) error {
 	}
 }
 
-// Writes the admission change of the run after those asked before it, in the background where Close waits for it
+// writeAdmission writes the run's admission change after those asked before it, in the background where Close waits for it.
 func (a *Agent) writeAdmission(r *run, write func(ctx context.Context, store sessions.Store)) {
-	r.ledger.mu.Lock()
-	r.ledger.pending = append(r.ledger.pending, write)
-	start := !r.ledger.running
-	r.ledger.running = true
-	r.ledger.mu.Unlock()
+	a.writeIn(&r.ledger, write, true)
+}
+
+// writeIn makes the write after every earlier write in the ledger, in the background where Close waits for it. While icebath closes, inline
+// makes the writes immediately in the caller, which then has none of the run's locks, and otherwise drops them, because the caller has a
+// lock that a write to the store must never be made under.
+func (a *Agent) writeIn(l *ledger, write func(ctx context.Context, store sessions.Store), inline bool) {
+	l.mu.Lock()
+	l.pending = append(l.pending, write)
+	start := !l.running
+	l.running = true
+	l.mu.Unlock()
 	if !start {
 		return
 	}
+	// settle ends the writes once the ledger is empty, or drops the writes left, and releases whoever waits on them
+	settle := func(drop bool) bool {
+		l.mu.Lock()
+		defer l.mu.Unlock()
+		if drop {
+			l.pending = nil
+		}
+		if len(l.pending) > 0 {
+			return false
+		}
+		l.running = false
+		if l.quiet != nil {
+			close(l.quiet)
+			l.quiet = nil
+		}
+		return true
+	}
 	drain := func() {
-		for {
-			r.ledger.mu.Lock()
-			if len(r.ledger.pending) == 0 {
-				r.ledger.running = false
-				if r.ledger.quiet != nil {
-					close(r.ledger.quiet)
-					r.ledger.quiet = nil
-				}
-				r.ledger.mu.Unlock()
-				return
-			}
-			next := r.ledger.pending[0]
-			r.ledger.pending = r.ledger.pending[1:]
-			r.ledger.mu.Unlock()
+		for !settle(false) {
+			l.mu.Lock()
+			next := l.pending[0]
+			l.pending = l.pending[1:]
+			l.mu.Unlock()
 			if store, err := a.store(); err == nil {
 				next(context.WithoutCancel(a.ctx), store)
 			}
 		}
 	}
-	if !a.aside(drain) {
+	switch {
+	case a.aside(drain):
+	case inline:
 		drain()
+	default:
+		settle(true)
 	}
 }
 

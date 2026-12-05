@@ -22,6 +22,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/lines"
 	"github.com/nickheyer/icebath/v2/pkg/tui"
 	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
+	"github.com/nickheyer/icebath/v2/pkg/ui/render"
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
@@ -93,9 +94,6 @@ func (p *page) open() tea.Cmd {
 		Key:     Screen,
 		Context: cards.HubContext,
 		Primary: "hub.use",
-		Intro: func() []string {
-			return []string{"The agent sees the screen and uses the mouse and keyboard through cua-driver, a program on this computer."}
-		},
 		Columns: configapp.Columns,
 		Rows: func() [][]string {
 			p.rows = p.order()
@@ -130,10 +128,11 @@ func (p *page) open() tea.Cmd {
 			case r.checks != nil:
 				return []string{r.checks.about + ".", "Check names from Health, such as tcc_accessibility, separated by commas."}
 			case r.setting != nil:
-				return p.options.Detail(r.setting, p.list.Cut(i, 2))
+				return p.options.Detail(r.setting)
 			}
 			return nil
 		},
+		Facts: func(i int) []render.Fact { return p.options.Facts(p.rows[i].setting) },
 		Hints: func(_ *cards.List, i int) []wm.Hint {
 			if i < 0 || i >= len(p.rows) {
 				return nil

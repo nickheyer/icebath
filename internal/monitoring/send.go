@@ -185,7 +185,7 @@ func (t *transport) posted(ctx context.Context, target Target, request proto.Mes
 	asJSON := target.Protocol == monitoringconfig.JSON
 	body, err := encoded(request, asJSON)
 	if err != nil {
-		return 0, &failure{err: fmt.Errorf("What was to be sent could not be written: %v.", err)}
+		return 0, &failure{err: fmt.Errorf("The request body could not be encoded: %v.", err)}
 	}
 	if target.Compression == monitoringconfig.Gzip {
 		var packed bytes.Buffer
@@ -245,8 +245,8 @@ func (t *transport) client(target Target) *http.Client {
 	return &http.Client{Transport: custom}
 }
 
-// What the collector answered as a user reads it: the status and the message it gave, read as OTLP gives it (a status of Google's RPC in
-// the protocol's form) or as JSON in any other shape
+// answered returns the collector's answer for the user: the status and its whole message, read in OTLP's form (a Google RPC status in the
+// protocol's encoding) or as JSON in any other shape.
 func answered(answer *http.Response, data []byte) string {
 	said := answer.Status
 	status := &rpcstatus.Status{}
@@ -265,7 +265,7 @@ func answered(answer *http.Response, data []byte) string {
 		message = status.GetMessage()
 	}
 	if message = strings.TrimSpace(message); message != "" {
-		said += ": " + strs.Clip(strs.Line(message), 200)
+		said += ": " + strs.Line(message)
 	}
 	return said
 }
@@ -304,7 +304,7 @@ func refusedOf(signal string, data []byte, asJSON bool) int64 {
 // Codes of gRPC a later try may go after, as OTLP lists them. A refusal for being out of resources only when the collector says when to try
 var retried = []codes.Code{codes.Canceled, codes.DeadlineExceeded, codes.Aborted, codes.OutOfRange, codes.Unavailable, codes.DataLoss}
 
-// The request called over gRPC, on the connection of its target
+// called sends the request over gRPC, on its target's connection.
 func (t *transport) called(ctx context.Context, target Target, request proto.Message) (int64, *failure) {
 	conn, err := t.dial(target)
 	if err != nil {
@@ -344,7 +344,7 @@ func (t *transport) called(ctx context.Context, target Target, request proto.Mes
 	}
 	status, _ := grpcstatus.FromError(err)
 	fail := &failure{err: fmt.Errorf("The collector at %s answered %s: %s.", target.Shown, status.Code(),
-		strs.Clip(strs.Line(strings.TrimSuffix(status.Message(), ".")), 200)), retry: slices.Contains(retried, status.Code())}
+		strs.Line(strings.TrimSuffix(status.Message(), "."))), retry: slices.Contains(retried, status.Code())}
 	for _, detail := range status.Details() {
 		if info, ok := detail.(*errdetails.RetryInfo); ok && info.GetRetryDelay() != nil {
 			fail.after = info.GetRetryDelay().AsDuration()

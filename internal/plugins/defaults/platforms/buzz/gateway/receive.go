@@ -29,8 +29,9 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Most files of one message that are taken, the most they may weigh together, the most bytes the name of one keeps, and how long the
-// name of a person and the people of a channel are good for
+// mostFiles and fileLimit are how many files a message can bring and how much they can weigh together. nameLimit is the most bytes kept
+// from a file name, the media cache's limit for a stored file's name, because a name can't be split. nameFor and rosterFor are how long
+// a user's name and a channel's people are remembered.
 const (
 	mostFiles = 4
 	fileLimit = 20 << 20
@@ -282,7 +283,7 @@ func (a *account) name(ctx context.Context, key string) string {
 			found = strs.Filled(text(profile["display_name"]), text(profile["name"]))
 		}
 	}
-	shown := strs.Filled(found, strs.Clip(strs.Filled(npub(key), key), 16))
+	shown := strs.Filled(found, npub(key), key)
 	a.mu.Lock()
 	a.people[key] = label{name: shown, at: time.Now()}
 	a.mu.Unlock()
@@ -344,6 +345,7 @@ func (a *account) attached(event map[string]any) (files []gateway.File, refused,
 		total += size
 		name := safeName(fields["filename"])
 		a.expect(address, digest)
+		// A media type is at most 255 characters (RFC 6838), so a longer value from the tag is cut to that bound
 		files = append(files, gateway.File{Kind: gateway.KindOf(name), Name: name, MIME: strs.Head(fields["m"], 255), Size: size, ID: address})
 	}
 	return files, refused, untrusted

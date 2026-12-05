@@ -110,6 +110,8 @@ type view struct {
 	taken uint64
 	// Ends the watch of the desktop as the page leaves the screen, nil while nothing watches
 	stop context.CancelFunc
+	// reading is the number of the busy note that a reread shows until both reads answer
+	reading int
 }
 
 // Row of the page: an act that applies now, or an option
@@ -126,7 +128,10 @@ func (v *view) open(argument string) tea.Cmd {
 		Key:     Screen,
 		Context: cards.HubContext,
 		Primary: "hub.use",
-		Intro:   v.intro,
+		Intro: func() []string {
+			return []string{"A hidden desktop where the agent can open programs and click around."}
+		},
+		Status:  v.stateWords,
 		Columns: configapp.Columns,
 		Rows: func() [][]string {
 			shown = v.rows()
@@ -148,9 +153,15 @@ func (v *view) open(argument string) tea.Cmd {
 		},
 		Detail: func(i int) []string {
 			if r := shown[i]; r.setting != nil {
-				return v.options.Detail(r.setting, v.list.Cut(i, 2))
+				return v.options.Detail(r.setting)
 			}
 			return v.detail(shown[i].act)
+		},
+		Facts: func(i int) []render.Fact {
+			if r := shown[i]; r.setting != nil {
+				return v.options.Facts(r.setting)
+			}
+			return v.facts(shown[i].act)
 		},
 		Empty: func() string { return tui.Waiting(v.loaded, v.err, "") },
 		Free:  map[string]bool{"hub.refresh": true},
@@ -228,18 +239,23 @@ func (v *view) run(argument string) tea.Cmd {
 	return v.hub.Fail("There is no /desktop " + fields[0] + ". It takes " + subcommands + ".")
 }
 
-// What the desktop is: its state as a sentence, then while something keeps it from starting, what
-func (v *view) intro() []string {
-	t := v.kit.Env.Theme
-	s := v.status
-	if s == nil {
-		return []string{"A hidden desktop where the agent can open programs and click around."}
+// stateWords returns the desktop's state in a few words for the frame's trailer, and nothing before the state is known.
+func (v *view) stateWords() string {
+	switch s := v.status; {
+	case s == nil:
+		return ""
+	case s.GetRunning() && human(s):
+		return "Running, a human has control"
+	case s.GetRunning():
+		return "Running"
+	case s.GetImageSwitch() != nil:
+		return "Stopped: the sandbox has no desktop"
+	case !s.GetSupported():
+		return "Linux only"
+	case !s.GetInstalled() && !sandboxed(s):
+		return "Not installed"
 	}
-	lines := []string{v.state(s)}
-	if blocker := s.GetBlocker(); blocker != "" && !s.GetRunning() {
-		lines = append(lines, render.Warm(strs.Full(blocker), t))
-	}
-	return lines
+	return "Stopped"
 }
 
 // State of the desktop as a sentence
@@ -303,35 +319,33 @@ func (v *view) rows() []row {
 	return rows
 }
 
-// Lines under the rows about an act: what it does, then what only reports of the desktop where it belongs to that act
+// detail returns the lines under the rows about an act: the desktop's state as a sentence, what keeps it from starting while something
+// does, then what the act does.
 func (v *view) detail(act string) []string {
-	t := v.kit.Env.Theme
+	s := v.status
+	lines := []string{v.state(s)}
+	if blocker := s.GetBlocker(); blocker != "" && !s.GetRunning() {
+		lines = append(lines, render.Warm(strs.Full(blocker), v.kit.Env.Theme))
+	}
+	return append(lines, v.does(act)...)
+}
+
+// does returns the line about what an act does.
+func (v *view) does(act string) []string {
 	s := v.status
 	switch act {
 	case actStart:
-		lines := []string{strings.TrimSpace("Start the agent desktop now. " + where(s))}
-		if said := memoryLine(s); said != "" {
-			lines = append(lines, render.Dim(said, t))
-		}
-		return lines
+		return []string{"Start the agent desktop now."}
 	case actStop:
-		return append([]string{"Hand the desktop back to the agent and stop it."}, v.facts(s)...)
+		return []string{"Hand the desktop back to the agent and stop it."}
 	case actTake:
-		lines := []string{"Take control. The agent pauses on the desktop until you give control back."}
-		if said := v.watchLine(s); said != "" {
-			lines = append(lines, render.Dim(said, t))
-		}
-		return lines
+		return []string{"Take control. The agent pauses on the desktop until you give control back."}
 	case actRelease:
 		return []string{"Return control to the agent so it can resume."}
 	case actShot:
 		return []string{"Save a screenshot to the image cache."}
 	case actInstall:
-		lines := []string{"Install " + lacking(s.GetMissing()) + " with this computer's package manager. It asks for your sudo password."}
-		if command := s.GetInstallCommand(); command != "" {
-			lines = append(lines, render.Dim("It runs: "+command, t))
-		}
-		return lines
+		return []string{"Install " + lacking(s.GetMissing()) + " with this computer's package manager. It asks for your sudo password."}
 	case actSwitch:
 		sw := s.GetImageSwitch()
 		return []string{"Move the sandbox to " + sw.GetTargetImage() + ", which has a desktop. The files in /root and /workspace carry over."}
@@ -342,55 +356,47 @@ func (v *view) detail(act string) []string {
 	return nil
 }
 
-// Where the desktop runs, as a sentence
+// facts returns the labeled values about an act's row: the desktop's place and free memory before a start, the running desktop's display,
+// size, browser, place and memory, the viewer address while you take control, and the install command.
+func (v *view) facts(act string) []render.Fact {
+	s := v.status
+	switch act {
+	case actStart:
+		return []render.Fact{{Label: "Runs", Value: where(s)}, {Label: "Memory", Value: memoryWords(s)}}
+	case actStop:
+		return []render.Fact{{Label: "Display", Value: s.GetDisplay()}, {Label: "Size", Value: s.GetGeometry()},
+			{Label: "Browser", Value: s.GetBrowser()}, {Label: "Runs", Value: where(s)}, {Label: "Memory", Value: memoryWords(s)}}
+	case actTake:
+		return []render.Fact{{Label: "Viewer", Value: s.GetSocket()}}
+	case actInstall:
+		return []render.Fact{{Label: "Command", Value: s.GetInstallCommand()}}
+	}
+	return nil
+}
+
+// where returns the desktop's place: this computer, or the sandbox that runs the agent's commands. It is empty before the place is known.
 func where(s *botdesktopv1.Screen) string {
 	backend, ok := strings.CutPrefix(s.GetPlacement(), "terminal:")
 	switch {
 	case s.GetPlacement() == "":
 		return ""
 	case !ok, backend == "local":
-		return "It runs on this computer."
+		return "On this computer"
 	}
-	return "It runs in the sandbox of " + cmp.Or(s.GetSandbox(), backend) + ", with the agent's commands."
+	return "In the " + cmp.Or(s.GetSandbox(), backend) + " sandbox, with the agent's commands"
 }
 
-// Free memory and the least a start needs, as a line
-func memoryLine(s *botdesktopv1.Screen) string {
+// memoryWords returns the free memory, out of the memory limit when there is one. It is empty when the free memory is unknown.
+func memoryWords(s *botdesktopv1.Screen) string {
 	free := s.GetMemoryAvailableMb()
 	if free < 0 {
 		return ""
 	}
-	said := memory(free) + " of memory is free"
+	said := memory(free) + " free"
 	if limit := s.GetMemoryLimitMb(); limit > 0 {
-		said += ", of " + memory(limit)
+		said += " out of " + memory(limit)
 	}
-	return said + "."
-}
-
-// What the desktop shows of itself while it runs, each a line
-func (v *view) facts(s *botdesktopv1.Screen) []string {
-	t := v.kit.Env.Theme
-	var lines []string
-	for _, fact := range [][2]string{{"Display", s.GetDisplay()}, {"Size", s.GetGeometry()}, {"Browser", s.GetBrowser()}} {
-		if fact[1] != "" {
-			lines = append(lines, render.Dim(fact[0]+": "+fact[1], t))
-		}
-	}
-	if said := where(s); said != "" {
-		lines = append(lines, render.Dim(said, t))
-	}
-	if said := memoryLine(s); said != "" {
-		lines = append(lines, render.Dim(said, t))
-	}
-	return lines
-}
-
-// Line saying a user can watch the desktop through its socket, for one who takes it over
-func (v *view) watchLine(s *botdesktopv1.Screen) string {
-	if socket := s.GetSocket(); socket != "" {
-		return "A viewer reaches it at " + socket + "."
-	}
-	return ""
+	return said
 }
 
 // Memory in MB in the largest unit that fits
@@ -406,36 +412,36 @@ func lacking(names []string) string {
 	return strs.And(names)
 }
 
-// Reads the desktop and the options side by side, each drawn as it comes, then runs then once both were read. A read of the desktop that
-// fails while a change waits on it says why in place of the wait
+// load reads the desktop and the options side by side, drawing each when it arrives, then runs then after both were read. A failed desktop
+// read raises one toast with the reason, unless the option rows failed too and already raised it, and then does not run.
 func (v *view) load(then func() tea.Cmd) tea.Cmd {
 	waiting := 2
+	var failed error
 	done := func() tea.Cmd {
-		if waiting--; waiting > 0 || then == nil {
+		if waiting--; waiting > 0 {
+			return nil
+		}
+		// A reread's busy note ends, and a note for an act started in the meantime stays
+		v.hub.Over(v.reading)
+		switch {
+		case failed != nil && v.options.Err() == nil:
+			return v.hub.Fail(strs.Full(tui.Reason(failed)))
+		case failed != nil || then == nil:
 			return nil
 		}
 		return then()
 	}
 	read := v.read(func(err error) tea.Cmd {
-		if err != nil {
-			if v.hub.Waiting() {
-				return v.hub.Fail(strs.Full(tui.Reason(err)))
-			}
-			return nil
-		}
+		failed = err
 		return done()
 	})
 	return tea.Batch(read, v.options.Load(done))
 }
 
-// Reads the desktop and the options again on the key that asks for it, saying so until both are read
+// reread reads the desktop and the options again on the key that asks for it, with a busy note until both are read.
 func (v *view) reread() tea.Cmd {
-	note := v.hub.Busy("Reading the agent desktop...")
-	return v.load(func() tea.Cmd {
-		// A note of an act started meanwhile stays
-		v.hub.Over(note)
-		return nil
-	})
+	v.reading = v.hub.Busy("Reading the agent desktop...")
+	return v.load(nil)
 }
 
 // Reads how the desktop stands, then draws the page again and hands settled whether it could be read, when there is one to hand it to. A
@@ -517,7 +523,7 @@ func (v *view) do(act string, force bool, reason string) tea.Cmd {
 				if err != nil {
 					return v.show(nil, err, "")
 				}
-				return tea.Batch(v.hub.Done("You control the agent desktop now. The agent pauses until you give control back."), v.read(nil))
+				return tea.Batch(v.hub.Done("You control the agent desktop now, and the agent pauses until you give control back."), v.read(nil))
 			}
 		})
 	case actRelease:
@@ -548,10 +554,9 @@ func (v *view) do(act string, force bool, reason string) tea.Cmd {
 				if len(reply.GetData()) == 0 || v.kit.Env.Graphics == nil {
 					return done
 				}
-				// The screenshot shows on a page of its own, drawn as the terminal draws images, where it was saved under it
-				saved := render.Dim("Saved to "+reply.GetPath(), v.kit.Env.Theme)
+				// The screenshot shows on its own page, drawn the way the terminal draws images, and the toast says where it was saved
 				return tea.Batch(done, v.hub.Push(cards.NewPage(v.kit.Env, cards.PageSpec{Title: "Screenshot", Key: Screen + ".shot",
-					Picture: v.kit.Env.Graphics.Picture(reply.GetData()), Lines: func(int) []string { return []string{saved} }})))
+					Picture: v.kit.Env.Graphics.Picture(reply.GetData()), Lines: func(int) []string { return nil }})))
 			}
 		})
 	case actInstall:
@@ -581,20 +586,20 @@ func (v *view) do(act string, force bool, reason string) tea.Cmd {
 func ended(done *botdesktopv1.InstallDone, outcome *tui.Outcome) {
 	switch code := done.GetCode(); code {
 	case 0:
-		outcome.Note = "The agent desktop's programs are installed. Use Start to run it."
+		outcome.Note = "The agent desktop's programs are installed."
 	case -1:
 		outcome.Note, outcome.Info = cmp.Or(done.GetReason(), "The install was cancelled."), true
 	default:
 		outcome.Note, outcome.Problems = cmp.Or(done.GetReason(), "The install failed with exit code "+strconv.Itoa(int(code))+"."), true
 		if log := done.GetLog(); log != "" {
-			outcome.Note += " Its whole output is in " + log + "."
+			outcome.Note += " The full output is in " + log + "."
 			outcome.Made, outcome.MadeWhat = log, "log"
 		}
 	}
 }
 
-// Installs the programs on a job page whose status follows what the package manager prints, the sudo password asked in a form of its own
-// field, carried on to its end when the page is closed
+// install installs the programs on a job page. Its status shows each full line the package manager prints, it asks for the sudo password in
+// its own form field, and the install continues to the end when the page is closed.
 func (v *view) install() tea.Cmd {
 	var done *botdesktopv1.InstallDone
 	return v.kit.Job(v.hub, "Install", func(out tui.Output) tui.Outcome {
@@ -612,7 +617,7 @@ func (v *view) install() tea.Cmd {
 			// What the package manager prints is the progress, the whole of it kept in a log when the install fails
 			case *botdesktopv1.InstallEvent_Line:
 				if text := strs.Line(kind.Line); text != "" {
-					out.Status("Installing: " + strs.Clip(text, 120))
+					out.Status("Installing: " + text)
 				}
 			case *botdesktopv1.InstallEvent_Password:
 				out.Status("Waiting for the sudo password")

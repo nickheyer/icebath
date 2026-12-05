@@ -4,6 +4,7 @@ package gfx
 import (
 	"bytes"
 	"fmt"
+	"math"
 	"os"
 	"strconv"
 	"strings"
@@ -77,14 +78,15 @@ var known = map[string]traits{
 	"dumb":      {sizeOnly: true},
 }
 
-// Terminal as named by the environment and as it answered the probe
+// Terminal is a terminal the way the environment identifies it and the way it answered the probe.
 type Terminal struct {
 	mu      sync.Mutex
 	id      tty.Identity
 	program string
 	traits  traits
 	probed  bool
-	// GNU screen stands between the program and the terminal, which passes no image on, so none is drawn and nothing is asked
+	// screen reports that GNU screen sits between the program and the terminal and does not pass images through, so images are not drawn
+	// and the terminal is not queried
 	screen bool
 	// The terminal answered what it draws: its device attributes or the kitty graphics query
 	answered                  bool
@@ -103,13 +105,16 @@ type Terminal struct {
 	clock func() time.Time
 	// Pictures the cards show and their layouts (picture.go)
 	gallery gallery
+	// wipe is the kitty command that deletes every image by the range of image ids that icebath gives out (Wipe)
+	wipe string
 }
 
 // Terminal read from the process environment. Where shared memory may be used it makes and removes an object to learn whether this machine
 // has them, so the app makes it off the UI loop
 func New() *Terminal { return NewWith(os.Getenv) }
 
-// Terminal read from an environment lookup, for tests. Objects left by icebath processes that ended are removed in the background
+// NewWith returns the terminal an environment lookup identifies, for tests. Objects that ended icebath processes left are removed in
+// the background.
 func NewWith(getenv func(string) string) *Terminal {
 	id := tty.Identify(getenv)
 	t := &Terminal{id: id, program: id.Name, nextID: firstID, surfaces: map[uint32]*Surface{}, reels: map[uint32]*Reel{}, clock: time.Now}
@@ -120,6 +125,7 @@ func NewWith(getenv func(string) string) *Terminal {
 		go shmReap()
 	}
 	t.kitty = t.tmux && t.traits.placeholders
+	t.wipe = t.Wrap("\x1b_Ga=d,d=R,x=" + strconv.Itoa(firstID) + ",y=" + strconv.FormatUint(math.MaxUint32, 10) + ",q=2\x1b\\")
 	return t
 }
 
@@ -239,7 +245,7 @@ func (t *Terminal) sixelLimit(seq string) {
 	}
 }
 
-// Routes a kitty graphics answer to the query or to the surface whose image it names
+// graphicsAnswer routes a kitty graphics answer to the query, or to the surface or reel that uses the answered image id.
 func (t *Terminal) graphicsAnswer(m uv.KittyGraphicsEvent) bool {
 	ok := bytes.HasPrefix(m.Payload, []byte("OK"))
 	t.mu.Lock()
@@ -259,7 +265,15 @@ func (t *Terminal) graphicsAnswer(m uv.KittyGraphicsEvent) bool {
 	now := t.clock()
 	t.mu.Unlock()
 	if s == nil {
-		return reel != nil && !ok && t.refused(reel)
+		switch {
+		case reel == nil || ok:
+			return false
+		case bytes.HasPrefix(m.Payload, []byte("ENOENT")):
+			// Kitty no longer has the image a placement identified: the reel sends its frames again, and the stage finds the change
+			t.lost(reel)
+			return false
+		}
+		return t.refused(reel)
 	}
 	r := s.answer(uint32(m.Options.ID), ok, now)
 	if !r.refused && !r.broken {

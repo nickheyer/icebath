@@ -87,7 +87,7 @@ func (a *Agent) SideQuestion(ctx context.Context, id, question string) (string, 
 	if err != nil {
 		return "", err
 	}
-	shown := steerPreview(question)
+	shown := strs.Line(question)
 	started := a.aside(func() {
 		ctx, cancel := context.WithTimeout(a.ctx, sideTimeout)
 		defer cancel()
@@ -247,8 +247,10 @@ func (a *Agent) sideAnswer(ctx context.Context, r *run, question string, history
 	return text, nil
 }
 
-// Plain transcript of the session fitted newest first to the budget: tool calls named, each message cut at its cap, system rows
-// left out
+// sideTranscriptOf returns a plain transcript of the session for the side question's helper model, fitted newest first to the budget,
+// which keeps the helper's request small: tool calls named, system rows left out, each message cut at sidePerMessage with "..." after the
+// cut, and "[earlier conversation omitted]" before a transcript that lost its oldest messages. The helper has no tools, and its rules tell
+// it to say so when the transcript does not hold enough to answer.
 func sideTranscriptOf(history []*sessionsv1.Message, budget int) string {
 	var lines []string
 	for _, m := range history {

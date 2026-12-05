@@ -150,7 +150,7 @@ func checkBinding(spec Spec, variable, written, read string) error {
 		return err
 	}
 	if spec.Scheme != "" && !strings.HasPrefix(strings.TrimSpace(read), spec.Scheme+"://") {
-		return fmt.Errorf("%q is not a reference of %s. A reference starts with %s://, such as %s.", written, spec.Label, spec.Scheme,
+		return fmt.Errorf("%q is not a valid %s reference. A reference starts with %s://, such as %s.", written, spec.Label, spec.Scheme,
 			spec.Example)
 	}
 	return nil

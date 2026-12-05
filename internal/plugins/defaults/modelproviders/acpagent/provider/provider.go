@@ -25,11 +25,11 @@ func (specs) Specs() []provider.Spec {
 		Auth:        provider.AuthOAuth,
 		Aliases:     []string{"acp-agent", "agent-client-protocol"},
 		Settings: []config.Setting{
-			{Key: providerconfig.Command, Title: "Command", About: "The program that is started for each request.",
-				Help: "The name of a program on your PATH, such as gemini, or the full path of one. It must speak the Agent Client Protocol on " +
-					"standard input and output.", Default: ""},
-			{Key: providerconfig.Args, Title: "Arguments", About: "The arguments the program is started with.",
-				Help: "Whatever has the program speak the protocol, such as --experimental-acp for the Gemini CLI.", Default: []string{},
+			{Key: providerconfig.Command, Title: "Command", About: "Program started for each request.",
+				Help: "A program on your PATH, such as gemini, or its full path. It must speak the Agent Client Protocol over standard " +
+					"input and output.", Default: ""},
+			{Key: providerconfig.Args, Title: "Arguments", About: "Command-line arguments for the program.",
+				Help: "Arguments that turn on the protocol, such as --experimental-acp for the Gemini CLI.", Default: []string{},
 				Split: config.SplitArgs, Entry: &config.Entry{Noun: "argument"}},
 		},
 		AccountCard: map[string]string{"name": acpagentconfig.Title, "flow": "external"},

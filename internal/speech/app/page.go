@@ -8,7 +8,6 @@ import (
 
 	configapp "github.com/nickheyer/icebath/v2/internal/config/app"
 	speechconfig "github.com/nickheyer/icebath/v2/internal/speech/config"
-	"github.com/nickheyer/icebath/v2/internal/speech/voice"
 	configv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/config/v1"
 	"github.com/nickheyer/icebath/v2/pkg/tui"
 	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
@@ -34,8 +33,8 @@ var partAbout = map[string]string{
 // Titles of the parts of Voice
 var partTitle = map[string]string{speechconfig.STT: "Speech to text", speechconfig.TTS: "Text to speech", speechconfig.Wake: "Wake word"}
 
-// The first view of the page: what Voice is, the one thing to do while voice can't hear you, its two switches, the rows of its parts, then
-// its options with the record key among them and its advanced ones. Opened at a target, it goes there once it is read
+// The first view of the page: what Voice is, its two switches, the rows of its parts, then its options with the record key among them and
+// its advanced ones. Opened at a target, it goes there once it is read
 func (p *page) open(target string) tea.Cmd {
 	t := p.kit.Env.Theme
 	var shown []voiceRow
@@ -45,19 +44,7 @@ func (p *page) open(target string) tea.Cmd {
 		Key:     "voice",
 		Context: cards.HubContext,
 		Primary: "hub.use",
-		// What keeps each switch from working, each from its own answer: whether voice can hear you, and whether replies can be read aloud
-		Intro: func() []string {
-			lines := []string{"Talk to the agent and hear its replies."}
-			if !p.loaded || p.err != nil {
-				return lines
-			}
-			for _, line := range []string{p.hearing.Line(), voice.SpeakingLine(p.voice)} {
-				if line != "" {
-					lines = append(lines, render.Warm(line, t))
-				}
-			}
-			return lines
-		},
+		Intro:   func() []string { return []string{"Talk to the agent and hear its replies."} },
 		Columns: configapp.Columns,
 		Rows: func() [][]string {
 			shown = p.voiceRows()
@@ -76,9 +63,9 @@ func (p *page) open(target string) tea.Cmd {
 		Detail: func(i int) []string {
 			switch row := shown[i]; {
 			case row.setting.GetKey() == speechconfig.Input:
-				return append(p.options.Detail(row.setting, p.root.Cut(i, 2)), p.recording()...)
+				return append(p.options.Detail(row.setting), p.recording()...)
 			case row.setting != nil:
-				return p.options.Detail(row.setting, p.root.Cut(i, 2))
+				return p.options.Detail(row.setting)
 			case row.part != "":
 				return []string{partAbout[row.part]}
 			case row.record:
@@ -86,6 +73,7 @@ func (p *page) open(target string) tea.Cmd {
 			}
 			return nil
 		},
+		Facts: func(i int) []render.Fact { return p.options.Facts(shown[i].setting) },
 		Empty: func() string { return tui.Waiting(p.loaded, p.err, "") },
 		Hints: func(_ *cards.List, i int) []wm.Hint {
 			if i < 0 || i >= len(shown) {
@@ -290,7 +278,7 @@ func (p *page) reach(target string) tea.Cmd {
 		}
 		return p.hub.Say("Turn on Input, and give the record key a key to talk with.", cards.NoteInfo)
 	case AtSpeaking:
-		// The second line of the page says what keeps replies from being read aloud and what to do, so no note says it again
+		// The row of Text to speech shows how the voice that reads replies stands, so no note says it again
 		p.selectRow(func(row voiceRow) bool { return row.part == speechconfig.TTS })
 		return nil
 	}

@@ -16,7 +16,8 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Most characters of what a tool was called with or gave back that the hooks are told of one event
+// maxTold is the character limit for a tool call's arguments or result in one event the hooks hear, a cut ending in "...". It bounds what is
+// piped to every hook process for each event, and the member's session keeps the full call
 const maxTold = 4000
 
 // Told each thing the session of the run does, from what drives the run, so it returns at once: prompts that changed and a session

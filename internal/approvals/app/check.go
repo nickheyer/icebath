@@ -55,32 +55,15 @@ func (p *page) test(f *tui.Flow, request *approvalsv1.TestRequest) tea.Cmd {
 		return p.service.Test(p.kit.Env.Ctx, request)
 	}, func(v *approvalsv1.TestResponse) tea.Cmd {
 		p.hub.Quiet()
-		look := p.kit.Env.Theme
-		lines := []string{render.Heading(v.GetCommand(), look), "", verdict(v.GetVerdict(), look)}
-		if v.GetRule() != "" {
-			lines = append(lines, "Decided by the rule: "+v.GetRule())
-		}
-		if v.GetDetail() != "" {
-			lines = append(lines, render.Dim(v.GetDetail(), look))
-		}
-		lines = append(lines, render.Dim("Where it runs: "+where(v.GetBackend()), look))
-		if len(v.GetVariants()) > 0 {
-			lines = append(lines, "", "How the rules read it:")
-			for _, variant := range v.GetVariants() {
-				lines = append(lines, variant)
-			}
-		}
-		// Wrapped lines are cached by width and rewrapped only when the width changes.
-		width, wrapped := 0, []string(nil)
+		facts := []render.Fact{{Label: "Rule", Value: v.GetRule()}, {Label: "Runs", Value: where(v.GetBackend())}}
 		return f.Show(cards.NewPage(p.kit.Env, cards.PageSpec{Title: "Check", Key: "approvals:check", Lines: func(w int) []string {
-			if wrapped != nil && w == width {
-				return wrapped
+			look := p.kit.Env.Theme
+			verdicts := []string{verdict(v.GetVerdict(), look)}
+			if v.GetDetail() != "" {
+				verdicts = append(verdicts, render.Dim(v.GetDetail(), look))
 			}
-			width, wrapped = w, nil
-			for _, line := range lines {
-				wrapped = append(wrapped, strings.Split(render.Wrap(line, max(w, 8)), "\n")...)
-			}
-			return wrapped
+			return render.Blocks([]string{render.Heading(v.GetCommand(), look)}, verdicts, render.Facts(facts, w, look),
+				render.Section("How the rules read it", v.GetVariants(), look))
 		}}))
 	})
 }

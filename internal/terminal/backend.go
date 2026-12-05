@@ -20,7 +20,7 @@ type Backend struct {
 	Remote bool
 	// Its filesystem is rooted away from the host, so host paths mean nothing inside it
 	Container bool
-	// Keeps commands away from the host, so risky ones need no approval
+	// Isolated keeps commands away from the host, so risky commands do not need approval
 	Isolated bool
 	// Whether the settings hand the sandbox folders of the host, which takes Isolated back so its risky commands need approval again
 	Exposed func(cfg *config.Config) bool

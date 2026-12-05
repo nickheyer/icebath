@@ -18,19 +18,19 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// A question asked before an act: what will happen, the act as the word on its button, and whether it deletes something for good
+// Question is a question asked before an act: its text, the word on the act's button, and whether the act deletes something permanently.
 type Question struct {
 	Text, Verb string
 	Deletes    bool
 }
 
-// Question asked along the bottom of a list or a page and what the act does
+// question is a question asked along the bottom of a list or a page, with the function that its act runs.
 type question struct {
 	Question
 	yes func() tea.Cmd
 }
 
-// Buttons of a question: the act on the yes key and the way out
+// hints returns the question's buttons: the act on the yes key, then the way out.
 func (q *question) hints() []wm.Hint {
 	return []wm.Hint{{Action: "confirm.yes", Label: q.Verb}, {Action: "confirm.no", Label: lang.T("cancel")}}
 }
@@ -44,30 +44,30 @@ func (q *question) lines(w int, t theme.Theme) []string {
 	}
 	var out []string
 	for _, part := range wrapWords(q.Text, textWidth(w)) {
-		out = append(out, render.Fit(leadPad+paint(part), lineWidth(w), t))
+		out = append(out, lined(paint(part), w))
 	}
 	return out
 }
 
-// Row typed into in place while the cursor sits on it, the table keys making way for the text
+// rowInput is a row that takes typing in place while the cursor sits on it, so the table keys make way for the text.
 type rowInput struct {
-	// Reports whether row i of the data is the one typed into
+	// row reports whether data row i is the typed row
 	row func(i int) bool
-	// Cell the text shows in
+	// col is the text's column
 	col int
-	// Keymap contexts in force on the row, ahead of the cell keys
+	// ctxs has the keymap contexts in force on the row, ahead of the cell keys
 	ctxs []string
-	// Handed the trimmed text on the apply key
+	// done receives the trimmed text on the apply key
 	done func(l *lister, text string) tea.Cmd
-	// Runs on the cancel key, which clears the text when nil
+	// cancel runs on the cancel key. When it is nil, the cancel key clears the text
 	cancel func(l *lister) tea.Cmd
-	// Text typed into the row, what the list reads and replaces
+	// text is the row's typed text, which the list reads and replaces
 	text string
-	// Editor of the text with the keys every field shares, made again when the text was replaced from outside
+	// in is the text's editor, with the keys that every field shares. It is made again after the text was replaced from outside
 	in *field.Field
 }
 
-// Field editing the row text, made from the text when there is none or the text was replaced since
+// field returns the row text's editor, made from the text when there is none or the text was replaced since.
 func (r *rowInput) field() *field.Field {
 	if r.in == nil || r.in.Value() != r.text {
 		r.in = field.New(r.text)
@@ -75,48 +75,53 @@ func (r *rowInput) field() *field.Field {
 	return r.in
 }
 
-// Keeps the row text after an edit of its field
+// keep saves the row's text after an edit in its editor.
 func (r *rowInput) keep() { r.text = r.field().Value() }
 
-// Cell of the selected row being typed into, the column and the text with its caret
+// cellEdit is the selected row's cell that is being typed into: its column, and its text with the caret.
 type cellEdit struct {
 	col int
 	in  *field.Field
 }
 
-// How rows read again differ from the rows held
+// drift is how rows read again differ from the kept rows.
 type drift int
 
 const (
-	// The very rows held, the slice the spec returns again to say nothing it shows changed
+	// rowsSame is the very rows kept: the spec returned the same slice to say that nothing it shows changed
 	rowsSame drift = iota
-	// Rows read again with the same cells, what the spec says of them besides their cells maybe not
+	// rowsReread is rows read again with the same cells, while the spec may say something else about them besides their cells
 	rowsReread
-	// Rows whose cells changed
+	// rowsChanged is rows with changed cells
 	rowsChanged
 )
 
-// Texts a set of rows keeps measured beyond twice its own cells, before it lets go of the texts of rows long gone
+// knownSpare is the number of measured texts that a set of rows keeps beyond twice its own cell count, before it clears the widths of
+// removed rows.
 const knownSpare = 1024
 
-// Rows of a table as read with the width of every cell, each cell measured once: a row read again with the same cells keeps the widths it
-// had, and the version moves only once a cell changed
+// rowSet has a table's rows as read, with every cell's width, each cell measured once. A row read again with the same cells keeps its
+// widths, and the version moves only after a cell changed.
 type rowSet struct {
 	rows   [][]string
 	widths [][]int
 	ver    uint64
-	// Widths measured so far by the text of the cell, so a row read at another place is not measured again
+	// known has the widths measured so far by cell text, so a row read at another place is not measured again
 	known map[string]int
-	// What was made of each row of a long table by where its cells are kept: a row the spec hands back as the very row it was, at whatever
-	// place it stands now, is neither measured nor lowered again, so a long list put in another order, as a search that ranks its rows
-	// does on every key, costs a lookup a row. Nil for a table short enough to make again faster than it is looked up
+	// kept has what was made from each row in a long table, keyed by the row's address in memory. A row that the spec returns as the very
+	// same row, at any place, is neither measured nor lowered again, so a long list in another order, such as a search that ranks its rows
+	// on every key, costs one lookup per row. It is nil when the table is short enough to make again faster than a lookup
 	kept map[*string]rowKept
 }
 
-// Fewest rows of a table that keeps what it made of each row by where its cells are kept
+// keptFrom is the smallest row count at which a table keeps what it made from each row, keyed by the row's address in memory.
 const keptFrom = 256
 
-// What was made of one row: how many cells it had, their widths, and their lower case text once a filter read it
+// listLeast is the minimum number of table lines that a list shows under its head. A view too short for them lays the list out taller than
+// the view, and the window around it scrolls the list.
+const listLeast = 3
+
+// rowKept is what was made from one row: its cell count, the cell widths, and the row's lower case text after a filter read it.
 type rowKept struct {
 	cells   int
 	widths  []int
@@ -124,8 +129,8 @@ type rowKept struct {
 	lowered bool
 }
 
-// What was made before of a row the spec hands back as the very row it was, false for any other row. A spec never changes a row it
-// returned in place, so the very row is the row as it was
+// had returns what was made before from a row that the spec returns as the very same row. It returns false when the row is another row.
+// A spec never changes a returned row in place, so the very same row is unchanged.
 func (s *rowSet) had(r []string) (rowKept, bool) {
 	if len(r) == 0 || s.kept == nil {
 		return rowKept{}, false
@@ -134,8 +139,8 @@ func (s *rowSet) had(r []string) (rowKept, bool) {
 	return had, ok && had.cells == len(r)
 }
 
-// Takes rows read again, measuring the cells of the rows that differ from those held at their place and were not held at another, and
-// reports how they differ
+// take takes rows read again and reports how they differ from the kept rows. It measures the cells in every row that differs from the
+// kept row at its place and was not kept at another place.
 func (s *rowSet) take(rows [][]string) drift {
 	if len(rows) == len(s.rows) && (len(rows) == 0 || &rows[0] == &s.rows[0]) {
 		return rowsSame
@@ -191,7 +196,7 @@ func (s *rowSet) take(rows [][]string) drift {
 	return rowsChanged
 }
 
-// Lower case text of the cells of a row held, as a filter reads it, made once for a row of a long table however often its place changes
+// lowerOf returns a row's lower case text, which the filter reads. A long table lowers each row once, however often the row moves.
 func (s *rowSet) lowerOf(r []string) string {
 	had, held := s.had(r)
 	if held && had.lowered {
@@ -205,20 +210,20 @@ func (s *rowSet) lowerOf(r []string) string {
 	return text
 }
 
-// What lays the columns out: the width, the version of the rows, the rows the filter shows and the columns
+// layKey is the state that the column layout depends on: the width, the rows' version, the rows that the filter shows and the columns.
 type layKey struct {
-	w            int
-	ver, sift    uint64
-	cols, shifts uint64
+	w         int
+	ver, sift uint64
+	cols      uint64
 }
 
-// What the rows of the detail were measured for: the width, what the spec said and the columns as laid out
+// needKey is the state that the detail row counts were measured for: the width, what the spec said and the column layout.
 type needKey struct {
 	w          int
 	said, laid uint64
 }
 
-// Lines the detail of one row wraps to at a width, kept while its detail says the same
+// needShot has the lines that one row's detail wraps to at a width, kept while the detail stays the same.
 type needShot struct {
 	ok    bool
 	w     int
@@ -226,15 +231,15 @@ type needShot struct {
 	n     int
 }
 
-// Detail of the row in hand as the spec said it, for what the spec said and the columns as laid out
+// detailShot has the selected row's lines in the detail pane, for the pane's width, what the spec said and the column layout.
 type detailShot struct {
 	ok         bool
-	i          int
+	i, w       int
 	said, laid uint64
 	lines      []string
 }
 
-// Lines above the rows as last wrapped, for the width, the theme and the texts they came from
+// openShot has the lines above the rows as last wrapped, for the width, the theme and the texts.
 type openShot struct {
 	ok    bool
 	w     int
@@ -243,24 +248,23 @@ type openShot struct {
 	lines []string
 }
 
-// What the grid of the table was made for: the columns as laid out, the width and the theme
+// gridKey is the state behind the table's grid: the column layout, the width and the theme.
 type gridKey struct {
 	laid uint64
 	w    int
 	look look
 }
 
-// One row of the table as last painted, kept while it is painted the same way
+// rowShot is one table row's lines as last painted, kept while they paint the same way.
 type rowShot struct {
 	cells  []string
-	digit  string
 	mark   render.Mark
 	edit   render.Edit
 	edited bool
-	text   string
+	lines  []string
 }
 
-// The view as last drawn, kept while nothing it shows changed
+// viewShot is the view as last drawn, kept while nothing it shows changed.
 type viewShot struct {
 	ok   bool
 	rev  uint64
@@ -269,161 +273,174 @@ type viewShot struct {
 	view string
 }
 
-// Table card with a cursor, filter bar, detail pane, keymap actions, an editable cell, a row typed into, captured keys and questions
+// lister is a table card with a cursor, a filter field, a detail pane, keymap actions, an editable cell, a typed row, captured keys and
+// questions.
 type lister struct {
 	env   *Env
 	title string
 	glyph string
 	id    string
-	// Keymap context holding the actions of the tab, empty for a tab that only lists
+	// ctx is the keymap context with the tab's actions. It is empty when the tab only lists
 	ctx string
-	// Keymap contexts in force on every row besides ctx, the row typed into included
+	// shared has the keymap contexts in force on every row besides ctx, including the typed row
 	shared []string
-	// Action a click on the selected row runs
+	// primary is the action that a click on the selected row runs
 	primary string
 	cols    []render.Column
 	rows    func() [][]string
 	detail  func(i int) []string
 	actions map[string]func(l *lister, i int) tea.Cmd
-	// Actions that apply with no row under the cursor
+	// free marks the actions that apply without a row under the cursor
 	free map[string]bool
-	// Line the table shows while it has no rows
+	// empty returns the line that the table shows while it has no rows
 	empty func() string
-	// Runs each time the tab gains the focus
+	// onFocus runs each time the tab gains the focus
 	onFocus func(l *lister) tea.Cmd
-	// Buttons for the row under the cursor in place of every action of the context, nil for the actions as bound
+	// hints returns the buttons for the cursor's row, which replace the context's bound actions. It is nil when the list shows the bound
+	// actions
 	hints func(l *lister, i int) []wm.Hint
-	// banner returns the line along the list's bottom while there is something to report, such as rows that failed to load.
-	banner func() string
-	// Takes text typed or pasted while the table holds the keys, an unbound printable key or a paste
+	// typed receives text typed or pasted while the table has the keys: an unbound printable key or a paste
 	typed func(l *lister, text string, pasted bool) tea.Cmd
-	// Runs on a digit picking one of the first ten rows in view, which show their digit
-	quick func(l *lister, i int) tea.Cmd
-	// Row typed into in place, nil for a table without one
+	// input is the row that takes typing in place. It is nil when the table has no such row
 	input *rowInput
-	// Keeps the cursor on the newest row while it sits there
-	follow   bool
-	data     rowSet
-	shown    []int
-	sel      int
-	bar      searchBar
-	expanded bool
-	pane     detailPane
-	edit     *cellEdit
-	onDone   func(l *lister, text string) tea.Cmd
-	capture  func(l *lister, chord string) tea.Cmd
-	asking   string
-	ask      *question
-	status   func() string
-	start    int
-	// Rows the view spends above the table, rows of its head and rows of the table in view at the last paint
+	// follow keeps the cursor on the newest row while it sits there
+	follow bool
+	data   rowSet
+	shown  []int
+	sel    int
+	bar    searchBar
+	// expanded reports whether the detail pane was opened, and shut reports whether it was closed while columns that left the width keep
+	// it open on their own
+	expanded, shut bool
+	pane           detailPane
+	edit           *cellEdit
+	onDone         func(l *lister, text string) tea.Cmd
+	capture        func(l *lister, chord string) tea.Cmd
+	asking         string
+	ask            *question
+	status         func() string
+	start          int
+	// lead is the row count above the table at the last paint, head is the table head's row count, and seen is the visible table row count
 	lead, head, seen int
 	// barred reports whether the filter field was painted at the last paint, and barY is its row.
 	barred bool
 	barY   int
-	// bannerW is the width at which the banner was last wrapped, and bannerMost is the highest row count that the banner reached at that
-	// width. The list's bottom keeps that many rows for the banner, so nothing moves when it comes and goes.
-	bannerW, bannerMost int
-	// hosted reports whether the list is on a hub, which shows the list's bottom rows in its own foot.
+	// sight is the number of rows that the foot left in sight at the last paint. A foot taller than its kept rows covers the list's last
+	// rows, which ignore the pointer while covered.
+	sight int
+	// hosted reports whether the list is on a hub, which shows the list's foot in its own foot.
 	hosted bool
-	// Lines above the rows saying what the list is
+	// intro returns the lines above the rows about the list
 	intro func() []string
-	// Heading of the group a row of the data belongs to
+	// introFacts returns the labeled values laid out under the intro lines, and introFactsText has them from the last read
+	introFacts     func() []render.Fact
+	introFactsText []render.Fact
+	// group returns the heading of data row i's group
 	group func(i int) string
-	// Words the filter reads for a row of the data besides its cells
+	// words returns the words that the filter reads for data row i besides its cells
 	words func(i int) string
-	// First line of the rows and headings in view, and for each line in view at the last paint the shown row on it, -1 for a heading
+	// top is the first visible line of the rows and headings, and lineRows has the shown row on each visible line at the last paint, -1 on
+	// a heading or a gap. A row that takes several lines has its index on each of them
 	top      int
 	lineRows []int
-	// Line of the cursor row among those in view at the last paint
+	// selY is the line among the visible lines at the last paint that the cursor row's first line is on
 	selY int
-	// Whether a filter narrowed the rows at the last read, and the row the cursor was on before it did, where it goes back to once the
-	// filter is cleared
+	// narrowed reports whether a filter narrowed the rows at the last read, and before is the cursor's row before the filter narrowed
+	// them, which the cursor returns to after the filter clears
 	narrowed bool
 	before   int
-	// Words of the filter at the last read: other words put the cursor on the first row they leave
+	// asked has the filter's words at the last read. Other words put the cursor on the first row that they leave
 	asked string
-	// Lines the longest detail of a row wraps to, what it was measured for, and what each row's detail wrapped to
+	// need is the line count of the longest wrapped row detail, needFor is that measurement's state, and needs has each row's wrapped
+	// detail
 	need    int
 	needOK  bool
 	needFor needKey
 	needs   []needShot
-	// What each detail of a long table wrapped to by where its lines are kept
+	// wraps has each wrapped detail in a long table, keyed by the detail's address in memory
 	wraps map[*string]needShot
-	// Columns the view put ahead of those of the spec
-	shift  int
-	xs     []int
-	widths []int
-	w, h   int
-	// Does not have the keys now, its row in hand only marked
+	// lay has the table's columns fitted to the text width at the last layout, and xs and widths are its column edges and widths. wrapped
+	// reports whether a column narrower than its widest cell wraps cells over more lines, and talls has each data row's line count at that
+	// layout, zero while not counted, for the layout generation tallsFor
+	lay      render.Layout
+	xs       []int
+	widths   []int
+	wrapped  bool
+	talls    []int
+	tallsFor uint64
+	w, h     int
+	// rest reports whether the list does not have the keys now, so its selected row is only marked
 	rest bool
-	// When the list began to say that its rows are being read, and the frame of the spinner beside those words as last drawn
+	// readingSince is the time that the list began to say that its rows are being read, and spun is the last drawn spinner frame beside
+	// those words
 	readingSince time.Time
 	spun         int
 
-	// Whether the rows were read at all, the count of changes as of their last read, when that was, and the filter text they were last
-	// sifted with
+	// loaded reports whether the rows were read at all. read is the change count at the last read, readAt is that read's time, and
+	// sifted is the filter text at that read
 	loaded bool
 	read   uint64
 	readAt time.Time
 	sifted string
-	// A sift is owed for a cause besides the rows and the filter text, such as columns that came into view or left it
+	// resift reports whether a sift is owed for a cause besides the rows and the filter text, such as columns that appeared or left
 	resift bool
-	// Generation of what the spec says besides the cells, moving at every read that is not of the very rows held
+	// said counts the reads that returned other rows than the kept rows, which may change what the spec says besides the cells
 	said uint64
-	// Whether the rows were sifted at all, and the generation of the rows the filter shows, moving each time they come out otherwise
+	// siftOK reports whether the rows were sifted at all, and siftRev counts the changes to the rows that the filter shows
 	siftOK  bool
 	siftRev uint64
-	// Lower case text of every row the filter reads, for the version of the rows it was made from
+	// lower has every row's lower case text for the filter, for the rows' version at lowerVer
 	lower    []string
 	lowerVer uint64
 	lowerOK  bool
-	// Lower case words the spec says of every row for the filter to read besides its cells, for what the spec said and the columns in view
-	// they were asked at
+	// worded has every row's lower case words from the spec for the filter besides its cells, for what the spec said and the visible
+	// columns at their read
 	worded     []string
 	wordedSaid uint64
 	wordedCols uint64
 	wordedOK   bool
-	// Lines under the head as built at the last sift
-	flowed []flowLine
-	// What the spec said beside the rows at the last read, and the generation of those texts
-	bannerText string
-	introText  []string
-	emptyText  string
-	textsRev   uint64
-	// Revision of the columns of the spec in view, and those columns with the column of digits ahead for a list that picks by digit
-	colsRev   uint64
-	quickCols []render.Column
-	quickOf   uint64
-	quickOK   bool
-	// What the columns were last laid out for and the generation of that layout
+	// flowed has the lines under the head as built at the last sift or layout, flowW is their headings' wrapping width, zero before the
+	// first layout, and flowLay is the column layout generation that their rows' line counts come from
+	flowed  []flowLine
+	flowW   int
+	flowLay uint64
+	// introText and emptyText are the spec's texts beside the rows at the last read, and textsRev is their generation
+	introText []string
+	emptyText string
+	textsRev  uint64
+	// colsRev is the revision of the spec's visible columns
+	colsRev uint64
+	// laid is the state of the last column layout, and layRev is that layout's generation
 	laid   layKey
 	laidOK bool
 	layRev uint64
-	// Grid the rows are painted with and what it was made for, the rows in view as painted with it and the headings between them
+	// grid paints the rows and gridFor is the state it was made for. shots has the visible rows as painted with it, and headings has the
+	// painted group headings
 	grid     *render.Grid
 	gridFor  gridKey
 	shots    map[int]rowShot
 	headings map[string]string
-	// Lines above the rows, the detail of the row in hand, and the whole view as last drawn
-	opened   openShot
-	detailed detailShot
-	shot     viewShot
-	// Revision of what the view shows, moving with every message the list takes and every change of what it shows
+	// opened has the lines above the rows, detailed has the selected row's detail, and shot has the full view as last drawn. openW and
+	// openN are the width and the row count that the opening rows first took at that width, which they keep while the list is open
+	opened       openShot
+	openW, openN int
+	detailed     detailShot
+	shot         viewShot
+	// rev is the revision of what the view shows, which moves with every message the list takes and every change in its content
 	rev uint64
 	// railed reports whether a scrollbar ran beside the rows at the last paint. railTop is its first row, and railRows is its height, which
-	// equals the number of table rows shown. railHeld is one past the thumb row held through a drag, and side has the rows laid beside the
-	// scrollbar at the last paint.
+	// equals the number of table rows shown. railGrip is its pointer state, and side has the rows laid beside the scrollbar at the last
+	// paint.
 	railed            bool
 	railTop, railRows int
-	railHeld          int
+	railGrip          Grip
 	side              render.Scrolled
 }
 
-// Scrollbar beside the rows in view, capped with the keys that page the rows
+// rail returns the scrollbar beside the visible rows, capped with the keys that page the rows and lit where the pointer is on it.
 func (l *lister) rail() Scrollbar {
-	return Scrollbar{Height: l.railRows, Total: len(l.flowed), Offset: l.top, Visible: l.railRows, Up: l.env.Keys.First("list.page.up"),
-		Down: l.env.Keys.First("list.page.down")}
+	return l.railGrip.On(Scrollbar{Height: l.railRows, Total: len(l.flowed), Offset: l.top, Visible: l.railRows,
+		Up: l.env.Keys.First("list.page.up"), Down: l.env.Keys.First("list.page.down")})
 }
 
 // onRail reports whether a cell lies on the scrollbar's rail beside the rows at the last paint.
@@ -431,9 +448,16 @@ func (l *lister) onRail(x, y int) bool {
 	return l.railed && l.railRows > 0 && x >= l.w-space.Rail && y >= l.railTop && y < l.railTop+l.railRows
 }
 
-// Shows the rows from line top of the flow on, the cursor going to the first row from there, as a jump or drag on the scrollbar asks
+// railTo shows the rows from flow line top on, for a jump or a drag on the scrollbar, and puts the cursor on the first row that starts
+// from there, or on the row that the last lines belong to when no row starts after top.
 func (l *lister) railTo(top int) {
 	top = min(max(top, 0), max(len(l.flowed)-l.railRows, 0))
+	for at := top; at < len(l.flowed); at++ {
+		if line := l.flowed[at]; line.row >= 0 && line.part == 0 {
+			l.top, l.sel = top, line.row
+			return
+		}
+	}
 	for at := top; at < len(l.flowed); at++ {
 		if row := l.flowed[at].row; row >= 0 {
 			l.top, l.sel = top, row
@@ -442,19 +466,37 @@ func (l *lister) railTo(top int) {
 	}
 }
 
-// Pages the rows for a click on a cap of the scrollbar, and takes hold of the thumb for one on its track
+// railClick pages the rows for a click on a scrollbar cap, and grabs the thumb for a click on the track.
 func (l *lister) railClick(y int) {
-	g := l.rail()
-	row := y - l.railTop
-	switch hit, _ := g.Hit(row); hit {
+	switch hit, top := l.railGrip.Press(l.rail(), y-l.railTop); hit {
 	case ScrollPageUp:
 		l.sel = listMove("list.page.up", l.sel, len(l.shown), l.railRows)
 	case ScrollPageDown:
 		l.sel = listMove("list.page.down", l.sel, len(l.shown), l.railRows)
 	case ScrollJump:
-		l.railHeld = g.Grab(row) + 1
-		l.railTo(g.DragTo(row, l.railHeld-1))
+		l.railTo(top)
 	}
+}
+
+// Wheels reports whether a wheel turn at the cell scrolls the list's own panes: its rows or the selected row's detail.
+func (l *lister) Wheels(x, y int) bool {
+	rows := l.railRows > 0 && y >= l.railTop && y < l.railTop+l.railRows
+	return y < l.sight && (rows || l.detailShown() && l.pane.covers(y))
+}
+
+// Hover lights the part of a scrollbar under the pointer, beside the rows or beside the detail, and reports whether the lit part
+// changed. A scrollbar that a press does not reach, under a question, a key capture, an open cell or a tall foot, does not light.
+func (l *lister) Hover(x, y int) bool {
+	if x < 0 || y < 0 || y >= l.sight || l.edit != nil || l.capture != nil || l.ask != nil {
+		x, y = -1, -1
+	}
+	rows := l.railGrip.Hover(l.rail(), y-l.railTop, x >= 0 && l.onRail(x, y))
+	pane := l.pane.hover(x, y, l.w, l.env)
+	if rows || pane {
+		l.rev++
+		return true
+	}
+	return false
 }
 
 func (l *lister) Title() string    { return l.title }
@@ -463,10 +505,26 @@ func (l *lister) Key() string      { return l.id }
 func (l *lister) Init() tea.Cmd    { l.refresh(); return nil }
 func (l *lister) Selectable() bool { return true }
 
-// Takes every key as typed while it waits for a key to bind
+// Raw reports whether the list takes every key as typed, which it does while it waits for a key to bind.
 func (l *lister) Raw() bool { return l.capture != nil }
 
-// Keymap contexts in force, a capture, a question, an edit or the filter bar ahead of the table
+// Typing reports whether letters and numbers typed now go into the list's text (wm.Typer): while a key is being captured, while a cell is
+// being edited, while the cursor is on the typed row, and while the filter field is open for typing. A pick list filters from the first
+// letter typed, and while its filter is empty a number presses a numbered button. When the filter has text, numbers type into it. It
+// reports false while a question is up, because y and n press the question's buttons.
+func (l *lister) Typing() bool {
+	switch {
+	case l.capture != nil:
+		return true
+	case l.ask != nil:
+		return false
+	case l.edit != nil, l.typing():
+		return true
+	}
+	return l.bar.Active() && (!l.bar.pinned || l.bar.Query() != "")
+}
+
+// Contexts returns the keymap contexts in force: a key capture, a question, an edit or the filter field come ahead of the table's keys.
 func (l *lister) Contexts() []string {
 	switch {
 	case l.capture != nil:
@@ -476,7 +534,7 @@ func (l *lister) Contexts() []string {
 	case l.edit != nil:
 		return []string{keys.Edit, keys.Text}
 	case l.bar.Active() && l.bar.pinned && l.ctx != "":
-		// Typing only filters a list to pick from, so the row keys stay in force ahead of the filter's own
+		// Typing in a pick list only filters it, so the row keys stay in force ahead of the filter's keys
 		out := append(append([]string{l.ctx}, l.shared...), l.bar.Contexts()...)
 		if l.detailShown() && l.pane.overflows() {
 			out = append([]string{keys.Detail}, out...)
@@ -499,10 +557,17 @@ func (l *lister) Contexts() []string {
 	return out
 }
 
-// Reports whether the detail pane of the selected row is open
-func (l *lister) detailShown() bool { return l.expanded && l.detail != nil && l.index() >= 0 }
+// paneOpen reports whether the detail pane is open: opened with the detail key, or open on its own while columns left the width, until
+// the detail key closes it.
+func (l *lister) paneOpen() bool { return l.expanded || l.lay.Gone() && !l.shut }
 
-// Reports whether the cursor sits on the row typed into while nothing else holds the keys
+// detailShown reports whether the selected row's detail pane shows: it is open, and the row has a detail or cells of columns that left the
+// width.
+func (l *lister) detailShown() bool {
+	return l.paneOpen() && (l.detail != nil || l.lay.Gone()) && l.index() >= 0
+}
+
+// typing reports whether the cursor sits on the typed row while nothing else has the keys.
 func (l *lister) typing() bool {
 	if l.input == nil || l.capture != nil || l.ask != nil || l.edit != nil || l.bar.Active() {
 		return false
@@ -511,7 +576,8 @@ func (l *lister) typing() bool {
 	return i >= 0 && l.input.row(i)
 }
 
-// Cell being typed into, the one opened for an edit or the row input once it holds text, nil for none
+// cell returns the cell being typed into: the cell opened for an edit, or the typed row once it has text. It returns nil when no cell is
+// being typed into.
 func (l *lister) cell() *render.Edit {
 	if l.edit != nil {
 		return &render.Edit{Col: l.edit.col, Text: l.edit.in.Value(), Cursor: l.edit.in.Cursor(), Selected: l.edit.in.Whole()}
@@ -522,7 +588,7 @@ func (l *lister) cell() *render.Edit {
 	return nil
 }
 
-// Follows an edit of the field typing goes into, the row input keeping its text and the filter narrowing the rows
+// took follows an edit in the field that takes typing: the typed row saves its text, and the filter narrows the rows.
 func (l *lister) took(changed bool) {
 	if !changed {
 		return
@@ -535,7 +601,8 @@ func (l *lister) took(changed bool) {
 	}
 }
 
-// Field typing goes into now, the cell being edited, the filter bar or the row input, nil while none takes typing
+// typingInto returns the field that takes typing now: the cell being edited, the filter field or the typed row. It returns nil while no
+// field takes typing.
 func (l *lister) typingInto() *field.Field {
 	switch {
 	case l.capture != nil || l.ask != nil:
@@ -550,7 +617,7 @@ func (l *lister) typingInto() *field.Field {
 	return nil
 }
 
-// Moves the cursor to row i of the data when the filter shows it
+// selectRow moves the cursor to data row i and reports whether the filter shows that row.
 func (l *lister) selectRow(i int) bool {
 	at := slices.Index(l.shown, i)
 	if at < 0 {
@@ -561,26 +628,16 @@ func (l *lister) selectRow(i int) bool {
 	return true
 }
 
-// Takes text the table keys left over, a digit picking one of the first ten rows in view and the rest going to the spec
+// leftover passes text that no table key used to the spec's typed function.
 func (l *lister) leftover(text string) tea.Cmd {
-	if l.quick != nil && len(text) == 1 && text[0] >= '0' && text[0] <= '9' {
-		n := int(text[0] - '0')
-		if n == 0 {
-			n = 10
-		}
-		if row := l.start + n - 1; row < len(l.shown) && n <= l.seen {
-			l.sel = row
-			return l.quick(l, l.index())
-		}
-		return nil
-	}
 	if l.typed != nil {
 		return l.typed(l, text, false)
 	}
 	return nil
 }
 
-// Whether the message only moves the cursor of the list or scrolls it or its detail, which changes nothing any card reads of the spec
+// moves reports whether the message only moves the list's cursor or scrolls the list or its detail, which changes nothing that any card
+// reads from a spec.
 func (l *lister) moves(msg tea.Msg) bool {
 	switch msg := msg.(type) {
 	case tea.MouseWheelMsg, tea.MouseMotionMsg, tea.MouseReleaseMsg:
@@ -593,7 +650,7 @@ func (l *lister) moves(msg tea.Msg) bool {
 			"palette.up", "palette.down", "palette.page.up", "palette.page.down", "detail.scroll.up", "detail.scroll.down":
 			return true
 		case "text.line.start", "text.line.end":
-			// Home and end in a search field that holds nothing go to the first and the last row
+			// Home and end in an empty search field go to the first and the last row
 			in := l.typingInto()
 			return in != nil && in == l.bar.input() && in.Empty()
 		}
@@ -601,9 +658,9 @@ func (l *lister) moves(msg tea.Msg) bool {
 	return false
 }
 
-// Whether a click runs the action of the row in hand, as a click on that row does, rather than only moving the cursor or the detail
+// clickRuns reports whether a click on the selected row runs its action, instead of only moving the cursor or the detail.
 func (l *lister) clickRuns(msg tea.MouseClickMsg) bool {
-	if msg.Button != tea.MouseLeft || l.edit != nil || l.capture != nil || l.ask != nil || l.primary == "" {
+	if msg.Button != tea.MouseLeft || l.edit != nil || l.capture != nil || l.ask != nil || l.primary == "" || msg.Y >= l.sight {
 		return false
 	}
 	if l.onBar(msg.Y) || l.detailShown() && l.pane.covers(msg.Y) || l.onRail(msg.X, msg.Y) {
@@ -613,17 +670,16 @@ func (l *lister) clickRuns(msg tea.MouseClickMsg) bool {
 	return at >= 0 && at < len(l.lineRows) && l.lineRows[at] >= 0 && l.lineRows[at] == l.sel
 }
 
-// Reads the rows again when they may have changed since they were last read, a second went by, as cells that tell how long ago something
-// was or how long it has run change with the clock alone, or the filter text changed under the list. A cell being edited keeps the rows
-// as they are until the edit ends
+// fresh reads the rows again when they may have changed since the last read, when a second passed, because cells that show elapsed time
+// change with the clock, or when the filter text changed. A cell being edited keeps the rows unchanged until the edit ends.
 func (l *lister) fresh() {
 	if l.edit == nil && (!l.loaded || l.read != news.Load() || time.Since(l.readAt) >= time.Second || l.bar.Query() != l.sifted) {
 		l.refresh()
 	}
 }
 
-// Reads the rows again and keeps those holding the filter text, following the newest row when asked. Rows the spec says did not change keep
-// what was sifted, measured and painted of them
+// refresh reads the rows again and keeps the rows with the filter text, following the newest row when asked. Rows that the spec reports
+// unchanged keep their sifting, measuring and painting.
 func (l *lister) refresh() {
 	l.loaded, l.read, l.readAt = true, news.Load(), time.Now()
 	last := l.sel >= len(l.shown)-1
@@ -670,37 +726,38 @@ func (l *lister) refresh() {
 	}
 }
 
-// Reads what the spec says beside the rows, reporting whether it says anything else than before
+// retell reads the spec's texts beside the rows and reports whether any of them changed.
 func (l *lister) retell() bool {
-	banner, empty := "", ""
+	empty := ""
 	var intro []string
-	if l.banner != nil {
-		banner = l.banner()
-	}
+	var facts []render.Fact
 	if l.intro != nil {
 		intro = l.intro()
+	}
+	if l.introFacts != nil {
+		facts = l.introFacts()
 	}
 	if l.empty != nil {
 		empty = l.empty()
 	}
-	if banner == l.bannerText && empty == l.emptyText && slices.Equal(intro, l.introText) {
+	if empty == l.emptyText && slices.Equal(intro, l.introText) && slices.Equal(facts, l.introFactsText) {
 		return false
 	}
-	// The spinner beside the words that say the rows are being read turns from the moment the list first says them
+	// The loading spinner turns from the moment the list first says that its rows are loading
 	if empty == Loading && l.emptyText != Loading {
 		l.readingSince, l.spun = time.Now(), 0
 	}
-	l.bannerText, l.emptyText, l.introText = banner, empty, slices.Clone(intro)
+	l.emptyText, l.introText, l.introFactsText = empty, slices.Clone(intro), slices.Clone(facts)
 	l.textsRev++
 	return true
 }
 
-// Whether the list says in place of its rows that they are being read, which it says beside a spinner
+// reading reports whether the list shows, beside a spinner, that its rows are loading.
 func (l *lister) reading() bool {
 	return len(l.shown) == 0 && l.empty != nil && l.emptyText == Loading && l.bar.Query() == ""
 }
 
-// Turns the spinner beside the words that say the rows are being read, drawing the list again only when its frame moved on
+// Animate turns the loading spinner, and the list draws again only when the spinner's frame moved.
 func (l *lister) Animate(float64) bool {
 	if !l.reading() {
 		return false
@@ -714,12 +771,11 @@ func (l *lister) Animate(float64) bool {
 	return true
 }
 
-// Keeps the frames coming while the spinner turns
+// Awake keeps the frames coming while the loading spinner turns.
 func (l *lister) Awake() bool { return l.reading() }
 
-// Keeps the rows holding every term of the filter, every row while there is none, and lays the lines under the head out again, reporting
-// whether the rows kept or the lines under the head changed. The lower case text of the rows is made only while a filter reads it, once
-// for each version of the rows
+// sift keeps the rows with every filter term, or every row without a filter, lays out the lines under the head again, and reports whether
+// the kept rows or the lines changed. The rows' lower case text is made only while a filter reads it, once for each rows version.
 func (l *lister) sift(terms []string) bool {
 	rows := l.data.rows
 	if len(terms) > 0 && (!l.lowerOK || l.lowerVer != l.data.ver || len(l.lower) != len(rows)) {
@@ -729,8 +785,8 @@ func (l *lister) sift(terms []string) bool {
 		}
 		l.lowerVer, l.lowerOK = l.data.ver, true
 	}
-	// The words the spec says of each row are asked for and lowered once for what the spec said and the columns in view, which the words of
-	// a list that shows only the columns that fit follow, so a key typed into a search of thousands of rows asks for none of them again
+	// The spec's words for each row are read and lowered once for what the spec said and the visible columns, because a list that shows
+	// only the columns that fit reads its hidden cells as words. A key typed into a search over thousands of rows reads none of them again
 	stale := !l.wordedOK || l.wordedSaid != l.said || l.wordedCols != l.colsRev || len(l.worded) != len(rows)
 	if len(terms) > 0 && l.words != nil && stale {
 		l.worded = l.worded[:0]
@@ -745,7 +801,7 @@ func (l *lister) sift(terms []string) bool {
 			shown = append(shown, i)
 			continue
 		}
-		// A term holds no space, so it is found in the cells or in the words and never across the two: neither is joined to the other
+		// A term has no spaces, so it matches in the cells or in the words, and never across both, because neither is joined to the other
 		text, words := l.lower[i], ""
 		if l.words != nil {
 			words = l.worded[i]
@@ -767,22 +823,36 @@ func (l *lister) sift(terms []string) bool {
 		l.siftRev++
 	}
 	l.shown = shown
-	flowed := l.flowOf()
+	flowed := l.flowOf(l.flowW, l.tall)
 	moved = moved || !slices.Equal(flowed, l.flowed)
-	l.flowed = flowed
+	l.flowed, l.flowLay = flowed, l.layRev
 	return moved
 }
 
-// Reports whether the table cuts the cell of a row of the data in a column of the table, because the cell is wider than the column
-func (l *lister) cut(i, col int) bool {
-	col += l.shift
-	if i < 0 || i >= len(l.data.rows) || col-l.shift >= len(l.data.rows[i]) || col >= len(l.widths) {
-		return false
+// reflow lays the lines under the head out again for text tw columns wide when the last layout was for another width, because a group
+// heading wraps to the text width, or for another column layout, because a row's line count follows its columns' widths.
+func (l *lister) reflow(tw int) {
+	if tw != l.flowW || l.flowLay != l.layRev {
+		l.flowW, l.flowLay, l.flowed = tw, l.layRev, l.flowOf(tw, l.tall)
 	}
-	return l.data.widths[i][col-l.shift] > l.widths[col]
 }
 
-// Row of the data under the cursor, -1 when there is none
+// tall returns the number of lines that data row i takes at the last column layout: one, and more where a cell is wider than its staying
+// column and wraps in it. Each row is counted once per layout.
+func (l *lister) tall(i int) int {
+	if !l.wrapped || i < 0 || i >= len(l.data.rows) {
+		return 1
+	}
+	if l.tallsFor != l.layRev || len(l.talls) != len(l.data.rows) {
+		l.talls, l.tallsFor = make([]int, len(l.data.rows)), l.layRev
+	}
+	if l.talls[i] == 0 {
+		l.talls[i] = render.Height(l.data.rows[i], l.data.widths[i], l.widths)
+	}
+	return l.talls[i]
+}
+
+// index returns the cursor's data row, and -1 when there is no row.
 func (l *lister) index() int {
 	if l.sel < 0 || l.sel >= len(l.shown) {
 		return -1
@@ -790,7 +860,7 @@ func (l *lister) index() int {
 	return l.shown[l.sel]
 }
 
-// Opens the cell of the selected row for typing, starting from its current text
+// editCell opens the selected row's cell for typing, starting from the initial text.
 func (l *lister) editCell(col int, initial string, done func(l *lister, text string) tea.Cmd) {
 	in := field.New(initial)
 	in.SelectAll()
@@ -798,20 +868,20 @@ func (l *lister) editCell(col int, initial string, done func(l *lister, text str
 	l.rev++
 }
 
-// Drops the filter field and its text and sifts the rows again, as a step back out of a search does
+// unfilter closes the filter field, drops its text and sifts the rows again, like a step back out of a search.
 func (l *lister) unfilter() {
 	l.bar.Close()
 	l.rev++
 	l.refresh()
 }
 
-// Asks a question along the bottom, running yes on its act
+// confirm asks a question along the bottom, and its act runs yes.
 func (l *lister) confirm(q Question, yes func() tea.Cmd) {
 	l.ask = &question{Question: q, yes: yes}
 	l.rev++
 }
 
-// Reports whether a cell is being typed into
+// Editing reports whether a cell is being typed into.
 func (l *lister) Editing() bool { return l.edit != nil }
 
 func (l *lister) Update(msg tea.Msg) (wm.Card, tea.Cmd) {
@@ -853,7 +923,8 @@ func (l *lister) Update(msg tea.Msg) (wm.Card, tea.Cmd) {
 			}
 		}
 	case tea.MouseClickMsg:
-		if msg.Button != tea.MouseLeft || l.edit != nil || l.capture != nil || l.ask != nil {
+		// The rows that a tall foot covers ignore clicks
+		if msg.Button != tea.MouseLeft || l.edit != nil || l.capture != nil || l.ask != nil || msg.Y >= l.sight {
 			return l, nil
 		}
 		if l.onBar(msg.Y) {
@@ -878,15 +949,19 @@ func (l *lister) Update(msg tea.Msg) (wm.Card, tea.Cmd) {
 		}
 		l.sel = row
 	case tea.MouseMotionMsg:
-		if l.railHeld > 0 {
-			l.railTo(l.rail().DragTo(msg.Y-l.railTop, l.railHeld-1))
+		pressed := msg.Button == tea.MouseLeft
+		if top, held := l.railGrip.Drag(l.rail(), msg.Y-l.railTop, pressed); held {
+			l.railTo(top)
 			return l, nil
 		}
-		l.pane.drag(msg.Y, l.env)
+		l.pane.drag(msg.Y, pressed, l.env)
 	case tea.MouseReleaseMsg:
-		l.railHeld = 0
+		l.railGrip.Release()
 		l.pane.release()
 	case tea.MouseWheelMsg:
+		if msg.Y >= l.sight {
+			return l, nil
+		}
 		step := 1
 		if msg.Button == tea.MouseWheelUp {
 			step = -1
@@ -899,9 +974,10 @@ func (l *lister) Update(msg tea.Msg) (wm.Card, tea.Cmd) {
 	return l, nil
 }
 
-// Reports whether a press at the cell takes hold of the scrollbar of the rows or of the detail pane
+// Grabs reports whether a press at the cell grabs the scrollbar beside the rows or beside the detail. The rows that a tall foot covers grab
+// nothing.
 func (l *lister) Grabs(x, y int) bool {
-	if l.edit != nil || l.capture != nil || l.ask != nil {
+	if l.edit != nil || l.capture != nil || l.ask != nil || y >= l.sight {
 		return false
 	}
 	if l.onRail(x, y) && l.rail().OnTrack(y-l.railTop) {
@@ -910,10 +986,10 @@ func (l *lister) Grabs(x, y int) bool {
 	return l.detailShown() && l.pane.grabs(x, y, l.w, l.env)
 }
 
-// Carries out a keymap action on the capture, question, edit, filter bar, detail, cursor or tab
+// act runs a keymap action on the key capture, the question, the edit, the filter field, the detail, the cursor or the tab.
 func (l *lister) act(id string) tea.Cmd {
-	// A list floating in an overlay moves with the palette keys the overlay answers, those its own keys leave unbound such as the paging
-	// keys of a list to pick from, unless a question, an edit or a key being recorded holds the keys
+	// A list in an overlay moves with the palette keys that the overlay answers, such as a pick list's paging keys, which its own keys leave
+	// unbound. A question, an edit or a key being recorded keeps those keys
 	if l.ask == nil && l.edit == nil && l.capture == nil {
 		switch id {
 		case "palette.up":
@@ -983,13 +1059,13 @@ func (l *lister) act(id string) tea.Cmd {
 		l.sel = listMove(id, l.sel, len(l.shown), l.railRows)
 		return nil
 	}
-	// Scrolling the detail moves nothing of the rows, so they are not read again for it
+	// Scrolling the detail leaves the rows unchanged, so they are not read again
 	if l.pane.act(id) {
 		return nil
 	}
 	if in := l.typingInto(); in != nil && strings.HasPrefix(id, "text.") {
-		// Home and end have no caret to move in a search field that holds nothing: they go to the first and the last row, as they do in
-		// a list with no field
+		// Home and end have no caret to move in an empty search field, so they go to the first and the last row, like in a list without a
+		// field
 		if in == l.bar.input() && in.Empty() && (id == "text.line.start" || id == "text.line.end") {
 			move := map[string]string{"text.line.start": "list.top", "text.line.end": "list.bottom"}[id]
 			l.sel = listMove(move, l.sel, len(l.shown), l.railRows)
@@ -1006,35 +1082,34 @@ func (l *lister) act(id string) tea.Cmd {
 	return nil
 }
 
-// foot returns the rows along the list's bottom: a gap, then the key capture prompt, the question or the banner, whichever comes first. It
-// returns nothing while the list is on a hub, because the hub shows these rows in its own foot.
-func (l *lister) foot(w int) []string {
+// footing returns the rows that the list keeps along its bottom for its foot: a gap and one row of text (footRows). It returns 0 while the
+// list is on a hub, because the hub keeps its own foot.
+func (l *lister) footing() int {
+	if l.hosted {
+		return 0
+	}
+	return footRows
+}
+
+// footText returns the text in the list's foot: the key capture prompt or the question, whichever is up. It returns nothing while the list
+// is on a hub, because the hub shows that text in its own foot.
+func (l *lister) footText(w int) []string {
 	if l.hosted {
 		return nil
 	}
-	said := l.prompted(w)
-	banner, keep := l.bannered(w)
-	if said == nil {
-		said = banner
-	}
-	rows := max(len(said), keep)
-	if rows == 0 {
-		return nil
-	}
-	foot := append(gaps(), said...)
-	for len(foot) < space.Gap+rows {
-		foot = append(foot, "")
-	}
-	return foot
+	return l.prompted(w)
 }
 
-// host marks the list as on a hub, which shows the list's bottom rows in its own foot.
+// host marks the list as on a hub, which shows the list's foot in its own foot.
 func (l *lister) host() {
 	if !l.hosted {
 		l.hosted = true
 		l.rev++
 	}
 }
+
+// prompting reports whether the list asks a question or waits for a key to bind, which shows in its foot.
+func (l *lister) prompting() bool { return l.capture != nil || l.ask != nil }
 
 // prompted returns the key capture prompt or the question, whichever is up, wrapped so it reads in full and set at the text column.
 func (l *lister) prompted(w int) []string {
@@ -1043,7 +1118,7 @@ func (l *lister) prompted(w int) []string {
 	case l.capture != nil:
 		var lines []string
 		for _, part := range wrapWords(l.asking, textWidth(w)) {
-			lines = append(lines, render.Fit(leadPad+render.Warm(part, t), lineWidth(w), t))
+			lines = append(lines, lined(render.Warm(part, t), w))
 		}
 		return lines
 	case l.ask != nil:
@@ -1052,80 +1127,96 @@ func (l *lister) prompted(w int) []string {
 	return nil
 }
 
-// bannered returns the banner from the last read, wrapped to the text width and set at the text column, and the row count kept for it: the
-// highest count that the banner reached at this width, so nothing above moves when the banner comes and goes. A list without a banner
-// keeps zero rows.
-func (l *lister) bannered(w int) ([]string, int) {
-	if l.banner == nil {
-		return nil, 0
-	}
-	t := l.env.Theme
-	var lines []string
-	if l.bannerText != "" {
-		for _, part := range wrapWords(l.bannerText, textWidth(w)) {
-			lines = append(lines, render.Fit(leadPad+render.Warm(part, t), lineWidth(w), t))
-		}
-	}
-	if w != l.bannerW {
-		l.bannerW, l.bannerMost = w, 0
-	}
-	l.bannerMost = max(l.bannerMost, len(lines), 1)
-	return lines, l.bannerMost
-}
+// foundCount returns the filter field's count of n rows found, with n written as number.
+func foundCount(n int, number string) string { return lang.N(n, "%s found", "%s found", number) }
 
 // field returns the filter field's row. Every list with rows shows it above its table, so nothing moves when a search starts or ends. It is
-// lit while it takes typing and the list is focused, and it shows the found row count once a search narrowed the rows.
+// lit while it takes typing and the list is focused, and it shows the found row count once a search narrowed the rows. The field keeps room
+// for the widest possible count, a count of every row in each plural form, so the typed text never moves when the count comes, goes or
+// changes length.
 func (l *lister) field(w int) string {
 	if len(l.data.rows) == 0 {
 		return ""
 	}
+	total := lang.Window().Number(len(l.data.rows))
+	room := 0
+	for _, n := range []int{1, 2, 5, len(l.data.rows)} {
+		room = max(room, ansi.StringWidth(foundCount(n, total)))
+	}
 	count := ""
 	if l.bar.Query() != "" {
-		count = lang.N(len(l.shown), "%s found", "%s found", lang.Window().Number(len(l.shown)))
+		count = foundCount(len(l.shown), lang.Window().Number(len(l.shown)))
 	}
-	return l.bar.View(w, count, !l.rest, l.env.Theme)
+	return l.bar.View(w, count, room, !l.rest, l.env.Theme)
 }
 
 // onBar reports whether row y is the filter field's row at the last paint.
 func (l *lister) onBar(y int) bool { return l.barred && y == l.barY }
 
-// opening returns the rows above the filter field: the intro text from the last read, wrapped to the text width, then a gap. It wraps again
-// only for another width, theme or text.
+// opening returns the rows above the filter field: the intro text from the last read, wrapped to the text width, then a gap and the intro
+// facts laid out in two columns at that width, then a gap. It lays them out again only for another width, theme or text. The rows keep the
+// count that they first took at the width while the list is open, so an intro that a spec changes anyway never moves the rows under it.
 func (l *lister) opening(w int) []string {
 	t := l.env.Theme
 	look := lookOf(t)
-	if o := &l.opened; o.ok && o.w == w && o.look == look && o.rev == l.textsRev {
+	if o := &l.opened; o.ok && o.w == w && o.look == look && o.rev == l.textsRev && l.openW == w {
 		return o.lines
 	}
-	var lines []string
+	var intro, facts []string
 	for _, line := range l.introText {
 		for _, part := range wrapWords(line, textWidth(w)) {
-			lines = append(lines, render.Fit(leadPad+render.Dim(part, t), lineWidth(w), t))
+			intro = append(intro, lined(dimmed(part, t), w))
 		}
 	}
+	for _, line := range render.Facts(l.introFactsText, textWidth(w), t) {
+		facts = append(facts, lined(line, w))
+	}
+	// The intro text and the facts are two blocks, a gap apart
+	lines := render.Blocks(intro, facts)
 	if len(lines) > 0 {
 		lines = append(lines, gaps()...)
 	}
+	l.openW, l.openN = w, heldCount(l.openW == w, l.openN, len(lines))
+	lines = heldRows(lines, l.openN)
 	l.opened = openShot{ok: true, w: w, look: look, rev: l.textsRev, lines: lines}
 	return lines
 }
 
-// One line under the head: a shown row, or between groups a heading or the gap over one
+// heldCount returns the row count that opening rows keep: their count now when the width changed, otherwise their largest count at the
+// width, so rows under a shorter opening never move up and a longer opening shows whole.
+func heldCount(same bool, had, now int) int {
+	if !same {
+		return now
+	}
+	return max(had, now)
+}
+
+// heldRows returns opening rows padded with blank rows to the n rows that the opening keeps. Rows are never cut: n is at least their count.
+func heldRows(lines []string, n int) []string {
+	if len(lines) >= n {
+		return lines
+	}
+	return append(slices.Clone(lines), make([]string, n-len(lines))...)
+}
+
+// flowLine is one line under the head: a line of a shown row, or between groups a heading's line or the gap over a heading.
 type flowLine struct {
-	// Shown row on the line, -1 for a heading or a gap
+	// row is the shown row on the line, and -1 on a heading or a gap
 	row int
-	// Words of a heading, empty on a row and on a gap
+	// part is the line's place among its row's lines, zero on the row's first line and on a heading or a gap
+	part int
+	// heading is the heading's text on this line, and empty on a row or a gap
 	heading string
 }
 
-// Lines under the head as built at the last sift
-func (l *lister) flow() []flowLine { return l.flowed }
-
-// flowOf returns the lines under the head: every shown row, each group's heading over its first row, and a gap over each heading but the
-// first. A filter drops the headings.
-func (l *lister) flowOf() []flowLine {
+// flowOf returns the lines under the head for text tw columns wide: every line of every shown row, tall giving a data row's line count,
+// each group's heading over its first row, and a gap over each heading that follows a row. A heading in capitals wider than tw wraps over
+// several lines, and before the first layout, while the width is unknown, each heading takes one line. When the table has column titles,
+// the first heading gets a gap too, because the titles are a block on their own. A filter drops the headings.
+func (l *lister) flowOf(tw int, tall func(i int) int) []flowLine {
 	lines := make([]flowLine, 0, len(l.shown))
 	grouped := l.group != nil && l.bar.Query() == ""
+	titled := render.Titled(l.cols)
 	last := ""
 	for at, i := range l.shown {
 		if grouped {
@@ -1134,94 +1225,109 @@ func (l *lister) flowOf() []flowLine {
 					for range space.Gap * min(at, 1) {
 						lines = append(lines, flowLine{row: -1})
 					}
-					lines = append(lines, flowLine{row: -1, heading: heading})
+					if at == 0 && titled {
+						for range space.Gap {
+							lines = append(lines, flowLine{row: -1})
+						}
+					}
+					parts := []string{heading}
+					if tw > 0 {
+						parts = wrapWords(lang.Upper(heading), tw)
+					}
+					for _, part := range parts {
+						lines = append(lines, flowLine{row: -1, heading: part})
+					}
 				}
 				last = heading
 			}
 		}
-		lines = append(lines, flowLine{row: at})
+		for part := range tall(i) {
+			lines = append(lines, flowLine{row: at, part: part})
+		}
 	}
 	return lines
 }
 
-// First line of the flow to show in body lines so the cursor row is in view, with the heading over it when it leads its group
+// scroll returns the first flow line to show in body lines, so every line of the cursor's row is visible, or its first lines when the row
+// is taller than the body, with its group's heading when it is the group's first row.
 func (l *lister) scroll(flow []flowLine, body int) int {
 	at := slices.IndexFunc(flow, func(line flowLine) bool { return line.row == l.sel })
 	if at < 0 || body <= 0 || len(flow) <= body {
 		return 0
 	}
+	end := at
+	for end+1 < len(flow) && flow[end+1].row == l.sel {
+		end++
+	}
 	top := min(l.top, len(flow)-body)
+	if end >= top+body {
+		top = end - body + 1
+	}
 	if at < top {
 		top = at
 	}
-	if at >= top+body {
-		top = at - body + 1
-	}
 	// A heading and the gap over it come into view with the first row under them
-	for lead := at; lead > 0 && flow[lead-1].row < 0 && at-(lead-1) < body; lead-- {
+	for lead := at; lead > 0 && flow[lead-1].row < 0 && end-(lead-1) < body; lead-- {
 		top = min(top, lead-1)
 	}
 	return max(top, 0)
 }
 
-// Columns of the table: those of the spec in view, with the column of digits ahead for a list that picks by digit
-func (l *lister) table() []render.Column {
-	if l.quick == nil {
-		return l.cols
-	}
-	if !l.quickOK || l.quickOf != l.colsRev {
-		l.quickCols = append([]render.Column{{Title: "#", Right: true}}, l.cols...)
-		l.quickOf, l.quickOK = l.colsRev, true
-	}
-	return l.quickCols
-}
-
-// arrange lays the columns out in cells w columns wide over every shown row, from the cell widths measured when the rows were read, so the
-// columns stay still while the rows scroll. It lays them out again only when the width, the cells, the shown rows or the columns changed.
-func (l *lister) arrange(cols []render.Column, w int) {
-	key := layKey{w: w, ver: l.data.ver, sift: l.siftRev, cols: l.colsRev, shifts: uint64(l.shift)}
-	if l.laidOK && l.laid == key {
-		return
-	}
+// layoutAt returns the spec's visible columns fitted to cells w columns wide over every shown row, from the cell widths measured when the
+// rows were read, and reports whether a staying column narrower than its widest cell wraps cells over more lines.
+func (l *lister) layoutAt(w int) (render.Layout, bool) {
 	cells := make([][]int, len(l.shown))
 	for at, i := range l.shown {
 		cells[at] = l.data.widths[i]
 	}
-	natural := render.Widest(cols[l.shift:], cells)
-	if l.shift > 0 {
-		// Every shown row has a digit or room for one
-		digits := ansi.StringWidth(cols[0].Title)
-		if len(l.shown) > 0 {
-			digits = max(digits, 1)
-		}
-		natural = append([]int{digits}, natural...)
+	natural := render.Widest(l.cols, cells)
+	lay := render.Spread(l.cols, natural, w)
+	wrapped := false
+	for i, width := range lay.Widths {
+		wrapped = wrapped || width > 0 && width < natural[i]
 	}
-	l.xs, l.widths = render.Spread(cols, natural, w)
+	return lay, wrapped
+}
+
+// arrange lays the columns out in cells w columns wide over every shown row, so the columns stay still while the rows scroll. It lays them
+// out again only when the width, the cells, the shown rows or the columns changed.
+func (l *lister) arrange(w int) {
+	key := layKey{w: w, ver: l.data.ver, sift: l.siftRev, cols: l.colsRev}
+	if l.laidOK && l.laid == key {
+		return
+	}
+	l.lay, l.wrapped = l.layoutAt(w)
+	l.xs, l.widths = l.lay.Xs, l.lay.Widths
 	l.laid, l.laidOK = key, true
 	l.layRev++
 }
 
-// painter returns the grid that paints a pane's rows at width w: the mark column and its blank before the cells, and every line ending at
-// the last text column. A new layout, width or theme makes a new grid, which paints every row again.
-func (l *lister) painter(cols []render.Column, w int, t theme.Theme, look look) *render.Grid {
+// measure returns the rows that the column titles and the lines under them take in a pane w columns wide, after laying the columns out at
+// that width.
+func (l *lister) measure(w int) (head, flow int) {
+	l.arrange(textWidth(w))
+	l.reflow(textWidth(w))
+	return len(l.painter(w, l.env.Theme, lookOf(l.env.Theme)).Titles()), len(l.flowed)
+}
+
+// painter returns the grid that paints a pane's rows at width w: the mark column and its blank before the cells, which end at the last
+// text column, and every line as wide as a highlight, so the selected row's background keeps a blank after its cells and ends a rail's
+// blank column away from the scrollbar. A new layout, width or theme makes a new grid, which paints every row again.
+func (l *lister) painter(w int, t theme.Theme, look look) *render.Grid {
 	key := gridKey{laid: l.layRev, w: w, look: look}
 	if l.grid == nil || l.gridFor != key {
-		l.grid, l.gridFor = render.NewGrid(cols, l.widths, space.Lead, lineWidth(w), t), key
+		l.grid, l.gridFor = render.NewGrid(l.cols, l.widths, space.Lead, lineWidth(w), t), key
 		l.shots, l.headings = nil, map[string]string{}
 	}
 	return l.grid
 }
 
-// Line of shown row at, painted again only when its cells, its digit, whether it is in hand or what is typed into it changed
-func (l *lister) rowLine(at int, ed *render.Edit, grid *render.Grid, next map[int]rowShot) string {
+// rowLines returns the lines of the shown row with index at. It paints the row again only when the row's cells, selection or typed text
+// changed.
+func (l *lister) rowLines(at int, ed *render.Edit, grid *render.Grid, next map[int]rowShot) []string {
 	i := l.shown[at]
 	cells := l.data.rows[i]
 	shot := rowShot{cells: cells, mark: render.Plain}
-	if l.quick != nil {
-		if n := at - l.start + 1; n >= 1 && n <= 10 {
-			shot.digit = string(rune('0' + n%10))
-		}
-	}
 	if at == l.sel {
 		shot.mark = render.Lit
 		if l.rest {
@@ -1230,47 +1336,79 @@ func (l *lister) rowLine(at int, ed *render.Edit, grid *render.Grid, next map[in
 			shot.edit, shot.edited = *ed, true
 		}
 	}
-	if had, ok := l.shots[i]; ok && had.digit == shot.digit && had.mark == shot.mark && had.edited == shot.edited && had.edit == shot.edit &&
-		slices.Equal(had.cells, cells) {
+	if had, ok := l.shots[i]; ok && had.mark == shot.mark && had.edited == shot.edited && had.edit == shot.edit && slices.Equal(had.cells, cells) {
 		next[i] = had
-		return had.text
-	}
-	painted := cells
-	if l.quick != nil {
-		painted = append([]string{shot.digit}, cells...)
+		return had.lines
 	}
 	var edit *render.Edit
 	if shot.edited {
 		edit = &shot.edit
 	}
-	shot.text = grid.Row(painted, shot.mark, edit)
+	shot.lines = grid.Lines(cells, shot.mark, edit)
 	next[i] = shot
-	return shot.text
+	return shot.lines
 }
 
-// headingLine returns a group heading's line, set at the text column at width w and painted once per grid.
+// headingLine returns a line of a group heading, wrapped to the text width, set at the text column at width w and painted once per grid.
 func (l *lister) headingLine(heading string, w int, t theme.Theme) string {
 	if line, ok := l.headings[heading]; ok {
 		return line
 	}
-	line := render.Fit(leadPad+render.Group(heading, t), lineWidth(w), t)
+	line := lined(render.Group(heading, t), w)
 	l.headings[heading] = line
 	return line
 }
 
-// Detail of row i as the spec said it, asked again only once the spec may say something else or the columns, which it may name as cut,
-// were laid out again
-func (l *lister) detailOf(i int) []string {
-	if d := &l.detailed; d.ok && d.i == i && d.said == l.said && d.laid == l.layRev {
+// told returns row i's detail pane lines in a pane w columns wide: the left columns' cells first, laid out at the text width
+// (render.LeftCells), then the spec's detail for the row a gap under them. A cell that the row's own detail already shows, such as a
+// description that the detail repeats in full, does not show twice.
+func (l *lister) told(i, w int) []string {
+	var own []string
+	if l.detail != nil {
+		own = l.detail(i)
+	}
+	if !l.lay.Gone() || i < 0 || i >= len(l.data.rows) {
+		return own
+	}
+	left := slices.Clone(l.lay.Left)
+	cells := l.data.rows[i]
+	for c := range left {
+		if left[c] && c < len(cells) && shownIn(own, cells[c]) {
+			left[c] = false
+		}
+	}
+	return render.Blocks(render.LeftCells(l.cols, left, cells, textWidth(w), l.env.Theme), own)
+}
+
+// shownIn reports whether a line of the detail shows the cell's words: a line that reads as the cell, with or without a closing period, or
+// a labeled value that ends with them.
+func shownIn(lines []string, cell string) bool {
+	words := strings.TrimSpace(ansi.Strip(cell))
+	if words == "" {
+		return false
+	}
+	for _, line := range lines {
+		plain := strings.TrimSpace(ansi.Strip(line))
+		if plain == words || strings.TrimSuffix(plain, ".") == strings.TrimSuffix(words, ".") || strings.HasSuffix(plain, " "+words) {
+			return true
+		}
+	}
+	return false
+}
+
+// detailOf returns row i's detail pane lines in a pane w columns wide. They are made again only after the spec may say something else, or
+// after the columns were laid out again, because the left columns open the pane with their cells.
+func (l *lister) detailOf(i, w int) []string {
+	if d := &l.detailed; d.ok && d.i == i && d.said == l.said && d.laid == l.layRev && d.w == w {
 		return d.lines
 	}
-	lines := l.detail(i)
-	l.detailed = detailShot{ok: true, i: i, said: l.said, laid: l.layRev, lines: lines}
+	lines := l.told(i, w)
+	l.detailed = detailShot{ok: true, i: i, w: w, said: l.said, laid: l.layRev, lines: lines}
 	return lines
 }
 
-// Draws the list again when anything it shows changed since it was last drawn, and else hands back the view as drawn: a frame that only
-// moves a spinner beside it or draws it again beside another pane reads, measures and paints nothing
+// View draws the list again when anything it shows changed since the last drawing, and otherwise returns the last drawing. A frame that
+// only moves a spinner beside the list, or draws it again beside another pane, reads, measures and paints nothing.
 func (l *lister) View(w, h int) string {
 	l.fresh()
 	t := l.env.Theme
@@ -1284,17 +1422,24 @@ func (l *lister) View(w, h int) string {
 }
 
 // draw returns the view at the size: the opening rows, the filter field, the head, the visible rows (painted again only where they changed),
-// the selected row's detail under a rule, and the rows along the bottom. Every block starts at the text column, a gap apart. The scrollbar's
-// rail at the right stays clear whether or not a scrollbar shows, so nothing moves when one comes and goes.
+// the selected row's detail under a rule, and the foot along the bottom. Every block starts at the text column, a gap apart. The scrollbar's
+// rail at the right stays clear whether or not a scrollbar shows, so nothing moves when one comes and goes. Everything above the foot is
+// laid out for the rows above the rows kept for the foot: a gap and one row of text (footRows). A question or a key capture prompt that
+// needs more rows than the kept ones covers the body's last rows without moving any. A view too short for the head, the first rows and the
+// foot lays the list out taller than the view, and the window around the list scrolls it.
 func (l *lister) draw(w, h int, t theme.Theme, look look) string {
 	l.w, l.h = w, h
-	head := slices.Clone(l.opening(w))
-	l.shift = 0
-	if l.quick != nil {
-		l.shift = 1
+	if narrow(w) {
+		l.vacate()
+		return blank(h)
 	}
-	cols := l.table()
-	l.head = render.Head(cols)
+	head := slices.Clone(l.opening(w))
+	// The columns are laid out first, because the titles' rows and every row's line count follow the columns' widths
+	l.arrange(textWidth(w))
+	grid := l.painter(w, t, look)
+	titles := grid.Titles()
+	l.head = len(titles)
+	l.reflow(textWidth(w))
 	flow := l.flowed
 	l.barred = false
 	if field := l.field(w); field != "" {
@@ -1302,65 +1447,65 @@ func (l *lister) draw(w, h int, t theme.Theme, look look) string {
 		head = append(append(head, field), gaps()...)
 	}
 	l.lead = len(head)
-	foot := l.foot(w)
-	body := h - l.lead - len(foot)
+	// The body is laid out above the rows kept for the foot. A question or a key capture prompt that needs more rows covers the body's last
+	// rows without laying the body out again
+	keep, said := l.footing(), l.footText(w)
+	body := h - l.lead - keep
 	room := func(pane int) int {
 		if pane > 0 {
 			return max(body-pane-ruled, l.head+2)
 		}
 		return body
 	}
-	// Column widths are known before a row's detail is read, because the detail may say what its row had to cut
-	l.arrange(cols, textWidth(w))
-	pane := l.paneRows(w, h-l.lead)
+	pane := l.paneRows(w, body)
 	inView := max(room(pane)-l.head, 0)
+	// A view too short for the opening rows, the field, the titles and the first rows lays the list out for the rows it needs, taller than
+	// the view, and the window around the list scrolls it, so no row is out of reach at any size
+	if least := min(len(flow), listLeast); len(l.shown) > 0 && inView < least {
+		h += least - inView
+		body = h - l.lead - keep
+		pane = l.paneRows(w, body)
+		inView = max(room(pane)-l.head, 0)
+	}
 	l.railed = len(l.shown) > 0 && inView > 0 && len(flow) > inView
 	if !l.railed {
-		l.railHeld = 0
+		l.railGrip.Drop()
 	}
 	if len(l.shown) == 0 {
 		l.pane.hide()
 		l.start, l.seen, l.lineRows, l.railRows = 0, 0, nil, 0
-		empty := lang.T("Nothing here yet.")
-		switch {
-		case l.reading():
-			// Rows being read are waited for beside a spinner, so the list never sits still while it has nothing to show yet
-			return footed(append(head, strings.Split(placed(w, body, Spinning(Loading, l.readingSince, t)), "\n")...), foot, h)
-		case l.bar.Query() != "":
-			empty = lang.T("Nothing matches “%s”.", l.bar.Query())
-		case l.empty != nil:
-			empty = l.emptyText
-		}
-		return footed(append(head, strings.Split(emptyView(w, body, empty, t), "\n")...), foot, h)
+		view, sight := footed(append(head, strings.Split(placed(w, body, l.vacancy(t)), "\n")...), said, h, keep)
+		l.sight = sight
+		return view
 	}
 	ed := l.cell()
 	l.top = l.scroll(flow, inView)
 	shown := flow[l.top:min(l.top+inView, len(flow))]
 	l.lineRows = l.lineRows[:0]
+	// A row counts as seen while any of its lines shows, and the caret's row counts from the cursor row's first line
 	l.start, l.seen, l.selY = len(l.shown), 0, 0
 	for y, line := range shown {
 		l.lineRows = append(l.lineRows, line.row)
 		if line.row < 0 {
 			continue
 		}
-		l.start = min(l.start, line.row)
-		l.seen++
-		if line.row == l.sel {
+		if line.part == 0 || y == 0 {
+			l.start = min(l.start, line.row)
+			l.seen++
+		}
+		if line.row == l.sel && line.part == 0 {
 			l.selY = y
 		}
 	}
-	if l.quick != nil && ed != nil {
-		ed = &render.Edit{Col: ed.Col + 1, Text: ed.Text, Cursor: ed.Cursor, Selected: ed.Selected}
-	}
-	grid := l.painter(cols, w, t, look)
-	lines := append(head, grid.Titles()...)
-	// Only the rows in view are painted, each kept as painted while it reads the same
+	lines := append(head, titles...)
+	// Only the visible rows are painted, and each row keeps its painting while its text stays the same
 	next := make(map[int]rowShot, len(shown))
 	rows := make([]string, 0, len(shown))
 	for _, line := range shown {
 		switch {
 		case line.row >= 0:
-			rows = append(rows, l.rowLine(line.row, ed, grid, next))
+			part := l.rowLines(line.row, ed, grid, next)
+			rows = append(rows, part[min(line.part, len(part)-1)])
 		case line.heading != "":
 			rows = append(rows, l.headingLine(line.heading, w, t))
 		default:
@@ -1375,18 +1520,45 @@ func (l *lister) draw(w, h int, t theme.Theme, look look) string {
 	}
 	lines = append(lines, rows...)
 	// A row without a detail, or a detail without a free row, gets neither a rule nor any room
-	rest := h - len(lines) - len(foot) - ruled
-	if pane == 0 || !l.detailShown() || rest <= 0 {
+	rest := h - keep - len(lines) - ruled
+	if pane > 0 && l.detailShown() && rest > 0 {
+		lines = append(append(append(lines, gaps()...), render.Divider(w, t)), gaps()...)
+		i := l.index()
+		lines = append(lines, strings.Split(l.pane.view(l.detailOf(i, w), i, len(lines), rest, w, l.env), "\n")...)
+	} else {
 		l.pane.hide()
-		return footed(lines, foot, h)
 	}
-	lines = append(append(append(lines, gaps()...), render.Divider(w, t)), gaps()...)
-	i := l.index()
-	lines = append(lines, strings.Split(l.pane.view(l.detailOf(i), i, len(lines), rest, w, l.env), "\n")...)
-	return footed(lines, foot, h)
+	view, sight := footed(lines, said, h, keep)
+	l.sight = sight
+	return view
 }
 
-// Trailer on the frame, what the tab says about its rows and then how many of them a scrolled table hides above and below
+// vacate forgets the last paint's rows, field, scrollbar, detail and foot, for a pane too narrow to show text, so no click, wheel turn,
+// grab or cursor lands on a row that is not drawn.
+func (l *lister) vacate() {
+	l.barred, l.railed = false, false
+	l.railGrip.Drop()
+	l.lineRows, l.start, l.seen, l.railRows = nil, 0, 0, 0
+	l.lead, l.head, l.sight = 0, 0, 0
+	l.pane.hide()
+}
+
+// vacancy returns the static text that the list shows in place of its rows while it has no rows to show: a spinner beside the loading text,
+// so the list never sits still while it waits for its rows, then the text for a filter that matched nothing, the spec's empty text, or the
+// kit's empty text.
+func (l *lister) vacancy(t theme.Theme) string {
+	switch {
+	case l.reading():
+		return Spinning(Loading, l.readingSince, t)
+	case l.bar.Query() != "":
+		return render.Dim(lang.T("Nothing matches."), t)
+	case l.empty != nil:
+		return render.Dim(l.emptyText, t)
+	}
+	return render.Dim(lang.T("No items yet."), t)
+}
+
+// Status returns the frame's trailer: the tab's status for its rows, then the counts of rows that a scrolled table hides above and below.
 func (l *lister) Status() string {
 	var parts []string
 	if l.status != nil {
@@ -1400,42 +1572,51 @@ func (l *lister) Status() string {
 	return strings.Join(parts, " "+l.env.Theme.Glyphs.Sep+" ")
 }
 
-// Cursor in the filter bar while it takes typing, otherwise at the end of the cell being typed into, the start of the row input while it is
-// empty
+// Cursor returns the terminal cursor: in the filter field while it takes typing, otherwise at the caret in the cell or typed row being
+// typed into.
 func (l *lister) Cursor() *tea.Cursor {
 	if l.bar.Active() && l.barred && l.edit == nil && l.capture == nil && l.ask == nil {
 		return tea.NewCursor(l.bar.CursorX(), l.barY)
 	}
-	col, n := -1, 0
-	switch {
-	case l.edit != nil:
-		col, n = l.edit.col, ansi.StringWidth(string([]rune(l.edit.in.Value())[:l.edit.in.Cursor()]))
-	case l.typing():
-		col, n = l.input.col, ansi.StringWidth(string([]rune(l.input.text)[:l.input.field().Cursor()]))
-	}
-	if col < 0 {
+	ed := l.cell()
+	if ed == nil || l.grid == nil || l.index() < 0 {
 		return nil
 	}
-	col += l.shift
-	if col >= len(l.xs) || l.widths[col] == 0 {
+	// The caret sits where the grid paints it in the cursor row's lines, and a typed row that a tall foot covers hides it
+	x, line := l.grid.EditSpot(*ed, l.grid.Height(l.data.rows[l.index()]))
+	y := l.lead + l.head + l.selY + line
+	if x < 0 || y >= l.sight || l.selY+line >= len(l.lineRows) || l.lineRows[l.selY+line] != l.sel {
 		return nil
 	}
-	y := l.lead + l.head + l.selY
-	x := space.Lead + l.xs[col] + min(n, max(l.widths[col]-1, 0))
 	return tea.NewCursor(x, y)
 }
 
-// Buttons of the table now: the answers to a question, the way out of a key capture, otherwise what can be done with the row under the
-// cursor
+// Hints returns the table's buttons now: the answers to a question, the way out of a key capture, and otherwise the actions for the
+// cursor's row.
 func (l *lister) Hints() []wm.Hint {
+	if hints, up := l.prompt(); up {
+		return hints
+	}
+	return l.buttons()
+}
+
+// prompt returns the buttons of the question, the key capture or the cell edit that has the keys ahead of the rows: the answers to the
+// question, the way out of the capture, and no buttons for the edit. It reports false while the rows have the keys.
+func (l *lister) prompt() ([]wm.Hint, bool) {
 	switch {
 	case l.capture != nil:
-		return []wm.Hint{{Action: "capture.cancel"}}
+		return []wm.Hint{{Action: "capture.cancel"}}, true
 	case l.ask != nil:
-		return l.ask.hints()
+		return l.ask.hints(), true
 	case l.edit != nil:
-		return nil
+		return nil, true
 	}
+	return nil, false
+}
+
+// buttons returns the buttons for the cursor's row: the list's own buttons for the row, otherwise every action of the list's context that
+// the list has for the row.
+func (l *lister) buttons() []wm.Hint {
 	if l.hints != nil {
 		return l.hints(l, l.index())
 	}
@@ -1451,9 +1632,10 @@ func (l *lister) Hints() []wm.Hint {
 	return out
 }
 
-// Rows the detail pane keeps out of h at width w: as many as the longest detail of a row wraps to, so the table holds still while the
-// cursor moves, up to detailRows and half of h, none while the pane is closed. The details are measured again only once the spec may say
-// something else or the columns were laid out again, and a detail that says what it said before keeps what it wrapped to
+// paneRows returns the rows that the detail pane keeps out of h body rows at width w: the line count of the longest wrapped row detail,
+// with the left columns' cells, so the table holds still while the cursor moves, up to detailRows and half of h, and
+// none while the pane is closed. The details are measured again only after the spec may say something else or the columns were laid out
+// again, and an unchanged detail keeps its wrapped lines.
 func (l *lister) paneRows(w, h int) int {
 	if !l.detailShown() {
 		return 0
@@ -1465,14 +1647,13 @@ func (l *lister) paneRows(w, h int) int {
 			copy(needs, l.needs)
 			l.needs = needs
 		}
-		// A long table keeps what each detail wrapped to by where its lines are kept, and lets go of all of it once that holds far more
-		// than the rows there are
+		// A long table keeps each wrapped detail by its address in memory, and clears them all once it keeps far more details than rows
 		long := len(l.data.rows) >= keptFrom
 		if !long || len(l.wraps) > 2*len(l.data.rows)+knownSpare {
 			clear(l.wraps)
 		}
 		for i := range l.data.rows {
-			lines := l.detail(i)
+			lines := l.told(i, w)
 			if n := l.needs[i]; !n.ok || n.w != w || !slices.Equal(n.lines, lines) {
 				l.needs[i] = l.needOf(lines, w, long)
 			}
@@ -1484,8 +1665,8 @@ func (l *lister) paneRows(w, h int) int {
 	return min(l.need, detailRows, max(h/2, 1))
 }
 
-// Lines a detail wraps to at the width. In a long table a detail the spec hands back as the very lines it said before, for whatever row
-// it says them now, is not wrapped again, so a long list put in another order measures its details with a lookup a row
+// needOf returns a detail's wrapped lines at the width. In a long table, a detail that the spec returns as the very same lines, for any
+// row, is not wrapped again, so a long list in another order measures its details with one lookup per row.
 func (l *lister) needOf(lines []string, w int, long bool) needShot {
 	if long && len(lines) > 0 {
 		if had, ok := l.wraps[&lines[0]]; ok && had.w == w && slices.Equal(had.lines, lines) {
@@ -1502,8 +1683,11 @@ func (l *lister) needOf(lines []string, w int, long bool) needShot {
 	return shot
 }
 
-func toggleDetail(l *lister, i int) tea.Cmd {
-	l.expanded = !l.expanded
+// toggleDetail closes the detail pane when it is open, and opens it otherwise. A pane that columns that left the width opened on its own
+// stays closed after this until it is opened again.
+func toggleDetail(l *lister, _ int) tea.Cmd {
+	open := !l.paneOpen()
+	l.expanded, l.shut = open, !open
 	l.rev++
 	return nil
 }

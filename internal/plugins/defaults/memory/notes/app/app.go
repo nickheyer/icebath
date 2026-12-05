@@ -41,7 +41,7 @@ func line(call toolsapp.Call) string {
 
 // What became of the write: the entries it added, changed and removed as the lines of a diff under how full the file is now, a write held
 // for the user, or what the tool told the user in place of the reply
-func result(call toolsapp.Call, _ int, look theme.Theme) *toolsapp.Shown {
+func result(call toolsapp.Call, width int, look theme.Theme) *toolsapp.Shown {
 	if call.Failed {
 		return toolsapp.Failure(call, look)
 	}
@@ -61,15 +61,23 @@ func result(call toolsapp.Call, _ int, look theme.Theme) *toolsapp.Shown {
 	if r.Staged {
 		return &toolsapp.Shown{Head: render.Warm("Waits for you on the Memory screen", look)}
 	}
+	// A long entry wraps under its own text, past its + or - mark
 	var rows []string
-	for _, added := range r.Added {
-		rows = append(rows, render.Good("+ "+strs.Line(added), look))
+	added := func(text string) {
+		rows = append(rows, render.Item(render.Good("+", look), []string{render.Good(strs.Line(text), look)}, width)...)
+	}
+	removed := func(text string) {
+		rows = append(rows, render.Item(render.Bad("-", look), []string{render.Bad(strs.Line(text), look)}, width)...)
+	}
+	for _, entry := range r.Added {
+		added(entry)
 	}
 	for _, patch := range r.Patched {
-		rows = append(rows, render.Bad("- "+strs.Line(patch.Before), look), render.Good("+ "+strs.Line(patch.After), look))
+		removed(patch.Before)
+		added(patch.After)
 	}
-	for _, removed := range r.Removed {
-		rows = append(rows, render.Bad("- "+strs.Line(removed), look))
+	for _, entry := range r.Removed {
+		removed(entry)
 	}
 	if len(rows) == 0 {
 		return told(call, look)

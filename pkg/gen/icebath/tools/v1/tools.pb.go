@@ -21,7 +21,7 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
-// A toolset of a profile: one its tools make by naming it, a composite made of others, or a person's own
+// A toolset of a profile: one its tools make by naming it, a composite made of others, or a user's own
 type Set struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Name  string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
@@ -31,9 +31,9 @@ type Set struct {
 	Members []string `protobuf:"bytes,4,rep,name=members,proto3" json:"members,omitempty"`
 	// Tools it comes to, by name
 	Tools []string `protobuf:"bytes,5,rep,name=tools,proto3" json:"tools,omitempty"`
-	// Left off every place until a person turns it on there
+	// Left off every place until a user turns it on there
 	Off bool `protobuf:"varint,6,opt,name=off,proto3" json:"off,omitempty"`
-	// Made by the person in the settings
+	// Made by the user in the settings
 	Own bool `protobuf:"varint,7,opt,name=own,proto3" json:"own,omitempty"`
 	// A toolset of a plugin, an extension or an MCP server that no toolset icebath declares names, which the open places take
 	Loose bool `protobuf:"varint,8,opt,name=loose,proto3" json:"loose,omitempty"`
@@ -193,7 +193,7 @@ func (x *Reached) GetFrom() string {
 // A place whose sessions get tools, such as a chat app or scheduled jobs, and what they get
 type Place struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Name its sessions record as their source, such as telegram, and what a person calls it
+	// Name its sessions record as their source, such as telegram, and what a user calls it
 	Name  string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
 	Title string `protobuf:"bytes,2,opt,name=title,proto3" json:"title,omitempty"`
 	About string `protobuf:"bytes,3,opt,name=about,proto3" json:"about,omitempty"`
@@ -205,7 +205,7 @@ type Place struct {
 	// Toolsets it gets beside its toolset, and those it goes without whatever brings them
 	Adds   []string `protobuf:"bytes,7,rep,name=adds,proto3" json:"adds,omitempty"`
 	Leaves []string `protobuf:"bytes,8,rep,name=leaves,proto3" json:"leaves,omitempty"`
-	// What a person turned on and off there
+	// What a user turned on and off there
 	On  []string `protobuf:"bytes,9,rep,name=on,proto3" json:"on,omitempty"`
 	Off []string `protobuf:"bytes,10,rep,name=off,proto3" json:"off,omitempty"`
 	// Tools it holds, each with where it comes from
@@ -334,7 +334,7 @@ type ArrangeRequest struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	Place   string                 `protobuf:"bytes,2,opt,name=place,proto3" json:"place,omitempty"`
-	// Toolset the place starts from, the one it comes with when empty; kept as it is when not set
+	// Toolset the place starts from, the one it comes with when empty. Kept as it is when not set
 	Base *string `protobuf:"bytes,3,opt,name=base,proto3,oneof" json:"base,omitempty"`
 	// Toolsets, composites and tools to turn on or off there, as on says
 	Turn []string `protobuf:"bytes,4,rep,name=turn,proto3" json:"turn,omitempty"`
@@ -419,7 +419,7 @@ func (x *ArrangeRequest) GetReset_() bool {
 
 type ArrangeResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// What to tell the person
+	// What to tell the user
 	Said          string `protobuf:"bytes,1,opt,name=said,proto3" json:"said,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -476,16 +476,16 @@ type Tool struct {
 	Subject string `protobuf:"bytes,7,opt,name=subject,proto3" json:"subject,omitempty"`
 	// Turned off for the profile
 	Disabled bool `protobuf:"varint,8,opt,name=disabled,proto3" json:"disabled,omitempty"`
-	// What the tool lets the agent do, in a phrase written for a person; the description is written for the model
+	// What the tool lets the agent do, in a phrase written for a person. The description is written for the model
 	About string `protobuf:"bytes,9,opt,name=about,proto3" json:"about,omitempty"`
 	// Heading the app lists the tool under, the title of its group
 	Group string `protobuf:"bytes,10,opt,name=group,proto3" json:"group,omitempty"`
-	// What it lacks to run, in a person's words, empty when it can run
+	// What it lacks to run, in a user's words, empty when it can run
 	Lacks string `protobuf:"bytes,11,opt,name=lacks,proto3" json:"lacks,omitempty"`
-	// View the app shows its calls with, for a tool of a kind whose calls all show one way, such as those of MCP servers; the view of its own
+	// View the app shows its calls with, for a tool of a kind whose calls all show one way, such as those of MCP servers. The view of its own
 	// name when empty
 	View string `protobuf:"bytes,12,opt,name=view,proto3" json:"view,omitempty"`
-	// Why tool search finds it rather than every message carrying it, in a person's words, such as "A tool of the github MCP server"; empty
+	// Why tool search finds it rather than every message carrying it, in a user's words, such as "A tool of the github MCP server"; empty
 	// for a tool sent with every message
 	Search        string `protobuf:"bytes,13,opt,name=search,proto3" json:"search,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -771,7 +771,7 @@ type Group struct {
 	Title string                 `protobuf:"bytes,1,opt,name=title,proto3" json:"title,omitempty"`
 	// On, Off, or how many of how many are on, such as 3 of 4 on
 	State string `protobuf:"bytes,2,opt,name=state,proto3" json:"state,omitempty"`
-	// How many that are on can't run, such as 1 can't run; empty for none
+	// How many that are on can't run, such as 1 can't run. Empty for none
 	Note    string     `protobuf:"bytes,3,opt,name=note,proto3" json:"note,omitempty"`
 	Blocked []*Blocked `protobuf:"bytes,4,rep,name=blocked,proto3" json:"blocked,omitempty"`
 	// Settings sections that hold the options of its tools: the first one's listed on its page, each other one a row that opens its own
@@ -937,7 +937,7 @@ type ListResponse struct {
 	Tools     []*Tool                `protobuf:"bytes,1,rep,name=tools,proto3" json:"tools,omitempty"`
 	Groups    []*Group               `protobuf:"bytes,2,rep,name=groups,proto3" json:"groups,omitempty"`
 	Searching *Searching             `protobuf:"bytes,3,opt,name=searching,proto3" json:"searching,omitempty"`
-	// Every toolset of the profile, composites and the person's own among them, then every place with what it gets
+	// Every toolset of the profile, composites and the user's own among them, then every place with what it gets
 	Sets   []*Set   `protobuf:"bytes,4,rep,name=sets,proto3" json:"sets,omitempty"`
 	Places []*Place `protobuf:"bytes,5,rep,name=places,proto3" json:"places,omitempty"`
 	// What is wrong with the toolsets of the profile, each a sentence
@@ -1320,7 +1320,7 @@ func (x *TurnRequest) GetOn() bool {
 
 type TurnResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// What to tell the person, such as "Read is now off."
+	// What to tell the user, such as "Read is now off."
 	Said string `protobuf:"bytes,1,opt,name=said,proto3" json:"said,omitempty"`
 	// Titles of the tools turned, and the words that named none
 	Turned        []string `protobuf:"bytes,2,rep,name=turned,proto3" json:"turned,omitempty"`

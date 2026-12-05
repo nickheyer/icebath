@@ -13,33 +13,41 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Bounds of a view hooks are handed: how deep it nests, how long its texts and lists run
+// caps bounds a view hooks are handed: how deep it nests, and how long its texts and lists run. A zero field leaves that part unbounded.
 type caps struct{ depth, text, items int }
 
-// Bounds tried in turn until the view fits the size limit
+// tried lists the bounds tried in turn when a view runs past the hooks.payload_max_chars limit the user set.
 var tried = []caps{{depth: 8, text: 8000, items: 200}, {depth: 8, text: 1000, items: 50}}
 
-// Keys whose values are credentials, never handed to a hook
+// sensitive lists the keys with credential values, which are never passed to a hook.
 var sensitive = strs.Set("api_key", "authorization", "proxy_authorization", "cookie", "set_cookie")
 
-// View of a request or response as hooks are handed it: plain JSON data, credentials masked, texts, lists and nesting bounded, tighter bounds
-// tried when it runs past hooks.payload_max_chars and a preview of it past that
+// Sanitize returns a request or response for hooks: plain JSON data with credentials masked. The view is complete unless it runs past the
+// hooks.payload_max_chars limit the user set. Then tighter bounds are tried in turn, and past those the view is a preview. The data marks
+// each cut: a text ends with the count of cut characters, a list or object gets a _truncated_items count, and a preview has _truncated set.
 func Sanitize(cfg *config.Config, value any) any {
 	limit := cfg.GetInt(hooksconfig.PayloadMaxChars)
 	data, err := json.Marshal(value)
 	if err != nil {
-		return strs.Head(fmt.Sprint(value), limit)
+		return limited(fmt.Sprint(value), limit)
 	}
 	var plain any
 	if json.Unmarshal(data, &plain) != nil {
-		return strs.Head(string(data), limit)
+		return limited(string(data), limit)
+	}
+	masked := bounded(plain, 0, caps{})
+	if limit <= 0 {
+		return masked
 	}
 	encoded := ""
-	for _, c := range tried {
-		view := bounded(plain, 0, c)
+	for _, c := range append([]caps{{}}, tried...) {
+		view := masked
+		if c != (caps{}) {
+			view = bounded(plain, 0, c)
+		}
 		text, err := json.Marshal(view)
 		if err != nil {
-			return strs.Head(fmt.Sprint(view), limit)
+			return limited(fmt.Sprint(view), limit)
 		}
 		if encoded = string(text); utf8.RuneCountInString(encoded) <= limit {
 			return view
@@ -48,21 +56,29 @@ func Sanitize(cfg *config.Config, value any) any {
 	return map[string]any{"_truncated": true, "original_type": kindOf(plain), "preview": strs.Head(encoded, limit)}
 }
 
-// Value cut to the bounds, credentials masked
+// limited returns the text whole when no limit is set, otherwise at most limit characters of it.
+func limited(text string, limit int) string {
+	if limit <= 0 {
+		return text
+	}
+	return strs.Head(text, limit)
+}
+
+// bounded returns the value cut to the bounds, with credentials masked.
 func bounded(value any, depth int, c caps) any {
-	if depth > c.depth {
+	if c.depth > 0 && depth > c.depth {
 		return fmt.Sprintf("<%s depth limit>", kindOf(value))
 	}
 	switch v := value.(type) {
 	case string:
-		if dropped := utf8.RuneCountInString(v) - c.text; dropped > 0 {
+		if dropped := utf8.RuneCountInString(v) - c.text; c.text > 0 && dropped > 0 {
 			return strs.Head(v, c.text) + fmt.Sprintf("...[truncated %d chars]", dropped)
 		}
 		return v
 	case map[string]any:
 		out := map[string]any{}
 		for i, key := range slices.Sorted(maps.Keys(v)) {
-			if i >= c.items {
+			if c.items > 0 && i >= c.items {
 				out["_truncated_items"] = len(v) - c.items
 				break
 			}
@@ -74,12 +90,16 @@ func bounded(value any, depth int, c caps) any {
 		}
 		return out
 	case []any:
-		out := make([]any, 0, min(len(v), c.items)+1)
-		for _, item := range v[:min(len(v), c.items)] {
+		kept := v
+		if c.items > 0 {
+			kept = v[:min(len(v), c.items)]
+		}
+		out := make([]any, 0, len(kept)+1)
+		for _, item := range kept {
 			out = append(out, bounded(item, depth+1, c))
 		}
-		if len(v) > c.items {
-			out = append(out, map[string]any{"_truncated_items": len(v) - c.items})
+		if len(kept) < len(v) {
+			out = append(out, map[string]any{"_truncated_items": len(v) - len(kept)})
 		}
 		return out
 	}

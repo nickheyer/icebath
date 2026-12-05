@@ -53,7 +53,7 @@ var byteUnits = map[string]float64{
 	"t": 1 << 40, "tib": 1 << 40, "tb": 1e12,
 }
 
-// Refusals for typed text that spells no value
+// Refusals for typed text that does not spell a value
 var (
 	errNoLength = errors.New("Type a length of time in s, m or h.")
 	errNoShare  = errors.New("Type a percent.")
@@ -95,7 +95,7 @@ func InputOf(value any, counts string, unit time.Duration) (text, tag string) {
 
 // Typed returns the value to store for text typed into a number input, or a length input when unit is not 0.
 // A share takes a percent, a size a unit such as MiB, and a bare number counts in the tag InputOf gave.
-// Blank text and a reference come back unchanged. It errs only for text that spells no value.
+// Blank text and a reference come back unchanged. It returns an error only for text that is not a valid value.
 func Typed(text, counts string, unit time.Duration, tag string) (any, error) {
 	trimmed := strings.TrimSpace(text)
 	if trimmed == "" || Referencing(trimmed) {

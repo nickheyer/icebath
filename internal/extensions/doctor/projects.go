@@ -36,10 +36,10 @@ func (p projects) run(_ context.Context, cfg *config.Config) ([]doctor.Finding, 
 	for _, a := range agreements {
 		dir, name := a.Dir, a.Name
 		if !fsx.IsDir(dir) {
-			out = append(out, doctor.Finding{Status: doctor.Note, Text: "What you said of " + name + " of a project is kept, and its folder is gone",
+			out = append(out, doctor.Finding{Status: doctor.Note, Text: "The project extension " + name + " has saved choices, but its folder is missing",
 				Detail: dir, Key: "gone:" + dir, Fix: "Let the doctor forget it.",
 				Repair: func(context.Context) (string, error) {
-					return "Forgot what you said of " + name, host.ForgetPlace(cfg, dir)
+					return "Forgot your choices for " + name, host.ForgetPlace(cfg, dir)
 				}})
 			continue
 		}

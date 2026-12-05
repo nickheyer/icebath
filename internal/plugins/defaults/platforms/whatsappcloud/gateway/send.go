@@ -31,8 +31,9 @@ const (
 	heldFor    = 30 * 24 * time.Hour
 )
 
-// How much of the message that waits the template carries in its variable, short enough for the rest of the template's text to fit the
-// 1024 characters WhatsApp shows of it
+// templateText is how much of the waiting message the reminder template carries in its variable. WhatsApp's documented limit for a
+// template body is 1,024 characters including its variables, so the variable keeps room for the template's own text. A variable can't be
+// split, so the text is cut at this limit with "...". The waiting message itself is sent in full once the user writes.
 const templateText = 512
 
 // Largest file of each kind of message WhatsApp takes, a sticker that moves taking more than one that stands still
@@ -139,7 +140,7 @@ func shown(to string) string {
 // message waits for it. Without a template nothing waits, so the refusal says why the message did not go
 func (n *number) hold(to string, item pending) error {
 	if n.template == "" {
-		return gateway.Refuse(fmt.Errorf("WhatsApp takes no message to %s now, as more than 24 hours passed since they last wrote. Set "+
+		return gateway.Refuse(fmt.Errorf("WhatsApp does not accept a message to %s now, because more than 24 hours passed since they last wrote. Set "+
 			"Template in /settings whatsapp business to have an approved template sent then, and the message sent once they write back.",
 			shown(to)))
 	}
@@ -152,12 +153,12 @@ func (n *number) hold(to string, item pending) error {
 		return gateway.ErrOffline
 	case len(queue) >= heldMost:
 		n.mu.Unlock()
-		return gateway.Refuse(fmt.Errorf("WhatsApp takes no message to %s until they write again, and %d messages wait for that already.",
+		return gateway.Refuse(fmt.Errorf("WhatsApp does not accept a message to %s until they write again, and %d messages are already waiting.",
 			shown(to), heldMost))
 	case len(queue) == 0 && len(n.held) >= heldPeople:
 		n.mu.Unlock()
-		return gateway.Refuse(fmt.Errorf("WhatsApp takes no message to %s until they write again, and messages wait for %d other people "+
-			"already.", shown(to), heldPeople))
+		return gateway.Refuse(fmt.Errorf("WhatsApp does not accept a message to %s until they write again, and messages are already waiting for %d other "+
+			"people.", shown(to), heldPeople))
 	}
 	at, _ := slices.BinarySearchFunc(queue, item.Order, func(p pending, order int64) int { return cmp.Compare(p.Order, order) })
 	n.held[to] = slices.Insert(queue, at, item)
@@ -256,7 +257,7 @@ func (n *number) flush(to string, queue []pending, done chan struct{}) {
 	}()
 	for i, item := range queue {
 		if time.Since(item.At) > heldFor {
-			n.link.Log().Warn().Str("chat", to).Msg("A message waited too long for the user to write again, so it was let go")
+			n.link.Log().Warn().Str("chat", to).Msg("A message waited too long for the user to write again, so it was dropped")
 			continue
 		}
 		id, err := n.post(ctx, item.Message)
@@ -296,7 +297,7 @@ func (n *number) save() {
 	n.mu.Unlock()
 	if none {
 		if err := os.Remove(n.keeping()); err != nil && !errors.Is(err, os.ErrNotExist) {
-			n.link.Log().Warn().Err(err).Msg("The file of the messages that waited for people could not be removed")
+			n.link.Log().Warn().Err(err).Msg("The waiting messages file could not be removed")
 		}
 		return
 	}
@@ -436,10 +437,12 @@ func groups(choices []gateway.Button, listed bool) [][]gateway.Button {
 	return out
 }
 
-// Text with choices under it as WhatsApp takes them: up to three as buttons unless they are a list to pick from, otherwise a list of up to
-// ten rows, a choice whose words are longer than a row's title shown whole beneath it
+// interactive lays out text with choices under it: up to three as buttons unless they are a list to pick from, otherwise a list of up to
+// ten rows, with a choice longer than a row's title also shown beneath it. Send keeps the text within WhatsApp's 1,024 character body
+// limit by sending a longer text on its own first. A label can't be split, so one over WhatsApp's documented limit (20 characters for a
+// reply button, 24 for a row title, 72 for a row description) is cut at it with "...".
 func interactive(text string, choices []gateway.Button, listed bool) map[string]any {
-	body := map[string]any{"text": strs.Fit(text, bodyLimit, "...")}
+	body := map[string]any{"text": text}
 	if !listed && len(choices) <= mostButtons {
 		var buttons []map[string]any
 		for _, choice := range choices {
@@ -484,7 +487,7 @@ func shape(file gateway.File) (shaped, error) {
 		how.kind = "document"
 	}
 	if size > largest["document"] {
-		return shaped{}, gateway.Refuse(fmt.Errorf("%s is %s, more than the %s WhatsApp takes of a file.", how.name,
+		return shaped{}, gateway.Refuse(fmt.Errorf("%s is %s, over WhatsApp's %s limit for a file.", how.name,
 			strs.Size(float64(size)), strs.Size(float64(largest["document"]))))
 	}
 	return how, nil
@@ -541,7 +544,7 @@ func animated(name string) bool {
 	return string(head[0:4]) == "RIFF" && string(head[8:12]) == "WEBP" && string(head[12:16]) == "VP8X" && head[20]&0x02 != 0
 }
 
-// Sends one file as shaped: by its address when it has one, which WhatsApp reads itself, otherwise uploaded first
+// file sends one shaped file by its URL when the file has a URL, which WhatsApp fetches directly, and otherwise uploads the file first
 func (n *number) file(ctx context.Context, to string, out gateway.Outgoing, file gateway.File, how shaped, caption string) (string, error) {
 	item := map[string]any{}
 	posted := gateway.File{Kind: file.Kind, Name: how.name, MIME: how.mime, Caption: caption}
@@ -600,7 +603,7 @@ func (n *number) upload(ctx context.Context, file gateway.File, how shaped) (str
 		return "", err
 	}
 	if uploaded.ID == "" {
-		return "", errors.New("WhatsApp took the file and named no id for it, so it can't be sent.")
+		return "", errors.New("WhatsApp accepted the file but did not return its id, so it can't be sent.")
 	}
 	return uploaded.ID, nil
 }
@@ -621,7 +624,7 @@ func (n *number) Typing(ctx context.Context, place gateway.Chat) error {
 	_, err := n.post(ctx, map[string]any{"messaging_product": "whatsapp", "status": "read", "message_id": last,
 		"typing_indicator": map[string]any{"type": "text"}})
 	if err != nil {
-		// WhatsApp marks no message read that is older than 30 days, which it refuses with 131009
+		// WhatsApp refuses to mark a message older than 30 days as read, with error 131009
 		n.link.Log().Debug().Str("chat", to).Err(err).Msg("WhatsApp did not show that the number is writing")
 	}
 	return err

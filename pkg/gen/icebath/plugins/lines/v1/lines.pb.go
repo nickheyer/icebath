@@ -31,7 +31,7 @@ type RunRequest struct {
 	Line    string `protobuf:"bytes,3,opt,name=line,proto3" json:"line,omitempty"`
 	// Folder of a window that has no session yet
 	Folder string `protobuf:"bytes,4,opt,name=folder,proto3" json:"folder,omitempty"`
-	// The person's shell, the server's own when empty or not found there
+	// The user's shell, the server's own when empty or not found there
 	Shell         string `protobuf:"bytes,5,opt,name=shell,proto3" json:"shell,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -191,11 +191,11 @@ type Line struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Time    *timestamppb.Timestamp `protobuf:"bytes,1,opt,name=time,proto3" json:"time,omitempty"`
 	Command string                 `protobuf:"bytes,2,opt,name=command,proto3" json:"command,omitempty"`
-	// What it printed, its secrets masked; only its end when it printed more than is kept
+	// What it printed, its secrets masked. Only its end when it printed more than is kept
 	Output string `protobuf:"bytes,3,opt,name=output,proto3" json:"output,omitempty"`
 	Cut    bool   `protobuf:"varint,4,opt,name=cut,proto3" json:"cut,omitempty"`
 	Code   int32  `protobuf:"varint,5,opt,name=code,proto3" json:"code,omitempty"`
-	// The person stopped it
+	// The user stopped it
 	Stopped bool `protobuf:"varint,6,opt,name=stopped,proto3" json:"stopped,omitempty"`
 	// Why it could not run, empty when it ran
 	Error         string `protobuf:"bytes,7,opt,name=error,proto3" json:"error,omitempty"`

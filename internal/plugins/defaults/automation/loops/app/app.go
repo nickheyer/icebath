@@ -134,7 +134,7 @@ func (p *page) open(argument string) tea.Cmd {
 		Context: cards.HubContext,
 		Shared:  []string{loopsContext},
 		Primary: "hub.use",
-		Columns: []render.Column{{}, {}, {}},
+		Columns: []render.Column{{}, {Flex: 1}, {}, {}},
 		// The rows are made again only once the loops or the look changed, and once a second for when each comes back next, the very rows
 		// handed back while they read the same
 		Rows: func() [][]string {
@@ -147,7 +147,7 @@ func (p *page) open(argument string) tea.Cmd {
 			})
 		},
 		Group: func(i int) string {
-			return cmp.Or(p.loops[i].GetTitle(), "Session "+strs.Head(p.loops[i].GetSession(), 8))
+			return cmp.Or(p.loops[i].GetTitle(), "Session "+p.loops[i].GetSession())
 		},
 		Detail: func(i int) []string {
 			if i < 0 || i >= len(p.loops) {
@@ -155,12 +155,18 @@ func (p *page) open(argument string) tea.Cmd {
 			}
 			return p.detail(p.loops[i])
 		},
+		Facts: func(i int) []render.Fact {
+			if i < 0 || i >= len(p.loops) {
+				return nil
+			}
+			return loopFacts(p.loops[i])
+		},
 		Empty: func() string {
 			if !p.loaded {
-				// The spinner along the bottom tells of the first read
+				// The hub's foot shows the first read's spinner.
 				return ""
 			}
-			return tui.Waiting(p.loaded, p.err, "No loops yet. Create one in a session with /loop or /heartbeat, or add one to the focused session.")
+			return tui.Waiting(p.loaded, p.err, "No loops yet.")
 		},
 		OnFocus: func(*cards.List) tea.Cmd { return p.watch() },
 		Free:    map[string]bool{"hub.add": true, "hub.refresh": true},
@@ -219,7 +225,7 @@ func (p *page) open(argument string) tea.Cmd {
 
 // What a user calls the session of a loop
 func named(loop *loopsv1.Loop) string {
-	return cmp.Or(loop.GetTitle(), "the session "+strs.Head(loop.GetSession(), 8))
+	return cmp.Or(loop.GetTitle(), "the session "+loop.GetSession())
 }
 
 // Time of a stamp, zero for none
@@ -250,32 +256,34 @@ func (p *page) cells(loop *loopsv1.Loop) []string {
 	default:
 		state = render.Good(t.Glyphs.Active+" On", t)
 	}
-	return []string{kind + ": " + strs.Clip(loop.GetPrompt(), 60), render.Dim(loop.GetCadence(), t), state}
+	return []string{kind, strs.Line(loop.GetPrompt()), render.Dim(loop.GetCadence(), t), state}
 }
 
-// Lines under the list about a loop
+// detail returns the lines under the list about a loop: why it stopped, then its full prompt a block apart. Its facts follow.
 func (p *page) detail(loop *loopsv1.Loop) []string {
-	t := p.kit.Env.Theme
+	var reason []string
+	if loop.GetReason() != "" {
+		reason = []string{render.Warm(strs.Full(loop.GetReason()), p.kit.Env.Theme)}
+	}
+	return render.Blocks(reason, strings.Split(render.Untab(loop.GetPrompt()), "\n"))
+}
+
+// loopFacts returns a loop's labeled values: its wakeups, its last wakeup and the condition that ends it.
+func loopFacts(loop *loopsv1.Loop) []render.Fact {
 	runs := strs.Count(int(loop.GetRuns()), "wakeup")
 	if loop.GetTimes() > 0 {
 		runs = strconv.Itoa(int(loop.GetRuns())) + " of " + strs.Count(int(loop.GetTimes()), "wakeup")
 	}
-	facts := []string{runs}
-	if last := timeOf(loop.GetLast()); !last.IsZero() {
-		facts = append(facts, "last "+render.Relative(last))
+	last := ""
+	if at := timeOf(loop.GetLast()); !at.IsZero() {
+		last = render.Relative(at)
 	}
-	lines := []string{render.Dim(strings.Join(facts, " · "), t)}
-	if loop.GetUntil() != "" {
-		lines = append(lines, "Ends when this is true: "+loop.GetUntil())
-	}
-	if loop.GetReason() != "" {
-		lines = append(lines, render.Warm(strs.Full(loop.GetReason()), t))
-	}
-	return append(lines, "", loop.GetPrompt())
+	return []render.Fact{{Label: "Wakeups", Value: runs}, {Label: "Last", Value: last}, {Label: "Ends when", Value: loop.GetUntil()}}
 }
 
-// Reads the loops again, then runs then. A read that answers after one asked later is dropped, and one that answers the loops the list holds
-// changes nothing
+// load reads the loops again, then runs then. A read that answers after a later read was asked is dropped, and a read that returns
+// unchanged loops changes nothing. A failed read raises its reason once as a toast: a read the user asked for, or the first
+// failure after a good read, so the watch's reads do not repeat it.
 func (p *page) load(then func() tea.Cmd) tea.Cmd {
 	p.asked++
 	at := p.asked
@@ -288,13 +296,13 @@ func (p *page) load(then func() tea.Cmd) tea.Cmd {
 			var cmds []tea.Cmd
 			if at > p.heard {
 				p.heard = at
+				asked := p.reading
 				if p.reading {
 					p.reading = false
 					p.hub.Quiet()
-					// The loops read before stay, and why they could not be read again is said along the bottom
-					if err != nil && len(p.loops) > 0 {
-						cmds = append(cmds, p.hub.Fail(tui.Reason(err)))
-					}
+				}
+				if err != nil && (asked || p.err == nil) {
+					cmds = append(cmds, p.hub.Fail(tui.Reason(err)))
 				}
 				changed := err != nil || p.err != nil || !same || p.listed != before
 				p.loaded, p.err = true, err
@@ -348,8 +356,7 @@ func (p *page) change(loop *loopsv1.Loop, busy string,
 	return tui.Call(p.hub, func() (*loopsv1.ChangeResponse, error) {
 		return call(p.kit.Env.Ctx, &loopsv1.LoopRequest{Profile: p.profile, Session: loop.GetSession(), Kind: loop.GetKind()})
 	}, func(changed *loopsv1.ChangeResponse) tea.Cmd {
-		said, _, _ := strings.Cut(changed.GetMessage(), "\n")
-		return tea.Batch(p.hub.Done(said), p.load(nil))
+		return tea.Batch(p.hub.Done(changed.GetMessage()), p.load(nil))
 	})
 }
 
@@ -357,7 +364,7 @@ func (p *page) change(loop *loopsv1.Loop, busy string,
 func (p *page) add() tea.Cmd {
 	sessions := p.kit.Sessions()
 	if len(sessions) == 0 {
-		return p.hub.Fail("Open a session first, then add a loop to it here, or type /loop in it.")
+		return p.hub.Fail("A loop needs an open session. Open a session first.")
 	}
 	session := sessions[0]
 	if said := p.kit.RunBy(session, nil); said != "" {
@@ -367,27 +374,22 @@ func (p *page) add() tea.Cmd {
 		{ID: "kind", Label: "Kind", Kind: cards.FieldChoice, Value: kindLoop, Choices: []cards.Choice{
 			{Value: kindLoop, Label: "Loop"}, {Value: kindHeartbeat, Label: "Heartbeat"}},
 			Help: "A loop comes back again and again, a heartbeat each time the session sits idle."},
-		{ID: "prompt", Label: "Prompt", Required: true, Help: "What the agent does at each wakeup, or a slash command."},
-		{ID: "every", Label: "Every", Help: "How often it comes back. A heartbeat needs one."},
-		{ID: "times", Label: "Runs", Kind: cards.FieldNumber, More: true, Help: "How many wakeups a loop makes, then it ends."},
+		{ID: "prompt", Label: "Prompt", Required: true, Help: "Task for the agent at each wakeup, or a slash command."},
+		{ID: "every", Label: "Every", Help: "Interval between wakeups. Required for a heartbeat."},
+		{ID: "times", Label: "Runs", Kind: cards.FieldNumber, More: true, Help: "How many wakeups a loop makes, then it ends.",
+			Check: wholeNumber},
 		{ID: "until", Label: "Until", More: true, Help: "A condition that ends the loop when the agent's judge finds it true."},
 		{ID: "writable", Label: "Writable folders", Path: cards.PathFolder, More: true,
 			Help: "Folders separated by " + string(os.PathListSeparator) + "."},
 	}
 	form := cards.NewForm(p.kit.Env, cards.FormSpec{
 		Title:  "New loop",
-		Intro:  []string{"It runs in the focused session, " + strs.Head(session, 8) + "."},
+		Intro:  []string{"It runs in the focused session, " + session + "."},
 		Fields: fields,
 		Submit: "Set",
 		Done: func(f *cards.Form, values map[string]string) tea.Cmd {
-			times := 0
-			if text := strings.TrimSpace(values["times"]); text != "" {
-				n, err := strconv.Atoi(text)
-				if err != nil || n < 0 {
-					return p.hub.Fail("Runs must be a whole number, or empty for no end.")
-				}
-				times = n
-			}
+			// The field's check passed, so the text is empty or a whole number.
+			times, _ := strconv.Atoi(strings.TrimSpace(values["times"]))
 			every, prompt := strings.TrimSpace(values["every"]), strings.TrimSpace(values["prompt"])
 			p.hub.Busy("Setting it...")
 			// The form takes no second send until the answer comes, and stays as it was typed when the loop is refused
@@ -399,13 +401,23 @@ func (p *page) add() tea.Cmd {
 					if err != nil {
 						return p.hub.Fail(tui.Reason(err))
 					}
-					said, _, _ := strings.Cut(set.GetMessage(), "\n")
-					return tea.Batch(p.hub.PopTo(p.list), p.hub.Done(said), p.load(nil))
+					return tea.Batch(p.hub.PopTo(p.list), p.hub.Done(set.GetMessage()), p.load(nil))
 				}
 			})
 		},
 	})
 	return p.hub.Push(form)
+}
+
+// wholeNumber returns a field's problem when its text is neither empty nor a whole number.
+func wholeNumber(text string) string {
+	if text = strings.TrimSpace(text); text == "" {
+		return ""
+	}
+	if n, err := strconv.Atoi(text); err != nil || n < 0 {
+		return "not a whole number"
+	}
+	return ""
 }
 
 // Sets the loop or the heartbeat the form of a new one asks for on the session, off the UI loop

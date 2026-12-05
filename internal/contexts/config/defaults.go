@@ -12,7 +12,7 @@ func Register(cfg *config.Config, engines func(values *config.Config) []config.O
 	cfg.Register(config.Sections{{
 		Key:   Key,
 		Title: "Long sessions",
-		About: "Manage sessions that exceed the context window",
+		About: "Context window summaries and trimming",
 		Group: config.GroupSessions,
 		Order: 20,
 		Settings: []config.Setting{
@@ -40,6 +40,10 @@ func Register(cfg *config.Config, engines func(values *config.Config) []config.O
 				Entry: &config.Entry{Noun: "model", Name: "Model", Fields: []config.Setting{
 					{Title: "Start at", About: "How full the context window gets before older messages are summarized.", Default: StartShare,
 						Counts: config.Share, Least: config.Num(0.01), Most: config.Num(1)}}}},
+			{Key: ProviderStart, Title: "Provider start", About: "Use a provider's summarization threshold for its models instead of the Start at setting.",
+				Help: "A model listed under Start per model keeps its own threshold.", Default: true, Advanced: true},
+			{Key: ProviderStartNotice, Title: "Provider start notice", About: "Notify when a provider's threshold replaces the Start at setting.",
+				Default: true, Advanced: true},
 			{Key: ThresholdTokens, Title: "Token cap", About: "Token count that triggers summarization regardless of context percentage.",
 				Default: 0, Empty: true, Counts: "tokens", Least: config.Num(1), Advanced: true},
 			{Key: TargetRatio, Title: "Target size", About: "Target summary size as a fraction of the original context.", Default: 0.2,
@@ -84,10 +88,6 @@ func Register(cfg *config.Config, engines func(values *config.Config) []config.O
 				Counts: "replies", Least: config.Num(1), Advanced: true},
 			{Key: MicroDefragTokens, Title: "Running summary repack", About: "Running summary size that triggers recompression.",
 				Default: 2000, Counts: "tokens", Least: config.Num(1), Advanced: true},
-			{Key: CodexAutoraise, Title: "Codex threshold", About: "Summarize later for the newest Codex models, whose window is capped.",
-				Default: true, Advanced: true},
-			{Key: CodexAutoraiseNotice, Title: "Codex raise notice", About: "Notify when the summarization threshold is raised for Codex.",
-				Default: true, Advanced: true},
 			{Key: CodexNative, Title: "Codex compaction", About: "Use Codex compaction through the Responses API.", Default: false,
 				Advanced: true},
 			{Key: CodexCompactThreshold, Title: "Compaction threshold", About: "Context size that triggers Codex compaction.", Default: 0,

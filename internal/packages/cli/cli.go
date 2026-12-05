@@ -275,8 +275,8 @@ func remove(service packagesv1connect.PackageServiceClient) *cobra.Command {
 	return &cobra.Command{
 		Use:   "remove <names...>",
 		Short: "Remove programs from the profile",
-		Long: "Removes the programs you name from the profile. Its installs skip a program icebath installs by default once you remove it, until you " +
-			"install it by name. What no other profile uses is deleted from this computer.",
+		Long: "Removes the named programs from the profile. After you remove a default program, the profile's installs skip it until you " +
+			"install it by name. Programs not used by any other profile are deleted from this computer.",
 		Args: cobra.MinimumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return streamed(cmd, func(t *packagesv1.Terminal) (packagesv1connect.PackageServiceRemoveClientStream, error) {

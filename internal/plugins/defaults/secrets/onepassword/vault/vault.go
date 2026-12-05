@@ -98,9 +98,9 @@ func (m *manager) Unlock(ctx context.Context, master string) (string, error) {
 	}
 	token := strings.TrimSpace(out.Stdout)
 	if out.Code != 0 || token == "" {
-		detail := strs.Head(onepasswordsecrets.Scrub(out.Stderr), 200)
+		detail := onepasswordsecrets.Scrub(out.Stderr)
 		if detail == "" {
-			detail = "op gave no session token."
+			detail = "op did not return a session token."
 		}
 		return "", fmt.Errorf("1Password did not unlock: %s", strs.Sentence(detail))
 	}
@@ -126,7 +126,7 @@ func (m *manager) run(ctx context.Context, session string, args ...string) (stri
 		if m.service == "" && (strings.Contains(lowered, "session") || strings.Contains(lowered, "sign in") || strings.Contains(lowered, "not signed in")) {
 			return "", vault.ErrLocked
 		}
-		return "", fmt.Errorf("op stopped with an error: %s", strs.Sentence(strs.Head(detail, 200)))
+		return "", fmt.Errorf("op stopped with an error: %s", strs.Sentence(detail))
 	}
 	return out.Stdout, nil
 }

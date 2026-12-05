@@ -13,12 +13,10 @@ import (
 	"syscall"
 )
 
-// Most of what a hand-over left that it names. The count says the rest
-const leftNamed = 10
-
-// Gives the folder and everything below it that is not the owner's to the ids, -1 leaving an id: a link is never followed nor changed,
-// another file system never entered, and a file with more names than one that is not the owner's is left, as it may be another name of a
-// file outside the folder. How many entries changed hands, and what was left, a line a user reads
+// give transfers the folder and everything below it that the owner does not own to the ids, and -1 leaves an id unchanged. A link is never
+// followed or changed, another file system is never entered, and a file with several names that the owner does not own is skipped,
+// because it may be another name for a file outside the folder. It returns how many entries changed owner and, for the user, every entry
+// that did not.
 func give(dir string, uid, gid int) (int, string, error) {
 	top, err := os.Lstat(dir)
 	if err != nil {
@@ -73,12 +71,7 @@ func give(dir string, uid, gid int) (int, string, error) {
 	if len(left) == 0 {
 		return changed, "", nil
 	}
-	named := left[:min(len(left), leftNamed)]
-	line := strconv.Itoa(len(left)) + " entries were not changed: " + strings.Join(named, ", ")
-	if len(left) > leftNamed {
-		line += "; and " + strconv.Itoa(len(left)-leftNamed) + " more"
-	}
-	return changed, line + ".", nil
+	return changed, strconv.Itoa(len(left)) + " entries were not changed: " + strings.Join(left, ", ") + ".", nil
 }
 
 // Device of the file system an entry is on, zero when it can't be told

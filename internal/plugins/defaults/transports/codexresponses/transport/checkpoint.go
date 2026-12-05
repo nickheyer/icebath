@@ -10,7 +10,8 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Tokens of the user's messages and of the summaries before the newest compaction checkpoint that are sent after it
+// retainedUsers and retainedSummaries are the model's context budgets, in tokens, for the user's messages and the summaries before the
+// newest compaction checkpoint that are sent after it. The oldest user message that only partly fits is cut and ends with cutMark.
 const (
 	retainedUsers     = 64000
 	retainedSummaries = 32000
@@ -19,6 +20,9 @@ const (
 
 // Start of a summary icebath left in the session's messages when it compacted them itself
 const summaryStart = "[CONTEXT COMPACTION"
+
+// cutMark tells the model that the rest of a user message was left out to fit the budget
+const cutMark = "\n\n[The rest of this message was cut to fit the context.]"
 
 // Input built around the newest compaction checkpoint the provider handed back: the checkpoints, then the newest messages of the user and
 // summaries from before them within their budgets, then everything after. The input as it is when it holds no checkpoint
@@ -62,7 +66,7 @@ func pruneCheckpointed(input []any) []any {
 				continue
 			}
 			if head := strs.Head(text, users*charsPerToken); strings.TrimSpace(head) != "" {
-				kept = append(kept, map[string]any{"role": "user", "content": []map[string]any{{"type": "input_text", "text": head}}})
+				kept = append(kept, map[string]any{"role": "user", "content": []map[string]any{{"type": "input_text", "text": head + cutMark}}})
 			}
 			users = 0
 		}

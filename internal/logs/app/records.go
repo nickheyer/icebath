@@ -1,6 +1,7 @@
 package app
 
 import (
+	"cmp"
 	"context"
 	"slices"
 	"strings"
@@ -72,8 +73,7 @@ func (r *records) open(request *logsv1.ReadRequest) tea.Cmd {
 		Shared:  []string{recordsContext},
 		Primary: "hub.use",
 		Follow:  true,
-		Columns: []render.Column{{}, {}, {Max: 18}, {Flex: 1}},
-		Yield:   []int{2, 0},
+		Columns: []render.Column{{}, {}, {Rank: -1}, {Flex: 1, Rank: render.Stays}},
 		Rows:    r.table,
 		Words: func(i int) string {
 			if i < 0 || i >= len(r.rows) {
@@ -85,27 +85,17 @@ func (r *records) open(request *logsv1.ReadRequest) tea.Cmd {
 			if i < 0 || i >= len(r.rows) {
 				return nil
 			}
-			return detail(r.rows[i], r.kit.Env.Theme)
+			return recordLines(r.rows[i])
 		},
-		Intro:  r.intro,
+		Facts: func(i int) []render.Fact {
+			if i < 0 || i >= len(r.rows) {
+				return nil
+			}
+			return append(recordFacts(r.rows[i]), render.Fact{Label: "Files", Value: strings.Join(r.file.GetPaths(), ", ")})
+		},
+		// The filter and the follow sit in the frame's trailer and the log's name in the title, so no row moves when they change
 		Status: r.status,
-		Banner: func() string {
-			if r.err != nil {
-				return render.Bad(tui.Reason(r.err), r.kit.Env.Theme)
-			}
-			return ""
-		},
-		Empty: func() string {
-			switch {
-			case r.reading:
-				return cards.Loading
-			case r.err != nil:
-				return tui.Reason(r.err)
-			case r.file.GetWritten() == nil:
-				return "This log is empty. New records appear here."
-			}
-			return "No record matches the filter. New matches appear here."
-		},
+		Empty:  func() string { return tui.Waiting(!r.reading, r.err, "No records yet.") },
 		Free: map[string]bool{"logs.level": true, "logs.part": true, "logs.session": true, "logs.since": true, "logs.search": true,
 			"logs.older": true, "logs.follow": true, "logs.clear": true, "logs.copy": true, "hub.refresh": true},
 		Hints: func(*cards.List, int) []wm.Hint {
@@ -165,10 +155,10 @@ func (r *records) open(request *logsv1.ReadRequest) tea.Cmd {
 				r.paused = !r.paused
 				if r.paused {
 					r.halt()
-					return r.hub.Done("Paused. New records show once you follow the log again.")
+					return r.hub.Done("Paused the log.")
 				}
 				r.follow()
-				return nil
+				return r.hub.Done("Following the log again.")
 			},
 			"logs.clear": func(*cards.List, int) tea.Cmd {
 				r.older = false
@@ -202,8 +192,8 @@ func (r *records) filtered() *logsv1.Filter {
 		Since: r.filter.GetSince(), Search: r.filter.GetSearch()}
 }
 
-// Reads the records the request asks for, the follow going on stopped and started again once they came. The rows of the last read stay
-// until these come
+// read reads the requested records, stopping the current follow and starting it again when they arrive. The last read's rows stay until
+// then.
 func (r *records) read(request *logsv1.ReadRequest) tea.Cmd {
 	r.halt()
 	r.asks++
@@ -226,6 +216,7 @@ func (r *records) read(request *logsv1.ReadRequest) tea.Cmd {
 			}
 			r.err = nil
 			r.file, r.filter, r.count, r.older = read.GetFile(), read.GetFilter(), read.GetCount(), read.GetOlder()
+			r.list.Retitle(r.file.GetTitle())
 			r.rows, r.cut, r.offsets = read.GetRecords(), read.GetCut(), read.GetOffsets()
 			r.gen++
 			r.list.Refresh()
@@ -304,7 +295,8 @@ func (r *records) add(more []*logsv1.Record) {
 	r.list.Refresh()
 }
 
-// Cells of the records, made again only once the rows changed: when, the level in its color, the part and the message
+// table returns the records' cells, made again only when the rows changed: the time, the colored level, the component and the whole
+// message.
 func (r *records) table() [][]string {
 	if r.made == r.gen && r.cells != nil {
 		return r.cells
@@ -325,14 +317,14 @@ func (r *records) table() [][]string {
 		if message == "" {
 			message = record.GetText()
 		}
-		message, _, _ = strings.Cut(message, "\n")
+		message = strs.Line(message)
 		cells[i] = []string{render.Dim(when, t), weighed(record.GetLevel(), t), render.Dim(record.GetComponent(), t), message}
 	}
 	r.cells, r.made = cells, r.gen
 	return cells
 }
 
-// A level in the color of its weight
+// weighed returns a level colored by its severity.
 func weighed(level string, t theme.Theme) string {
 	switch level {
 	case "error", "fatal", "panic":
@@ -345,41 +337,34 @@ func weighed(level string, t theme.Theme) string {
 	return level
 }
 
-// Lines under the rows about the record in hand: what it says whole and its fields
-func detail(record *logsv1.Record, t theme.Theme) []string {
-	var lines []string
-	if record.GetTime() != nil {
-		lines = append(lines, render.Dim(record.GetTime().AsTime().Local().Format(time.DateTime)+" "+record.GetLevel(), t))
-	}
-	if message := record.GetMessage(); message != "" {
-		lines = append(lines, strings.Split(message, "\n")...)
-	} else {
-		lines = append(lines, strings.Split(record.GetText(), "\n")...)
-	}
-	for _, field := range record.GetFields() {
-		lines = append(lines, render.Dim(field.GetName()+":", t)+" "+field.GetValue())
-	}
-	for _, said := range [][2]string{{"session", record.GetSession()}, {"profile", record.GetProfile()}, {"from", record.GetCaller()}} {
-		if said[1] != "" {
-			lines = append(lines, render.Dim(said[0]+":", t)+" "+said[1])
-		}
-	}
-	return lines
+// recordLines returns a record's message lines, or its raw text when it has no message.
+func recordLines(record *logsv1.Record) []string {
+	return strings.Split(render.Untab(cmp.Or(record.GetMessage(), record.GetText())), "\n")
 }
 
-// Opens a record whole on a page of its own: what it says, its fields, and its lines as the file holds them
+// recordFacts returns a record's labeled values: its time and level, its fields, and its session, profile and caller.
+func recordFacts(record *logsv1.Record) []render.Fact {
+	when := ""
+	if record.GetTime() != nil {
+		when = record.GetTime().AsTime().Local().Format(time.DateTime)
+	}
+	facts := []render.Fact{{Label: "Time", Value: when}, {Label: "Level", Value: record.GetLevel()}}
+	for _, field := range record.GetFields() {
+		facts = append(facts, render.Fact{Label: field.GetName(), Value: field.GetValue()})
+	}
+	return append(facts, render.Fact{Label: "Session", Value: record.GetSession()}, render.Fact{Label: "Profile", Value: record.GetProfile()},
+		render.Fact{Label: "From", Value: record.GetCaller()})
+}
+
+// whole opens a record in full on its own page: its message, its facts, and its raw text from the file.
 func (r *records) whole(record *logsv1.Record) tea.Cmd {
-	t := r.kit.Env.Theme
 	page := cards.NewPage(r.kit.Env, cards.PageSpec{
 		Title: r.file.GetTitle(),
 		Key:   Screen + ".record",
 		Lines: func(w int) []string {
-			var lines []string
-			for _, line := range detail(record, t) {
-				lines = append(lines, strings.Split(render.Wrap(line, max(w, 1)), "\n")...)
-			}
-			lines = append(lines, "", render.Cool("As the log holds it:", t))
-			return append(lines, strings.Split(render.Wrap(record.GetText(), max(w, 1)), "\n")...)
+			t := r.kit.Env.Theme
+			raw := strings.Split(render.Untab(record.GetText()), "\n")
+			return render.Blocks(recordLines(record), render.Facts(recordFacts(record), w, t), render.Section("Raw record", raw, t))
 		},
 	})
 	return r.hub.Push(page)
@@ -415,46 +400,35 @@ func (r *records) pick(title, current string, of func(record *logsv1.Record) str
 	return r.kit.PickAsked(r.hub, ask, title, nil, "Show", choices, current, func(choice tui.Choice) tea.Cmd { return narrow(choice.ID) })
 }
 
-// Lines above the rows: which log, where it is, and what of it shows
-func (r *records) intro() []string {
-	if r.file == nil {
-		return nil
-	}
-	t := r.kit.Env.Theme
-	said := r.file.GetTitle()
-	if r.older {
-		said += " and the files it turned over to"
-	}
-	var narrowed []string
+// status returns the frame's trailer: what the filter narrows the records to and whether older files are read, whether the log is followed,
+// how many records show, and whether more pass before them.
+func (r *records) status() string {
+	var parts []string
 	if level := r.filter.GetLevel(); level != "" {
-		narrowed = append(narrowed, level+" and up")
+		parts = append(parts, level+" and up")
 	}
 	if part := r.filter.GetComponent(); part != "" {
-		narrowed = append(narrowed, "of "+part)
+		parts = append(parts, part)
 	}
 	if session := r.filter.GetSession(); session != "" {
-		narrowed = append(narrowed, "of the session "+session)
+		parts = append(parts, "session "+session)
 	}
 	if since := r.filter.GetSince(); since != "" {
-		narrowed = append(narrowed, "since "+since)
+		parts = append(parts, "since "+since)
 	}
 	if search := r.filter.GetSearch(); search != "" {
-		narrowed = append(narrowed, "holding "+search)
+		parts = append(parts, "with "+search)
 	}
-	if len(narrowed) > 0 {
-		said += ": the records " + strings.Join(narrowed, ", ")
+	if r.older {
+		parts = append(parts, "older files")
 	}
-	return []string{said, render.Dim(strings.Join(r.file.GetPaths(), ", "), t)}
-}
-
-// Trailer of the frame: whether the log is followed, how many records show, and whether more pass before them
-func (r *records) status() string {
 	shown := strs.Count(len(r.rows), "record")
 	if r.cut {
 		shown = "the last " + shown
 	}
+	follow := "Following"
 	if r.paused {
-		return "Paused · " + shown
+		follow = "Paused"
 	}
-	return "Following · " + shown
+	return strings.Join(append(parts, follow, shown), " · ")
 }

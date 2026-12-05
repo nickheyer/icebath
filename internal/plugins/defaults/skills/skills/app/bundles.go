@@ -36,15 +36,12 @@ func (s *screen) bundles() tea.Cmd {
 		Key:     Screen + ":bundles",
 		Context: cards.HubContext,
 		Primary: "hub.use",
-		Intro: func() []string {
-			lines := []string{"Several skills loaded at once with one slash command."}
-			if s.bundleDir != "" {
-				lines = append(lines, render.Dim("They are kept in "+s.bundleDir+".", t))
+		// The frame's trailer shows the bundles' folder.
+		Status: func() string {
+			if s.bundleDir == "" {
+				return ""
 			}
-			if len(s.bundled) == 0 {
-				lines = append(lines, "No bundles yet.")
-			}
-			return lines
+			return "Kept in " + s.bundleDir
 		},
 		Columns: configapp.Columns,
 		Rows: func() [][]string {
@@ -306,12 +303,8 @@ func (s *screen) bundleView(name string) *cards.List {
 		Key:     Screen + ":bundle:" + name,
 		Context: cards.HubContext,
 		Primary: "hub.use",
-		Intro: func() []string {
-			if b := s.bundle(*at); b != nil {
-				return []string{"Type /" + b.GetSlug() + " in a session to load its skills at once.", render.Dim("Its file is "+b.GetPath()+".", t)}
-			}
-			return nil
-		},
+		// The frame's trailer shows the bundle's file.
+		Status:  func() string { return s.bundle(*at).GetPath() },
 		Columns: configapp.Columns,
 		Rows: func() [][]string {
 			b := s.bundle(*at)
@@ -364,8 +357,8 @@ func (s *screen) bundleView(name string) *cards.List {
 // What each field of a bundle holds, under the rows
 var bundleAbout = map[string]string{
 	"skills":      "The skills its slash command loads.",
-	"description": "What it is for, shown beside its slash command.",
-	"instruction": "What the agent is told along with the skills.",
+	"description": "Shown beside its slash command.",
+	"instruction": "Instructions that come with the skills for the agent.",
 }
 
 // Cells of a field of a bundle: its name and its value
@@ -407,13 +400,13 @@ func (s *screen) changeBundle(name, field string) tea.Cmd {
 		}))
 	case "description":
 		input := cards.Field{ID: "text", Label: "Description", Value: b.GetDescription(), Select: true,
-			Help: "What it is for, shown beside its slash command."}
+			Help: "Shown beside its slash command."}
 		return s.typedField("Description", input, func(text string) tea.Cmd {
 			return keep(func(r *skillsv1.SaveBundleRequest) { r.Description = text }, "Saved the description of /"+b.GetSlug()+".", nil)
 		})
 	}
 	input := cards.Field{ID: "text", Label: "Instruction", Value: b.GetInstruction(), Select: true,
-		Help: "What the agent is told along with the skills."}
+		Help: "Instructions that come with the skills for the agent."}
 	return s.typedField("Instruction", input, func(text string) tea.Cmd {
 		return keep(func(r *skillsv1.SaveBundleRequest) { r.Instruction = text }, "Saved the instruction of /"+b.GetSlug()+".", nil)
 	})

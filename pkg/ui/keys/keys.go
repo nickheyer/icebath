@@ -30,7 +30,8 @@ type Action struct {
 	// Why the action may not take a chord of the map, empty when it may, such as a key the terminal keeps for itself or another action holds
 	// where the action is pressed. Asked each time its keys are set, so the refusal is said where the key is recorded
 	Refuse func(m *Map, chord string) string
-	// Line of the sheet of the keys after the leader a key of the Leader context is listed on, the last line for none
+	// Group is the leader sheet group that lists a Leader context key, shown as the group's name before its rows. The empty group is for
+	// icebath's own keys, and the menu group, which the sheet lists last, is for the sheet's own controls.
 	Group string
 }
 
@@ -45,12 +46,14 @@ type Map struct {
 	actions  []Action
 	index    map[string]int
 	binds    map[string][]string
-	byChord  map[string]map[string][]string
+	byChord  map[string]map[string]string
 	contexts []string
 	// Terminal reports ctrl and shift on a letter apart from ctrl alone, as the kitty keyboard protocol does
 	shiftApart bool
 	// Chords of actions taken out of the registry while they held keys of their own, given back should the action come again
 	parked map[string][]string
+	// Default keys the registry left out of an action, because another action of its context has them or no action may take them
+	refused []Refusal
 	// Count of the changes to the actions and their keys, which legends painted from the map are kept by
 	version uint64
 	// Legend of each action as last spelled, kept until an action or a key changes. Read from any goroutine through lang
@@ -96,23 +99,93 @@ func AddContext(name, doc string) error {
 	return nil
 }
 
-// Adds an action to the registry at its default keys, replacing one with the same id
-func (m *Map) Register(a Action) {
+// Refusal is a key that an action did not get, and why: Holder is the action of its context that has the key, and is empty when no
+// action may take the key there.
+type Refusal struct {
+	Action, Chord, Holder, Why string
+}
+
+// Refused returns the default keys that the registry left out of the actions registered so far, in the order they were refused.
+func (m *Map) Refused() []Refusal { return slices.Clone(m.refused) }
+
+// Button reports whether the chord is a key that only a window's buttons take: a number key. Enter, esc, y and n press a button through
+// the action bound to them, and a number presses the button that shows it, so no action of a window's contexts takes a number.
+func Button(chord string) bool {
+	p, err := parse(chord)
+	return err == nil && p.mods == 0 && p.name == "" && p.r >= '0' && p.r <= '9'
+}
+
+// barred returns why no action of the context may take the chord, and empty text when one may. A number key belongs to a window's
+// buttons everywhere but after the leader.
+func barred(context, chord string) string {
+	if context != Leader && Button(chord) {
+		return "number keys press a window's buttons"
+	}
+	return ""
+}
+
+// Refuses returns why the action can't take the chord, as a clause that reads after "because", and empty text when it can. No action of
+// a window's contexts takes a number key, and an action may refuse keys by a rule of its own (Action.Refuse). A key that another action
+// has is not refused here: Holder names that action, so the key can be moved.
+func (m *Map) Refuses(id, chord string) string {
+	a, ok := m.Action(id)
+	if !ok {
+		return ""
+	}
+	c, err := Parse(chord)
+	if err != nil {
+		return ""
+	}
+	if why := barred(a.Context, c); why != "" {
+		return why
+	}
+	if a.Refuse != nil {
+		return a.Refuse(m, c)
+	}
+	return ""
+}
+
+// defaulted returns the id of another action of the same context that has the chord among its default keys, and empty text when none has.
+func (m *Map) defaulted(id, context, chord string) string {
+	for _, other := range m.actions {
+		if other.ID != id && other.Context == context && slices.Contains(other.Default, chord) {
+			return other.ID
+		}
+	}
+	return ""
+}
+
+// Register adds an action to the registry at its default keys, and replaces an action with the same id. A context never has one key on
+// two actions: a default key that another action of the context has by default, or that no action may take, is taken out of the action's
+// defaults, and a default key that another action has through a user's own bind is left unbound until that action releases it. Register
+// returns the keys it left out.
+func (m *Map) Register(a Action) []Refusal {
 	if a.Context == "" {
 		a.Context = Global
 	}
 	if !slices.Contains(m.contexts, a.Context) {
 		m.contexts = append(m.contexts, a.Context)
 	}
+	var left []Refusal
 	chords := make([]string, 0, len(a.Default))
 	for _, d := range a.Default {
 		c, err := Parse(d)
 		if err != nil {
-			panic("keys: default of " + a.ID + ": " + err.Error())
+			panic("keys: invalid default for " + a.ID + ": " + err.Error())
 		}
-		chords = append(chords, c)
+		switch why := barred(a.Context, c); {
+		case slices.Contains(chords, c):
+		case why != "":
+			left = append(left, Refusal{Action: a.ID, Chord: c, Why: why})
+		case m.defaulted(a.ID, a.Context, c) != "":
+			holder := m.defaulted(a.ID, a.Context, c)
+			left = append(left, Refusal{Action: a.ID, Chord: c, Holder: holder, Why: Format(c) + " is bound to " + holder})
+		default:
+			chords = append(chords, c)
+		}
 	}
 	a.Default = chords
+	m.refused = slices.DeleteFunc(m.refused, func(r Refusal) bool { return r.Action == a.ID })
 	if i, ok := m.index[a.ID]; ok {
 		m.actions[i] = a
 	} else {
@@ -124,8 +197,22 @@ func (m *Map) Register(a Action) {
 		bound = held
 		delete(m.parked, a.ID)
 	}
-	m.bind(a.ID, bound)
+	free := make([]string, 0, len(bound))
+	for _, c := range bound {
+		if why := barred(a.Context, c); why != "" {
+			left = append(left, Refusal{Action: a.ID, Chord: c, Why: why})
+			continue
+		}
+		if holder := m.Holder(a.ID, c); holder != "" {
+			left = append(left, Refusal{Action: a.ID, Chord: c, Holder: holder, Why: Format(c) + " is bound to " + holder})
+			continue
+		}
+		free = append(free, c)
+	}
+	m.bind(a.ID, free)
+	m.refused = append(m.refused, left...)
 	m.changed()
+	return left
 }
 
 // Puts the chords of an action in place under the lock a legend is spelled under, since legends are spelled from any goroutine through lang
@@ -149,6 +236,7 @@ func (m *Map) Remove(id string) {
 		m.parked[id] = slices.Clone(m.binds[id])
 	}
 	m.actions = slices.Delete(m.actions, i, i+1)
+	m.refused = slices.DeleteFunc(m.refused, func(r Refusal) bool { return r.Action == id })
 	m.shown.Lock()
 	delete(m.binds, id)
 	m.shown.Unlock()
@@ -267,29 +355,47 @@ func (m *Map) Sendable(id string) []string {
 	return out
 }
 
-// Changes the keys the action starts with, keeping the keys a person bound in its place and taking the new ones only while it holds the old
-// default. A chord another action of the same context holds is left out
+// SetDefault changes the action's default keys. The action keeps the keys a user bound in their place, and takes the new keys only while
+// it has its old defaults. A key that another action of the context has by default, or that no action may take, is left out of the new
+// defaults, and a key that another action has through a user's own bind is left unbound. SetDefault reports the first key it left out.
 func (m *Map) SetDefault(id string, chords []string) error {
 	a, ok := m.Action(id)
 	if !ok {
 		return fmt.Errorf("keys: unknown action %q", id)
 	}
-	next, err := parseAll(chords)
+	parsed, err := parseAll(chords)
 	if err != nil {
 		return err
+	}
+	var taken error
+	refuse := func(c, why string) {
+		if taken == nil {
+			taken = fmt.Errorf("keys: %s", why)
+		}
+	}
+	next := make([]string, 0, len(parsed))
+	for _, c := range parsed {
+		switch why := barred(a.Context, c); {
+		case slices.Contains(next, c):
+		case why != "":
+			refuse(c, why)
+		case m.defaulted(id, a.Context, c) != "":
+			refuse(c, Format(c)+" is bound to "+m.defaulted(id, a.Context, c))
+		default:
+			next = append(next, c)
+		}
 	}
 	following := slices.Equal(m.binds[id], a.Default)
 	a.Default = next
 	m.actions[m.index[id]] = a
 	if !following {
 		m.changed()
-		return nil
+		return taken
 	}
 	var free []string
-	var taken error
 	for _, c := range next {
 		if h := m.Holder(id, c); h != "" {
-			taken = fmt.Errorf("keys: %s is bound to %s", Format(c), h)
+			refuse(c, Format(c)+" is bound to "+h)
 			continue
 		}
 		free = append(free, c)
@@ -324,6 +430,9 @@ func (m *Map) Set(id string, chords []string) error {
 		c, err := Parse(raw)
 		if err != nil {
 			return err
+		}
+		if why := barred(a.Context, c); why != "" {
+			return errors.New(why)
 		}
 		if h := m.Holder(id, c); h != "" {
 			return fmt.Errorf("keys: %s is bound to %s", Format(c), h)
@@ -377,15 +486,18 @@ func (m *Map) AtDefault(id string) bool {
 }
 
 func (m *Map) rebuild() {
-	m.byChord = map[string]map[string][]string{}
+	m.byChord = map[string]map[string]string{}
 	for _, a := range m.actions {
 		ctx := m.byChord[a.Context]
 		if ctx == nil {
-			ctx = map[string][]string{}
+			ctx = map[string]string{}
 			m.byChord[a.Context] = ctx
 		}
 		for _, c := range m.binds[a.ID] {
-			ctx[c] = append(ctx[c], a.ID)
+			// A context has a key on one action only, which every way of binding keeps, so the first action to list a key has it
+			if _, held := ctx[c]; !held {
+				ctx[c] = a.ID
+			}
 		}
 	}
 }
@@ -419,10 +531,8 @@ func (m *Map) lookup(contexts []string, chords []string) []string {
 			continue
 		}
 		for _, c := range chords {
-			for _, id := range m.byChord[ctx][c] {
-				if !slices.Contains(out, id) {
-					out = append(out, id)
-				}
+			if id, held := m.byChord[ctx][c]; held && !slices.Contains(out, id) {
+				out = append(out, id)
 			}
 		}
 	}

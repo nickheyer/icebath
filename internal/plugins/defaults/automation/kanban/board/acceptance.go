@@ -317,7 +317,7 @@ func (s *Store) collect(ctx context.Context, cfg *config.Config, r *receipt, rep
 					finished: run.Status == "completed"})
 			}
 		}
-		// A status is reported by no app, so only a check any app may report takes one: the newest of its name
+		// Commit statuses do not have an app, so only a check that any app can report accepts a status: the newest status with its name
 		if check.app == 0 {
 			var newest *commitStatus
 			for i := range statuses {

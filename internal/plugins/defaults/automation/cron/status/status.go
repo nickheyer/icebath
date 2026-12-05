@@ -22,8 +22,8 @@ func Register(registry *status.Registry, scheduler *server.Scheduler) {
 	registry.Register(report{scheduler: scheduler})
 }
 
-// The scheduled jobs of the profile: how many are on of all and how many failed last at every depth. Each job with its schedule, its next
-// run and how its last went in the full one
+// Sections reports the profile's scheduled jobs: at every depth, how many are on and how many failed last time. The full report adds each
+// job's schedule, next run and last result
 func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 	cfg := ask.Config
 	jobs, err := r.scheduler.List(cfg)
@@ -40,7 +40,7 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 			failing++
 		}
 	}
-	row := status.Row{Label: "Scheduled jobs", Value: strs.Number(float64(on)) + " on of " + strs.Count(len(jobs), "job"), Mark: status.Good}
+	row := status.Row{Label: "Scheduled jobs", Value: strs.Count(len(jobs), "job") + ", " + strs.Number(float64(on)) + " on", Mark: status.Good}
 	switch {
 	case len(jobs) == 0:
 		row.Value, row.Mark = "", status.Off

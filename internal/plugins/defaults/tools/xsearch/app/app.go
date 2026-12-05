@@ -3,6 +3,7 @@ package app
 
 import (
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/charmbracelet/x/ansi"
@@ -87,7 +88,7 @@ type source struct {
 }
 
 // The answer Grok gave and the posts it cites, each once
-func answer(call toolsapp.Call, _ int, look theme.Theme) *toolsapp.Shown {
+func answer(call toolsapp.Call, width int, look theme.Theme) *toolsapp.Shown {
 	var r struct {
 		Answer    string   `json:"answer"`
 		Citations []any    `json:"citations"`
@@ -125,16 +126,15 @@ func answer(call toolsapp.Call, _ int, look theme.Theme) *toolsapp.Shown {
 		shown.Rows = toolsapp.Notes(look, "No posts were cited, so the filters may have matched nothing.")
 	}
 	shown.Rows = append(shown.Rows, toolsapp.Text(r.Answer)...)
-	if len(cited) > 0 {
-		shown.Rows = append(shown.Rows, "", render.Heading("Sources", look))
-		for _, s := range cited {
-			if s.Title == "" || s.Title == s.URL {
-				shown.Rows = append(shown.Rows, render.Dim(s.URL, look))
-				continue
-			}
-			shown.Rows = append(shown.Rows, s.Title+render.Dim("  "+s.URL, look))
+	var sources []string
+	for i, s := range cited {
+		lines := []string{render.Dim(s.URL, look)}
+		if s.Title != "" && s.Title != s.URL {
+			lines = []string{s.Title, render.Dim(s.URL, look)}
 		}
+		sources = append(sources, render.Item(render.Dim(strconv.Itoa(i+1)+".", look), lines, width)...)
 	}
+	shown.Rows = render.Blocks(shown.Rows, render.Section("Sources", sources, look))
 	shown.Open = len(shown.Rows) <= openRows
 	return shown
 }

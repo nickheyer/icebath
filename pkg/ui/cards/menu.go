@@ -1,10 +1,12 @@
 package cards
 
 import (
+	"slices"
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/nickheyer/icebath/v2/pkg/ui/render"
 	"github.com/nickheyer/icebath/v2/pkg/ui/space"
@@ -17,7 +19,7 @@ const (
 	MenuPageContext  = "menu.page"
 )
 
-// menuWide is a wide menu's narrowest content width, a dialog of 100 columns, which draws its areas down the left beside the visible page.
+// menuWide is the narrowest content width at which a menu draws its areas down the left beside the visible page.
 const menuWide = 96
 
 // menuWidth and menuHeight are a menu's columns and rows on a screen with room to spare around it.
@@ -58,24 +60,31 @@ type Menu struct {
 	// rail is the areas pane's width at the last paint, and split is the page pane's first column, after the divider and its insets. Both
 	// are zero while one pane filled the menu
 	rail, split int
+	// held is the pane with a control that a press grabbed, such as a scrollbar's thumb, and it gets every move until the button comes
+	// up, wherever the pointer goes. pointed is the pane under the pointer at its last move. Each is nil while no pane fits.
+	held, pointed *Hub
 	// sides has the two panes from the last side-by-side drawing
 	sides railShot
+	// trailNames has the views' names behind the last title forms, and trailForms has those forms
+	trailNames []string
+	trailForms []string
 }
 
-// railShot keeps the areas and the page from the last side-by-side drawing, for the size, the areas' width and the theme, and each row
-// composed from the two panes' rows, while both panes read the same.
+// railShot keeps the areas and the page from the last side-by-side drawing, for the size, the areas' width, the page's first column, which
+// moves with the divider's inset, and the theme, and each row composed from the two panes' rows, while both panes read the same.
 type railShot struct {
-	ok          bool
-	w, h, rail  int
-	look        look
-	left, right string
-	view        string
-	rows        map[[2]string]string
+	ok                bool
+	w, h, rail, split int
+	look              look
+	left, right       string
+	view              string
+	rows              map[[2]string]string
 }
 
 // Window manager interfaces that the menu answers through its focused pane
 var _ interface {
 	wm.Card
+	wm.Titled
 	wm.Keyed
 	wm.Glypher
 	wm.Statuser
@@ -83,10 +92,13 @@ var _ interface {
 	wm.Hinter
 	wm.Contexter
 	wm.Raw
+	wm.Typer
 	wm.Selectable
 	wm.Sized
 	wm.Backer
 	wm.Grabber
+	wm.Hoverer
+	wm.Wheeler
 	wm.Answerer
 	wm.Holder
 	wm.Animator
@@ -356,26 +368,52 @@ func (m *Menu) Update(msg tea.Msg) (wm.Card, tea.Cmd) {
 	return m, tea.Batch(append(cmds, m.follow())...)
 }
 
-// mouse passes the pointer to the pane under it, moved to that pane's own columns. The divider and its insets belong to neither pane. A
-// click in the unfocused pane focuses it first, and other pointer events there are ignored.
+// under returns the pane under column x at the last paint and x in that pane's own columns. While one pane fills the menu, that pane is the
+// focused pane. The divider and its insets belong to neither pane, so there it returns nil. It also returns nil over a page that is not
+// built yet.
+func (m *Menu) under(x int) (*Hub, int) {
+	switch {
+	case m.split == 0:
+		return m.keyed(), x
+	case x >= m.split:
+		return m.page(), x - m.split
+	case x >= m.rail:
+		return nil, x
+	}
+	return m.areas, x
+}
+
+// mouse passes the pointer to the pane under it, moved to that pane's own columns. A click or a wheel turn in the unfocused pane focuses it
+// first, because the turn moves that pane's cursor, which only the focused pane lights. A drag that a pane grabbed stays with that pane,
+// over the other pane and past the menu's edges, until the button comes up.
 func (m *Menu) mouse(msg tea.MouseMsg) tea.Cmd {
+	mo := msg.Mouse()
+	if held := m.held; held != nil {
+		switch msg.(type) {
+		case tea.MouseMotionMsg, tea.MouseReleaseMsg:
+			if _, released := msg.(tea.MouseReleaseMsg); released || mo.Button == tea.MouseNone {
+				m.held = nil
+			}
+			mo.X -= m.left(held)
+			return tea.Batch(m.send(held, relocated(msg, mo)), m.follow())
+		}
+		m.held = nil
+	}
 	if m.split == 0 {
+		if click, ok := msg.(tea.MouseClickMsg); ok && click.Button == tea.MouseLeft && m.keyed().Grabs(mo.X, mo.Y) {
+			m.held = m.keyed()
+		}
 		return m.toKeyed(msg)
 	}
-	mo := msg.Mouse()
-	target := m.areas
-	switch {
-	case mo.X >= m.split:
-		target = m.page()
-		mo.X -= m.split
-	case mo.X >= m.rail:
-		return nil
-	}
+	target, x := m.under(mo.X)
 	if target == nil {
 		return nil
 	}
+	mo.X = x
 	if target != m.keyed() {
-		if _, click := msg.(tea.MouseClickMsg); !click {
+		switch msg.(type) {
+		case tea.MouseClickMsg, tea.MouseWheelMsg:
+		default:
 			return nil
 		}
 		if target == m.areas {
@@ -384,7 +422,47 @@ func (m *Menu) mouse(msg tea.MouseMsg) tea.Cmd {
 			m.in()
 		}
 	}
+	if click, ok := msg.(tea.MouseClickMsg); ok && click.Button == tea.MouseLeft && target.Grabs(mo.X, mo.Y) {
+		m.held = target
+	}
 	return tea.Batch(m.send(target, relocated(msg, mo)), m.follow())
+}
+
+// left returns the pane's first column at the last paint: the page's column after the divider while the panes show side by side, and
+// zero otherwise.
+func (m *Menu) left(pane *Hub) int {
+	if m.split > 0 && pane != m.areas {
+		return m.split
+	}
+	return 0
+}
+
+// Hover passes the pointer to the pane under it, in that pane's own columns, and tells the pane it left that it is gone. Each pane lights
+// its own scrollbars. It reports whether either pane's look changed.
+func (m *Menu) Hover(x, y int) bool {
+	var pane *Hub
+	px := x
+	if x >= 0 {
+		pane, px = m.under(x)
+	}
+	changed := false
+	if m.pointed != nil && m.pointed != pane {
+		changed = m.pointed.Hover(-1, -1)
+	}
+	m.pointed = pane
+	if pane != nil {
+		changed = pane.Hover(px, y) || changed
+	}
+	return changed
+}
+
+// Tracks reports whether the focused pane follows every pointer move.
+func (m *Menu) Tracks() bool { return m.keyed().Tracks() }
+
+// Wheels reports whether a wheel turn at the cell scrolls one of the panes in the menu pane under it.
+func (m *Menu) Wheels(x, y int) bool {
+	pane, x := m.under(x)
+	return pane != nil && pane.Wheels(x, y)
 }
 
 // relocated returns a mouse message like msg, moved to another position.
@@ -400,14 +478,27 @@ func relocated(msg tea.MouseMsg, mo tea.Mouse) tea.Msg {
 	return tea.MouseMotionMsg(mo)
 }
 
-// Title returns the areas' title while they have the keys. From a page it returns the back mark and the trail from the areas through every
-// view on the page, each named once, with the middle folded when the trail is too long.
+// Title returns the areas' title while they have the keys. From a page it returns the back mark and the full trail from the areas through
+// every view on the page, each named once.
 func (m *Menu) Title() string {
-	page := m.page()
-	if !m.inside || page == nil {
-		return m.areas.Title()
+	if forms := m.Titles(); len(forms) > 0 {
+		return forms[0]
 	}
-	return trail(m.env.Theme.Glyphs, page.names([]string{m.spec.Areas.Title()}), m.w)
+	return ""
+}
+
+// Titles returns the menu's title forms, longest first (wm.Titled): the areas' title while they have the keys, and from a page the full
+// trail, then the trail through its last views down to the top view's name alone, with every view's name whole. The forms are made again only
+// after the names changed.
+func (m *Menu) Titles() []string {
+	names := []string{m.areas.Title()}
+	if page := m.page(); m.inside && page != nil {
+		names = page.names([]string{m.spec.Areas.Title()})
+	}
+	if m.trailForms == nil || !slices.Equal(names, m.trailNames) {
+		m.trailNames, m.trailForms = names, trails(m.env.Theme.Glyphs, names)
+	}
+	return m.trailForms
 }
 
 func (m *Menu) Glyph() string    { return m.areas.Glyph() }
@@ -445,10 +536,19 @@ func (m *Menu) Answers(action string) bool {
 	return m.keyed().Answers(action)
 }
 
-func (m *Menu) Hints() []wm.Hint    { return m.keyed().Hints() }
-func (m *Menu) Raw() bool           { return m.keyed().Raw() }
-func (m *Menu) Status() string      { return m.keyed().Status() }
-func (m *Menu) Grabs(x, y int) bool { return m.keyed().Grabs(x-m.offset(), y) }
+func (m *Menu) Hints() []wm.Hint { return m.keyed().Hints() }
+func (m *Menu) Raw() bool        { return m.keyed().Raw() }
+func (m *Menu) Status() string   { return m.keyed().Status() }
+
+// Typing reports whether letters and numbers typed now go into the focused pane's text (wm.Typer).
+func (m *Menu) Typing() bool { return wm.TakesText(m.keyed()) }
+
+// Grabs reports whether a press at the cell grabs a scrollbar's thumb in the pane under it, focused or not, because the press focuses that
+// pane and the drag after it goes there.
+func (m *Menu) Grabs(x, y int) bool {
+	pane, x := m.under(x)
+	return pane != nil && pane.Grabs(x, y)
+}
 
 // Animate steps the visible hubs' motion: the areas and the page beside them.
 func (m *Menu) Animate(dt float64) bool {
@@ -495,11 +595,23 @@ func (m *Menu) Back() bool {
 	return false
 }
 
+// insetX returns the number of blank columns on each side of the divider between the areas and the page: the inset that the window
+// manager keeps inside a frame's border on this terminal.
+func (m *Menu) insetX() int {
+	if m.screen != nil {
+		if cols, _ := m.screen(); cols > 0 {
+			return space.InsetXAt(cols)
+		}
+	}
+	return m.env.InsetX()
+}
+
 // View returns the areas down a wide menu's left side while nothing is searched, then a divider, then the visible page. Otherwise it
 // returns the focused pane alone. The areas pane's width is the longest name's width plus a pane's margins: the mark column and its blank
-// before the names, and the scrollbar's rail after them. The divider has the inset on each side, and the page pane starts with its mark
-// column after the inset, like a pane after a frame's border. The selected row is lit in the focused pane and only marked in the other
-// pane.
+// before the names, and the blank after them and the scrollbar's rail. The divider has the frame's inset on each side, so the areas pane's
+// scrollbar and the page pane's mark column and lit rows keep that inset from it, like a pane after a frame's border. A menu narrower
+// than menuWide drops the areas pane and the divider whole and shows one pane. The selected row is lit in the focused pane and only marked
+// in the other pane.
 func (m *Menu) View(w, h int) string {
 	m.w, m.h = w, h
 	page := m.page()
@@ -515,8 +627,9 @@ func (m *Menu) View(w, h int) string {
 	}
 	t := m.env.Theme
 	look := lookOf(t)
-	divider := space.InsetX + 1 + space.InsetX
-	rail := min(max(m.spec.Rail(), 1)+space.Lead+space.Rail, max((w-divider)/2, 1))
+	inset := m.insetX()
+	divider := inset + ansi.StringWidth(t.Glyphs.Sep) + inset
+	rail := min(max(m.spec.Rail(), 1)+space.Lead+litEdge+space.Rail, max((w-divider)/2, 1))
 	m.rail, m.split = rail, rail+divider
 	left, right := m.areas.View(rail, h), ""
 	if page != nil {
@@ -524,17 +637,18 @@ func (m *Menu) View(w, h int) string {
 	}
 	// Unchanged panes draw nothing, and a pane that changed in one row, such as its note's spinner, composes only that row
 	s := &m.sides
-	if s.ok && s.w == w && s.h == h && s.rail == rail && s.look == look && s.left == left && s.right == right {
+	if s.ok && s.w == w && s.h == h && s.rail == rail && s.split == m.split && s.look == look && s.left == left && s.right == right {
 		return s.view
 	}
-	if !s.ok || s.w != w || s.rail != rail || s.look != look {
+	if !s.ok || s.w != w || s.rail != rail || s.split != m.split || s.look != look {
 		s.rows = nil
 	}
-	inset := strings.Repeat(" ", space.InsetX)
-	rule := inset + lipgloss.NewStyle().Foreground(t.Steel).Render(t.Glyphs.Sep) + inset
+	blank := strings.Repeat(" ", inset)
+	rule := blank + lipgloss.NewStyle().Foreground(t.Steel).Render(t.Glyphs.Sep) + blank
+	// A pane that draws more rows than the menu has makes the menu as tall as that pane, and the window around the menu scrolls it
 	lefts, rights := strings.Split(left, "\n"), strings.Split(right, "\n")
 	rows := make(map[[2]string]string, h)
-	lines := make([]string, h)
+	lines := make([]string, max(h, len(lefts), len(rights)))
 	for i := range lines {
 		var pair [2]string
 		if i < len(lefts) {
@@ -545,10 +659,11 @@ func (m *Menu) View(w, h int) string {
 		}
 		line, ok := s.rows[pair]
 		if !ok {
-			line = render.Fit(pair[0], rail, t) + rule + render.Fit(pair[1], w-m.split, t)
+			line = render.Fit(pair[0], rail) + rule + render.Fit(pair[1], w-m.split)
 		}
 		rows[pair], lines[i] = line, line
 	}
-	*s = railShot{ok: true, w: w, h: h, rail: rail, look: look, left: left, right: right, view: strings.Join(lines, "\n"), rows: rows}
+	*s = railShot{ok: true, w: w, h: h, rail: rail, split: m.split, look: look, left: left, right: right, view: strings.Join(lines, "\n"),
+		rows: rows}
 	return s.view
 }

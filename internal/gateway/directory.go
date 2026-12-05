@@ -268,7 +268,7 @@ func (g *Gateway) aimed(ctx context.Context, cfg *config.Config, aim string) (*L
 		return link, chat, false, nil
 	}
 	if strings.HasPrefix(rest, "#") {
-		return nil, Chat{}, false, fmt.Errorf("%s has no known chat called %q. List the available targets and use one.", platform.Title,
+		return nil, Chat{}, false, fmt.Errorf("%s has no known chat called %q. List the available targets, then use one of them.", platform.Title,
 			rest)
 	}
 	chat, err = g.address(cfg, platform, rest)

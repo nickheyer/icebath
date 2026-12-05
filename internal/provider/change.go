@@ -37,7 +37,8 @@ func (r *Registry) followed() []Follower {
 	return slices.Clone(r.root().followers)
 }
 
-// Tells everything that names providers and accounts of a change: the settings that pick one, then the followers. What each changed
+// follow notifies everything that refers to providers and accounts about a change: first the settings that pick a provider or account,
+// then the followers. It returns a phrase for each change made.
 func (r *Registry) follow(ctx context.Context, cfg *config.Config, change Change) ([]string, error) {
 	said, err := references(cfg, change)
 	if err != nil {
@@ -428,5 +429,5 @@ func Cleared(phrases []string) string {
 	if len(phrases) == 0 {
 		return ""
 	}
-	return "It was cleared from " + strs.AndMore(phrases, 4) + "."
+	return "It was cleared from " + strs.And(phrases) + "."
 }

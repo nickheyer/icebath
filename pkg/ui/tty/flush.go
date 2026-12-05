@@ -142,7 +142,7 @@ func (r *Renderer) Err() error {
 	return r.err
 }
 
-// Bytes of the next write and the wait before the earliest probe deadline
+// compose returns the bytes of the next write and the wait before the earliest probe deadline.
 func (r *Renderer) compose(now time.Time) ([]byte, time.Duration) {
 	b := r.flush[:0]
 	defer func() { r.flush = b[:0] }()
@@ -182,6 +182,14 @@ func (r *Renderer) compose(now time.Time) ([]byte, time.Duration) {
 		r.parsed, r.repaint = false, true
 	}
 	if r.repaint {
+		// The erased screen takes every picture with it. Each kitty placement is deleted too, since not every terminal that draws kitty's
+		// images releases them with the cells, and the frame draws every picture again
+		for _, d := range r.drawn {
+			if d.Erase != nil {
+				s.out = d.Erase(s.out)
+			}
+		}
+		r.drawn = r.drawn[:0]
 		s.setPen(Style{}, 0)
 		s.eraseScreen()
 		r.prev = nil
@@ -206,13 +214,15 @@ func (r *Renderer) compose(now time.Time) ([]byte, time.Duration) {
 	if c := m.cursor; c != nil {
 		end = cursor{x: min(max(c.X, 0), r.w-1), y: min(max(c.Y, 0), r.h-1), xok: true, yok: true}
 	}
-	// The terminal already shows every row as the target wants it when no row was built again and nothing touched the rows since a paint
-	// left them so: only the cursor may have to move
-	still := r.synced && built == 0 && !s.touched
+	// The terminal already shows every row the way the target wants it when no row was built again and nothing touched the rows since a
+	// paint left them so, and every picture where the view shows it: only the cursor may have to move
+	r.work.plan(r.pics.Placed, r.drawn, r.w, r.h)
+	still := r.synced && built == 0 && !s.touched && !r.work.busy()
 	if !waiting {
 		save := end.xok && s.xok && s.yok && s.cx == end.x && s.cy == end.y
 		if !still {
-			r.pl.paint(s, r.tgt, end, save)
+			r.pl.paint(s, r.tgt, end, save, &r.work)
+			r.drawn = append(r.drawn[:0], r.work.want...)
 		}
 		if end.xok && !save {
 			s.moveTo(end.x, end.y)
@@ -243,7 +253,7 @@ func (r *Renderer) compose(now time.Time) ([]byte, time.Duration) {
 	return b, r.nextDeadline(now, waiting)
 }
 
-// Bytes entering the session, the screen chosen by the view, cleared, autowrap off, then the handshake
+// enter returns the bytes that enter the session: the screen the view chooses, cleared, autowrap off, then the handshake.
 func (r *Renderer) enter(b []byte, alt bool, now time.Time) []byte {
 	if alt {
 		b = append(b, ansi.SetModeAltScreenSaveCursor...)
@@ -257,6 +267,7 @@ func (r *Renderer) enter(b []byte, alt bool, now time.Time) []byte {
 	}
 	b = r.handshake(b, now)
 	r.entered, r.repaint, r.prev, r.visibleCur = true, false, nil, true
+	r.drawn = r.drawn[:0]
 	return b
 }
 
@@ -421,7 +432,7 @@ func controlEffect(c byte) effect {
 	return effect{}
 }
 
-// Effect of an escape sequence that introduces no string or control sequence
+// escEffect returns an escape sequence's effect when the sequence does not introduce a string or control sequence
 func escEffect(seq []byte) effect {
 	if len(seq) < 2 {
 		return anything
@@ -564,9 +575,9 @@ func apcEffect(body []byte) effect {
 	return effect{}
 }
 
-// Fills the target from the frame in the widths the terminal was measured to give, returning the probes still needed and how many rows were
-// built again. A row whose frame row did not change and whose target was whole, every width known and none written blind, keeps its target
-// until a width is learned or forgotten
+// target fills the target from the frame in the widths the terminal was measured to give, returning the probes still needed and how many
+// rows were built again. A row is kept when its frame row did not change and its target was whole, every width known and none written
+// blind, until a width is learned or forgotten.
 func (r *Renderer) target(now time.Time) ([]probeKey, int) {
 	w, h := r.w, r.h
 	if cap(r.tgt) < w*h {
@@ -576,6 +587,9 @@ func (r *Renderer) target(now time.Time) ([]probeKey, int) {
 	kept := r.prev != nil && len(r.prev) == w*h
 	if len(r.settled) != h {
 		r.settled = make([]bool, h)
+	}
+	if len(r.swapped) != h {
+		r.swapped = make([]bool, h)
 	}
 	if !kept {
 		r.retarget = true
@@ -603,7 +617,8 @@ func (r *Renderer) target(now time.Time) ([]probeKey, int) {
 		}
 		built++
 		trow := r.tgt[y*w : (y+1)*w]
-		ready, blind := r.reconcileRow(r.frame.Row(y), trow, ask, now)
+		ready, blind, cells := r.reconcileRow(r.frame.Row(y), trow, ask, now)
+		r.swapped[y] = cells
 		if !ready {
 			if kept {
 				copy(trow, r.prev[y*w:(y+1)*w])
@@ -643,9 +658,9 @@ func (r *Renderer) widthOf(k probeKey, ask func(probeKey), now time.Time) (n int
 	return 0, false, false
 }
 
-// Builds one target row from a frame row, false when a width it needs is still being measured, and whether a cluster went in blind past
-// the wait for its width
-func (r *Renderer) reconcileRow(frow []Cell, trow []want, ask func(probeKey), now time.Time) (ready, blind bool) {
+// reconcileRow builds one target row from a frame row. It reports false while the row still waits for a measured width, whether a cluster
+// went in blind past the wait for its width, and whether the row has kitty cells, which are written in the color their swap gives them.
+func (r *Renderer) reconcileRow(frow []Cell, trow []want, ask func(probeKey), now time.Time) (ready, blind, cells bool) {
 	w := len(frow)
 	ready = true
 	for x := range trow {
@@ -658,6 +673,12 @@ func (r *Renderer) reconcileRow(frow []Cell, trow []want, ask func(probeKey), no
 			trow[x] = want{Cell: blankCell}
 			x++
 			continue
+		}
+		if placeholder(c.Text) {
+			cells = true
+			if to, ok := r.pics.Swaps[c.Style.Fg]; ok {
+				c.Style.Fg = to
+			}
 		}
 		t, ok, late := r.widthOf(probeKey{c.Text, encText}, ask, now)
 		if r.silent && !ok {
@@ -685,7 +706,7 @@ func (r *Renderer) reconcileRow(frow []Cell, trow []want, ask func(probeKey), no
 		}
 		x += m
 	}
-	return ready, blind
+	return ready, blind, cells
 }
 
 // Places a target cluster over m columns, its own width first and covered columns after
@@ -744,11 +765,13 @@ func (r *Renderer) wider(frow []Cell, trow []want, x int, c Cell, t int, ask fun
 	return m, true
 }
 
-// Reports whether frame columns are plain blanks a wider cluster may cover, matching its background and link
+// absorbable reports whether frame columns are plain blanks that a wider cluster may cover, matching its background and link. A blank with
+// an underline color and no underline is a cell a picture is placed over, and no cluster covers it.
 func absorbable(cells []Cell, c Cell) bool {
 	for i := range cells {
 		b := &cells[i]
-		if b.Width != 1 || b.Text != " " || b.Rider != "" || b.After != "" || b.Link != c.Link || b.shown().Style != (Style{Bg: c.Style.Bg}) {
+		if b.Width != 1 || b.Text != " " || b.Rider != "" || b.After != "" || b.Link != c.Link || b.Style.Ul != 0 ||
+			b.shown().Style != (Style{Bg: c.Style.Bg}) {
 			return false
 		}
 	}
@@ -786,8 +809,10 @@ func (r *Renderer) sendProbes(need []probeKey, now time.Time) {
 	s.unsplit(y, x, min(x+reach, r.w))
 }
 
-// Undoes everything the session set and tells the guard nothing is left to undo, the renderer ready to enter again. A frame on its way
-// to the terminal is written whole first
+// Release undoes everything the session set and tells the guard nothing is left to undo, the renderer ready to enter again. A frame on
+// its way to the terminal is written in full first. Before the alternate screen is left, every kitty placement on the screen is deleted,
+// and so is every image the pictures gave the terminal, since a terminal may clear its images once the alternate screen is left. The
+// pictures send their images again when they are next drawn.
 func (r *Renderer) Release() {
 	r.writing.Lock()
 	defer r.writing.Unlock()
@@ -795,6 +820,17 @@ func (r *Renderer) Release() {
 	defer r.mu.Unlock()
 	b := append(r.flush[:0], r.pass...)
 	r.pass = r.pass[:0]
+	if r.entered {
+		for _, d := range r.drawn {
+			if d.Erase != nil {
+				b = d.Erase(b)
+			}
+		}
+	}
+	if r.forget != nil {
+		b = append(b, r.forget()...)
+	}
+	r.drawn = r.drawn[:0]
 	b = r.undo(b)
 	if len(b) > 0 {
 		if _, err := r.out.Write(b); err != nil && r.err == nil {
@@ -812,7 +848,8 @@ func (r *Renderer) Release() {
 	r.probes, r.da1 = r.probes[:0], r.da1[:0]
 }
 
-// Appends the bytes that undo the session as it stands, nothing before it entered
+// undo appends the bytes that undo the session in its current state, nothing before it entered. They begin with the bytes that delete
+// every image the pictures gave the terminal, which the guard writes if the program dies.
 func (r *Renderer) undo(b []byte) []byte {
 	if !r.entered {
 		return b
@@ -820,6 +857,9 @@ func (r *Renderer) undo(b []byte) []byte {
 	m := r.shown
 	if m == nil {
 		m = &modes{alt: r.view != nil && r.view.AltScreen}
+	}
+	if r.sweep != nil {
+		b = append(b, r.sweep()...)
 	}
 	b = append(b, ansi.ResetModifyOtherKeys...)
 	b = append(b, ansi.PopKittyKeyboard(1)...)

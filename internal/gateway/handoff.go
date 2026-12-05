@@ -98,9 +98,9 @@ func (g *Gateway) SetHome(ctx context.Context, cfg *config.Config, session strin
 			"chat apps.", platform.Title)
 	}
 	if err := link.Config.Change(gatewayconfig.Home(platform.Name), address); err != nil {
-		return "", fmt.Errorf("The home chat of %s was not changed. %s", platform.Title, strs.Full(err.Error()))
+		return "", fmt.Errorf("The %s home chat was not changed. %s", platform.Title, strs.Full(err.Error()))
 	}
-	return "This chat is the home chat of " + platform.Title + " now: scheduled jobs and webhooks that deliver to " + platform.Title +
+	return "This chat is now the " + platform.Title + " home chat: scheduled jobs and webhooks that deliver to " + platform.Title +
 		" without naming a chat post here.", nil
 }
 
@@ -201,8 +201,8 @@ func (link *Link) handedOver(session string) {
 	delete(link.awaited, session)
 }
 
-// Has the session handed to the connection's app go on in the app's home chat: in a thread started for it there where the app starts
-// threads, so the home chat keeps the session it talks to, otherwise in the home chat itself, which leaves the session it talked to
+// adopt makes the session transferred to the connection's app continue in the app's home chat: in a new thread there when the app starts
+// threads, so the home chat keeps its current session, otherwise in the home chat itself, which leaves its previous session.
 func (g *Gateway) adopt(ctx context.Context, link *Link, store sessions.Store, session *sessionsv1.Session) error {
 	chat, err := g.address(link.Config, link.Platform, "")
 	if err != nil {
@@ -230,7 +230,7 @@ func (g *Gateway) adopt(ctx context.Context, link *Link, store sessions.Store, s
 	}
 	started := ""
 	if threader, ok := conn.(Threader); ok && chat.Thread == "" {
-		name := strs.Clip(strs.Line(titled(session)), threadTitle)
+		name := strs.Line(titled(session))
 		if thread, err := threader.Thread(ctx, chat, "", name); err == nil && thread.Thread != "" {
 			chat, started = merged(chat, thread), name
 			if shared(chat) {
@@ -242,7 +242,7 @@ func (g *Gateway) adopt(ctx context.Context, link *Link, store sessions.Store, s
 	}
 	// A chat that keeps a session for each person has none to give a session nobody there wrote to
 	if personal(link.Config, chat) {
-		return fmt.Errorf("The home chat of %s keeps a session for each person, and no thread could be started there for this one. Make a "+
+		return fmt.Errorf("The %s home chat keeps a session for each user, and no thread could be started there for this session. Make a "+
 			"direct chat the home chat in /settings chat apps, or turn off Session per person there.", link.Platform.Title)
 	}
 	from := Person{ID: chat.ID}

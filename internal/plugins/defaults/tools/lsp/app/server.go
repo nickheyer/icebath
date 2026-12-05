@@ -34,11 +34,12 @@ func (p *page) page(id string) tea.Cmd {
 		Key:     Screen + ":" + id,
 		Context: cards.HubContext,
 		Primary: "hub.use",
-		Intro: func() []string {
+		// The frame's trailer shows the server's state, so turning it on or off does not move any row.
+		Status: func() string {
 			if srv := p.server(id); srv != nil {
-				return p.stateLines(srv)
+				return stateWords(srv)
 			}
-			return nil
+			return ""
 		},
 		Columns: configapp.Columns,
 		Rows: func() [][]string {
@@ -58,11 +59,17 @@ func (p *page) page(id string) tea.Cmd {
 				return nil
 			}
 			if l := lines[i]; l.setting != nil {
-				return p.options.Detail(l.setting, view.Cut(i, 2))
+				return p.options.Detail(l.setting)
 			}
 			return []string{lines[i].act.about}
 		},
-		Empty: func() string { return "No language server is called " + id + " now." },
+		Facts: func(i int) []render.Fact {
+			if i < 0 || i >= len(lines) {
+				return nil
+			}
+			return p.options.Facts(lines[i].setting)
+		},
+		Empty: func() string { return "There is no language server " + id + " now." },
 		// Back in view, it reads its server again and goes on following it
 		OnFocus: func(*cards.List) tea.Cmd { return tea.Batch(p.load(), p.watch()) },
 		Hints: func(_ *cards.List, i int) []wm.Hint {
@@ -95,27 +102,19 @@ func (p *page) page(id string) tea.Cmd {
 	return p.hub.Push(view)
 }
 
-// The state of a server as a sentence, then in the warm colour the folders it was kept out of
-func (p *page) stateLines(srv *lspv1.Server) []string {
-	t := p.kit.Env.Theme
-	var said string
+// stateWords returns a server page's trailer: how the server runs.
+func stateWords(srv *lspv1.Server) string {
 	switch srv.GetState() {
 	case lspconfig.Running:
-		said = "Running in " + strings.Join(srv.GetRunning(), ", ") + "."
+		return "Running in " + strings.Join(srv.GetRunning(), ", ")
 	case lspconfig.Failed:
-		said = "Failed in " + strings.Join(srv.GetFailed(), ", ") + ". " + retry(srv)
+		return "Failed in " + strings.Join(srv.GetFailed(), ", ")
 	case lspconfig.Installed:
-		said = "Installed. It runs from " + srv.GetPath() + "."
+		return "Installed, runs from " + srv.GetPath()
 	case lspconfig.Off:
-		said = "Off, so it never starts."
-	default:
-		said = "Not installed. " + srv.GetInstall()
+		return "Off"
 	}
-	lines := []string{said}
-	if skipped := srv.GetSkipped(); len(skipped) > 0 {
-		lines = append(lines, render.Warm("It was kept out of "+strings.Join(skipped, ", ")+", which is not trusted.", t))
-	}
-	return lines
+	return "Not installed"
 }
 
 // Rows of a server's page as it stands now

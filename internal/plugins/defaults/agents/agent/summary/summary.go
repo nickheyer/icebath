@@ -38,8 +38,6 @@ const (
 	Prefix = "⋯"
 	// Shortest reply without tool calls that gets a line
 	MinToolless = 2 * time.Second
-	// Verbs the line names before it counts the rest
-	MaxSegments = 4
 	// Verb of the tools that edit files, after which the lines added and removed go
 	editVerb = "edited"
 )
@@ -250,10 +248,10 @@ func dollars(cost float64) string {
 	return "$" + strconv.FormatFloat(cost, 'f', 2, 64)
 }
 
-// The line of a reply: the mark, the time it took, each verb with its counts in order, edits with the lines they added and removed, the
-// calls of other tools, the rest past the most named counted, then the faster tier its model calls ran at, their tokens and their cost
-// where known. Empty for a reply that called no tools and took less than two seconds
-func Line(took time.Duration, t *Tally, spent Spent, most int) string {
+// Line returns a reply's line: the mark, the time it took, every verb with its counts in order, edits with the lines they added and removed,
+// other tools' calls, then the faster tier its model calls ran at, their tokens and their cost where known. A reply that did not call any
+// tools and took less than two seconds has an empty line.
+func Line(took time.Duration, t *Tally, spent Spent) string {
 	if t == nil {
 		t = &Tally{}
 	}
@@ -290,10 +288,6 @@ func Line(took time.Duration, t *Tally, spent Spent, most int) string {
 	}
 	if len(segments) == 0 && t.Tools() == 0 && took < MinToolless {
 		return ""
-	}
-	if most > 0 && len(segments) > most {
-		hidden := len(segments) - most
-		segments = append(segments[:most:most], "+"+strconv.Itoa(hidden)+" more")
 	}
 	if spent.Tier != "" {
 		segments = append(segments, spent.Tier)

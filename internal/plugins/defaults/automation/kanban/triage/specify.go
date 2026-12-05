@@ -10,7 +10,6 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/kanban/board"
 	kanbanconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/kanban/config"
 	"github.com/nickheyer/icebath/v2/internal/profile"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // Has the helper model of task specs write up the triage task as a spec a worker picks up, then moves it to todo with its new title and
@@ -39,7 +38,6 @@ func (t *Triage) Specify(ctx context.Context, store *board.Store, id, author str
 	} else if title, body = written(parsed); title == "" && body == "" {
 		return Outcome{Task: task.ID, Reason: "LLM response missing title and body"}
 	}
-	title, body = strs.Head(title, titleLimit), clamp(body, bodyLimit)
 	if _, err := store.Specified(ctx, task.ID, title, body, cmp.Or(strings.TrimSpace(author), as)); err != nil {
 		return Outcome{Task: task.ID, Reason: failed(err, "task moved out of triage before promotion")}
 	}

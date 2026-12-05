@@ -35,9 +35,6 @@ const (
 	toldKept     = 2048
 )
 
-// Longest name of a sender said to the user
-const nameLimit = 64
-
 // What a stranger is told when no pairing code can be given now
 const busy = "Too many people asked for a pairing code just now. Write again in a few minutes."
 
@@ -245,7 +242,8 @@ func (a *Access) decline(ctx context.Context, p policy, request Request, who nam
 		Why: "the sender is a stranger and was declined"}
 }
 
-// A sender's name as it is kept and said: one line without the marks that would make a mention, a link or markup of it, cut to a length
+// tidy returns a sender's full name as it is saved and shown: on one line, without the characters that would make it a mention, a link or
+// markup.
 func tidy(name string) string {
 	name = strings.Map(func(r rune) rune {
 		switch {
@@ -256,7 +254,7 @@ func tidy(name string) string {
 		}
 		return r
 	}, name)
-	return strs.Clip(strings.Join(strings.Fields(name), " "), nameLimit)
+	return strings.Join(strings.Fields(name), " ")
 }
 
 // A sender as the user is told of them: their name with their id, or the id alone
@@ -720,8 +718,7 @@ func (a *Access) lingers(p policy, who names) string {
 	title := a.Title(p.cfg, p.app)
 	switch {
 	case len(who.among(p.list(accessconfig.AllowFrom))) > 0, len(who.among(p.list(accessconfig.GroupAllowFrom))) > 0:
-		return "The settings of " + title + " still list them, in a way that could not be changed from here, such as an environment " +
-			"variable. Take them out there."
+		return "The " + title + " settings still list them in a read-only source, such as an environment variable. Remove them there."
 	case len(who.among(entries(p.cfg.Get(accessconfig.AllowedUsers)))) > 0:
 		return "They are still on the allowlist for all chat apps. Remove them in Settings to block them on " + title + " too."
 	case p.approver(who):

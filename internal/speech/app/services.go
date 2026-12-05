@@ -91,37 +91,6 @@ func (p *page) chosen(k kind) string {
 	return p.services.GetVoice()
 }
 
-// What keeps the part from working, nil while nothing does
-func (p *page) hindrance(k kind) *speechv1.Hindrance {
-	if k.auto {
-		return p.voice.GetRecognition().GetHindrance()
-	}
-	return p.voice.GetSpeaking().GetHindrance()
-}
-
-// What fixes a hindrance, as the page of the part says it: the page of the service, the switch, or a service below
-func fixHere(h *speechv1.Hindrance) string {
-	switch h.GetLack() {
-	case speechv1.Lack_LACK_INSTALL:
-		return "Its page installs it."
-	case speechv1.Lack_LACK_KEY:
-		return "Its page takes its API key."
-	case speechv1.Lack_LACK_SIGN_IN:
-		return "Its page signs you in."
-	case speechv1.Lack_LACK_PROGRAM:
-		return "Install it with " + h.GetInstall() + "."
-	case speechv1.Lack_LACK_BUILD:
-		return "Pick another service."
-	case speechv1.Lack_LACK_SETUP:
-		return "Its page sets it up."
-	case speechv1.Lack_LACK_SWITCH:
-		return "Turn on Transcribe to use it."
-	case speechv1.Lack_LACK_SERVICE:
-		return "Pick a service below."
-	}
-	return ""
-}
-
 // Options of the part: those of its section but its switch and what its services' pages show, the advanced ones in place while they are few
 func (p *page) partOptions(k kind) (shown, behind []*configv1.Setting) {
 	return p.section(k.part, k.leave...)
@@ -180,13 +149,7 @@ func (p *page) servicesPage(k kind) tea.Cmd {
 		Key:     "voice:" + k.part,
 		Context: cards.HubContext,
 		Primary: "hub.use",
-		Intro: func() []string {
-			lines := []string{k.about}
-			if h := p.hindrance(k); p.loaded && h != nil {
-				lines = append(lines, render.Warm(strs.Full(h.GetCause())+" "+fixHere(h), t))
-			}
-			return lines
-		},
+		Intro:   func() []string { return []string{k.about} },
 		Columns: configapp.Columns,
 		Rows: func() [][]string {
 			shown = p.partRows(k)
@@ -213,7 +176,8 @@ func (p *page) servicesPage(k kind) tea.Cmd {
 			}
 			return ""
 		},
-		Detail: func(i int) []string { return p.serviceDetail(k, shown[i], list.Cut(i, 2)) },
+		Detail: func(i int) []string { return p.serviceDetail(k, shown[i]) },
+		Facts:  func(i int) []render.Fact { return p.options.Facts(shown[i].setting) },
 		Empty:  func() string { return tui.Waiting(p.loaded, p.err, "") },
 		Free:   map[string]bool{"hub.add": true},
 		Hints: func(_ *cards.List, i int) []wm.Hint {
@@ -301,10 +265,10 @@ func (p *page) serviceCells(k kind, row serviceRow) []string {
 }
 
 // Lines under the rows about the row in hand: what a service is and, where its state does not say all, what it lacks in its own words
-func (p *page) serviceDetail(k kind, row serviceRow, cut bool) []string {
+func (p *page) serviceDetail(k kind, row serviceRow) []string {
 	switch {
 	case row.setting != nil:
-		return p.options.Detail(row.setting, cut)
+		return p.options.Detail(row.setting)
 	case row.auto:
 		return []string{"The first service that is ready, those on this computer first."}
 	case row.add:
@@ -461,13 +425,20 @@ func (p *page) servicePage(k kind, name string) tea.Cmd {
 		Detail: func(i int) []string {
 			switch st := steps[i]; {
 			case st.setting != nil:
-				return p.options.Detail(st.setting, view.Cut(i, 2))
+				return p.options.Detail(st.setting)
 			case st.advanced:
 				return []string{"Advanced " + s.GetTitle() + " settings."}
 			}
 			return p.stepDetail(k, s, steps[i])
 		},
-		Empty: func() string { return tui.Waiting(p.loaded, p.err, s.GetTitle()+" is no longer there.") },
+		Facts: func(i int) []render.Fact {
+			if steps[i].title == "API key" {
+				setup := s.GetSetup()
+				return []render.Fact{{Label: "Variable", Value: strs.First(setup.GetKeys())}, {Label: "API keys", Value: setup.GetLink()}}
+			}
+			return p.options.Facts(steps[i].setting)
+		},
+		Empty: func() string { return tui.Waiting(p.loaded, p.err, "There is no service "+s.GetTitle()+".") },
 		Hints: func(_ *cards.List, i int) []wm.Hint {
 			if i < 0 || i >= len(steps) {
 				return nil
@@ -530,18 +501,13 @@ func (p *page) serviceState(k kind, name string) []string {
 
 // What a row of the page of a service does, said under the rows
 func (p *page) stepDetail(k kind, s *speechv1.Service, st step) []string {
-	setup := s.GetSetup()
 	switch st.title {
 	case "Use":
-		return []string{"Have " + s.GetTitle() + " do the work of " + strings.ToLower(k.title) + " from now on."}
+		return []string{"Use " + s.GetTitle() + " for " + strings.ToLower(k.title) + "."}
 	case "Install":
 		return []string{"Download " + s.GetTitle() + " onto this computer, and show how it goes."}
 	case "API key":
-		line := "Kept in your keys file as " + setup.GetKeys()[0] + "."
-		if link := setup.GetLink(); link != "" {
-			line += " Get one at " + link + "."
-		}
-		return []string{line}
+		return []string{"Stored in your keys file."}
 	case "Sign in":
 		return []string{"Use your account at the provider in place of an API key."}
 	}
@@ -559,19 +525,20 @@ func (p *page) signIn(setup *speechv1.Setup) tea.Cmd {
 	return p.kit.Open(providerapp.Screen, profile.Join(p.profile, ""))
 }
 
-// Picks one value of a setting of the service from the service's own list, read as it opens, with a row that types one the list lacks
+// pickValue picks a value for a service setting from the service's list, read when the picker opens, with a row for typing a value that
+// the list lacks.
 func (p *page) pickValue(k kind, s *speechv1.Service, c *speechv1.Choice) tea.Cmd {
 	title := cmp.Or(c.GetTitle(), "Model")
 	keep := func(value string) tea.Cmd {
-		return p.write(title+" of "+s.GetTitle()+" is now "+value+".", map[string]any{c.GetSetting(): value})
+		return p.write(s.GetTitle()+" "+strings.ToLower(title)+" is now "+value+".", map[string]any{c.GetSetting(): value})
 	}
-	p.hub.Busy("Reading the choices of " + strings.ToLower(title) + "...")
+	note := p.hub.Busy("Reading the " + strings.ToLower(title) + " choices...")
 	asked := p.hub.Top()
 	return tui.Async(func() func() tea.Cmd {
 		reply, err := p.service.Values(p.kit.Env.Ctx, &speechv1.ValuesRequest{Profile: p.profile, Kind: k.kind, Service: s.GetName(), Setting: c.GetSetting()})
 		return func() tea.Cmd {
-			p.hub.Quiet()
-			// The user left the page of the service while its list was read, so no list opens over what they went to
+			p.hub.Over(note)
+			// The user left the service page while its list was read, so the list does not open over the new page
 			if p.hub.Top() != asked {
 				return nil
 			}
@@ -583,44 +550,45 @@ func (p *page) pickValue(k kind, s *speechv1.Service, c *speechv1.Choice) tea.Cm
 				}
 				choices = append(choices, tui.Choice{ID: v.GetValue(), Title: cmp.Or(v.GetTitle(), v.GetValue()), Detail: strings.TrimSuffix(detail, " · ")})
 			}
-			why := ""
+			// A list that could not be read raises a toast, and the row that types a name stays
+			var failed tea.Cmd
 			switch {
 			case err != nil:
-				why = strs.Full(tui.Reason(err))
+				failed = p.hub.Fail("The list could not be read. " + strs.Full(tui.Reason(err)))
 			case reply.GetError() != "":
-				why = "The list could not be read. " + strs.Full(reply.GetError())
+				failed = p.hub.Fail("The list could not be read. " + strs.Full(reply.GetError()))
 			}
-			choices = append(choices, tui.Choice{ID: typeOwn, Title: "Type a name", Detail: why})
+			choices = append(choices, tui.Choice{ID: typeOwn, Title: "Type a name"})
 			intro := []string{c.GetAbout()}
-			return p.kit.PickFrom(p.hub, title, intro, "choose", choices, c.GetValue(), func(choice tui.Choice) tea.Cmd {
+			return tea.Batch(failed, p.kit.PickFrom(p.hub, title, intro, "choose", choices, c.GetValue(), func(choice tui.Choice) tea.Cmd {
 				if choice.ID != typeOwn {
 					return keep(choice.ID)
 				}
 				field := cards.Field{Label: title, Value: c.GetValue(), Select: true, Help: "The name " + s.GetTitle() + " knows it by."}
 				return p.kit.Ask(p.hub, title, field, "Save", keep)
-			})
+			}))
 		}
 	})
 }
 
-// Asks for the API key of the service and keeps it in the profile's keys file under its variable, the one place a key of speech is kept
+// askKey asks for the service's API key and saves it in the profile's keys file under its variable, where every speech key is stored.
 func (p *page) askKey(s *speechv1.Service, variable, link string) tea.Cmd {
-	help := "Kept in your keys file as " + variable + "."
+	help := "Saved in your keys file as " + variable + "."
 	if link != "" {
-		help = "Get one at " + link + ". " + help
+		help = "Get a key at " + link + ". " + help
 	}
 	return p.kit.Ask(p.hub, "API key", cards.Field{Label: "API key", Kind: cards.FieldSecret, Help: help}, "Save", func(text string) tea.Cmd {
 		return p.putKey(s.GetTitle(), variable, text)
 	})
 }
 
-// Keeps a key in the profile's keys file, then reads the page again
+// putKey saves a key in the profile's keys file, then reloads the page.
 func (p *page) putKey(title, variable, text string) tea.Cmd {
-	p.hub.Busy("Keeping the key...")
+	p.hub.Busy("Saving the key...")
 	return tui.Call(p.hub, func() (*configv1.PutResponse, error) {
 		return p.settings.Put(p.kit.Env.Ctx, &configv1.PutRequest{Key: variable, Value: text, Profile: p.profile})
 	}, func(*configv1.PutResponse) tea.Cmd {
-		return tea.Batch(p.hub.Done("Kept the key of "+title+" in your keys file."), p.load(nil))
+		return tea.Batch(p.hub.Done("Saved the "+title+" key in your keys file."), p.load(nil))
 	})
 }
 

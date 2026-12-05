@@ -32,7 +32,7 @@ func Register(cfg *config.Config) {
 	cfg.Register(config.Sections{{
 		Key:   Key,
 		Title: "Google Meet",
-		About: "Join, transcribe, and summarize Google Meet calls",
+		About: "Join, transcribe and summarize calls",
 		Group: config.GroupAbilities,
 		Order: 85,
 		Settings: []config.Setting{

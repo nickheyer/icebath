@@ -18,7 +18,6 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/skills"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 const (
@@ -65,7 +64,7 @@ func offerMeta(offer skills.Offer) (Meta, bool) {
 	}
 	description := ""
 	if v, ok := fm["description"]; ok && v != nil {
-		description = strs.Head(fmt.Sprint(v), 200)
+		description = fmt.Sprint(v)
 	}
 	return officialMeta(offer.Dir, name, description, tagsOf(fm.Meta()["tags"])), true
 }

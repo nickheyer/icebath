@@ -172,9 +172,9 @@ func (s *scripted) Drive(ctx context.Context, run *runner.Run) (runner.Reply, er
 		}
 	}
 	if does.reads != "" {
-		// Each file a member is handed comes as a line of what it is sent, which names where the file was put for it
+		// Each file shared with a member arrives as a line in its prompt with the file's path
 		var data []byte
-		err := fmt.Errorf("it was handed no file named %s", does.reads)
+		err := fmt.Errorf("it did not receive a file named %s", does.reads)
 		for _, told := range strings.Split(run.Text, "\n") {
 			if path, handed := strings.CutPrefix(told, "[Shared attachment] file: "); handed && filepath.Base(path) == does.reads {
 				data, err = os.ReadFile(path)
@@ -329,7 +329,8 @@ func (h *house) hosted() *Runtime {
 	return r
 }
 
-// One more runtime over the same rooms, as another icebath of this computer runs one, looking at the rooms until the test ends
+// another starts a second runtime over the same rooms, like another icebath on this computer, and keeps it checking the rooms until the
+// test ends
 func (h *house) another() *Runtime {
 	r := h.runtime()
 	go r.Start(h.top.Context(), h.host)
@@ -372,7 +373,7 @@ func (h *house) limits() policy.Limits {
 func fine(t *testing.T, what string, err error) {
 	t.Helper()
 	if err != nil {
-		t.Fatalf("%s: expected no error, got %v", what, err)
+		t.Fatalf("%s failed: %v", what, err)
 	}
 }
 
@@ -435,7 +436,7 @@ func (h *house) room(t *testing.T, id string, members ...room.Member) room.Room 
 	made, fresh, err := h.store.Create(t.Context(), room.Spec{ID: id, Name: "Room " + id, Members: seated})
 	fine(t, "making the room "+id, err)
 	if !fresh {
-		t.Fatalf("making the room %s: expected a new room, got one that was there already", id)
+		t.Fatalf("making the room %s: expected a new room, got an existing room", id)
 	}
 	return made
 }
@@ -454,7 +455,7 @@ func (h *house) nudge(t *testing.T, binding room.Binding, after string) {
 	t.Helper()
 	fine(t, "forgetting the stall of the room "+binding.Room+" after "+after, h.store.Unstall(t.Context(), binding.Room))
 	if err := h.serving().Prepare(t.Context(), binding, false); err != nil && !passing(err) {
-		t.Errorf("preparing the room %s after %s: expected no error, got %v", binding.Room, after, err)
+		t.Errorf("preparing the room %s after %s failed: %v", binding.Room, after, err)
 	}
 	h.wake()
 }
@@ -625,7 +626,7 @@ func (h *house) takes(t *testing.T, binding room.Binding, process string, ttl ti
 		var err error
 		lease, err = h.store.Acquire(t.Context(), binding, process, ttl)
 		if err != nil && !errors.Is(err, room.ErrLeaseHeld) {
-			t.Fatalf("taking the lease of the room %s as %s: expected no error, got %v", binding.Room, process, err)
+			t.Fatalf("taking the lease for room %s as %s failed: %v", binding.Room, process, err)
 		}
 		return "another run of icebath holding it", err == nil
 	})
@@ -734,8 +735,8 @@ func TestTheLifeOfTheRooms(t *testing.T) {
 		equal(t, "the replies a room of three owed for one message", len(tasks), 3)
 		for _, task := range tasks {
 			count, _, session := h.agent.try(room.Origin(task.Identity, 1))
-			equal(t, "how the reply of "+task.Work.Member+" stands once it was written", task.Status, room.Settled)
-			equal(t, "how often the reply of "+task.Work.Member+" was run", count, 1)
+			equal(t, "written reply status for "+task.Work.Member, task.Status, room.Settled)
+			equal(t, "run count for the reply from "+task.Work.Member, count, 1)
 			seated, err := h.store.Session(ctx, "talk", task.Work.Member)
 			fine(t, "reading the session "+task.Work.Member+" answers in", err)
 			if seated == "" || seated != session {
@@ -1265,7 +1266,7 @@ func TestTheLifeOfTheRooms(t *testing.T) {
 			fine(t, "reading the replies of the room "+id, err)
 			for _, task := range tasks {
 				if task.Status != room.Settled || task.Generation != 1 {
-					t.Errorf("the reply of %s in the room %s: expected it settled at its first try, got %s after %d", task.Work.Member, id,
+					t.Errorf("the reply from %s in room %s: expected it settled at its first try, got %s after %d", task.Work.Member, id,
 						task.Status, task.Generation)
 				}
 			}

@@ -185,7 +185,7 @@ func (s *service) Token(ctx context.Context, request *onepasswordv1.TokenRequest
 	}
 	token := strings.TrimSpace(request.GetToken())
 	if token == "" {
-		return nil, refuse("1Password needs a service account token. Make one at https://my.1password.com under Developer › Service accounts.")
+		return nil, refuse("1Password needs a service account token. Create a token at https://my.1password.com under Developer › Service accounts.")
 	}
 	tokenEnv := s.store.TokenEnv(cfg)
 	response := &onepasswordv1.TokenResponse{TokenEnv: s.store.WrittenTokenEnv(cfg), EnvPath: cfg.EnvPath(),

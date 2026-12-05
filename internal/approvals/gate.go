@@ -513,7 +513,8 @@ func (a *Approvals) Gate(ctx context.Context, c Context, g tools.Gate) error {
 	return nil
 }
 
-// Surfaces the user drives the session from directly, on this machine, where code the agent runs needs no answer of theirs
+// localSurfaces lists the surfaces where the user drives the session directly on this machine. Code that the agent runs there does not
+// need an approval unless ICEBATH_EXEC_ASK is set
 var localSurfaces = strs.Set("", "tui", "cli", "local", "desktop", "acp")
 
 // Wording of a code gate, the name of the tool running the code in place of {tool}

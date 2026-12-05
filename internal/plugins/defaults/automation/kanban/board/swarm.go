@@ -136,7 +136,7 @@ func (s *Store) Swarm(ctx context.Context, spec SwarmSpec) (Swarm, error) {
 // in a workspace of it, and posts how they are laid out on the root's blackboard, or finds the swarm the key laid out before: its ids, and
 // whether its root still waits to be completed
 func (t *tx) layOut(ctx context.Context, spec SwarmSpec, place Spec, goal, createdBy string) (Swarm, bool, error) {
-	root, err := t.create(Spec{Title: cmp.Or(strings.TrimSpace(spec.Title), "Swarm: "+headline(goal, 80)), Body: swarmRoot + goal,
+	root, err := t.create(Spec{Title: cmp.Or(strings.TrimSpace(spec.Title), "Swarm: "+strs.Line(goal)), Body: swarmRoot + goal,
 		Assignee: createdBy, Priority: spec.Priority, Key: spec.Key, Blocked: true, Tenant: spec.Tenant, Workspace: place.Workspace,
 		CreatedBy: createdBy, Role: RoleRoot, Project: place.Project, repo: place.repo, slug: place.slug})
 	if err != nil {

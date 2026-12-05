@@ -11,7 +11,7 @@ func Register(cfg *config.Config) {
 		Key:    Key,
 		Global: true,
 		Title:  "Server",
-		About:  "Server address and authentication",
+		About:  "Address, password and public URL",
 		Group:  config.GroupApp,
 		Order:  40,
 		Settings: []config.Setting{

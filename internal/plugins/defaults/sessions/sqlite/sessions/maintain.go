@@ -469,7 +469,7 @@ func (s *store) repair(ctx context.Context, r *sessionsv1.MaintainRequest, progr
 		}
 		why := changes(plan)
 		if why == "" {
-			return &sessions.Unneeded{Text: path + " opens cleanly, so it needs no repair."}
+			return &sessions.Unneeded{Text: path + " opens cleanly, so it does not need a repair."}
 		}
 		progress(path+" does not open cleanly, because "+why+".", sessions.ToneBad)
 		if r.GetCheckOnly() {
@@ -819,10 +819,10 @@ func (s *store) journalMode(ctx context.Context, r *sessionsv1.MaintainRequest, 
 func (s *store) switchMode(ctx context.Context, r *sessionsv1.MaintainRequest, path, target string, progress sessions.Progress) error {
 	current := headerMode(path)
 	if current == target {
-		return &sessions.Unneeded{Text: fmt.Sprintf("The journal mode of %s is already %s.", path, target)}
+		return &sessions.Unneeded{Text: fmt.Sprintf("The journal mode for %s is already %s.", path, target)}
 	}
 	if target == sqliteconfig.WAL && crossVM(filepath.Dir(path)) {
-		return fmt.Errorf("The journal mode of %s stays as it is, because the file is on a file system shared with a virtual machine, virtiofs "+
+		return fmt.Errorf("The journal mode for %s was not changed, because the file is on a file system shared with a virtual machine, virtiofs "+
 			"or 9p, where wal damages data without warning.", path)
 	}
 	// A switch under a process that holds the file loses what that process has yet to write back, so forcing it goes only past holders the
@@ -847,9 +847,9 @@ func (s *store) switchMode(ctx context.Context, r *sessionsv1.MaintainRequest, p
 	}
 	after := headerMode(path)
 	if after != target {
-		return fmt.Errorf("The journal mode of %s is still %s after the switch.", path, after)
+		return fmt.Errorf("The journal mode for %s is still %s after the switch.", path, after)
 	}
-	progress(fmt.Sprintf("The journal mode of %s changed from %s to %s, and the file confirms it.", path, current, target), sessions.ToneGood)
+	progress(fmt.Sprintf("The journal mode for %s changed from %s to %s, and the file confirms it.", path, current, target), sessions.ToneGood)
 	if s.inUse(path) && s.config.GetString(sqliteconfig.JournalMode) != target {
 		progress(fmt.Sprintf("  Journal mode in /settings under Session storage › SQLite is %s, so icebath switches the file back the next time it "+
 			"opens it. Set it to %s to keep this.", s.writtenText(sqliteconfig.JournalMode), target), sessions.ToneWarn)

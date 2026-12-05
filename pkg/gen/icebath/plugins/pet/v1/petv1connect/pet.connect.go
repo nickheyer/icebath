@@ -257,7 +257,7 @@ type PetServiceClient interface {
 	Pick(context.Context, *v1.PickRequest) (*v1.HatchResponse, error)
 	// Draws one more first look to pick from
 	Another(context.Context, *v1.HatchIdRequest) (*v1.HatchResponse, error)
-	// Keeps the pet a hatch made among the person's own, and shows it when asked
+	// Keeps the pet a hatch made among the user's own, and shows it when asked
 	Keep(context.Context, *v1.KeepRequest) (*v1.KeepResponse, error)
 	// Lets go of the pet a hatch made, or stops a hatch being drawn
 	Discard(context.Context, *v1.HatchIdRequest) (*v1.HatchResponse, error)
@@ -330,7 +330,7 @@ type PetServiceHandler interface {
 	Pick(context.Context, *v1.PickRequest) (*v1.HatchResponse, error)
 	// Draws one more first look to pick from
 	Another(context.Context, *v1.HatchIdRequest) (*v1.HatchResponse, error)
-	// Keeps the pet a hatch made among the person's own, and shows it when asked
+	// Keeps the pet a hatch made among the user's own, and shows it when asked
 	Keep(context.Context, *v1.KeepRequest) (*v1.KeepResponse, error)
 	// Lets go of the pet a hatch made, or stops a hatch being drawn
 	Discard(context.Context, *v1.HatchIdRequest) (*v1.HatchResponse, error)

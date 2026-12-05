@@ -7,8 +7,8 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// alpha's switches: what each word after /timestamps, /battery, /mouse, /statusbar, /density, /verbose, /detail and /indicator makes of the
-// value held, each cycle going round to where it started, and a word a switch does not take refused with the value left as it was
+// TestEachToggleCyclesItsValues checks alpha's switches: the value that each word after /timestamps, /battery, /mouse, /statusbar,
+// /density, /verbose, /detail and /indicator sets. Each cycle returns to its start, and a refused word leaves the value unchanged.
 func TestEachToggleCyclesItsValues(t *testing.T) {
 	for _, c := range []struct {
 		word      string
@@ -82,7 +82,7 @@ func TestEachToggleCyclesItsValues(t *testing.T) {
 		t.Errorf("minimal sets %+v", parts)
 	}
 	if level := Level(Preset{Progress: ProgressNew, Reasoning: FoldOpen}); level != DetailCustom {
-		t.Errorf("parts no level sets spell %s", level)
+		t.Errorf("a preset that matches none of the levels spells %s, want %s", level, DetailCustom)
 	}
 	if frames := Spinner(IndicatorEmoji); len(frames) != 16 || frames[0] != frames[1] || frames[1] == frames[2] {
 		t.Errorf("the moon turns through %v", frames)
@@ -91,6 +91,6 @@ func TestEachToggleCyclesItsValues(t *testing.T) {
 		t.Errorf("the strokes are %v", frames)
 	}
 	if Spinner(IndicatorUnicode) != nil {
-		t.Error("the wheel of the style worn was replaced")
+		t.Error("the current style's wheel was replaced")
 	}
 }

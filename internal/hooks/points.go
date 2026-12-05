@@ -180,8 +180,8 @@ func (h *Hooks) Finalize(ctx context.Context, cfg *config.Config, finalized Fina
 	return out
 }
 
-// Runs the transform_api_error_classification hooks: the first classification whose reason the agent knows, in registration order, its
-// message cut to 500 characters. nil when none gave one
+// Classify runs the transform_api_error_classification hooks and returns the first classification with a reason the agent knows, in
+// registration order, with its whole message. It returns nil when no hook returned a classification.
 func (h *Hooks) Classify(ctx context.Context, cfg *config.Config, failure Classify, known func(reason string) bool) *Classification {
 	var picks []*Classification
 	for _, r := range h.Fire(ctx, cfg, failure) {
@@ -193,7 +193,7 @@ func (h *Hooks) Classify(ctx context.Context, cfg *config.Config, failure Classi
 		if !known(class.Reason) {
 			continue
 		}
-		class.Message = strs.Head(strings.TrimSpace(class.Message), 500)
+		class.Message = strings.TrimSpace(class.Message)
 		picks = append(picks, &class)
 	}
 	if len(picks) == 0 {

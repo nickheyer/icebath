@@ -55,7 +55,7 @@ func voiceSections(guest *extensions.Guest) []config.Section {
 		return nil
 	}
 	return append([]config.Section{{Key: voicesSection(e.Name), Parent: extensionsconfig.Section(e.Name), Title: "Voices",
-		About: "What the voices of " + e.Title() + " speak with", Into: extensionsconfig.Key}}, voices...)
+		About: "Voice and model choices for " + e.Title() + " voices", Into: extensionsconfig.Key}}, voices...)
 }
 
 // Sections of what the recognizers of the guest's extension hear with, none when it has none to pick
@@ -91,7 +91,7 @@ func recognizerSections(guest *extensions.Guest) []config.Section {
 		return nil
 	}
 	return append([]config.Section{{Key: recognizersSection(e.Name), Parent: extensionsconfig.Section(e.Name), Title: "Recognizers",
-		About: "What the recognizers of " + e.Title() + " hear with", Into: extensionsconfig.Key}}, recognizers...)
+		About: "Model and language choices for " + e.Title() + " recognizers", Into: extensionsconfig.Key}}, recognizers...)
 }
 
 // modelOptions returns the models a voice or recognizer offers as options.

@@ -143,7 +143,7 @@ func Undo(t Terminal, sys System) Plan {
 	case "apple":
 		return appleUndo(t, sys)
 	case "kitty", "ghostty":
-		return Plan{Terminal: t, Notes: []string{"/terminal-setup changes nothing of " + t.Name + "."}}
+		return Plan{Terminal: t, Notes: []string{"/terminal-setup does not change any " + t.Name + " settings."}}
 	}
 	return Unknown()
 }

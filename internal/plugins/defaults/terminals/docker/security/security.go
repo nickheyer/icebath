@@ -89,7 +89,7 @@ var keyFolders = []string{".ssh", ".aws", ".gnupg", ".kube", ".docker", ".azure"
 // Sockets of the Docker daemon, through which a container starts others with every right of the computer
 var sockets = []string{"/var/run/docker.sock", "/run/docker.sock", "//./pipe/docker_engine", `\\.\pipe\docker_engine`}
 
-// Folder of this computer a volume mounts, as written before its first colon that ends no drive letter
+// hostOf returns the host folder in a volume spec: the text before the first colon, skipping a drive letter's colon
 func hostOf(volume string) string {
 	volume = strings.TrimSpace(volume)
 	at := strings.Index(volume, ":")

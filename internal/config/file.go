@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"maps"
 	"os"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -488,10 +489,10 @@ func isTable(value any) bool {
 	return ok
 }
 
-// How to fix a config file that does not parse, naming the folder of its good copies
+// fixYAML returns how to fix a config file that does not parse, with its good copies' full folder.
 func (f *fileLayer) fixYAML() string {
 	return fmt.Sprintf("Fix it in Settings files in /settings, or copy the newest good file from %s over config.yaml.",
-		fsx.Tilde(BackupsDir(f.path))+"/")
+		filepath.Clean(BackupsDir(f.path))+"/")
 }
 
 // Line a YAML error points at, and the same leading its text

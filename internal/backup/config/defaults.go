@@ -20,7 +20,7 @@ func Register(cfg *config.Config, left func(values *config.Config) []config.Opti
 	cfg.Register(config.Sections{{
 		Key:    Key,
 		Title:  "Backups",
-		About:  "Copies of settings, sessions and files to restore",
+		About:  "Settings, sessions and files",
 		Group:  config.GroupApp,
 		Order:  45,
 		Global: true,

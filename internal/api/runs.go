@@ -16,6 +16,7 @@ import (
 	apiconfig "github.com/nickheyer/icebath/v2/internal/api/config"
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/runner"
+	"github.com/nickheyer/icebath/v2/internal/sessions"
 	"github.com/nickheyer/icebath/v2/internal/tools"
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
@@ -420,7 +421,7 @@ func (a *API) startRun(w http.ResponseWriter, r *http.Request, cfg *config.Confi
 	switch previous, given := strings.TrimSpace(body.Previous), strings.TrimSpace(body.Session); {
 	case explicit:
 		// What was said before is what the request says it was, so the run starts a session that begins with it
-		if session, err = a.open(ctx, cfg, store, scope, strs.Clip(asked.first, 60), asked.history); err != nil {
+		if session, err = a.open(ctx, cfg, store, scope, sessions.DeriveTitle(asked.first, ""), asked.history); err != nil {
 			return err
 		}
 		if scope != "" {
@@ -448,13 +449,13 @@ func (a *API) startRun(w http.ResponseWriter, r *http.Request, cfg *config.Confi
 			return err
 		}
 	default:
-		if session, err = a.open(ctx, cfg, store, scope, strs.Clip(asked.first, 60), asked.history); err != nil {
+		if session, err = a.open(ctx, cfg, store, scope, sessions.DeriveTitle(asked.first, ""), asked.history); err != nil {
 			return err
 		}
 	}
 	model := strs.Filled(strings.TrimSpace(body.Model), modelName(cfg))
 	// The run goes on after this request is answered, so nothing of the request stops it
-	t, err := a.begin(context.WithoutCancel(ctx), cfg, asking{session: session, title: strs.Clip(asked.first, 60),
+	t, err := a.begin(context.WithoutCancel(ctx), cfg, asking{session: session, title: sessions.DeriveTitle(asked.first, ""),
 		text:  strs.Filled(strings.TrimSpace(asked.last.text), lookAt),
 		media: asked.last.media, system: asked.system, route: a.route(cfg, body.Model, body.Provider), tracked: true, model: model, tuning: tuning})
 	if err != nil {

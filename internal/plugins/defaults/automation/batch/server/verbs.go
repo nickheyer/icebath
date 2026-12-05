@@ -18,9 +18,6 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Rows a list of them in a session or a chat app shows at most
-const chatRows = 50
-
 // Lines of a batch's log its page in a session or a chat app shows
 const chatLines = 12
 
@@ -161,7 +158,7 @@ func (v *Verbs) line(cfg *config.Config, record *Record) string {
 func (v *Verbs) list(c *call) (string, error) {
 	records := v.batches.Records(c.from.Config)
 	if len(records) == 0 {
-		return "No batch yet. Start one with /batch start <dataset>, or on the Batches screen.", nil
+		return "No batches yet.", nil
 	}
 	lines := make([]string, len(records))
 	for i, record := range records {
@@ -283,11 +280,7 @@ func (v *Verbs) show(c *call) (string, error) {
 		if stats.Turns > 0 {
 			lines = append(lines, fmt.Sprintf("Replies: %d, %s with reasoning.", stats.Turns, percentOf(stats.With, stats.Turns)))
 		}
-		for i, tool := range stats.Tools {
-			if i == 8 {
-				lines = append(lines, fmt.Sprintf("And %s more.", strs.Count(len(stats.Tools)-8, "tool")))
-				break
-			}
+		for _, tool := range stats.Tools {
 			lines = append(lines, fmt.Sprintf("  %s: %s, %s%% succeeded", tool.Name, strs.Count(tool.Count, "call"),
 				strs.Number(tool.SuccessRate)))
 		}
@@ -319,7 +312,7 @@ func (v *Verbs) rows(c *call) (string, error) {
 			return "", c.Wrong("A row is running, done, discarded, failed or stopped.")
 		}
 	}
-	rows, total, err := v.batches.Rows(c.from.Config, c.Words[0], state, 0, chatRows)
+	rows, total, err := v.batches.Rows(c.from.Config, c.Words[0], state, 0, 0)
 	if err != nil {
 		return "", err
 	}
@@ -328,14 +321,11 @@ func (v *Verbs) rows(c *call) (string, error) {
 	}
 	lines := make([]string, 0, len(rows)+1)
 	for _, row := range rows {
-		line := fmt.Sprintf("%d %s: %s", row.Index, row.State, strs.Clip(row.Prompt, 60))
+		line := fmt.Sprintf("%d %s: %s", row.Index, row.State, strs.Line(row.Prompt))
 		if row.Error != "" {
-			line += " (" + strs.Clip(row.Error, 80) + ")"
+			line += " (" + strs.Line(row.Error) + ")"
 		}
 		lines = append(lines, line)
-	}
-	if total > len(rows) {
-		lines = append(lines, fmt.Sprintf("And %d more. The Batches screen lists them all.", total-len(rows)))
 	}
 	return strings.Join(lines, "\n"), nil
 }

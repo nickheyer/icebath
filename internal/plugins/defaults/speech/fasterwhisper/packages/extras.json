@@ -502,11 +502,11 @@
     "av>=11,<19"
    ],
    "unsupported": {
-    "darwin-x64": "onnxruntime>=1.24.1 publishes no wheel for it under Python 3.14",
-    "linux-arm64-bionic": "onnxruntime 1.32.0 publishes no wheel for it and no source",
-    "linux-arm64-musl": "onnxruntime 1.32.0 publishes no wheel for it and no source",
-    "linux-x64-musl": "onnxruntime 1.32.0 publishes no wheel for it and no source",
-    "win32-arm64": "ctranslate2>=4.6.1 publishes no wheel for it under Python 3.14"
+    "darwin-x64": "onnxruntime>=1.24.1 has no wheel for this platform under Python 3.14",
+    "linux-arm64-bionic": "onnxruntime 1.32.0 has no wheel or source for this platform",
+    "linux-arm64-musl": "onnxruntime 1.32.0 has no wheel or source for this platform",
+    "linux-x64-musl": "onnxruntime 1.32.0 has no wheel or source for this platform",
+    "win32-arm64": "ctranslate2>=4.6.1 has no wheel for this platform under Python 3.14"
    }
   }
  },

@@ -28,6 +28,7 @@ func (p *page) keyPage() tea.Cmd {
 		Key:     Screen + ":" + KeyOf,
 		Context: cards.HubContext,
 		Primary: "hub.use",
+		// The key's location is one line over the rows, so no row moves
 		Intro:   func() []string { return p.keyState() },
 		Columns: []render.Column{{}},
 		Rows: func() [][]string {
@@ -39,6 +40,7 @@ func (p *page) keyPage() tea.Cmd {
 			return rows
 		},
 		Detail: func(i int) []string { return p.moveDetail(moves[i]) },
+		Facts:  func(int) []render.Fact { return p.keyFacts() },
 		Empty:  func() string { return tui.Waiting(p.loaded, p.err, "") },
 		Hints: func(_ *cards.List, i int) []wm.Hint {
 			if i < 0 || i >= len(moves) {
@@ -81,10 +83,9 @@ func moveTitle(to string) string {
 	return "Move it to a file"
 }
 
-// First line of the page of the vault key: where it is kept, and a copy the keychain still holds
+// keyState returns the first line of the vault key's page: where the key is kept.
 func (p *page) keyState() []string {
 	key := p.state.GetKey()
-	t := p.kit.Env.Theme
 	var lines []string
 	switch {
 	case key.GetStorage() == "file":
@@ -96,33 +97,28 @@ func (p *page) keyState() []string {
 	default:
 		lines = append(lines, "Made with the first item you save, in a file beside the vault.")
 	}
-	if left := key.GetKeychainLeft(); left != "" {
-		lines = append(lines, render.Warm("The keychain still holds a copy under "+left+". Moving it to a file again removes it once the keychain can be "+
-			"reached.", t))
-	}
 	return lines
 }
 
-// What a move does and where the key is now, said under its row
+// moveDetail returns the line under a move's row: what the move does. The key's current place is in its facts.
 func (p *page) moveDetail(to string) []string {
-	key := p.state.GetKey()
-	t := p.kit.Env.Theme
-	var lines []string
 	if to == toKeychain {
-		lines = append(lines, "Backups of this profile then hold the vault without its key.")
-	} else {
-		lines = append(lines, "The key sits beside the vault, so the profile can move to another computer.")
+		return []string{"Backups of this profile then contain the vault without its key."}
 	}
-	if path := key.GetPath(); path != "" && key.GetStorage() == "file" {
-		lines = append(lines, render.Dim("File: "+path, t))
+	return []string{"The key sits beside the vault, so the profile can move to another computer."}
+}
+
+// keyFacts returns where the vault key is now: its file, its keychain entry and account, and the system keychain.
+func (p *page) keyFacts() []render.Fact {
+	key := p.state.GetKey()
+	file, entry := "", key.GetService()
+	if key.GetStorage() == "file" {
+		file = key.GetPath()
 	}
-	if service := key.GetService(); service != "" {
-		lines = append(lines, render.Dim("Keychain entry: "+service+", account "+key.GetAccount(), t))
+	if entry != "" && key.GetAccount() != "" {
+		entry += ", account " + key.GetAccount()
 	}
-	if keychain := key.GetKeychain(); keychain != "" {
-		lines = append(lines, render.Dim("System keychain: "+keychain, t))
-	}
-	return lines
+	return []render.Fact{{Label: "File", Value: file}, {Label: "Keychain entry", Value: entry}, {Label: "System keychain", Value: key.GetKeychain()}}
 }
 
 // Question before a move of the key, saying what happens to it

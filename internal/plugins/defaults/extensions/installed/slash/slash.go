@@ -52,7 +52,7 @@ func (c commands) Commands(cfg *config.Config) []slash.Command {
 // Command that sends the agent a prompt the manifest ships, what follows the command put where the prompt says $ARGUMENTS, otherwise after
 // it
 func (c commands) prompt(e *extensions.Extension, command extensions.PromptCommand) slash.Command {
-	return slash.Command{Name: command.Name, Usage: "[what to add]", Help: cmp.Or(command.About, "Send the agent a prompt of "+e.Title()),
+	return slash.Command{Name: command.Name, Usage: "[what to add]", Help: cmp.Or(command.About, "Send the agent a prompt from "+e.Title()),
 		Extra: true, Run: func(ctx context.Context, call *slash.Call) (string, error) {
 			text := strings.ReplaceAll(command.Prompt, "$ARGUMENTS", call.Argument)
 			if !strings.Contains(command.Prompt, "$ARGUMENTS") && strings.TrimSpace(call.Argument) != "" {
@@ -66,7 +66,7 @@ func (c commands) prompt(e *extensions.Extension, command extensions.PromptComma
 func run(guest *extensions.Guest, item extensions.Item[*protocolv1.Command]) slash.Command {
 	spec := item.Spec
 	return slash.Command{Name: cmp.Or(spec.GetName(), item.Key), Aliases: spec.GetAliases(), Usage: spec.GetUsage(),
-		Help: cmp.Or(spec.GetHelp(), "Run a command of "+guest.Extension().Title()), Extra: true,
+		Help: cmp.Or(spec.GetHelp(), "Run a command from "+guest.Extension().Title()), Extra: true,
 		Run: func(ctx context.Context, call *slash.Call) (string, error) {
 			var text protocolv1.Text
 			err := guest.Call(ctx, kind, item.Key, &protocolv1.CommandRun{Argument: call.Argument, Session: call.SessionID, Cwd: call.Cwd}, &text, 0)

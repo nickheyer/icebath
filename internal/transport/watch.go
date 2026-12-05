@@ -55,10 +55,10 @@ type StallError struct {
 
 func (e *StallError) Error() string {
 	if e.Limit > 0 {
-		return fmt.Sprintf("The provider sent nothing for %s, past the %s silence limit, so the request was stopped. Raise Silent request limit "+
+		return fmt.Sprintf("The provider sent nothing for %s, past the %s silence limit, so the request was stopped. Raise Response timeout "+
 			"under Connections to allow more time.", strs.Span(seconds(e.Silence)), strs.Span(seconds(e.Limit)))
 	}
-	return fmt.Sprintf("%s sent nothing for %s, so icebath closed the connection. Raise Model silence limit under Connections to allow "+
+	return fmt.Sprintf("%s sent nothing for %s, so icebath closed the connection. Raise Stream idle timeout under Connections to allow "+
 		"more time.", cmp.Or(e.Model, "The model"), strs.Span(seconds(e.Silence)))
 }
 
@@ -71,8 +71,8 @@ type LifetimeError struct {
 }
 
 func (e *LifetimeError) Error() string {
-	return fmt.Sprintf("The reply was still coming after %s, past the stream time limit of %s, so it was cut. Stream time limit, an option of "+
-		"Connections, gives this model longer.", strs.Span(seconds(e.Elapsed)), strs.Span(seconds(e.Cap)))
+	return fmt.Sprintf("The reply was still coming after %s, past the %s stream duration limit, so it was cut. Raise Stream duration under "+
+		"Connections to give this model longer.", strs.Span(seconds(e.Elapsed)), strs.Span(seconds(e.Cap)))
 }
 
 func (e *LifetimeError) Timeout() bool { return true }
@@ -289,7 +289,7 @@ func (w *Watch) Run(ctx context.Context, next func() (*Frame, error), handle fun
 			elapsed := now.Sub(started)
 			log.Warn().Msgf("Stream still running after %.0fs (stream_max_lifetime %.0fs), killing connection. model=%s",
 				elapsed.Seconds(), w.Timeouts.Lifetime.Seconds(), w.model())
-			w.emit(provider.EventStatus, fmt.Sprintf("⚠ The reply from %s was still coming after %s, past the stream time limit of %s, so it is cut.",
+			w.emit(provider.EventStatus, fmt.Sprintf("⚠ The reply from %s was still coming after %s, past the %s stream duration limit, so it is cut.",
 				w.model(), strs.Span(seconds(elapsed)), strs.Span(seconds(w.Timeouts.Lifetime))))
 			w.fire("lifetime", elapsed.Seconds())
 			return w.Failed(ctx, nil)

@@ -110,7 +110,7 @@ func (c checks) scripts(_ context.Context, cfg *config.Config) ([]security.Findi
 			continue
 		}
 		out = append(out, security.Finding{Key: path, Severity: security.High, Title: "Others can change the script a shell hook runs",
-			About: reach.Subject() + " may change " + path + ", which a hook of " + view.Event + " runs as you each time it fires.",
+			About: reach.Subject() + " can change " + path + ", which a " + view.Event + " hook runs as you each time it fires.",
 			Fix:   "Let only you change " + path + ".", Repairs: "Takes the right to change " + path + " away from everyone but you.",
 			Repair: func(context.Context) (string, error) {
 				if err := security.Unwritable(path); err != nil {

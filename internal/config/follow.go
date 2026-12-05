@@ -253,7 +253,7 @@ func (c *core) lookOnce() []string {
 			changed = append(changed, f.changed)
 		}
 	}
-	// What was found of files no follower comes from any more is let go. A follower that comes from one again reads it again
+	// Cached file reads without any remaining follower are dropped. A follower that uses such a file again reads the file again
 	for path := range h.files {
 		if _, ok := looked[path]; !ok && len(followers) > 0 {
 			delete(h.files, path)

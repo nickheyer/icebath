@@ -2,6 +2,7 @@ package app
 
 import (
 	"cmp"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -10,7 +11,6 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/nickheyer/icebath/v2/internal/memory"
-	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	memoryv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/memory/v1"
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/memory/v1/memoryv1connect"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
@@ -21,7 +21,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// The journey of one profile: what the agent learned, newest first, each thing opened to read, change or remove
+// journeyPage is one profile's journey: what the agent learned, newest first. Each item opens to read, change or remove.
 type journeyPage struct {
 	kit     *tui.Kit
 	service memoryv1connect.MemoryServiceClient
@@ -42,6 +42,8 @@ type journeyPage struct {
 	// Count of the reads of the journey asked for, the one whose answer was taken last, and the one the hub says it waits for, zero for
 	// none
 	asked, heard, told uint64
+	// note is the number of the busy note that a reread shows until told answers
+	note int
 }
 
 func (p *journeyPage) open(target string) tea.Cmd {
@@ -53,7 +55,6 @@ func (p *journeyPage) open(target string) tea.Cmd {
 	// journey is neither dated, sorted into headings nor painted again as the list is drawn
 	var (
 		shown         []*memoryv1.Node
-		said          []string
 		cells         [][]string
 		groups, words []string
 		tails         [][]string
@@ -68,7 +69,7 @@ func (p *journeyPage) open(target string) tea.Cmd {
 		}
 		t := p.kit.Env.Theme
 		shown = p.nodes()
-		made, look, until, said = p.heard, t.ID(), turns(shown, now), p.intro()
+		made, look, until = p.heard, t.ID(), turns(shown, now)
 		cells, groups = make([][]string, len(shown)), make([]string, len(shown))
 		words, tails = make([]string, len(shown)), make([][]string, len(shown))
 		for i, node := range shown {
@@ -87,10 +88,8 @@ func (p *journeyPage) open(target string) tea.Cmd {
 		Context: journeyContext,
 		Shared:  []string{cards.HubContext},
 		Primary: "hub.use",
-		Intro: func() []string {
-			fresh()
-			return said
-		},
+		Intro:   p.intro,
+		Status:  p.status,
 		Columns: []render.Column{{}, {}, {Flex: 1}, {Right: true}},
 		Rows: func() [][]string {
 			fresh()
@@ -105,20 +104,15 @@ func (p *journeyPage) open(target string) tea.Cmd {
 			}
 			return words[i]
 		},
-		// The name of a skill its row could not show whole comes first, as an entry's whole text holds its own
 		Detail: func(i int) []string {
 			if tails[i] == nil {
-				tails[i] = nodeDetail(shown[i], p.kit.Env.Theme)
-			}
-			if shown[i].GetKind() == memory.NodeSkill && p.root.Cut(i, 2) {
-				return append([]string{shown[i].GetName()}, tails[i]...)
+				tails[i] = nodeDetail(shown[i])
 			}
 			return tails[i]
 		},
-		Empty: func() string {
-			return tui.Waiting(p.loaded, p.err, "Nothing yet. The agent's notes and the skills it writes or uses show here as it learns.")
-		},
-		Free: map[string]bool{"hub.refresh": true, "journey.timeline": true},
+		Facts: func(i int) []render.Fact { return nodeFacts(shown[i]) },
+		Empty: func() string { return tui.Waiting(p.loaded, p.err, "No skills or notes yet.") },
+		Free:  map[string]bool{"hub.refresh": true, "journey.timeline": true},
 		Hints: func(_ *cards.List, i int) []wm.Hint {
 			if i < 0 || i >= len(shown) {
 				return []wm.Hint{{Action: "journey.timeline", Label: "timeline"}}
@@ -155,11 +149,17 @@ func (p *journeyPage) open(target string) tea.Cmd {
 	return tea.Batch(cmd, p.load())
 }
 
-// What the journey holds, and what most of the skills are about
+// intro returns the line over the journey's list and its timeline, the same in every state, because the timeline keeps the row count its
+// intro first took and the list's rows must never move.
 func (p *journeyPage) intro() []string {
-	t := p.kit.Env.Theme
+	return []string{"The skills and notes the agent learned, and when it learned them."}
+}
+
+// status returns the list's frame trailer: how many skills and notes the agent learned and how they link, the main skill topics, and the
+// list's chosen kind. The trailer sits in the frame, so it changes without moving a row.
+func (p *journeyPage) status() string {
 	if p.state == nil {
-		return []string{"A timeline: the skills the agent wrote or uses, and its note entries."}
+		return ""
 	}
 	skills, notes := 0, 0
 	for _, node := range p.state.GetNodes() {
@@ -169,22 +169,21 @@ func (p *journeyPage) intro() []string {
 			notes++
 		}
 	}
-	lines := []string{"What the agent learned and when: " + strs.Count(skills, "skill") + " and " + strs.Count(notes, "entry") +
-		" of its notes, tied together in " + strs.Count(int(p.state.GetEdges()), "place") + "."}
+	parts := []string{strs.Count(skills, "skill"), strs.Count(notes, "note"), strs.Count(int(p.state.GetEdges()), "link")}
 	if categories := p.state.GetCategories(); len(categories) > 0 {
-		var parts []string
+		var top []string
 		for _, category := range categories[:min(3, len(categories))] {
-			parts = append(parts, category.GetName()+" ("+strconv.FormatInt(category.GetCount(), 10)+")")
+			top = append(top, category.GetName()+" ("+strconv.FormatInt(category.GetCount(), 10)+")")
 		}
-		lines = append(lines, render.Dim("Most skills are about "+strs.And(parts)+".", t))
+		parts = append(parts, "mostly "+strs.And(top))
 	}
 	switch p.only {
 	case memory.NodeSkill:
-		lines = append(lines, render.Dim("Showing the skills alone.", t))
+		parts = append(parts, "Skills only")
 	case memory.NodeMemory:
-		lines = append(lines, render.Dim("Showing the notes alone.", t))
+		parts = append(parts, "Notes only")
 	}
-	return lines
+	return strings.Join(parts, " · ")
 }
 
 // Nodes the list shows, of the kind it is held to
@@ -208,12 +207,10 @@ func (p *journeyPage) load() tea.Cmd {
 	return tui.Async(func() func() tea.Cmd {
 		response, err := p.service.Journey(p.kit.Env.Ctx, &memoryv1.JourneyRequest{Profile: p.profile})
 		return func() tea.Cmd {
-			// The note that says the journey is read again goes once it answers, a note saying what came of other work meanwhile kept
+			// A reread's busy note ends when it answers, and a note for other work started in the meantime stays
 			if p.told > 0 && at >= p.told {
 				p.told = 0
-				if p.hub.Waiting() {
-					p.hub.Quiet()
-				}
+				p.hub.Over(p.note)
 			}
 			if at <= p.heard {
 				return nil
@@ -224,8 +221,7 @@ func (p *journeyPage) load() tea.Cmd {
 				p.state = response
 			}
 			p.views.Refresh()
-			if err != nil && p.hub.Top() != p.root && p.hub.Top() != wm.Card(p.chart) {
-				// The first view says why in place of its rows. A view over it has the reason under it
+			if err != nil {
 				return p.hub.Fail(tui.Reason(err))
 			}
 			return nil
@@ -233,9 +229,9 @@ func (p *journeyPage) load() tea.Cmd {
 	})
 }
 
-// Reads the journey again at the user's asking, the hub saying so until it answers
+// again reads the journey again when the user asks, with a busy note on the hub until it answers.
 func (p *journeyPage) again() tea.Cmd {
-	p.hub.Busy("Reading the journey again...")
+	p.note = p.hub.Busy("Reading the journey again...")
 	cmd := p.load()
 	p.told = p.asked
 	return cmd
@@ -270,7 +266,7 @@ func turns(nodes []*memoryv1.Node, now time.Time) time.Time {
 	return until
 }
 
-// Heading of the stretch of time a node was learned in
+// period returns the heading for the time period when a node was learned.
 func period(at *timestamppb.Timestamp) string {
 	if at == nil {
 		return "Earlier"
@@ -288,32 +284,34 @@ func period(at *timestamppb.Timestamp) string {
 	return "Earlier"
 }
 
-// Lines under a node: what it is, how it stands, what it is tied to and the file it lives in
-func nodeDetail(node *memoryv1.Node, t theme.Theme) []string {
-	var lines []string
+// nodeDetail returns the lines under a node: its text.
+func nodeDetail(node *memoryv1.Node) []string {
 	if detail := node.GetDetail(); detail != "" {
-		lines = strings.Split(detail, "\n")
+		return strings.Split(render.Untab(detail), "\n")
 	}
-	if node.GetKind() == memory.NodeSkill {
-		state := strs.Capital(cmp.Or(node.GetState(), "active")) + ", in " + node.GetCategory()
-		if uses := node.GetUses(); uses > 0 {
-			state += ", used " + strs.Count(int(uses), "time")
-		}
-		if node.GetPinned() {
-			state += ", pinned"
-		}
-		lines = append(lines, render.Dim(state+".", t))
-	}
-	if related := node.GetRelated(); len(related) > 0 {
-		lines = append(lines, render.Dim("Tied to "+strs.And(related)+".", t))
-	}
-	if path := node.GetPath(); path != "" {
-		lines = append(lines, render.Dim("File: "+fsx.Tilde(path), t))
-	}
-	return lines
+	return nil
 }
 
-// Reads the whole of a node and shows it as a page: the skill's SKILL.md as it reads, or the entry
+// nodeFacts returns a node's labeled values: a skill's state, category, use count and pin, then the node's links and file.
+func nodeFacts(node *memoryv1.Node) []render.Fact {
+	var facts []render.Fact
+	if node.GetKind() == memory.NodeSkill {
+		uses, pinned := "", ""
+		if n := node.GetUses(); n > 0 {
+			uses = strs.Number(float64(n))
+		}
+		if node.GetPinned() {
+			pinned = "Yes"
+		}
+		facts = append(facts, render.Fact{Label: "State", Value: strs.Capital(cmp.Or(node.GetState(), "active"))},
+			render.Fact{Label: "Category", Value: node.GetCategory()}, render.Fact{Label: "Uses", Value: uses},
+			render.Fact{Label: "Pinned", Value: pinned})
+	}
+	return append(facts, render.Fact{Label: "Linked to", Value: strs.And(node.GetRelated())},
+		render.Fact{Label: "File", Value: filepath.Clean(node.GetPath())})
+}
+
+// read reads a whole node and shows it as a page: the skill's SKILL.md, or the entry.
 func (p *journeyPage) read(node *memoryv1.Node) tea.Cmd {
 	p.hub.Busy("Reading...")
 	return tui.Call(p.hub, func() (*memoryv1.NodeResponse, error) {
@@ -330,7 +328,7 @@ func (p *journeyPage) read(node *memoryv1.Node) tea.Cmd {
 			Lines: func(w int) []string {
 				switch {
 				case !response.GetSkill() && rendered == nil:
-					rendered = strings.Split(text, "\n")
+					rendered = strings.Split(render.Untab(text), "\n")
 				case response.GetSkill() && (rendered == nil || w != width || look != p.kit.Env.Theme.ID()):
 					width, look = w, p.kit.Env.Theme.ID()
 					rendered = p.markdown.Lines(text, w, p.kit.Env.Theme)
@@ -398,7 +396,7 @@ type asker interface {
 
 // Asks before a node goes, then takes it away, the page it was read on closed then when there is one
 func (p *journeyPage) remove(on asker, node *memoryv1.Node, page *cards.Page) tea.Cmd {
-	text := "Remove “" + strs.Clip(node.GetName(), 60) + "” from " + memory.Title(node.GetCategory()) + "?"
+	text := "Remove “" + node.GetName() + "” from " + memory.Title(node.GetCategory()) + "?"
 	verb := "Remove"
 	if node.GetKind() == memory.NodeSkill {
 		text, verb = "Archive "+node.GetName()+"? You can restore it on the Curator screen.", "Archive"

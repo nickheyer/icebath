@@ -64,8 +64,12 @@ func result(call toolsapp.Call, width int, look theme.Theme) *toolsapp.Shown {
 	}
 	if r.Voices != nil || r.Count > 0 {
 		shown := &toolsapp.Shown{Head: render.Dim(strs.Count(r.Count, "voice")+" found", look)}
-		for _, v := range r.Voices {
-			shown.Rows = append(shown.Rows, render.Truncate(v.Name+"  "+render.Dim(v.ID, look), width, look))
+		rows := make([][]string, len(r.Voices))
+		for i, v := range r.Voices {
+			rows[i] = []string{v.Name, render.Dim(v.ID, look)}
+		}
+		if len(rows) > 0 {
+			shown.Rows = strings.Split(render.Table([]render.Column{{}, {Flex: 1}}, rows, width, look), "\n")
 		}
 		return shown
 	}
@@ -81,7 +85,7 @@ func result(call toolsapp.Call, width int, look theme.Theme) *toolsapp.Shown {
 	}
 	shown := &toolsapp.Shown{Head: render.Dim(strings.Join(about, " · "), look), Open: true}
 	for _, file := range r.Files {
-		shown.Rows = append(shown.Rows, render.Truncate(file, width, look))
+		shown.Rows = append(shown.Rows, strings.Split(render.Wrap(file, width), "\n")...)
 	}
 	return shown
 }

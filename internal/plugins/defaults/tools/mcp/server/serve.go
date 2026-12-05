@@ -416,7 +416,9 @@ func (b *bridge) poll(ctx context.Context, ids []string) {
 			if role == "" || text == "" {
 				continue
 			}
-			b.enqueue("message", key, map[string]any{"role": role, "content": strs.Head(text, 500), "timestamp": stamp(message),
+			// An event tells an outside client's agent about a new message, with its content cut to 500 characters and "..." as a budget in
+			// that agent's context. messages_read gives each message up to 2000
+			b.enqueue("message", key, map[string]any{"role": role, "content": strs.Clip(text, 500), "timestamp": stamp(message),
 				"message_id": strconv.FormatInt(message.GetId(), 10)})
 		}
 		if !known {
@@ -775,7 +777,7 @@ func (b *bridge) run(ctx context.Context, name string, args map[string]any) (str
 		var shown []map[string]any
 		for _, message := range messages {
 			if role, body := roleOf(message), content(message); role != "" && body != "" {
-				shown = append(shown, map[string]any{"id": strconv.FormatInt(message.GetId(), 10), "role": role, "content": strs.Head(body, 2000),
+				shown = append(shown, map[string]any{"id": strconv.FormatInt(message.GetId(), 10), "role": role, "content": strs.Clip(body, 2000),
 					"timestamp": stamp(message)})
 			}
 		}

@@ -76,6 +76,12 @@ type queued struct {
 	// Background delegation whose result it tells, which the ledger takes back when the session is let go of before it was read. Empty for
 	// any other message
 	owed string
+	// title is the line that the queue lists a background result by while it waits there for the user (late).
+	title string
+	// late marks a background result that does not start a reply on its own: it waits in the queue until the user sends a message or sends
+	// the queue (release), because it came too late or too often to go automatically, or because its reply failed before the session stored
+	// it.
+	late bool
 }
 
 // The message with the record the store keeps of it
@@ -122,6 +128,22 @@ var thinkBlocks = regexp.MustCompile(`(?s)<think>.*?</think>`)
 // reached, the guardrails stop a loop or the user stops the reply. The tools offered are pinned when the turn starts, so they stay the
 // same for all of its calls
 func (a *Agent) turn(ctx context.Context, r *run, q queued) (err error) {
+	// A background result that the turn ends without storing in the session waits in the queue again, so a failed turn never loses it
+	landed := false
+	if q.owed != "" {
+		defer func() {
+			if !landed {
+				a.holdBack(r, q)
+			}
+		}()
+	}
+	// landing records that the session has the background result, which nothing offers again after that
+	landing := func() {
+		if q.owed != "" && !landed {
+			landed = true
+			a.async.told(q.owed)
+		}
+	}
 	store, err := a.store()
 	if err != nil {
 		return err
@@ -205,7 +227,11 @@ func (a *Agent) turn(ctx context.Context, r *run, q queued) (err error) {
 		if sent := strings.TrimSpace(told + "\n\n" + note); sent != message.Text {
 			message.Sent = sent
 		}
-		return a.append(store, r, message)
+		if err := a.append(store, r, message); err != nil {
+			return err
+		}
+		landing()
+		return nil
 	}
 	// While a stop of icebath holds the profile no turn starts: the message is kept, for /retry once the stop is lifted
 	if why := a.paused(r); why != "" {
@@ -218,7 +244,7 @@ func (a *Agent) turn(ctx context.Context, r *run, q queued) (err error) {
 	defer a.unbindMixture(r)
 	instance, route, err := a.step(ctx, r)
 	if err == nil && route.Model == "" {
-		err = fmt.Errorf("No model is set for %s. Pick one with /model.", route.Provider)
+		err = fmt.Errorf("No model is set for %s. Pick a model with /model.", route.Provider)
 	}
 	if err == nil {
 		err = a.uncheckpointed(settings, route)
@@ -265,6 +291,8 @@ func (a *Agent) turn(ctx context.Context, r *run, q queued) (err error) {
 			if err := a.append(store, r, &sessionsv1.Message{Role: sessionsv1.Role_ROLE_USER, Text: withheldPrompt}); err != nil {
 				return err
 			}
+			// A background result that a hook refused is not offered again, because the hook would refuse it each time
+			landing()
 			th.exit = blockedExit
 			return a.answer(ctx, store, r, settings, &sessionsv1.Message{Role: sessionsv1.Role_ROLE_ASSISTANT, Text: block})
 		}

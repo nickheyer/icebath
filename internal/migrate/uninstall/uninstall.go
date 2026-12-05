@@ -16,8 +16,9 @@ func Register(host *uninstall.Uninstall) {
 	host.Register(left{})
 }
 
-// The folders of other agent programs a profile put aside at the user's ask, which an uninstall never removes: they are the programs'
-// own, and renaming one back gives it to its program again
+// Leftovers returns the other agent programs' folders a profile renamed at the user's request, and the project instruction files an import
+// wrote. An uninstall never removes them: each folder belongs to its program and works again when renamed back, and any agent program can
+// read an instruction file.
 func (left) Leftovers(_ context.Context, cfg *config.Config) []uninstall.Leftover {
 	names, err := profile.Names(cfg)
 	if err != nil {
@@ -35,10 +36,8 @@ func (left) Leftovers(_ context.Context, cfg *config.Config) []uninstall.Leftove
 				continue
 			}
 			seen[aside.To] = true
-			out = append(out, uninstall.Leftover{Title: aside.Title + " folder (renamed)", Where: fsx.Tilde(aside.To),
-				Part: uninstall.Data, Profile: name,
-				Kept: "It is the program's own folder, renamed at your request, so it stays. Rename it back to " + fsx.Tilde(aside.From) +
-					" to use the program again."})
+			out = append(out, uninstall.Leftover{Title: "Renamed " + aside.Title + " folder", Where: aside.To, Part: uninstall.Data,
+				Profile: name, Kept: "Its program owns it, so rename it back to " + aside.From + "."})
 		}
 		for _, imp := range record.Imports {
 			if imp.State == migrate.Undone {
@@ -49,9 +48,8 @@ func (left) Leftovers(_ context.Context, cfg *config.Config) []uninstall.Leftove
 					continue
 				}
 				seen[held.Landed.Name] = true
-				out = append(out, uninstall.Leftover{Title: "Instruction file an import wrote", Where: fsx.Tilde(held.Landed.Name),
-					Part: uninstall.Data, Profile: name, Kept: "It is now a project instruction file that any agent program " +
-						"may read, so it stays."})
+				out = append(out, uninstall.Leftover{Title: "Imported instruction file", Where: held.Landed.Name, Part: uninstall.Data,
+					Profile: name, Kept: "Other agent programs may read this project file."})
 			}
 		}
 	}

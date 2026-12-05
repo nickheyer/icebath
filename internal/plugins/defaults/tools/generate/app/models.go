@@ -11,7 +11,6 @@ import (
 
 	generatev1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/generate/v1"
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/generate/v1/generatev1connect"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
 	"github.com/nickheyer/icebath/v2/pkg/tui"
 	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
 )
@@ -94,7 +93,7 @@ func modelOf(value string) string {
 	return strings.TrimSpace(model)
 }
 
-// Lists the models of the service the ask names to pick one, read as the list opens
+// pickModel lists the asked service's models for picking, reading them when the list opens
 func pickModel(kit *tui.Kit, hub *cards.Hub, service generatev1connect.GenerateServiceClient, k kind, names *titles, ask tui.Ask) tea.Cmd {
 	hub.Busy("Reading the models...")
 	return tui.Async(func() func() tea.Cmd {
@@ -121,21 +120,23 @@ func pickModel(kit *tui.Kit, hub *cards.Hub, service generatev1connect.GenerateS
 				choices = append(choices, tui.Choice{ID: m.GetId(), Title: cmp.Or(m.GetTitle(), m.GetId()),
 					Detail: strings.Join(filled(append(facts, m.GetStrengths(), m.GetSpeed(), m.GetPrice())...), " · ")})
 			}
+			// A failed read raises its reason as a toast, and the picker still offers a model typed by hand
+			var failed tea.Cmd
 			why := ""
 			switch {
 			case err != nil:
-				why = "The list could not be read. " + strs.Full(tui.Reason(err))
+				failed = hub.Fail(tui.Reason(err))
 			case len(choices) == 0:
 				why = "The service has no models listed now"
 			}
 			choices = append(choices, tui.Choice{ID: typeOwn, Title: "Other model", Detail: why})
-			return kit.PickAsked(hub, ask, ask.Title, ask.Intro, "choose", choices, current, func(choice tui.Choice) tea.Cmd {
+			return tea.Batch(failed, kit.PickAsked(hub, ask, ask.Title, ask.Intro, "choose", choices, current, func(choice tui.Choice) tea.Cmd {
 				if choice.ID != typeOwn {
 					return keep(choice.ID)
 				}
 				field := cards.Field{Label: "Model", Value: held(ask), Select: true, Help: "The service's name for the model."}
 				return kit.Ask(hub, ask.Title, field, "Save", keep)
-			})
+			}))
 		}
 	})
 }

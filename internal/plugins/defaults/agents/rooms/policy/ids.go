@@ -49,7 +49,8 @@ func parseTurn(id string) (turn, bool) {
 	return turn{source: source, seen: seen, round: round, index: index, member: match[5]}, true
 }
 
-// Digest of a member in the turn ids of its replies: of its id and its handle, never its profile, so a renamed profile changes no turn
+// memberDigest returns a member's digest for its reply turn ids. It hashes the member's id and handle, never its profile, so renaming a
+// profile does not change any turn id
 func memberDigest(member room.Member) string {
 	sum := sha256.Sum256([]byte(member.ID + "\x00" + member.Handle))
 	return hex.EncodeToString(sum[:])[:24]

@@ -93,7 +93,8 @@ func (s *switches) track(kit *tui.Kit) tea.Cmd {
 func (s *switches) turnMouse(kit *tui.Kit, argument string) tea.Cmd {
 	next, ok := toggle.Mouse(argument, cmp.Or(s.mouse, wm.MouseAll))
 	if !ok {
-		return kit.WM.Toast("Usage: /mouse ["+strings.Join(toggle.MouseWords, "|")+"].", wm.Warn, wm.DefaultToastTTL)
+		return kit.WM.Toast(strings.TrimSpace(argument)+" is not a mouse mode. Give "+strs.Or(toggle.MouseWords)+".", wm.Warn,
+			wm.DefaultToastTTL)
 	}
 	said := "Mouse tracking is set to " + mouseSaid[next] + "."
 	if s.termux && proc.Termux() && next != wm.MouseOff {
@@ -106,7 +107,8 @@ func (s *switches) turnMouse(kit *tui.Kit, argument string) tea.Cmd {
 func (s *switches) turnIndicator(kit *tui.Kit, argument string) tea.Cmd {
 	next, ok := toggle.Indicator(argument, cmp.Or(kit.Indicator(), toggle.IndicatorUnicode))
 	if !ok {
-		return kit.WM.Toast("Usage: /indicator ["+strings.Join(toggle.Indicators, "|")+"].", wm.Warn, wm.DefaultToastTTL)
+		return kit.WM.Toast(strings.TrimSpace(argument)+" is not a busy indicator. Give "+strs.Or(toggle.Indicators)+".", wm.Warn,
+			wm.DefaultToastTTL)
 	}
 	return s.keep(kit, appconfig.Indicator, strconv.Quote(next), "The busy indicator is "+next+".")
 }

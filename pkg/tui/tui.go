@@ -192,7 +192,7 @@ type Area struct {
 const (
 	GroupSessions   = "Sessions"
 	GroupModels     = "Models"
-	GroupAbilities  = "What the agent can do"
+	GroupAbilities  = "Abilities"
 	GroupAutomation = "Automation"
 	GroupSafety     = "Safety"
 	GroupMedia      = "Images and video"
@@ -463,7 +463,7 @@ type rereadMsg struct {
 // AsyncTo for a reading that mostly finds what its card shows already, such as what a card reads as it opens or reads again when
 // something it follows changed: what the work hands back runs on the UI loop, where what the card holds now is known, and answers whether
 // it changed anything the card shows. The card is drawn again only when it did. A reading that found what the card holds already, or
-// that a later one overtook, draws nothing at all and wakes no frames. Looking on the UI loop rather than where the work ran means the
+// that a later reading overtook, draws nothing at all and does not wake any frames. Looking on the UI loop rather than where the work ran means the
 // answer is held against what the card holds as it arrives, not against what the card held as the reading began
 func Reread(card wm.Card, work func() func() bool) tea.Cmd {
 	return func() tea.Msg {
@@ -638,7 +638,7 @@ func (k *Kit) Add(screens ...Screen) (tea.Cmd, error) {
 	return tea.Batch(cmds...), errors.Join(errs...)
 }
 
-// Drops the screens added under IDs that start with the prefix, with the keys that open them and the actions no other screen adds
+// Drop removes the screens added under IDs that start with the prefix, with their opening keys and the actions that only they add.
 func (k *Kit) Drop(prefix string) {
 	if prefix == "" {
 		return
@@ -691,11 +691,17 @@ func (k *Kit) ready(screen Screen) ([]string, error) {
 			return nil, err
 		}
 	}
+	var left []keys.Refusal
 	if screen.Title != "" {
-		k.Env.Keys.Register(keys.Action{ID: commandOf(screen), Context: keys.Global, Label: screen.Title, Doc: screen.Short, Default: screen.Keys})
+		left = k.Env.Keys.Register(keys.Action{ID: commandOf(screen), Context: keys.Global, Label: screen.Title, Doc: screen.Short, Default: screen.Keys})
 	}
 	for _, action := range screen.Actions {
-		k.Env.Keys.Register(action)
+		left = append(left, k.Env.Keys.Register(action)...)
+	}
+	// A context has a key on one action only, so a default key that another action has is left out and logged
+	for _, refused := range left {
+		log.Warn().Str("screen", screen.ID).Str("action", refused.Action).Str("key", keys.Format(refused.Chord)).Str("why", refused.Why).
+			Msg("A screen's default key was left out")
 	}
 	return actionsOf(screen), nil
 }
@@ -773,7 +779,7 @@ func (k *Kit) Slash(line string) (tea.Cmd, bool) {
 	return nil, false
 }
 
-// Picker of the kind a setting's Picks names, the argument after the kind left to the picker. false when no screen offers one. Every row of
+// Picker of the kind a setting's Picks names, the argument after the kind left to the picker. false when no screen offers that kind. Every row of
 // a setting that names a kind asks, so the pickers are gathered by kind once and again only when the screens changed, the first screen
 // that offers a kind winning as the screens are ordered
 func (k *Kit) Picker(picks string) (Picker, bool) {
@@ -894,6 +900,9 @@ type SessionDesk interface {
 	Watch(tell func() tea.Cmd) func()
 	// Count that moves each time what the server runs or what the windows here show changes
 	Version() uint64
+	// Name returns what this terminal calls the session everywhere, from the title and the first message that a screen read for it and from
+	// the windows' knowledge. It is never empty and never the session's id.
+	Name(id, title, first string) string
 }
 
 // Sets what opens, clones and tells the owner of sessions for every screen
@@ -945,6 +954,15 @@ func (k *Kit) Refuses(profile, backend, then string) string {
 		return ""
 	}
 	return k.refuses(profile, backend, then)
+}
+
+// SessionName returns what this terminal calls the session everywhere (SessionDesk.Name), from the title and the first message that a
+// screen read for it. Without a screen that shows sessions it returns the title, and then no screen shows it.
+func (k *Kit) SessionName(id, title, first string) string {
+	if k.desk == nil {
+		return title
+	}
+	return k.desk.Name(id, title, first)
 }
 
 // Whether another terminal holds the session the server runs, false when no screen shows sessions
@@ -1077,22 +1095,18 @@ func (w *Window) Run() error {
 	m.kit.Env.Send = program.Send
 	// What pictures hand the terminal is written ahead of the next frame in the order written, and the program hears when they came ready
 	m.kit.Env.Graphics.Writing(program, program.Send)
+	// Each picture placed by position is drawn together with the frame that shows it (pictures.go), and the images the pictures gave the
+	// terminal are deleted before the session is given back
+	m.pictures.hand = program.Pictures
+	program.OnRelease(m.kit.Env.Graphics.Forget, m.kit.Env.Graphics.Wipe)
 	// What the images drawn left in the shared memory of this machine goes once the program ended
 	defer gfx.Sweep()
 	frames := newMeter(options)
 	defer frames.close()
 	m.frames = frames
-	timed := frames.listener()
-	program.OnFrame(func(stat tty.FrameStat) {
-		if timed != nil {
-			timed(stat)
-		}
-		// A screen erased whole took the pictures placed by position with it, which are drawn again (pictures.go). The frame loop never
-		// waits on the program
-		if stat.Erased {
-			go program.Send(erasedMsg{})
-		}
-	})
+	if timed := frames.listener(); timed != nil {
+		program.OnFrame(timed)
+	}
 	if frames != nil && frames.shown {
 		m.kit.WM.SetReadout(frames.readout)
 	}
@@ -1149,6 +1163,9 @@ func newModel(ctx context.Context, screens []Screen, options Options) (*model, e
 	if err := registerJobKeys(bindings); err != nil {
 		return nil, err
 	}
+	if err := registerFlowKeys(bindings); err != nil {
+		return nil, err
+	}
 	// The sources handed as the app starts go first, in the order of their names, so their styles win over those handed later
 	styles := theme.NewSet()
 	for _, source := range slices.Sorted(maps.Keys(options.Styles)) {
@@ -1180,6 +1197,7 @@ func newModel(ctx context.Context, screens []Screen, options Options) (*model, e
 		WM: wm.New(wm.WithTheme(look), wm.WithKeys(bindings), wm.WithWindowTitle("icebath"), wm.WithMouse(options.Mouse)),
 	}}
 	m.kit.Env.Settings = func() map[string]string { return maps.Clone(m.kit.settings) }
+	m.kit.Env.Screen = m.kit.WM.Size
 	// The first frame is worn for the background this terminal had the run before, until it answers what it has now
 	m.kit.background.before, m.kit.background.remember = options.Background, options.Remember
 	if options.Background == LookLight || options.Background == LookDark {
@@ -1291,9 +1309,6 @@ func (m *model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.kit.WM.Repaint()
 		m.kit.toldGraphics()
 		return m, nil
-	case placeMsg, erasedMsg:
-		m.pictures.update(msg)
-		return m, nil
 	case cards.ShedMsg:
 		// What the terminal holds of pictures goes with what the cards keep, the pictures shown laid out again as they show
 		m.kit.Env.Graphics.Shed(msg.All)
@@ -1386,16 +1401,20 @@ func (m *model) startup() tea.Cmd {
 	return tea.Batch(cmds...)
 }
 
-// Opens again the windows the last run kept: each saved space that has a window left into a space of the window, the first into the one
-// the window opened with, every window made again by the screen that made it under the key it has now, and the space in front as it was.
-// A window no screen makes again is left out
+// reopen restores the saved layout's preferences and reopens the windows from the last run. Each saved space with a remaining window opens
+// in one of this window's spaces, the first in the opening space. Each window is recreated by its screen under its current key, and the
+// front space is restored. A window without a screen to recreate it is left out.
 func (m *model) reopen() tea.Cmd {
 	kept := m.kept
 	m.kept = nil
-	if kept == nil || len(kept.Workspaces) == 0 {
+	if kept == nil {
 		return nil
 	}
+	// The arrangement, the commands run lately and the silenced toasts come back with or without the windows
 	m.kit.WM.Restore(*kept)
+	if len(kept.Workspaces) == 0 {
+		return nil
+	}
 	var cmds []tea.Cmd
 	// The space each saved one came back in, by their places
 	at := map[int]int{}

@@ -507,13 +507,13 @@ func (c *Config) envWritable(name, path string) error {
 	launches := launching != nil && slices.ContainsFunc(launching(), func(launch string) bool { return policy(launch) == policy(name) })
 	if launches || unwritable[policy(name)] || slices.ContainsFunc(unwritablePrefixes, func(prefix string) bool { return strings.HasPrefix(policy(name), prefix) }) {
 		return fmt.Errorf("icebath does not save %s for you, because the variable changes how programs start or where icebath keeps its files and "+
-			"what it allows. To set it anyway, edit %s yourself.", name, fsx.Tilde(path))
+			"what it allows. To set it anyway, edit %s yourself.", name, filepath.Clean(path))
 	}
 	return nil
 }
 
-// Value without its characters outside ASCII, which break the API requests a key goes out in, and the warning of what was taken out, empty
-// when nothing was: what copying a key out of a PDF or a web page leaves behind
+// NonASCII returns the value without its non-ASCII characters, which break the API requests that send a key, and a warning listing every
+// removed character, empty when none was removed. Copying a key from a PDF or a web page leaves such characters behind.
 func NonASCII(name, value string) (string, string) {
 	var cleaned strings.Builder
 	var bad []string
@@ -530,14 +530,11 @@ func NonASCII(name, value string) (string, string) {
 	var b strings.Builder
 	fmt.Fprintf(&b, "⚠ %s held characters that an API key can't have, and they were taken out. That happens when a key is copied from a PDF or a\n"+
 		"  web page that swaps letters for ones that look the same.\n", name)
-	for i, line := range bad[:min(5, len(bad))] {
+	for i, line := range bad {
 		if i > 0 {
 			b.WriteString("\n")
 		}
 		b.WriteString("  " + line)
-	}
-	if len(bad) > 5 {
-		b.WriteString("\n  and " + strs.Number(float64(len(bad)-5)) + " more")
 	}
 	b.WriteString("\n  If the key is refused, copy it again from the provider's website.")
 	return cleaned.String(), b.String()

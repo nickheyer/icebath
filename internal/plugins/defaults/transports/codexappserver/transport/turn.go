@@ -90,7 +90,7 @@ func (t *thread) stream(ctx context.Context, cfg *config.Config, route provider.
 	stale := t.loaded && t.shape != shape && t.turn == ""
 	t.mu.Unlock()
 	if stale {
-		t.retire("What the Codex thread of the session runs with changed, so it is taken up again.")
+		t.retire("This session's Codex thread settings changed, so the thread restarts.")
 	}
 	prog, err := t.ready(ctx, cfg, route, folder, how)
 	if err != nil {
@@ -127,6 +127,8 @@ func (c *Codex) offer(cfg *config.Config, definitions []map[string]any) ([]appse
 		if schema == nil {
 			schema = map[string]any{"type": "object", "properties": map[string]any{}}
 		}
+		// A tool name is at most 64 characters in the model API's grammar, so a longer one is cut there, with a number added when the
+		// cut name is taken
 		safe := strs.Head(toolName.ReplaceAllString(name, "_"), 64)
 		for taken := 2; names[safe] != ""; taken++ {
 			safe = strs.Head(toolName.ReplaceAllString(name, "_"), 60) + fmt.Sprintf("_%d", taken)
@@ -240,10 +242,10 @@ func (p *pass) open(ctx context.Context, params appserver.ThreadParams, said str
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		log.Warn().Str("session", t.session).Str("thread", held.ID).AnErr("refusal", err).Msg("Codex could not resume the thread of the session")
-		p.say("Codex could not go on with the thread of this session, so it starts a new one told what was said before.")
+		log.Warn().Str("session", t.session).Str("thread", held.ID).AnErr("refusal", err).Msg("Codex could not resume a session's thread")
+		p.say("Codex could not continue this session's thread, so it starts a new thread that is given the earlier conversation.")
 	} else if held.ID != "" {
-		p.say("The tools of this session or the folder of Codex changed, so Codex starts a new thread told what was said before.")
+		p.say("This session's tools or the Codex folder changed, so Codex starts a new thread that is given the earlier conversation.")
 	}
 	start := params
 	start.DynamicTools = offered
@@ -254,7 +256,7 @@ func (p *pass) open(ctx context.Context, params appserver.ThreadParams, said str
 	}
 	id := answered.ID()
 	if id == "" {
-		return own(p.route, provider.ErrServer, "Codex started a thread but named none, so the work can't go on. Send your message again.")
+		return own(p.route, provider.ErrServer, "Codex started a thread but did not return its id, so the work can't continue. Send your message again.")
 	}
 	t.mu.Lock()
 	t.id, t.loaded, t.shape, t.model, t.tier, t.tiers = id, true, shape, answered.Model, "", false
@@ -411,7 +413,7 @@ func (p *pass) steer(ctx context.Context, texts []string) {
 	err := p.prog.Call(asking, appserver.MethodTurnSteer, appserver.TurnSteerParams{ThreadID: p.t.id, Input: []appserver.Input{
 		appserver.TextInput(strings.Join(texts, "\n\n"))}, Expected: p.turn}, &answered)
 	if err != nil {
-		log.Debug().Str("session", p.t.session).Err(err).Msg("Codex did not take guidance into the turn running, so it goes as a turn of its own")
+		log.Debug().Str("session", p.t.session).Err(err).Msg("Codex did not accept guidance into the running turn, so it is sent as a separate turn")
 		p.later = append(p.later, texts...)
 		return
 	}
@@ -491,8 +493,8 @@ func (p *pass) drive(ctx context.Context) (*provider.Response, error) {
 				p.stop()
 				p.flush()
 				p.settle("failed")
-				return nil, own(p.route, provider.ErrNetwork, fmt.Sprintf("Codex said nothing for %s, so the work was given up. Silence in /codexapp "+
-					"sets how long it may.", strs.Span(silence)))
+				return nil, own(p.route, provider.ErrNetwork, fmt.Sprintf("Codex did not respond for %s, so the work was stopped. Silence in /codexapp "+
+					"sets the time limit.", strs.Span(silence)))
 			}
 		}
 	}
@@ -513,7 +515,7 @@ func (p *pass) handOver(box *inbox) *provider.Response {
 				if item.call != nil {
 					p.calls = append(p.calls, item.call)
 				} else if _, err := p.note(item.method, item.params); err != nil {
-					log.Debug().Str("session", p.t.session).Err(err).Msg("Codex failed while it called tools of icebath")
+					log.Debug().Str("session", p.t.session).Err(err).Msg("Codex failed while it called icebath's tools")
 				}
 			}
 		case <-deadline:
@@ -612,7 +614,7 @@ func (p *pass) stop() {
 	defer cancel()
 	if turn != "starting" {
 		if err := p.prog.Call(asking, appserver.MethodTurnInterrupt, appserver.TurnInterruptParams{ThreadID: p.t.id, TurnID: turn}, nil); err != nil {
-			log.Debug().Str("session", p.t.session).Err(err).Msg("Codex did not take the stop of the turn")
+			log.Debug().Str("session", p.t.session).Err(err).Msg("Codex did not accept a turn's stop")
 		}
 	}
 	p.t.mu.Lock()
@@ -769,7 +771,7 @@ func (p *pass) note(method string, params json.RawMessage) (bool, error) {
 			if scope.Turn.Error != nil {
 				p.failure = scope.Turn.Error
 			} else if p.failure == nil {
-				p.failure = &appserver.TurnError{Message: "Codex said the work failed and gave no reason."}
+				p.failure = &appserver.TurnError{Message: "Codex said the work failed and did not give a reason."}
 			}
 		case appserver.TurnInterrupted:
 			if p.failure == nil && !p.compacting {
@@ -921,7 +923,7 @@ func (p *pass) progress(params json.RawMessage) {
 		line = strings.TrimSpace(lines[len(lines)-1])
 	}
 	if line != "" {
-		p.emit(provider.StreamEvent{Kind: provider.EventProgress, Call: call.GetId(), Tool: call.GetName(), Text: strs.Head(line, 200)})
+		p.emit(provider.StreamEvent{Kind: provider.EventProgress, Call: call.GetId(), Tool: call.GetName(), Text: line})
 	}
 }
 
@@ -941,7 +943,7 @@ func (c *Codex) Compact(ctx context.Context, cfg *config.Config, route provider.
 	loaded := t.loaded && t.id != ""
 	t.mu.Unlock()
 	if !loaded && held.ID == "" {
-		return "There is nothing to shorten yet, as Codex has not worked in this session.", nil
+		return "There is nothing to shorten yet, because Codex has not worked in this session.", nil
 	}
 	how, err := c.reaching(cfg, route)
 	if err != nil {
@@ -962,10 +964,10 @@ func (c *Codex) Compact(ctx context.Context, cfg *config.Config, route provider.
 		defer cancel()
 		var answered appserver.ThreadResponse
 		if err := prog.Call(resuming, appserver.MethodThreadResume, appserver.ThreadParams{ThreadID: held.ID}, &answered); err != nil {
-			return "", p.refused("go on with the thread of this session", err)
+			return "", p.refused("continue this session's thread", err)
 		}
 		if answered.ID() != held.ID {
-			return "", own(route, provider.ErrServer, "Codex could not go on with the thread of this session, so there is nothing of it to shorten.")
+			return "", own(route, provider.ErrServer, "Codex could not continue this session's thread, so there is nothing to shorten.")
 		}
 		// Taken up as it is: the session's next request takes it up again with what it runs with
 		t.mu.Lock()

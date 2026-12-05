@@ -170,7 +170,7 @@ func sizeError(content, label string) string {
 	return ""
 }
 
-// First 120 characters of the description a SKILL.md text sets
+// preview returns the full description a SKILL.md text sets.
 func preview(content string) string {
 	if len(content) < 3 {
 		return ""
@@ -182,7 +182,7 @@ func preview(content string) string {
 	parsed, err := decodeYAML(content[3 : end[0]+3])
 	if fm, ok := parsed.(map[string]any); err == nil && ok {
 		if v, ok := fm["description"]; ok {
-			return strs.Head(text(v), 120)
+			return text(v)
 		}
 	}
 	return ""
@@ -209,14 +209,14 @@ func skillDirs(root string) []string {
 	return out
 }
 
-// Name a SKILL.md declares in its first 4000 characters, cut to the longest a name may be
+// shortName returns the full skill name declared in a SKILL.md's frontmatter, read from the file's first 4000 characters.
 func shortName(skillMD string) string {
 	content, err := readText(skillMD)
 	if err != nil {
 		return ""
 	}
 	fm, _ := Parse(strs.Head(content, 4000))
-	return strs.Head(str(fm["name"]), MaxName)
+	return str(fm["name"])
 }
 
 // Folder of the skill a write names: by its folder's name, its path in the profile's folder, or the one skill declaring the name
@@ -540,6 +540,7 @@ func (s *Scope) patch(ctx context.Context, op Op) (Result, error) {
 	}
 	edit, err := fuzzy.Replace(content, *op.OldString, *op.NewString, op.ReplaceAll)
 	if err != nil {
+		// The preview keeps the failed patch's result small: it ends with "..." when the file is longer, and skill_view reads it whole.
 		return failure(err.Error()+fuzzy.NoMatchHint(err.Error(), 0, *op.OldString, content), Result{"file_preview": strs.Clip(content, 500)}), nil
 	}
 	if problem := sizeError(edit.Content, label); problem != "" {
@@ -556,6 +557,8 @@ func (s *Scope) patch(ctx context.Context, op Op) (Result, error) {
 	result := Result{
 		"success": true,
 		"message": fmt.Sprintf("Patched %s in skill '%s' (%s).", label, op.Name, strs.Count(edit.Count, "replacement")),
+		// The model sent both strings whole, so the result echoes at most 201 characters of each to keep its context small, ending in "..."
+		// when longer.
 		"_change": map[string]any{"old": strs.Fit(*op.OldString, 201, "..."), "new": strs.Fit(*op.NewString, 201, "...")},
 	}
 	if edit.Note != "" {
@@ -814,13 +817,30 @@ func (s *Scope) recorded(ctx context.Context, op Op, result Result, before []Ite
 	}
 }
 
-// One line saying what a write does, for the user to approve
+// summarized returns one line saying what a write does, for the user to approve: a single operation's gist, or every action and skill name
+// in a batch.
+func summarized(ops []Op) string {
+	if len(ops) == 1 {
+		return gist(ops[0])
+	}
+	var names []string
+	actions := make([]string, len(ops))
+	for i, op := range ops {
+		actions[i] = op.Action
+		if !slices.Contains(names, op.Name) {
+			names = append(names, op.Name)
+		}
+	}
+	return fmt.Sprintf("batch(%d ops: %s) on %s", len(ops), strings.Join(actions, ", "), strings.Join(sortedList(names), ", "))
+}
+
+// gist returns one line saying what an operation does, with the full description a create or an edit sets.
 func gist(op Op) string {
 	content := strs.Deref(op.Content)
 	switch {
 	case (op.Action == "create" || op.Action == "edit") && content != "":
 		fm, _ := Parse(content)
-		description := strs.Head(strs.Line(fm.Description()), 140)
+		description := strs.Line(fm.Description())
 		n := utf8.RuneCountInString(content)
 		size := fmt.Sprintf("%d chars", n)
 		if n >= 1024 {
@@ -992,7 +1012,8 @@ func (s *Scope) Batch(ctx context.Context, ops []Op) (Result, error) {
 	return s.batchOf(ctx, ops, false)
 }
 
-// Runs operations as skill_manage does, asking for approval first unless they were approved already, such as a write held for it
+// batchOf runs operations the way skill_manage does, asking for approval first unless they were approved already, such as a write that
+// waited for approval.
 func (s *Scope) batchOf(ctx context.Context, ops []Op, approved bool) (Result, error) {
 	if len(ops) == 0 {
 		return toolError("operations must be a non-empty array."), nil
@@ -1018,14 +1039,7 @@ func (s *Scope) batchOf(ctx context.Context, ops []Op, approved bool) (Result, e
 			names = append(names, op.Name)
 		}
 	}
-	actions := make([]string, len(ops))
-	for i, op := range ops {
-		actions[i] = op.Action
-	}
-	summary := gist(ops[0])
-	if len(ops) > 1 {
-		summary = fmt.Sprintf("batch(%d ops: %s) on %s", len(ops), strings.Join(actions, ", "), strings.Join(sortedList(names), ", "))
-	}
+	summary := summarized(ops)
 	if !approved {
 		if refused := s.approve(ctx, summary, ops); refused != nil {
 			return refused, nil
@@ -1092,7 +1106,7 @@ type snapshot struct {
 	name string
 	// Where the skill was, none for one the batch creates
 	dir string
-	// Where its copy is, none when it had no folder
+	// copy is the path to the skill's copy, empty when the skill did not have a folder
 	copy string
 	// Whether the folder a create writes to was already there, empty
 	existed bool

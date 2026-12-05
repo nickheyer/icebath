@@ -182,7 +182,7 @@ type Profile struct {
 	SyncImports bool `protobuf:"varint,20,opt,name=sync_imports,json=syncImports,proto3" json:"sync_imports,omitempty"`
 	// Terminals on it now, counted across every process of the settings folder, besides the one that asks
 	Windows int32 `protobuf:"varint,21,opt,name=windows,proto3" json:"windows,omitempty"`
-	// Why no terminal can be on it, such as a folder made by hand under a name no profile can have; empty when one can. It can still be
+	// Why no terminal can be on it, such as a folder made by hand under a name no profile can have. Empty when one can. It can still be
 	// renamed and deleted
 	Unusable      string `protobuf:"bytes,22,opt,name=unusable,proto3" json:"unusable,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -564,7 +564,8 @@ type CreateRequest struct {
 	NoSkills    bool   `protobuf:"varint,7,opt,name=no_skills,json=noSkills,proto3" json:"no_skills,omitempty"`
 	Description string `protobuf:"bytes,8,opt,name=description,proto3" json:"description,omitempty"`
 	Soul        string `protobuf:"bytes,9,opt,name=soul,proto3" json:"soul,omitempty"`
-	// Takes no keys, sign-ins or model: from the terminal's profile for a fresh one, from the source for a copy
+	// no_credentials skips copying keys, sign-ins and the model: from the terminal's profile for a new profile, or from the source for a
+	// copy.
 	NoCredentials bool   `protobuf:"varint,10,opt,name=no_credentials,json=noCredentials,proto3" json:"no_credentials,omitempty"`
 	Model         string `protobuf:"bytes,11,opt,name=model,proto3" json:"model,omitempty"`
 	Provider      string `protobuf:"bytes,12,opt,name=provider,proto3" json:"provider,omitempty"`
@@ -795,7 +796,7 @@ func (x *CreateResponse) GetLaunch() string {
 type DeleteRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Name  string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
-	// Deletes it while other terminals work on it, which move to the default profile; refused without it while any does
+	// Deletes it while other terminals work on it, which move to the default profile. Refused without it while any does
 	Others        bool `protobuf:"varint,2,opt,name=others,proto3" json:"others,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -850,7 +851,7 @@ type DeleteResponse struct {
 	Path  string                 `protobuf:"bytes,1,opt,name=path,proto3" json:"path,omitempty"`
 	// What the delete did besides deleting, each a sentence
 	Done []string `protobuf:"bytes,2,rep,name=done,proto3" json:"done,omitempty"`
-	// What failed, each a sentence, the profile deleted all the same; every terminal tries it again
+	// What failed, each a sentence, the profile deleted all the same. Every terminal tries it again
 	Failed []string `protobuf:"bytes,3,rep,name=failed,proto3" json:"failed,omitempty"`
 	// Why the folder would not go, the rest done all the same
 	Failure string `protobuf:"bytes,5,opt,name=failure,proto3" json:"failure,omitempty"`
@@ -929,7 +930,7 @@ type RenameRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Old   string                 `protobuf:"bytes,1,opt,name=old,proto3" json:"old,omitempty"`
 	New   string                 `protobuf:"bytes,2,opt,name=new,proto3" json:"new,omitempty"`
-	// Renames it while other terminals work on it, which follow it to the new name; refused without it while any does
+	// Renames it while other terminals work on it, which follow it to the new name. Refused without it while any does
 	Others        bool `protobuf:"varint,3,opt,name=others,proto3" json:"others,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -993,7 +994,7 @@ type RenameResponse struct {
 	Name string `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
 	// What the rename did besides renaming, each a sentence
 	Done []string `protobuf:"bytes,3,rep,name=done,proto3" json:"done,omitempty"`
-	// What failed, each a sentence, the profile renamed all the same; every terminal tries it again
+	// What failed, each a sentence, the profile renamed all the same. Every terminal tries it again
 	Failed []string `protobuf:"bytes,4,rep,name=failed,proto3" json:"failed,omitempty"`
 	// Other terminals are on it, so nothing changed: asked again with others, the rename goes ahead
 	Windows       int32 `protobuf:"varint,6,opt,name=windows,proto3" json:"windows,omitempty"`
@@ -1070,13 +1071,13 @@ type DescribeRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Profile to describe, none with all
 	Name string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
-	// Description to keep, as a person wrote it
+	// Description to keep, as a user wrote it
 	Text string `protobuf:"bytes,2,opt,name=text,proto3" json:"text,omitempty"`
 	// Has the helper model write it
 	Auto bool `protobuf:"varint,3,opt,name=auto,proto3" json:"auto,omitempty"`
-	// Replaces a description a person wrote
+	// Replaces a description a user wrote
 	Overwrite bool `protobuf:"varint,4,opt,name=overwrite,proto3" json:"overwrite,omitempty"`
-	// Every profile without a description a person wrote, with auto
+	// Every profile without a description a user wrote, with auto
 	All           bool `protobuf:"varint,5,opt,name=all,proto3" json:"all,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

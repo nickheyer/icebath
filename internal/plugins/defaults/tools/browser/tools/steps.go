@@ -347,7 +347,8 @@ func (r *helperRun) openTab(background bool) error {
 // A value JSON can't carry: NaN, the infinities, negative zero or a BigInt
 type unserializable string
 
-// Expression cut to one line of at most 160 characters, for an error
+// snippet returns an expression on one line, cut to 160 characters with "..." for the error the model reads: the model wrote the full
+// expression, so the error only identifies it.
 func snippet(expr string) string {
 	return strs.Fit(strings.ReplaceAll(strings.TrimSpace(expr), "\n", `\n`), 160, "...")
 }
@@ -697,7 +698,7 @@ func (r *helperRun) gotoURL(target string, domainSkills bool) (any, error) {
 		return nil
 	})
 	sort.Strings(names)
-	out["domain_skills"] = names[:min(len(names), 10)]
+	out["domain_skills"] = names
 	return out, nil
 }
 

@@ -788,7 +788,7 @@ func (d *Desktop) spawn(ctx context.Context, cfg *config.Config, dir string, wai
 		select {
 		case <-exited:
 			data, _ := os.ReadFile(logPath)
-			return Status{}, &launchError{fmt.Sprintf("The agent desktop stopped as it started, with exit code %d:\n%s", cmd.ProcessState.ExitCode(), tail(data, 2000))}
+			return Status{}, &launchError{fmt.Sprintf("The agent desktop stopped as it started, with exit code %d:\n%s", cmd.ProcessState.ExitCode(), strings.TrimSpace(text(data)))}
 		default:
 		}
 		_, envErr := os.Stat(envFile)

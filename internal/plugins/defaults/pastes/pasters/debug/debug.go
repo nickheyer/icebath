@@ -45,10 +45,10 @@ func upload(ctx context.Context, client *http.Client, text string, _ time.Durati
 		}
 		return "", errors.New("it keeps only the start of a text this long")
 	default:
-		return "", fmt.Errorf("it answered %s: %s", response.Status, strs.Clip(strs.Line(string(body)), 200))
+		return "", fmt.Errorf("it answered %s: %s", response.Status, strs.Line(string(body)))
 	}
 	if !owns(address) {
-		return "", fmt.Errorf("it gave no address of a paste but %q", strs.Clip(address, 80))
+		return "", fmt.Errorf("it returned %q instead of a paste address", address)
 	}
 	return address, nil
 }

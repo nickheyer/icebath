@@ -16,11 +16,13 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/spf13/cast"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/gateway"
+	"github.com/nickheyer/icebath/v2/internal/gateway/markup"
 	"github.com/nickheyer/icebath/v2/internal/gateway/wire"
 	wecomconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/wecom/config"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
@@ -35,8 +37,19 @@ const callLimit = 60 * time.Second
 // Codes WeCom answers with for a token it no longer takes
 var staleToken = map[int]bool{40001: true, 40014: true, 42001: true}
 
-// How many choices one card holds
-const mostChoices = 6
+// mostChoices is WeCom's documented limit of 6 buttons on a button card. labelLimit is the longest press answer shown on the pressed
+// button, and the longest label the host puts on a button. WeCom does not document a hard limit for a button's text.
+const (
+	mostChoices = 6
+	labelLimit  = 30
+)
+
+// card is a card of choices the app posted: the app it went out through, the chat it went to, and each button's label by its key.
+type card struct {
+	one    *account
+	chat   gateway.Chat
+	labels map[string]string
+}
 
 // What one app is set up with, as the settings hold it: the name it has among the others, none for the one of the section's own
 // settings, its organisation, its secret, its number, and what its posts are signed and encrypted with
@@ -71,7 +84,7 @@ func (s setup) called() (string, string) {
 	if s.name == "" {
 		return "the WeCom app", "/settings wecom app"
 	}
-	return "the WeCom app " + s.name, "More apps of /settings wecom app"
+	return "the WeCom app " + s.name, "More apps in /settings wecom app"
 }
 
 // One app of an organisation's in WeCom: the name it has among the others, its organisation and its number, what its posts are sealed
@@ -95,8 +108,8 @@ type app struct {
 	mu sync.Mutex
 	// The app each person last wrote to, by the organisation and the user
 	wrote map[string]*account
-	// The app each card of choices went out through by the card's task, the oldest let go first
-	cards map[string]*account
+	// cards has each card of choices by its task, and the oldest is removed first
+	cards map[string]*card
 	tasks []string
 }
 
@@ -104,7 +117,7 @@ type app struct {
 func connectApp(ctx context.Context, link *gateway.Link) (gateway.Connection, error) {
 	cfg := link.Config
 	a := &app{link: link, api: strings.TrimRight(cfg.GetString(wecomconfig.APIURL), "/"),
-		client: link.Client(0), wrote: map[string]*account{}, cards: map[string]*account{}}
+		client: link.Client(0), wrote: map[string]*account{}, cards: map[string]*card{}}
 	for _, s := range declared(cfg) {
 		one, err := a.signed(ctx, s)
 		if err != nil {
@@ -142,12 +155,12 @@ func (a *app) signed(ctx context.Context, s setup) (*account, error) {
 		return nil, fmt.Errorf("The number of %s is not a number. Check it in %s.", called, where)
 	}
 	if one.seal, err = newSeal(s.token, s.key, s.corp); err != nil {
-		return nil, fmt.Errorf("The encoding key of %s is not the 43 characters WeCom hands out. Check it in %s.", called, where)
+		return nil, fmt.Errorf("The encoding key for %s is not the 43 characters WeCom issues. Check it in %s.", called, where)
 	}
 	one.token = &wire.Token{Fetch: func(ctx context.Context) (string, time.Duration, error) { return a.signIn(ctx, s.corp, s.secret) }}
 	if _, err := one.token.Get(ctx); err != nil {
 		if failed, ok := errors.AsType[*refusal](err); ok {
-			return nil, fmt.Errorf("WeCom does not take the organisation id and secret of %s: %s. Check them in %s.", called, failed.message, where)
+			return nil, fmt.Errorf("WeCom does not accept the organisation id and secret for %s: %s. Check them in %s.", called, failed.message, where)
 		}
 		return nil, fmt.Errorf("WeCom could not be reached to sign %s in: %w", called, err)
 	}
@@ -313,7 +326,7 @@ func (a *app) Posted(w http.ResponseWriter, r *http.Request) {
 		}
 		var m message
 		if xml.Unmarshal(plain, &m) != nil {
-			http.Error(w, "That is no post of WeCom's.", http.StatusBadRequest)
+			http.Error(w, "That is not a WeCom post.", http.StatusBadRequest)
 			return
 		}
 		// WeCom posts again what it got no word of within five seconds, so the word goes back before anything is done
@@ -375,20 +388,32 @@ func (a *app) arrived(one *account, m message) {
 	a.link.Receive(out)
 }
 
-// Says on the card what became of a tapped choice: the buttons give way to the line, so the card can't be tapped again. A tap that
-// is answered with nothing leaves the card as it is
+// Acknowledge shows a pressed choice's outcome on the card: the buttons give way to the text, so the card can't be pressed again. A text
+// longer than labelLimit is posted in full in the card's chat, split at WeCom's message limit, and the pressed button keeps its label. A
+// press answered with no text leaves the card unchanged.
 func (a *app) Acknowledge(ctx context.Context, press gateway.Press, text string) error {
-	if press.Token == "" || strings.TrimSpace(text) == "" {
+	line := strs.Line(text)
+	if press.Token == "" || line == "" {
 		return nil
 	}
 	a.mu.Lock()
-	one := a.cards[press.Message]
+	posted := a.cards[press.Message]
 	a.mu.Unlock()
-	if one == nil {
-		one = a.accounts[0]
+	one, shown := a.accounts[0], line
+	if posted != nil {
+		one = posted.one
+	}
+	long := utf8.RuneCountInString(line) > labelLimit
+	if long && posted != nil {
+		shown = strs.Filled(posted.labels[press.Data], line)
+		for _, part := range gateway.Split(text, appLimit, func(part string) string { return part }, markup.Bytes) {
+			if _, err := a.say(ctx, one, posted.chat, "text", map[string]string{"content": part}); err != nil {
+				return err
+			}
+		}
 	}
 	return a.call(ctx, one, "/cgi-bin/message/update_template_card", nil, map[string]any{"atall": 1, "agentid": one.agent,
-		"response_code": press.Token, "button": map[string]string{"replace_name": strs.Clip(strs.Line(text), 30)}}, nil)
+		"response_code": press.Token, "button": map[string]string{"replace_name": shown}}, nil)
 }
 
 // Reads the bytes of a file a user sent, which WeCom keeps for three days, through the app the user sent it to
@@ -487,15 +512,17 @@ func (a *app) choices(ctx context.Context, one *account, chat gateway.Chat, rows
 		buttons = buttons[len(batch):]
 		task := "icebath-" + strs.Random(20)
 		var list []map[string]any
+		labels := map[string]string{}
 		for _, button := range batch {
-			list = append(list, map[string]any{"text": strs.Clip(button.Label, 30), "style": 1, "key": button.Data})
+			list = append(list, map[string]any{"text": button.Label, "style": 1, "key": button.Data})
+			labels[button.Data] = button.Label
 		}
 		if _, err := a.say(ctx, one, chat, "template_card", map[string]any{"card_type": "button_interaction", "task_id": task,
 			"main_title": map[string]string{"title": "Your answer"}, "button_list": list}); err != nil {
 			return err
 		}
 		a.mu.Lock()
-		a.cards[task], a.tasks = one, append(a.tasks, task)
+		a.cards[task], a.tasks = &card{one: one, chat: chat, labels: labels}, append(a.tasks, task)
 		if len(a.tasks) > mostKnown {
 			delete(a.cards, a.tasks[0])
 			a.tasks = a.tasks[1:]
@@ -503,8 +530,9 @@ func (a *app) choices(ctx context.Context, one *account, chat gateway.Chat, rows
 		a.mu.Unlock()
 		sent.IDs = append(sent.IDs, task)
 	}
-	if len(links) > 0 {
-		id, err := a.say(ctx, one, chat, "text", map[string]string{"content": strings.Join(links, "\n")})
+	// The links are split at WeCom's message limit, like any other text
+	for _, part := range gateway.Split(strings.Join(links, "\n"), appLimit, func(part string) string { return part }, markup.Bytes) {
+		id, err := a.say(ctx, one, chat, "text", map[string]string{"content": part})
 		if err != nil {
 			return err
 		}

@@ -114,7 +114,10 @@ func (p *page) open(words string) tea.Cmd {
 		Key:     Screen,
 		Context: cards.HubContext,
 		Primary: "hub.use",
+		// The build is one line over the rows and the last check sits in the frame's trailer, so no row moves when the updates are
+		// read again
 		Intro:   p.intro,
+		Status:  p.checked,
 		Columns: configapp.Columns,
 		Rows: func() [][]string {
 			p.rows = p.order()
@@ -137,7 +140,16 @@ func (p *page) open(words string) tea.Cmd {
 			if i < 0 || i >= len(p.rows) {
 				return nil
 			}
-			return p.detail(p.rows[i], p.list.Cut(i, 2))
+			return p.detail(p.rows[i])
+		},
+		Facts: func(i int) []render.Fact {
+			if i < 0 || i >= len(p.rows) {
+				return nil
+			}
+			if facts := p.facts(p.rows[i]); facts != nil {
+				return facts
+			}
+			return p.options.Facts(p.rows[i].setting)
 		},
 		Hints: func(_ *cards.List, i int) []wm.Hint {
 			if i < 0 || i >= len(p.rows) {
@@ -188,11 +200,11 @@ func (p *page) open(words string) tea.Cmd {
 	p.hub = hub
 	p.options = configapp.NewRows(p.kit, p.hub, p.settings, p.profile)
 	p.options.Watch(p.list)
-	p.hub.Busy("Checking for icebath updates...")
+	note := p.hub.Busy("Checking for icebath updates...")
 	reads := 2
 	read := func() tea.Cmd {
-		if reads--; reads == 0 && p.hub.Waiting() {
-			p.hub.Quiet()
+		if reads--; reads == 0 {
+			p.hub.Over(note)
 		}
 		return nil
 	}
@@ -203,7 +215,8 @@ func (p *page) open(words string) tea.Cmd {
 	return tea.Batch(cmds...)
 }
 
-// Reads how the updates stand and the updates kept, then runs then
+// load reads the update status and the update receipts, then runs then. A failed read raises a toast with the reason when the failure is
+// new.
 func (p *page) load(then func() tea.Cmd) tea.Cmd {
 	return tui.Async(func() func() tea.Cmd {
 		ctx := p.kit.Env.Ctx
@@ -213,11 +226,15 @@ func (p *page) load(then func() tea.Cmd) tea.Cmd {
 			history, err = p.service.History(ctx, &updatev1.HistoryRequest{})
 		}
 		return func() tea.Cmd {
+			fresh := err != nil && (p.err == nil || tui.Reason(err) != tui.Reason(p.err))
 			p.loaded, p.err = true, err
 			if err == nil {
 				p.status, p.history = status, history.GetReceipts()
 			}
 			p.list.Refresh()
+			if fresh {
+				return tea.Batch(p.hub.Fail(tui.Reason(err)), then())
+			}
 			return then()
 		}
 	})
@@ -228,26 +245,20 @@ func (p *page) reload() tea.Cmd {
 	return p.load(func() tea.Cmd { return nil })
 }
 
-// What the page says above its rows: the build, and what goes on
+// intro returns the line over the rows: the build, once the updates were read.
 func (p *page) intro() []string {
-	t := p.kit.Env.Theme
-	switch {
-	case p.err != nil:
-		return []string{render.Bad(tui.Reason(p.err), t)}
-	case p.status == nil:
+	if p.status == nil {
 		return nil
 	}
-	lines := []string{p.status.GetBuild().GetLine()}
-	if refusal := p.status.GetRefusal(); refusal != "" {
-		lines = append(lines, render.Warm(refusal, t))
+	return []string{p.status.GetBuild().GetLine()}
+}
+
+// checked returns the frame's trailer: when updates were last checked, for an install without its own signing key.
+func (p *page) checked() string {
+	if p.status == nil || p.status.GetKeyed() {
+		return ""
 	}
-	if going := p.status.GetGoing(); going != "" {
-		lines = append(lines, render.Cool(going, t))
-	}
-	if !p.status.GetKeyed() {
-		lines = append(lines, render.Dim(p.status.GetChecked(), t))
-	}
-	return lines
+	return p.status.GetChecked()
 }
 
 func (p *page) order() []row {
@@ -326,27 +337,14 @@ func outcome(word string, t theme.Theme) string {
 	return word
 }
 
-func (p *page) detail(r row, cut bool) []string {
+func (p *page) detail(r row) []string {
 	t := p.kit.Env.Theme
 	st := p.status
 	switch r.kind {
 	case rowVersion:
-		b, in := st.GetBuild(), st.GetInstall()
-		lines := []string{b.GetLine()}
-		switch {
-		case b.GetCommit() != "" && b.GetTime() != nil:
-			lines = append(lines, render.Dim("Commit "+b.GetCommit()+" of "+b.GetTime().AsTime().Local().Format(time.DateTime), t))
-		case b.GetCommit() != "":
-			lines = append(lines, render.Dim("Commit "+b.GetCommit(), t))
-		}
-		lines = append(lines, render.Dim("Program "+in.GetProgram(), t))
-		switch {
-		case in.GetSteward() != "":
-			lines = append(lines, "Installed by "+in.GetSteward()+".")
-		case in.GetCheckout() != "":
-			lines = append(lines, "Built in the source checkout at "+in.GetCheckout()+", which an update moves and builds again.")
-		case in.GetTree() != "":
-			lines = append(lines, "Installed by the install script in "+in.GetTree()+".")
+		lines := []string{st.GetBuild().GetLine()}
+		if in := st.GetInstall(); in.GetSteward() == "" && in.GetCheckout() != "" {
+			lines = append(lines, "An update moves the source checkout and builds it again.")
 		}
 		return lines
 	case rowChannel:
@@ -355,32 +353,56 @@ func (p *page) detail(r row, cut bool) []string {
 	case rowNewest:
 		o := st.GetOffer()
 		if o == nil {
-			return []string{"Updates have not been checked yet.", render.Dim("Press Enter to check.", t)}
+			return []string{"Updates have not been checked yet."}
 		}
-		lines := []string{o.GetSaid()}
-		if o.GetPage() != "" {
-			lines = append(lines, render.Dim("What changed: "+o.GetPage(), t))
-		}
-		return append(lines, render.Dim("Looked "+render.Relative(o.GetChecked().AsTime())+".", t))
+		return []string{o.GetSaid()}
 	case rowUpdate:
 		if len(p.lines) > 0 {
 			return p.lines
 		}
-		return []string{"Update icebath to the newest build of " + st.GetChannel() + ".", render.Dim("Review the plan before approving. "+
-			"Changes start only after approval.", t)}
+		return []string{"Update icebath to the newest " + st.GetChannel() + " build. You review the plan before anything changes."}
 	case rowOwed:
-		lines := []string{}
+		var lines, steps []string
 		if interrupted := st.GetInterrupted(); interrupted != "" {
 			lines = append(lines, interrupted)
 		}
 		for _, step := range st.GetOwed() {
-			lines = append(lines, "Owed: "+cmp.Or(st.GetFailures()[step], step))
+			steps = append(steps, cmp.Or(st.GetFailures()[step], step))
 		}
-		return append(lines, render.Dim("Press Enter to complete these steps.", t))
+		return render.Blocks(lines, render.Section("Steps left", steps, t))
 	case rowUpdates:
 		return receiptLines(r.receipt, t)
 	}
-	return p.options.Detail(r.setting, cut)
+	return p.options.Detail(r.setting)
+}
+
+// facts returns the labeled values about the version and newest rows: the build's commit and time, the program and how it was installed,
+// and the newest build's change page and check time. Other rows have none of their own.
+func (p *page) facts(r row) []render.Fact {
+	st := p.status
+	switch r.kind {
+	case rowVersion:
+		b, in := st.GetBuild(), st.GetInstall()
+		built := ""
+		if b.GetTime() != nil {
+			built = b.GetTime().AsTime().Local().Format(time.DateTime)
+		}
+		facts := []render.Fact{{Label: "Commit", Value: b.GetCommit()}, {Label: "Built", Value: built}, {Label: "Program", Value: in.GetProgram()}}
+		switch {
+		case in.GetSteward() != "":
+			facts = append(facts, render.Fact{Label: "Installed by", Value: in.GetSteward()})
+		case in.GetCheckout() != "":
+			facts = append(facts, render.Fact{Label: "Source checkout", Value: in.GetCheckout()})
+		case in.GetTree() != "":
+			facts = append(facts, render.Fact{Label: "Install script", Value: in.GetTree()})
+		}
+		return facts
+	case rowNewest:
+		if o := st.GetOffer(); o != nil {
+			return []render.Fact{{Label: "Changes", Value: o.GetPage()}, {Label: "Checked", Value: render.Relative(o.GetChecked().AsTime())}}
+		}
+	}
+	return nil
 }
 
 // Why the install follows its channel, in words after its name
@@ -401,9 +423,9 @@ func receiptLines(r *updatev1.Receipt, t theme.Theme) []string {
 		lines = append(lines, r.GetReason())
 	}
 	for _, step := range r.GetSteps() {
-		mark := render.Good("✓", t)
+		mark := render.Good(t.Glyphs.Success, t)
 		if !step.GetOk() {
-			mark = render.Bad("✗", t)
+			mark = render.Bad(t.Glyphs.Fail, t)
 		}
 		lines = append(lines, mark+" "+step.GetDetail())
 	}
@@ -553,13 +575,11 @@ func (p *page) settle() tea.Cmd {
 	})
 }
 
-// Runs words typed after /update on this page, what they answered said along the bottom and under the update's row
+// command runs words typed after /update on this page, and a toast says what they answered.
 func (p *page) command(words string) tea.Cmd {
 	return tui.Call(p.hub, func() (*updatev1.CommandResponse, error) {
 		return p.service.Command(p.kit.Env.Ctx, &updatev1.CommandRequest{Line: words})
 	}, func(said *updatev1.CommandResponse) tea.Cmd {
-		p.lines = strings.Split(said.GetSaid(), "\n")
-		p.list.Refresh()
-		return tea.Batch(p.hub.Done(p.lines[0]), p.reload())
+		return tea.Batch(p.hub.Done(strings.Join(strings.Fields(said.GetSaid()), " ")), p.reload())
 	})
 }

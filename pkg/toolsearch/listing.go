@@ -31,12 +31,13 @@ const SummaryChars = 80
 // Characters a token is taken to be where no counter counts them, which errs toward fewer tokens
 const CharsPerToken = 4.0
 
-// Tokens of the text estimated from its length
+// Estimate returns the text's token count, estimated from its length.
 func Estimate(text string) int {
 	return int(math.Ceil(float64(utf8.RuneCountInString(text)) / CharsPerToken))
 }
 
-// The first sentence of a description, its runs of space made one, cut on a word at most so many characters long with an ellipsis
+// Short returns a description's first sentence for a model-facing listing, with runs of space collapsed, cut on a word to fit the listing's
+// per-entry context budget, and ended with "..." when cut.
 func Short(description string, most int) string {
 	text := strings.Join(strings.Fields(description), " ")
 	if end := sentenceEnd(text); end > 0 {

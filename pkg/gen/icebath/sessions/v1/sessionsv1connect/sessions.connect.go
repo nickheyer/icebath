@@ -303,7 +303,7 @@ type SessionServiceClient interface {
 	// Sessions with their messages, for writing them out
 	Export(context.Context, *v1.ExportRequest) (*v1.ExportResponse, error)
 	Import(context.Context, *v1.ImportRequest) (*v1.ImportResponse, error)
-	// Writes sessions of a profile to files in a format, or sends one to Hugging Face, telling what it does line by line
+	// Save writes a profile's sessions to files in a format, or sends a session trace to Hugging Face, reporting each step line by line.
 	Save(context.Context, *v1.SaveRequest) (SessionServiceSaveClientStream, error)
 	// Brings back into a profile the sessions of a JSONL export that the store does not hold yet, telling how far it got
 	Restore(context.Context, *v1.RestoreRequest) (SessionServiceRestoreClientStream, error)
@@ -442,7 +442,7 @@ type SessionServiceHandler interface {
 	// Sessions with their messages, for writing them out
 	Export(context.Context, *v1.ExportRequest) (*v1.ExportResponse, error)
 	Import(context.Context, *v1.ImportRequest) (*v1.ImportResponse, error)
-	// Writes sessions of a profile to files in a format, or sends one to Hugging Face, telling what it does line by line
+	// Save writes a profile's sessions to files in a format, or sends a session trace to Hugging Face, reporting each step line by line.
 	Save(context.Context, *v1.SaveRequest, SessionServiceSaveServerStream) error
 	// Brings back into a profile the sessions of a JSONL export that the store does not hold yet, telling how far it got
 	Restore(context.Context, *v1.RestoreRequest, SessionServiceRestoreServerStream) error

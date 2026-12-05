@@ -170,10 +170,10 @@ type ListRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Session whose processes to list, every session's of the profile when empty
 	SessionId string `protobuf:"bytes,1,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
-	// One process alone, in whichever session of the profile it runs: the one of this id, or the one whose id starts with it; none when no
+	// One process alone, in whichever session of the profile it runs: the one of this id, or the one whose id starts with it. None when no
 	// process or several match
 	Id string `protobuf:"bytes,2,opt,name=id,proto3" json:"id,omitempty"`
-	// Profile whose processes to list, such as the one of the session a window shows: the terminal's when empty, else the one in use
+	// Profile whose processes to list, such as the one of the session a window shows: the terminal's when empty, otherwise the one in use
 	Profile       string `protobuf:"bytes,3,opt,name=profile,proto3" json:"profile,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -278,7 +278,7 @@ type KillRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Id of the process, or the start of one, in whichever session of the profile it runs
 	Id string `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
-	// Profile of the process: the terminal's when empty, else the one in use
+	// Profile of the process: the terminal's when empty, otherwise the one in use
 	Profile       string `protobuf:"bytes,3,opt,name=profile,proto3" json:"profile,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -385,7 +385,7 @@ type StopRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Session whose running processes stop, those of the profile started outside a session when empty
 	SessionId string `protobuf:"bytes,1,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
-	// Profile whose processes stop: the terminal's when empty, else the one in use
+	// Profile whose processes stop: the terminal's when empty, otherwise the one in use
 	Profile       string `protobuf:"bytes,2,opt,name=profile,proto3" json:"profile,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -484,11 +484,11 @@ type Check struct {
 	Ok    bool                   `protobuf:"varint,1,opt,name=ok,proto3" json:"ok,omitempty"`
 	// What was checked, in a few words, such as Docker daemon
 	Label string `protobuf:"bytes,2,opt,name=label,proto3" json:"label,omitempty"`
-	// What was found, a sentence; empty when the state says it all
+	// What was found, a sentence. Empty when the state says it all
 	Detail string `protobuf:"bytes,3,opt,name=detail,proto3" json:"detail,omitempty"`
 	// How it stands in a word or two, such as Running or Not set
 	State string `protobuf:"bytes,4,opt,name=state,proto3" json:"state,omitempty"`
-	// What to do about it when it failed, in a person's words
+	// What to do about it when it failed, in a user's words
 	Fix string `protobuf:"bytes,5,opt,name=fix,proto3" json:"fix,omitempty"`
 	// Key of the setting that fixes it, empty when the fix is outside icebath
 	Setting       string `protobuf:"bytes,6,opt,name=setting,proto3" json:"setting,omitempty"`
@@ -587,9 +587,9 @@ type Backend struct {
 	Ready bool `protobuf:"varint,11,opt,name=ready,proto3" json:"ready,omitempty"`
 	// This computer lacks what it needs, such as its program, so nothing on its page makes it run
 	Missing bool `protobuf:"varint,12,opt,name=missing,proto3" json:"missing,omitempty"`
-	// What keeps it from running, a sentence; empty while it is ready
+	// What keeps it from running, a sentence. Empty while it is ready
 	Why string `protobuf:"bytes,13,opt,name=why,proto3" json:"why,omitempty"`
-	// What getting it ready does, a sentence; empty when it needs nothing readied
+	// What getting it ready does, a sentence. Empty when it needs nothing readied
 	Readies       string `protobuf:"bytes,14,opt,name=readies,proto3" json:"readies,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -946,7 +946,7 @@ type PrepareRequest struct {
 	// Profile whose settings the backend is readied for, the one in use when empty
 	Profile string `protobuf:"bytes,2,opt,name=profile,proto3" json:"profile,omitempty"`
 	// Folder the terminal or command that asked works in, which a backend linked to a project by its folder, such as Vercel, reads the link
-	// from; none read when empty
+	// from. None read when empty
 	Folder        string `protobuf:"bytes,3,opt,name=folder,proto3" json:"folder,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1156,7 +1156,7 @@ func (x *SudoAsk) GetAgain() bool {
 
 type SudoAsksRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Profile whose asks the terminal hears: the terminal's when empty, else the one in use
+	// Profile whose asks the terminal hears: the terminal's when empty, otherwise the one in use
 	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	// Ids of the asks the terminal shows already, as it listens again after its listening ended: each that no longer waits is told settled,
 	// so the terminal takes its prompt away
@@ -1297,7 +1297,7 @@ type AnswerSudoRequest struct {
 	state    protoimpl.MessageState `protogen:"open.v1"`
 	Id       string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
 	Password string                 `protobuf:"bytes,2,opt,name=password,proto3" json:"password,omitempty"`
-	// Profile of the work that asked: the terminal's when empty, else the one in use
+	// Profile of the work that asked: the terminal's when empty, otherwise the one in use
 	Profile       string `protobuf:"bytes,3,opt,name=profile,proto3" json:"profile,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

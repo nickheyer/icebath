@@ -94,24 +94,6 @@ func (p *page) wakeRows() []wakeRow {
 	return rows
 }
 
-// What keeps the wake word from listening in this app, as one warm line: what it can't do here, the place it listens in, a microphone that
-// gives only silence. Empty while nothing does
-func (p *page) wakeLine() string {
-	w := p.voice.GetWake()
-	switch {
-	case !p.wake.Available:
-		return p.wake.Line()
-	case w.GetEnabled() && elsewhere(w):
-		place := p.options.Setting(speechconfig.WakeSurface).GetShown()
-		return "Place is set to " + place + ", so this app does not listen. Set it to This app or Anywhere to listen here."
-	case p.live != nil && p.live.Listening && p.live.Silent:
-		return "The microphone gives only silence. " + p.live.Hint
-	case p.live != nil && p.live.Device.Error != "" && w.GetEnabled():
-		return p.live.Hint
-	}
-	return ""
-}
-
 // Opens the page of the wake word over the first view
 func (p *page) wakePage() tea.Cmd {
 	t := p.kit.Env.Theme
@@ -123,13 +105,7 @@ func (p *page) wakePage() tea.Cmd {
 		Key:     "voice:" + speechconfig.Wake,
 		Context: cards.HubContext,
 		Primary: "hub.use",
-		Intro: func() []string {
-			lines := []string{"Say a phrase to start talking, hands-free."}
-			if line := p.wakeLine(); p.loaded && p.err == nil && line != "" {
-				lines = append(lines, render.Warm(line, t))
-			}
-			return lines
-		},
+		Intro:   func() []string { return []string{"Say a phrase to start talking, hands-free."} },
 		Columns: configapp.Columns,
 		Rows: func() [][]string {
 			shown = p.wakeRows()
@@ -142,7 +118,7 @@ func (p *page) wakePage() tea.Cmd {
 		Detail: func(i int) []string {
 			switch row := shown[i]; {
 			case row.setting != nil:
-				return p.options.Detail(row.setting, list.Cut(i, 2))
+				return p.options.Detail(row.setting)
 			case row.phrase:
 				return []string{"The words you say to start a recording."}
 			case row.listener:
@@ -152,6 +128,7 @@ func (p *page) wakePage() tea.Cmd {
 			}
 			return nil
 		},
+		Facts: func(i int) []render.Fact { return p.options.Facts(shown[i].setting) },
 		Empty: func() string { return tui.Waiting(p.loaded, p.err, "") },
 		Hints: func(_ *cards.List, i int) []wm.Hint {
 			if i < 0 || i >= len(shown) {
@@ -355,8 +332,8 @@ func automatic(w *speechv1.Wake) *speechv1.Wake {
 	return copied
 }
 
-// Opens the listeners: Automatic, then each listener with how it stands, the one in use marked. Enter uses one that is ready, otherwise
-// opens its page
+// listenersPage opens the listeners: Automatic, then each listener with its status, the active listener marked. Enter uses a ready
+// listener, otherwise opens its page.
 func (p *page) listenersPage(open string) tea.Cmd {
 	t := p.kit.Env.Theme
 	var rows []listenerRow
@@ -381,7 +358,7 @@ func (p *page) listenersPage(open string) tea.Cmd {
 			return cells
 		},
 		Detail: func(i int) []string {
-			lines := []string{"A listener that hears any phrase, or the one you gave a model file."}
+			lines := []string{"A listener that hears any phrase, or the listener that has your model file."}
 			e, known := rows[i].engine, true
 			if rows[i].auto {
 				e, known = p.listen.automatic, p.listen.automated
@@ -393,7 +370,7 @@ func (p *page) listenersPage(open string) tea.Cmd {
 			}
 			return lines
 		},
-		Empty: func() string { return "No listener is installed." },
+		Empty: func() string { return "No listeners yet." },
 		Hints: func(_ *cards.List, i int) []wm.Hint {
 			if i < 0 || i >= len(rows) {
 				return nil
@@ -517,15 +494,24 @@ func (p *page) listenerPage(e speech.Engine) tea.Cmd {
 		Detail: func(i int) []string {
 			switch st := steps[i]; {
 			case st.setting != nil:
-				return p.options.Detail(st.setting, view.Cut(i, 2))
+				return p.options.Detail(st.setting)
 			case st.title == "Use":
-				return []string{"Have " + e.Title + " hear the wake phrase from now on."}
+				return []string{"Use " + e.Title + " to hear the wake phrase."}
 			case st.title == "Install" && e.Fetch != nil:
 				return []string{"Download " + e.Title + " onto this computer, and show how it goes."}
 			case st.title == "Install":
 				return []string{"Download " + e.Title + " onto this computer, and show how it goes."}
 			}
-			return []string{"Kept in your keys file as " + speechconfig.AccessKeyEnv + ". Picovoice gives one free at https://console.picovoice.ai."}
+			return []string{"Stored in your keys file. Picovoice offers free access keys."}
+		},
+		Facts: func(i int) []render.Fact {
+			switch st := steps[i]; {
+			case st.setting != nil:
+				return p.options.Facts(st.setting)
+			case st.title == "Use", st.title == "Install":
+				return nil
+			}
+			return []render.Fact{{Label: "Variable", Value: speechconfig.AccessKeyEnv}, {Label: "API keys", Value: "https://console.picovoice.ai"}}
 		},
 		Empty: func() string { return tui.Waiting(p.loaded, p.err, "") },
 		Hints: func(_ *cards.List, i int) []wm.Hint {
@@ -607,7 +593,7 @@ func (p *page) listenerActs(e speech.Engine, s voice.Standing) []step {
 			value = "Set"
 		}
 		steps = append(steps, step{title: "Access key", value: value, verb: "change", fixes: s.State == voice.NeedsAccessKey, run: func() tea.Cmd {
-			help := "Picovoice gives one free at https://console.picovoice.ai. Kept in your keys file as " + speechconfig.AccessKeyEnv + "."
+			help := "Get a free access key at https://console.picovoice.ai. Saved in your keys file as " + speechconfig.AccessKeyEnv + "."
 			return p.kit.Ask(p.hub, "Access key", cards.Field{Label: "Access key", Kind: cards.FieldSecret, Help: help}, "Save", func(text string) tea.Cmd {
 				return p.putKey(e.Title, speechconfig.AccessKeyEnv, text)
 			})
@@ -725,7 +711,7 @@ func (p *page) wakeOn(w *speechv1.Wake) func() tea.Cmd {
 func microphones(kit *tui.Kit, hub *cards.Hub, ask tui.Ask) tea.Cmd {
 	t := kit.Env.Theme
 	var found []voice.Microphone
-	loaded, failure := false, ""
+	loaded := false
 	current := plain(ask.Values[ask.Key])
 	type choice struct{ value, title, about string }
 	choices := func() []choice {
@@ -754,7 +740,7 @@ func microphones(kit *tui.Kit, hub *cards.Hub, ask tui.Ask) tea.Cmd {
 			}
 			return []string{"Microphone used for wake word detection."}
 		},
-		Columns: []render.Column{{}, {Flex: 1, Whole: true}},
+		Columns: []render.Column{{}, {Flex: 1, Rank: render.Stays}},
 		Rows: func() [][]string {
 			shown = choices()
 			cells := make([][]string, len(shown))
@@ -769,13 +755,7 @@ func microphones(kit *tui.Kit, hub *cards.Hub, ask tui.Ask) tea.Cmd {
 			}
 			return []string{shown[i].about}
 		},
-		Banner: func() string {
-			if failure != "" {
-				return render.Warm("No microphone could be listed. "+strs.Full(failure), t)
-			}
-			return ""
-		},
-		Empty: func() string { return tui.Waiting(loaded, nil, "No microphone was found.") },
+		Empty: func() string { return tui.Waiting(loaded, nil, "No microphones yet.") },
 		Hints: func(_ *cards.List, i int) []wm.Hint {
 			if i < 0 {
 				return nil
@@ -796,17 +776,17 @@ func microphones(kit *tui.Kit, hub *cards.Hub, ask tui.Ask) tea.Cmd {
 		mics, err := voice.Microphones()
 		return func() tea.Cmd {
 			loaded = true
-			switch {
-			case err != nil:
-				failure = tui.Reason(err)
-			default:
-				found, failure = mics, ""
+			if err == nil {
+				found = mics
 			}
 			list.Refresh()
 			for i, c := range choices() {
 				if c.value == current {
 					list.Select(i)
 				}
+			}
+			if err != nil {
+				return hub.Fail("No microphone could be listed. " + strs.Full(tui.Reason(err)))
 			}
 			return nil
 		}

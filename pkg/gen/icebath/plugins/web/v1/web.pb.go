@@ -29,7 +29,7 @@ const (
 	// Nothing: it answers as it is
 	Needs_NEEDS_NOTHING Needs = 1
 	Needs_NEEDS_API_KEY Needs = 2
-	// The address of a server of the person's own
+	// The address of a server of the user's own
 	Needs_NEEDS_ADDRESS Needs = 3
 	// A sign-in at a provider
 	Needs_NEEDS_SIGN_IN Needs = 4
@@ -149,7 +149,7 @@ type Plan struct {
 	// What to ask for the key, and where to get one
 	Prompt string `protobuf:"bytes,6,opt,name=prompt,proto3" json:"prompt,omitempty"`
 	Link   string `protobuf:"bytes,7,opt,name=link,proto3" json:"link,omitempty"`
-	// What a person gives before the plan works
+	// What a user gives before the plan works
 	Needs Needs `protobuf:"varint,8,opt,name=needs,proto3,enum=icebath.plugins.web.v1.Needs" json:"needs,omitempty"`
 	// Kind of provider whose sign-in the plan runs on, empty for none
 	SignIn        string `protobuf:"bytes,9,opt,name=sign_in,json=signIn,proto3" json:"sign_in,omitempty"`
@@ -272,7 +272,7 @@ type Backend struct {
 	Rotating bool `protobuf:"varint,11,opt,name=rotating,proto3" json:"rotating,omitempty"`
 	// Used only once chosen by name
 	Explicit bool `protobuf:"varint,12,opt,name=explicit,proto3" json:"explicit,omitempty"`
-	// Settings a person sets to use it
+	// Settings a user sets to use it
 	Settings []string `protobuf:"bytes,13,rep,name=settings,proto3" json:"settings,omitempty"`
 	Plans    []*Plan  `protobuf:"bytes,14,rep,name=plans,proto3" json:"plans,omitempty"`
 	// How it stands in the state words, such as In use, Ready, Free or Needs an API key
@@ -591,7 +591,7 @@ type ChooseRequest struct {
 	// Backend chosen, empty for Automatic
 	Backend string `protobuf:"bytes,2,opt,name=backend,proto3" json:"backend,omitempty"`
 	Use     Use    `protobuf:"varint,3,opt,name=use,proto3,enum=icebath.plugins.web.v1.Use" json:"use,omitempty"`
-	// Plan of the backend: free, paid or auto; empty leaves it as it is
+	// Plan of the backend: free, paid or auto. Empty leaves it as it is
 	Plan          string `protobuf:"bytes,4,opt,name=plan,proto3" json:"plan,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

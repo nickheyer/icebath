@@ -229,7 +229,7 @@ func (s service) check(ctx context.Context, cfg *config.Config, hook *Hook) erro
 	case !kind.Posted && hook.Scheme != "" && hook.Scheme != hooksig.Icebath:
 		return fmt.Errorf("A %s webhook only accepts icebath's own signatures, so it can't use another signature scheme.", kind.Title)
 	case hook.Unsigned && hook.Scheme != "":
-		return errors.New("A webhook that takes unsigned events checks no scheme of signature. Pick any scheme, or have it check signatures.")
+		return errors.New("A webhook that accepts unsigned events can't have a signature scheme. Set Signature to Any, or turn off Unsigned.")
 	}
 	switch {
 	case !namePattern.MatchString(hook.Name):
@@ -243,9 +243,9 @@ func (s service) check(ctx context.Context, cfg *config.Config, hook *Hook) erro
 	case !hook.Unsigned && strings.TrimSpace(hook.Secret) == "":
 		return errors.New("A webhook that checks signatures needs a secret.")
 	case hook.DeliverOnly && hook.CronJob != "":
-		return errors.New("A webhook either delivers its message as it is or runs a scheduled job, not both.")
+		return errors.New("A webhook either delivers its message directly or runs a scheduled job, not both.")
 	case hook.DeliverOnly && (hook.Deliver == "" || hook.Deliver == runner.Local):
-		return errors.New("A webhook that delivers its message as it is needs a place to deliver to. Pick one.")
+		return errors.New("A webhook that delivers its message directly needs a destination. Pick a destination in Deliver.")
 	case hook.Coalesce != nil && (hook.DeliverOnly || hook.CronJob != ""):
 		return errors.New("Only a webhook whose events the agent runs groups events.")
 	case hook.Coalesce != nil && strings.TrimSpace(hook.Coalesce.Key) == "":
@@ -475,7 +475,7 @@ func (s service) Rotate(ctx context.Context, request *webhooksv1.NameRequest) (*
 			return errors.New("The webhook takes unsigned events, so it has no secret to change.")
 		}
 		if kind := s.hooks.of(rotated); !kind.Posted {
-			return fmt.Errorf("A webhook of %s keeps its secret to icebath, so there is none to hand out.", kind.Title)
+			return fmt.Errorf("A %s webhook's secret is internal to icebath, so it can't be rotated.", kind.Title)
 		}
 		// The old secret is taken beside the new one as long as the settings say, so the service moves over before it is refused
 		rotated.Previous, rotated.PreviousUntil = "", time.Time{}

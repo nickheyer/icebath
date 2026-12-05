@@ -220,8 +220,8 @@ func (s *State) read(profile string) (string, error) {
 	defer f.Close()
 	var read struct{ Backend string }
 	if err := gob.NewDecoder(f).Decode(&read); err != nil {
-		return "", fmt.Errorf("icebath can't read %s, the file where it keeps the server %s runs on: %w. Delete the file, then set the server again "+
-			"in /server if you used one.", f.Name(), profile, err)
+		return "", fmt.Errorf("icebath can't read %s, which stores the server for profile %s: %w. Delete the file, then set the server again "+
+			"in /server if you had changed it.", f.Name(), profile, err)
 	}
 	return read.Backend, nil
 }

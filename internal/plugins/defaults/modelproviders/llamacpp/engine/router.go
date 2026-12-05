@@ -30,8 +30,8 @@ var local = &http.Client{Transport: &http.Transport{Proxy: nil, MaxIdleConnsPerH
 // Share of a load the text model's own stage takes, the rest shared by the projector and drafts
 const textShare = 0.85
 
-// Status of a model the server holds in memory, as its list of models names it. Of the others it names, unloaded and loading are read where
-// they matter, and a server icebath starts lets no model sleep and downloads none itself
+// resident has the status that the server's model list reports for a model loaded in memory. The unloaded and loading statuses are
+// checked where they matter, and a server that icebath starts never puts models to sleep and never downloads models on its own.
 var resident = map[string]bool{"loaded": true}
 
 // One request to the server's own routes with its key, its JSON answer decoded into the value given. An answer that is no success an error
@@ -105,7 +105,7 @@ func message(data []byte) string {
 			}
 		}
 	}
-	return strings.TrimSpace(string(data[:min(len(data), 300)]))
+	return strings.TrimSpace(string(data))
 }
 
 // One model the server lists: its id, how it stands, and the flags it was or will be started with
@@ -187,7 +187,7 @@ func (e *Engine) Load(ctx context.Context, r Record, model string, tell func(Pro
 			return err
 		}
 		if status(listed, model) == "" {
-			return fmt.Errorf("The local model server lists no model %s. It may not fit this computer: see /local.", model)
+			return fmt.Errorf("The local model server does not list the model %s. It may not fit this computer: see /local.", model)
 		}
 	}
 	follow, stop := context.WithCancel(ctx)

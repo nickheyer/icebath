@@ -122,6 +122,29 @@ func (s Spec) Temperature(model string, wanted *float64) *float64 {
 	return wanted
 }
 
+// StartShare is the context window share at which a model's sessions are summarized in place of the profile's Start at.
+type StartShare struct {
+	Share float64
+	// Floor keeps a Start at that is later than the share.
+	Floor bool
+}
+
+// Over returns the share for a session, given the profile's Start at setting.
+func (s StartShare) Over(setting float64) float64 {
+	if s.Share <= 0 || s.Share > 1 || s.Floor && s.Share <= setting {
+		return setting
+	}
+	return s.Share
+}
+
+// FamilyStartShare returns the start share for a model that needs the same share on every provider. It returns false when the model has no such share.
+func FamilyStartShare(model string) (StartShare, bool) {
+	if BareModel(model) == "trinity-large-thinking" {
+		return StartShare{Share: 0.75}, true
+	}
+	return StartShare{}, false
+}
+
 // Vendor slugs aggregators prefix model ids with, by the first part of a bare id
 var vendors = []struct{ prefix, vendor string }{
 	{"claude", "anthropic"}, {"gpt", "openai"}, {"o1", "openai"}, {"o3", "openai"}, {"o4", "openai"},

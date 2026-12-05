@@ -225,7 +225,7 @@ func Refresh(ctx context.Context, env httpx.Env, tokens Tokens) (Tokens, error) 
 	}
 	if reply.Status >= 400 {
 		suffix := ""
-		if body := reply.Text(500); body != "" {
+		if body := reply.Text(); body != "" {
 			suffix = " Qwen said: " + strs.Sentence(body)
 		}
 		failure := failed("Qwen refused to renew the sign-in. "+rerun+suffix, "qwen_refresh_failed", nil)

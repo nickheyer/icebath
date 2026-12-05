@@ -557,7 +557,7 @@ func TestServices(t *testing.T) {
 					}
 				}
 				if got != want[st.Name] {
-					t.Fatalf("health of %s: %q, want %q (%+v)", st.Name, got, want[st.Name], st)
+					t.Fatalf("%s health: %q, want %q (%+v)", st.Name, got, want[st.Name], st)
 				}
 			}
 			if unwell != 4 {

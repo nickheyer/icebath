@@ -77,11 +77,12 @@ func credentialStore(rel string) bool {
 	return private(parts(rel)) || buried(parts(rel))
 }
 
-// Stores no export carries wherever they lie in a profile, not only at its top: sign-ins, keys and the credential folders of an account
+// buriedStores lists the credential stores that an export never includes, at any depth in a profile, not only at its top: sign-ins, keys
+// and account credential folders
 var buriedStores = []string{"auth.json", ".env", "bot-desktop", ".ssh", ".aws", ".gnupg", ".kube", ".docker", ".azure", ".config/gh", ".config/gcloud",
 	".envrc"}
 
-// Whether a path of a profile, by its parts, ends in one of the stores no export carries at any depth
+// buried reports whether a profile path, given as its parts, ends in one of the buriedStores
 func buried(parts []string) bool {
 	for _, store := range buriedStores {
 		storeParts := strings.Split(store, "/")

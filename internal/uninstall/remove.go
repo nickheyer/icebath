@@ -12,8 +12,8 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
-// Removes the file or folder whole, nothing there being no failure: a link at the path goes itself and never what it leads to, and a
-// folder whose removal is refused is given its owner's rights once before it is tried again
+// removePath removes the file or folder and everything in it, and a missing path is not a failure. A link at the path is removed itself,
+// never what it points to. When a folder's removal is refused, its folders get owner rights once before the removal is tried again.
 func removePath(path string) error {
 	if err := guarded(path); err != nil {
 		return err
@@ -40,23 +40,23 @@ func removePath(path string) error {
 	return fsx.Retry(func() error { return os.RemoveAll(path) })
 }
 
-// Refusal of a removal no uninstall makes whatever names the path: a relative path, the root of a file system, or the user's home folder
-// or a folder holding it
+// guarded refuses a removal that no uninstall makes, regardless of the item that lists the path: a relative path, a disk root, or the
+// user's home folder or a folder that contains it.
 func guarded(path string) error {
 	if !filepath.IsAbs(path) {
-		return fmt.Errorf("%s is not an absolute path, so it was not removed.", path)
+		return fmt.Errorf("%s was not removed because it is not an absolute path.", path)
 	}
 	clean := filepath.Clean(path)
 	if filepath.Dir(clean) == clean {
-		return fmt.Errorf("%s is a disk root, so it was not removed.", clean)
+		return fmt.Errorf("%s was not removed because it is a disk root.", clean)
 	}
 	if home, err := os.UserHomeDir(); err == nil && home != "" && (fsx.Within(home, clean) || fsx.Within(fsx.Resolved(home), fsx.Resolved(clean))) {
-		return fmt.Errorf("%s contains your home folder, so it was not removed.", clean)
+		return fmt.Errorf("%s was not removed because it is your home folder or contains it.", clean)
 	}
 	return nil
 }
 
-// Failure of a removal, none for what is gone already
+// gone returns the removal's error, or nil when the path was already missing.
 func gone(err error) error {
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil
@@ -64,18 +64,19 @@ func gone(err error) error {
 	return err
 }
 
-// Whether a failure to remove is a running program holding the path open, as Windows refuses, which goes once that program ended
+// held reports whether the removal failed because a running program keeps the path open. Only Windows refuses that, and the path can be
+// removed after that program exits.
 func held(err error) bool {
 	return runtime.GOOS == "windows" && fsx.Held(err)
 }
 
-// Whether a name says the folder is icebath's
+// ours reports whether the folder's name marks it as belonging to icebath.
 func ours(name string) bool {
 	return strings.Contains(strings.ToLower(name), "icebath")
 }
 
-// Folders above the path that an uninstall removes once they are empty: those up to the nearest one named for icebath, which goes too,
-// nearest first. None when no folder above it is named for icebath
+// above returns the folders above the path that an uninstall removes when they are empty, nearest first: each folder up to and including
+// the nearest one named for icebath. It returns nothing when no folder above the path is named for icebath.
 func above(path string) []string {
 	var out []string
 	for dir := filepath.Dir(filepath.Clean(path)); ; dir = filepath.Dir(dir) {
@@ -89,8 +90,8 @@ func above(path string) []string {
 	}
 }
 
-// Removes the folders above the path while they are empty, up to the nearest one named for icebath: those it could not remove because
-// something still holds them, nearest first
+// prune removes the folders above the path while they are empty, up to the nearest one named for icebath. It returns the folders it could
+// not remove because a running program keeps them open, nearest first.
 func prune(path string) []string {
 	parents := above(path)
 	for i, dir := range parents {

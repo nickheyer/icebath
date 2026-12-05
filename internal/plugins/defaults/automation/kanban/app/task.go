@@ -17,9 +17,9 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// The page of one task: what it is and what can be done with it, then the tasks it depends on and those that depend on it, its comments,
-// its attempts, its files and its warnings. It reads the task whole each time it comes into view and every little while it is the view on
-// top, and shows it again with each change made to it
+// sheet is one task's page: its About row with the task's details, what can be done with it, then the tasks it depends on and the tasks
+// that depend on it, its comments, attempts, files and warnings. It reads the full task each time it comes into view and every few seconds
+// while it is the top view, and shows it again after each change made to it.
 type sheet struct {
 	p  *page
 	id string
@@ -27,10 +27,9 @@ type sheet struct {
 	board string
 	read  *kanbanv1.TaskResponse
 	list  *cards.List
-	// Rows of the page as last made from the task, their cells as the list holds them, the lines above them, and the look they were made in
+	// entries has the page's rows, last made from the task, rows has their cells for the list, and look is the theme they were made in
 	entries []entry
 	rows    [][]string
-	intro   []string
 	look    theme.ID
 	loaded  bool
 	err     error
@@ -45,6 +44,7 @@ type entry struct {
 	group  string
 	cells  []string
 	detail []string
+	facts  []render.Fact
 	verb   string
 	use    func() tea.Cmd
 }
@@ -62,12 +62,7 @@ func (p *page) sheet(task *kanbanv1.Row) tea.Cmd {
 		Context: cards.HubContext,
 		Shared:  []string{boardContext},
 		Primary: "hub.use",
-		Intro: func() []string {
-			if s.look != p.kit.Env.Theme.ID() {
-				s.remake()
-			}
-			return s.intro
-		},
+		Status:  s.status,
 		Columns: []render.Column{{}, {Flex: 1}},
 		// The rows made as the task was read, handed back as the very rows until a read or the look changes them
 		Rows: func() [][]string {
@@ -83,7 +78,12 @@ func (p *page) sheet(task *kanbanv1.Row) tea.Cmd {
 			}
 			return s.entries[i].detail
 		},
-		Banner:  s.banner,
+		Facts: func(i int) []render.Fact {
+			if i < 0 || i >= len(s.entries) {
+				return nil
+			}
+			return s.entries[i].facts
+		},
 		OnFocus: func(*cards.List) tea.Cmd { return s.load(true) },
 		Free: map[string]bool{"hub.edit": true, "hub.rename": true, "hub.remove": true, "hub.refresh": true, "kanban.move": true,
 			"kanban.done": true, "kanban.comment": true, "kanban.assign": true, "kanban.session": true, "kanban.events": true},
@@ -110,7 +110,7 @@ func (p *page) sheet(task *kanbanv1.Row) tea.Cmd {
 	s.list.ToggleDetail()
 	s.remake()
 	p.sheets = append(p.sheets, s)
-	// The page shows the task as the board showed it at once, and says along the bottom that it is read whole until the first read answers
+	// The page shows the task's board row at once, with a spinner in the hub's foot until the first full read answers.
 	p.hub.Busy("Reading the task...")
 	return p.hub.Push(s.list)
 }
@@ -120,8 +120,8 @@ func (s *sheet) task() *kanbanv1.Row {
 	return s.read.GetTask()
 }
 
-// Reads the task whole again and shows it as it is now. A failure is said along the bottom when say is set, and stays above the rows
-// until a read goes through
+// load reads the full task again and shows its current state. A failed read raises its reason as a toast when say is set, on the first
+// read, and on the first failure after a good read, so the watch's reads do not repeat it. The page keeps the task's last good state.
 func (s *sheet) load(say bool) tea.Cmd {
 	p := s.p
 	s.asked++
@@ -134,11 +134,10 @@ func (s *sheet) load(say bool) tea.Cmd {
 				return nil
 			}
 			s.heard = at
-			first := !s.loaded
+			first, was := !s.loaded, s.err
 			s.loaded, s.err = true, err
 			if err != nil {
-				s.list.Refresh()
-				if say || first {
+				if say || first || was == nil {
 					return p.hub.Fail(tui.Reason(err))
 				}
 				return nil
@@ -175,13 +174,12 @@ func (s *sheet) show(read *kanbanv1.TaskResponse) {
 	}
 }
 
-// Makes the rows of the page and the lines above them again from the task as last read, in the look of now. Rows that read as before, under
-// the same headings with the same buttons and lines under the list, stay the very rows the list holds, so a read that changed nothing of
-// them makes the list neither measure nor paint again
+// remake makes the page's rows again from the last read task in the current theme. Rows that read as before, under the same headings with
+// the same buttons and detail lines, stay the same slice the list has, so a read that changed none of them makes the list neither measure
+// nor paint again.
 func (s *sheet) remake() {
 	look := s.p.kit.Env.Theme.ID()
 	entries := s.made()
-	s.intro = s.p.about(s.task(), true)
 	if s.rows == nil || s.look != look || !slices.EqualFunc(entries, s.entries, alike) {
 		s.rows = make([][]string, len(entries))
 		for i, e := range entries {
@@ -194,15 +192,12 @@ func (s *sheet) remake() {
 // Whether two rows of a task's page read the same: what they stand for, their heading, cells, lines under the list and button
 func alike(a, b entry) bool {
 	return a.key == b.key && a.group == b.group && a.verb == b.verb && (a.use == nil) == (b.use == nil) && slices.Equal(a.cells, b.cells) &&
-		slices.Equal(a.detail, b.detail)
+		slices.Equal(a.detail, b.detail) && slices.Equal(a.facts, b.facts)
 }
 
-// Line above the rows while the task could not be read again and the page shows it as it was
-func (s *sheet) banner() string {
-	if s.err == nil {
-		return ""
-	}
-	return render.Warm("The task could not be refreshed, so the page shows its last known state. "+strs.Full(tui.Reason(s.err)), s.p.kit.Env.Theme)
+// status returns the frame's trailer: the task's column and its id.
+func (s *sheet) status() string {
+	return s.p.label(s.task().GetStatus()) + " · " + s.id
 }
 
 // Buttons for the row in hand, then those of the task
@@ -243,14 +238,16 @@ func present(texts ...string) []string {
 	return out
 }
 
-// Rows of the page: what can be done with the task, then its links, comments, attempts, files and warnings under their headings
+// made returns the page's rows: the About row, with the task's details and facts in its detail pane, what can be done with the task, then
+// its links, comments, attempts, files and warnings under their headings.
 func (s *sheet) made() []entry {
 	p := s.p
 	t := p.kit.Env.Theme
 	does := func(key, title, about, verb string, use func() tea.Cmd) entry {
 		return entry{key: key, cells: []string{title, render.Dim(about, t)}, detail: []string{about}, verb: verb, use: use}
 	}
-	var entries []entry
+	// The details, the comments and the attempts are long text, so their rows leave it to the detail pane, which shows it in full
+	entries := []entry{{key: "about", cells: []string{"About", ""}, detail: p.about(s.task()), facts: p.taskFacts(s.task(), true)}}
 	if len(s.read.GetMoves()) > 0 {
 		entries = append(entries, does("move", "Move", "Move to another column", "move", func() tea.Cmd { return p.move(s.id, s.list) }))
 	}
@@ -294,7 +291,7 @@ func (s *sheet) made() []entry {
 	for _, comment := range s.read.GetComments() {
 		head := render.Dim(strings.Join(present(comment.GetAuthor(), ago(comment.GetAt())), " · "), t)
 		entries = append(entries, entry{key: "comment:" + strconv.FormatInt(comment.GetId(), 10), group: "Comments",
-			cells: []string{head, strs.Line(comment.GetBody())}, detail: []string{head, "", comment.GetBody()}})
+			cells: []string{head, ""}, detail: render.Blocks([]string{head}, strings.Split(render.Untab(comment.GetBody()), "\n"))})
 	}
 	for _, run := range s.read.GetRuns() {
 		entries = append(entries, s.attempt(run))
@@ -316,7 +313,7 @@ func (s *sheet) linked(group string, task *kanbanv1.Row) entry {
 	p := s.p
 	about := strings.Join(present(p.label(task.GetStatus()), task.GetAssignee()), " · ")
 	return entry{key: group + ":" + task.GetId(), group: group, cells: []string{task.GetTitle(), render.Dim(about, p.kit.Env.Theme)},
-		detail: p.about(task, true), verb: "open", use: func() tea.Cmd { return p.sheet(task) }}
+		detail: p.about(task), facts: p.taskFacts(task, true), verb: "open", use: func() tea.Cmd { return p.sheet(task) }}
 }
 
 // Row of one attempt at the task: who ran it, how it ended and how long ago it started, with what it handed back or why it failed; one
@@ -325,21 +322,22 @@ func (s *sheet) attempt(run *kanbanv1.Run) entry {
 	p := s.p
 	t := p.kit.Env.Theme
 	head := strings.Join(present(run.GetProfile(), cmp.Or(run.GetOutcome(), running), ago(run.GetStarted())), " · ")
-	detail := []string{render.Dim("Attempt "+strconv.FormatInt(run.GetId(), 10)+" · "+head, t)}
+	var notes []string
 	if run.GetLane() == review {
-		detail = append(detail, render.Dim("Taken to review the work.", t))
-	}
-	if ended := timeOf(run.GetEnded()); !ended.IsZero() {
-		detail = append(detail, render.Dim("Ended "+render.Relative(ended)+".", t))
-	}
-	if run.GetSummary() != "" {
-		detail = append(detail, "", run.GetSummary())
+		notes = append(notes, render.Dim("Taken to review the work.", t))
 	}
 	if run.GetError() != "" {
-		detail = append(detail, render.Bad(run.GetError(), t))
+		notes = append(notes, render.Bad(run.GetError(), t))
 	}
+	ended := ""
+	if at := timeOf(run.GetEnded()); !at.IsZero() {
+		ended = render.Relative(at)
+	}
+	detail := render.Blocks(append([]string{render.Dim("Attempt "+strconv.FormatInt(run.GetId(), 10)+" · "+head, t)}, notes...),
+		strings.Split(render.Untab(run.GetSummary()), "\n"))
 	e := entry{key: "run:" + strconv.FormatInt(run.GetId(), 10), group: "Attempts",
-		cells: []string{render.Dim(head, t), strs.Line(cmp.Or(run.GetSummary(), run.GetError()))}, detail: detail}
+		cells: []string{render.Dim(head, t), ""}, detail: detail,
+		facts: []render.Fact{{Label: "Ended", Value: ended}}}
 	if run.GetSession() != "" {
 		e.verb = "session"
 		e.use = func() tea.Cmd {
@@ -436,17 +434,17 @@ func (s *sheet) remedy(action *kanbanv1.Action) tea.Cmd {
 func (s *sheet) reclaim() tea.Cmd {
 	p := s.p
 	task := s.task()
-	s.list.Confirm(cards.Question{Text: "Stop the worker of " + task.GetTitle() + " and put the task back to start again?", Verb: "Reclaim"},
+	s.list.Confirm(cards.Question{Text: "Reclaim " + task.GetTitle() + "? Its worker stops, and the task waits to start again.", Verb: "Reclaim"},
 		func() tea.Cmd {
 			p.hub.Busy("Saving...")
 			return tui.Call(p.hub, func() (*kanbanv1.CommandResponse, error) {
 				return p.service.Command(p.kit.Env.Ctx, &kanbanv1.CommandRequest{Profile: p.profile, Board: s.board,
 					Words: "reclaim " + task.GetId(), Session: p.chat})
 			}, func(ran *kanbanv1.CommandResponse) tea.Cmd {
-				said := strs.Full(cmp.Or(strs.Last(ran.GetOutput()), "That did not work."))
-				note := p.hub.Done(said)
+				said := strs.Full(ran.GetOutput())
+				note := p.hub.Done(cmp.Or(said, "Reclaimed "+task.GetTitle()+"."))
 				if !ran.GetOk() {
-					note = p.hub.Fail(said)
+					note = p.hub.Fail(cmp.Or(said, task.GetTitle()+" was not reclaimed."))
 				}
 				return tea.Batch(note, p.load(nil), s.load(false))
 			})

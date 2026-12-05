@@ -44,12 +44,6 @@ func (p *page) hookView(event, command string) *cards.List {
 		Key:     Screen + ":hook:" + event + ":" + command,
 		Context: cards.HubContext,
 		Primary: "hub.use",
-		Intro: func() []string {
-			if hook := p.hook(event, *at); hook != nil {
-				return p.hookState(hook)
-			}
-			return nil
-		},
 		Columns: configapp.Columns,
 		Rows: func() [][]string {
 			lines = p.hookLines(event, at)
@@ -62,6 +56,9 @@ func (p *page) hookView(event, command string) *cards.List {
 		Detail: func(i int) []string {
 			if i < 0 || i >= len(lines) {
 				return nil
+			}
+			if a := lines[i].act; a != nil {
+				return append(append([]string(nil), a.lines...), a.about)
 			}
 			return []string{p.lineAbout(lines[i])}
 		},
@@ -102,8 +99,8 @@ func (p *page) moved(old *cards.List, event, command string) tea.Cmd {
 	return p.hub.Swap(p.hookView(event, command))
 }
 
-// The state of a hook as a sentence, then what its event is. For one whose script changed since it was allowed, in the warm colour what to
-// do
+// hookState returns a hook's state as sentences, then what its event is, which the hook page's Allow or Revoke row shows in its detail
+// pane. For a hook with a script that changed after it was allowed, a warm line says what to do.
 func (p *page) hookState(hook *hooksv1.Hook) []string {
 	t := p.kit.Env.Theme
 	var lines []string
@@ -142,13 +139,14 @@ func (p *page) hookLines(event string, at *string) []line {
 		allow = &act{title: "Revoke", about: "It stays here and no longer runs.", verb: "revoke",
 			run: func(l *cards.List) tea.Cmd { return p.toggle(l, p.hook(event, *at)) }}
 	}
+	allow.state, allow.lines = hookState(hook.GetState(), p.kit.Env.Theme), p.hookState(hook)
 	about := "Runs it once on a sample of its event and shows what it prints."
 	if hook.GetTool() {
-		about = "Runs it once on a sample call of a tool you pick and shows what it prints."
+		about = "Runs it once on a sample call to a tool you pick and shows what it prints."
 	}
 	out := []line{{act: allow}, {act: &act{title: "Test", about: about, verb: "test", opens: true,
 		run: func(*cards.List) tea.Cmd { return p.test(p.hook(event, *at)) }}},
-		{act: &act{title: "Its event", about: "What fires the event, what the hook reads on its input and what its answer may do.", verb: "show",
+		{act: &act{title: "Its event", about: "The event's trigger, the hook's input and the answers it allows.", verb: "show",
 			opens: true, run: func(*cards.List) tea.Cmd { return p.pointPage(event) }}}, {field: shellconfig.Command}}
 	if hook.GetTool() {
 		out = append(out, line{field: shellconfig.Matcher})
@@ -166,9 +164,9 @@ func (p *page) lineCells(event, command string, l line) []string {
 	t := p.kit.Env.Theme
 	if l.act != nil {
 		if l.act.opens {
-			return []string{l.act.title, render.Dim(t.Glyphs.Forward, t), ""}
+			return []string{l.act.title, render.Dim(t.Glyphs.Forward, t), l.act.state}
 		}
-		return []string{l.act.title, "", ""}
+		return []string{l.act.title, "", l.act.state}
 	}
 	hook := p.hook(event, command)
 	mark := ""
@@ -288,7 +286,7 @@ func (p *page) changeField(view *cards.List, event string, at *string, field str
 			}})
 	case shellconfig.Timeout:
 		input := cards.Field{ID: "seconds", Label: "Timeout", Kind: cards.FieldNumber, Value: strconv.Itoa(int(hook.GetTimeout())),
-			Unit: "seconds", Select: true, Check: seconds, Help: "Longest it may run."}
+			Unit: "seconds", Select: true, Check: seconds, Help: "How long it can run before it is stopped."}
 		var form *cards.Form
 		form = cards.NewForm(p.kit.Env, cards.FormSpec{Title: "Timeout", Fields: []cards.Field{input}, Submit: "Save",
 			Done: func(_ *cards.Form, values map[string]string) tea.Cmd {

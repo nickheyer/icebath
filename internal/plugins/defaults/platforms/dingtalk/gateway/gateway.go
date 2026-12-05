@@ -27,7 +27,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Most a message holds
+// messageLimit is the most characters icebath puts in one DingTalk message. The host splits a longer reply into several messages.
 const messageLimit = 5000
 
 // Longest a call of the open platform may take
@@ -42,8 +42,8 @@ const (
 	choicesFor = 24 * time.Hour
 )
 
-const hint = "You are in DingTalk. Markdown is shown: headings, bold, italic, links, lists and quotes. Tables are shown as a block of " +
-	"plain text. Keep replies short. To send a file, put MEDIA:/absolute/path on its own line: images show in the chat and other " +
+const hint = "You are in DingTalk. Markdown is shown: headings, bold, italic, links, lists and quotes. Tables are shown as a plain " +
+	"text block. Keep replies short. To send a file, put MEDIA:/absolute/path on its own line: images show in the chat and other " +
 	"files arrive as documents."
 
 func Register(registry *gateway.Registry) {

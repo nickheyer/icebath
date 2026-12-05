@@ -17,8 +17,8 @@ const (
 	mark    = 'p'
 )
 
-// Statement as any spelling of it writes it: its comments and spacing dropped, names and keywords in lower case and unquoted where they
-// need no quotes, string literals as they are, one space between tokens
+// Normalize returns the statement in a canonical spelling: comments and extra spacing removed, names and keywords in lower case and
+// unquoted when quotes are not needed, string literals unchanged, and one space between tokens.
 func Normalize(statement string) string {
 	tokens := tokenize(statement)
 	for len(tokens) > 0 && tokens[len(tokens)-1].text == ";" {
@@ -139,7 +139,7 @@ func unquote(text string) string {
 	return text
 }
 
-// Whether the name needs no quotes: a letter or underscore, then letters, digits and underscores
+// bare reports whether the name can go unquoted: a letter or underscore, then letters, digits and underscores
 func bare(name string) bool {
 	if name == "" || name[0] >= '0' && name[0] <= '9' {
 		return false

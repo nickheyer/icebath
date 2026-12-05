@@ -274,7 +274,8 @@ func accountsBase(cfg *config.Config) string {
 	return strings.TrimRight(cmp.Or(strings.TrimSpace(cfg.GetString(spotifyconfig.AccountsBase)), spotifyconfig.DefaultAccounts), "/")
 }
 
-// The sign-in renewed with its refresh token: a new access token, a new refresh token when Spotify gives one, the permissions it holds now
+// renew renews the sign-in with its refresh token. It returns a new access token, a new refresh token if Spotify sends a new refresh
+// token, and the sign-in's current permissions.
 func (a *Accounts) renew(ctx context.Context, cfg *config.Config, signin Signin) (Signin, error) {
 	if signin.Refresh == "" {
 		return Signin{}, credentials.Failed(Provider, "no_refresh_token", "The Spotify sign-in has nothing to renew it with", true, nil)
@@ -300,7 +301,7 @@ func token(ctx context.Context, cfg *config.Config, accounts string, form url.Va
 	payload, _ := reply.JSON()
 	if reply.Status >= http.StatusBadRequest {
 		code := credentials.Text(payload["error"])
-		detail := cmp.Or(credentials.Text(payload["error_description"]), code, reply.Text(300))
+		detail := cmp.Or(credentials.Text(payload["error_description"]), code, reply.Text())
 		message := fmt.Sprintf("Spotify refused to %s, with HTTP status %d", what, reply.Status)
 		if detail != "" {
 			message += ". It said: " + strings.TrimSuffix(detail, ".")

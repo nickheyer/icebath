@@ -69,9 +69,9 @@ type pressed struct {
 	Context map[string]any `json:"context"`
 }
 
-// Address the server of the profile posts the slash commands of the bot and the presses of its buttons to, empty where the profile
-// names no public one: the bot's own port where the profile names one, otherwise the API of icebath under the profile's name, so the posts
-// reach the bot of this profile whichever profile the API runs on
+// actionsOf returns the address where the profile's Mattermost server posts the bot's slash commands and button presses. It is empty when
+// the profile does not set a public address. The address uses the bot's own port when the profile sets an actions listener, otherwise
+// icebath's API under the profile's name, so the posts reach this profile's bot on any profile that runs the API
 func actionsOf(cfg *config.Config) string {
 	public := strings.TrimRight(strings.TrimSpace(cfg.GetString(mattermostconfig.PublicURL)), "/")
 	switch {
@@ -298,7 +298,7 @@ func (b *bot) slashed(w http.ResponseWriter, r *http.Request) {
 			b.mu.Unlock()
 		})
 	}
-	shown := strings.ReplaceAll(strs.Clip(strs.Line(text), 80), "`", "'")
+	shown := strings.ReplaceAll(strs.Line(text), "`", "'")
 	answered(w, map[string]any{"response_type": "ephemeral", "text": "Running `" + shown + "`..."})
 	// A command typed in a thread names the post the thread hangs under, and runs there
 	root := form.Get("root_id")
@@ -399,6 +399,8 @@ func (b *bot) Menu(ctx context.Context, commands []gateway.Command) error {
 			}
 		}
 		for trigger, want := range wanted {
+			// A command's display name and description can't be split, so one over Mattermost's documented limit (64 and 128
+			// characters) is cut at the limit with "..."
 			shaped := command{Team: team, Trigger: trigger, Method: "P", URL: address, Name: strs.Fit(want.Name, 64, "..."),
 				About: strs.Fit(want.Help, 128, "..."), Listed: true, Usage: want.Usage, Help: want.Help}
 			old, ok := have[trigger]

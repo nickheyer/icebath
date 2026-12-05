@@ -163,9 +163,10 @@ type fallen struct {
 	note string
 }
 
-// What the guards say of the entry of the chain the session would move to, read while the session is not held, as they may ask a provider
-// its prices: one the settings never allow is skipped, and in a session nobody can be asked in, one a run nobody watches may not use; any
-// other is used, with what the guards warn of said beside it. Alpha guards no chain: a person set it up through the picker, which asks
+// fallbackGuard checks the guards for the session's next fallback chain entry. It runs while the session is not locked,
+// because the guards can ask a provider for its prices. An entry the settings never allow is skipped. In a session where nobody can
+// answer a question, an entry that the guards stop for an unwatched run is skipped too. Any other entry is used, with the guard warnings
+// beside it. Alpha does not guard any chain, because the user set the chain up through the picker, which asks.
 func (a *Agent) fallbackGuard(r *run, settings *config.Config, next provider.Route, failed provider.Route) fallen {
 	host := a.models.Host()
 	g := host.Guards(a.ctx, settings, models.Pick{Route: next, From: failed.Model})

@@ -21,7 +21,6 @@ func (specs) Specs() []provider.Spec {
 		Carriers:           []string{"reasoning_content", "reasoning_details"},
 		Native:             provider.Unprefixed,
 		DisplayName:        minimaxconfig.GlobalTitle,
-		Description:        "MiniMax models, with an API key",
 		BaseURL:            minimaxconfig.GlobalBaseURL,
 		BaseURLEnv:         minimaxconfig.GlobalBaseURLEnv,
 		ModelsURL:          minimaxconfig.GlobalModelsURL,
@@ -44,7 +43,6 @@ func (specs) Specs() []provider.Spec {
 		Carriers:           []string{"reasoning_content", "reasoning_details"},
 		Native:             provider.Unprefixed,
 		DisplayName:        minimaxconfig.CNTitle,
-		Description:        "MiniMax models, with an API key, served from mainland China",
 		BaseURL:            minimaxconfig.CNBaseURL,
 		BaseURLEnv:         minimaxconfig.CNBaseURLEnv,
 		ModelsURL:          minimaxconfig.CNModelsURL,
@@ -86,9 +84,9 @@ func (specs) Specs() []provider.Spec {
 			{Key: minimaxconfig.Expiry, Title: "Sign-in expiry", About: "When the access token expires.", Help: "A time in Unix milliseconds.", Default: 0,
 				Internal: true},
 			{Key: minimaxconfig.Portal, Title: "Portal", About: "The address where the sign-in was made and is renewed.", Default: "", Internal: true},
-			{Key: minimaxconfig.Client, Title: "Client", About: "The client ID the sign-in was made with.", Default: "", Internal: true},
-			{Key: minimaxconfig.Region, Title: "Region", About: "The MiniMax region the sign-in is for, global or cn.", Default: "", Internal: true},
-			{Key: minimaxconfig.Endpoint, Title: "Model address", About: "The address of the models in the region of the sign-in.", Default: "", Internal: true},
+			{Key: minimaxconfig.Client, Title: "Client", About: "Client ID used for the sign-in.", Default: "", Internal: true},
+			{Key: minimaxconfig.Region, Title: "Region", About: "The sign-in's MiniMax region: global or cn.", Default: "", Internal: true},
+			{Key: minimaxconfig.Endpoint, Title: "Model address", About: "Model address for the sign-in's region.", Default: "", Internal: true},
 		},
 	}}
 }

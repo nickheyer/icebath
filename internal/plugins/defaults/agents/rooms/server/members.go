@@ -72,7 +72,7 @@ func (v *Verbs) invite(ctx context.Context, from From, spec room.Spec) (seating,
 				invited.Catalog.URL, worded(err)))
 		}
 		if probed.Digest != invited.Catalog.Digest {
-			return fail(refuse(room.ErrInvalid, "The peer %s changed what it offers of %s while it was seated. Make the room again.", target,
+			return fail(refuse(room.ErrInvalid, "The peer %s changed its offer for %s while it was seated. Create the room again.", target,
 				id))
 		}
 		member.ID, member.Profile = id, ""

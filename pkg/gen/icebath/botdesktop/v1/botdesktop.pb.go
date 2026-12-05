@@ -113,7 +113,7 @@ func (x *StartRequest) GetProfile() string {
 type StopRequest struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	// Stops it while a person holds it
+	// Stops it while a user holds it
 	Force         bool `protobuf:"varint,2,opt,name=force,proto3" json:"force,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -264,7 +264,7 @@ type ThumbnailReply struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Where the picture was saved, empty when no screen runs or it was withheld
 	Path string `protobuf:"bytes,1,opt,name=path,proto3" json:"path,omitempty"`
-	// Why the picture was withheld, human_has_control while a person holds the screen
+	// Why the picture was withheld, human_has_control while a user holds the screen
 	Suppressed string `protobuf:"bytes,2,opt,name=suppressed,proto3" json:"suppressed,omitempty"`
 	// The picture as JPEG, which the terminal shows whichever computer it runs on
 	Data          []byte `protobuf:"bytes,3,opt,name=data,proto3" json:"data,omitempty"`
@@ -328,7 +328,7 @@ type TakeRequest struct {
 	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	// Id of the client taking it, random and kept for the life of the client
 	Viewer string `protobuf:"bytes,2,opt,name=viewer,proto3" json:"viewer,omitempty"`
-	// What the person takes it for
+	// What the user takes it for
 	Reason        string `protobuf:"bytes,3,opt,name=reason,proto3" json:"reason,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -613,7 +613,7 @@ type InstallDone struct {
 	// Exit code: -1 cancelled, -2 no sudo on the host
 	Code   int32   `protobuf:"varint,1,opt,name=code,proto3" json:"code,omitempty"`
 	Status *Screen `protobuf:"bytes,2,opt,name=status,proto3" json:"status,omitempty"`
-	// Why the install failed, in words; empty when it worked
+	// Why the install failed, in words. Empty when it worked
 	Reason string `protobuf:"bytes,3,opt,name=reason,proto3" json:"reason,omitempty"`
 	// File in the profile's logs folder that keeps all the package manager printed, for a failure that printed anything
 	Log           string `protobuf:"bytes,4,opt,name=log,proto3" json:"log,omitempty"`
@@ -770,7 +770,7 @@ func (*PasswordReply) Descriptor() ([]byte, []int) {
 type SwitchRequest struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	// Moves to the new image, else keeps the one the sandbox runs
+	// Moves to the new image, otherwise keeps the one the sandbox runs
 	Approve       bool `protobuf:"varint,2,opt,name=approve,proto3" json:"approve,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1006,7 +1006,7 @@ type Lease struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// agent or human
 	Holder string `protobuf:"bytes,1,opt,name=holder,proto3" json:"holder,omitempty"`
-	// Short hash of the client of the person holding it, empty while the agent holds it
+	// Short hash of the client of the user holding it, empty while the agent holds it
 	ViewerHash string `protobuf:"bytes,2,opt,name=viewer_hash,json=viewerHash,proto3" json:"viewer_hash,omitempty"`
 	// Unix seconds of the last change of hands
 	Since         float64 `protobuf:"fixed64,3,opt,name=since,proto3" json:"since,omitempty"`

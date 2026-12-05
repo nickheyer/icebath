@@ -272,9 +272,10 @@ func (m *Models) billed(cfg *config.Config, route provider.Route, billing provid
 	return scaledPrice(price.At(time.Now()), share)
 }
 
-// Price a request the tier served on the route bills at, given the standard one found: the tier's own table where the kind keeps one, the
-// standard price at the tier's share where the kind prices the tier as one, otherwise the standard price, each at the share the provider
-// bills at. false where it is not known, with why when the kind prices the tier and not the model
+// tierPricing returns the price for a request that the tier served on the route, given the standard price found: the tier's price table
+// when the kind has a table for the tier, the standard price scaled by the tier's share when the kind prices the tier as a share,
+// otherwise the standard price, each at the provider's billing share. It returns false when the price is not known, with the reason when
+// the kind has a table for the tier but not for the model.
 func (m *Models) tierPricing(cfg *config.Config, route provider.Route, tier string, found pricing, ok bool) (pricing, bool, string) {
 	billing := m.priceSpec(route)
 	if tiers, has := billing.TierPrices[tier]; tier != "" && has {

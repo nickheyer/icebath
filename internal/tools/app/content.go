@@ -121,7 +121,7 @@ func (c *contents) block(block *mcp.ContentBlock) {
 		}
 		c.add(render.Dim(row, look))
 		if about := strs.Line(block.Description); about != "" {
-			c.add("  " + about)
+			c.add(render.Nested(1, about))
 		}
 		c.tallied("link", 1)
 		c.others = append(c.others, row)

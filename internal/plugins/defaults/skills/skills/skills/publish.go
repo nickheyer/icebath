@@ -67,7 +67,7 @@ func (h *Hub) Publish(ctx context.Context, scope *skills.Scope, skillPath, targe
 			return false, nil
 		}
 		if !r.gh.auth.signedIn(ctx) {
-			r.fail("Publishing to GitHub needs a sign-in. Set the GitHub token of the skills hub, or run gh auth login.")
+			r.fail("Publishing to GitHub needs a sign-in. Set the skills hub's GitHub token, or run gh auth login.")
 			return false, nil
 		}
 		r.line(Heading, "Publishing %s to %s...", name, repo)
@@ -161,7 +161,7 @@ func (r *run) publish(ctx context.Context, dir, name, target string) (string, bo
 	head := "add-skill-" + name
 	status, body, err = r.githubCall(ctx, http.MethodPost, fork.FullName+"/git/refs", 15*time.Second, map[string]string{"ref": "refs/heads/" + head, "sha": ref.Object.SHA})
 	if err == nil && status != 201 && status != 422 {
-		err = fmt.Errorf("GitHub answered %d %s", status, strs.Head(string(body), 200))
+		err = fmt.Errorf("GitHub answered %d %s", status, string(body))
 	}
 	if err != nil {
 		return "The branch for the skill could not be made: " + strs.Sentence(err.Error()), false
@@ -172,7 +172,7 @@ func (r *run) publish(ctx context.Context, dir, name, target string) (string, bo
 			status, body, err = r.githubCall(ctx, http.MethodPut, fmt.Sprintf("%s/contents/skills/%s/%s", fork.FullName, name, escapePath(rel)), 15*time.Second,
 				map[string]string{"message": fmt.Sprintf("Add %s skill: %s", name, rel), "content": base64.StdEncoding.EncodeToString(data), "branch": head})
 			if err == nil && status/100 != 2 {
-				err = fmt.Errorf("GitHub answered %d %s", status, strs.Head(string(body), 200))
+				err = fmt.Errorf("GitHub answered %d %s", status, string(body))
 			}
 		}
 		if err != nil {
@@ -194,5 +194,5 @@ func (r *run) publish(ctx context.Context, dir, name, target string) (string, bo
 		json.Unmarshal(body, &pr)
 		return "Made the pull request " + pr.HTMLURL + ".", true
 	}
-	return fmt.Sprintf("The pull request could not be made. GitHub answered with status %d: %s", status, strs.Head(strings.ToValidUTF8(string(body), "?"), 200)), false
+	return fmt.Sprintf("The pull request could not be made. GitHub answered with status %d: %s", status, strings.ToValidUTF8(string(body), "?")), false
 }

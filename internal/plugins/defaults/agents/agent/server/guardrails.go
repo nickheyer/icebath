@@ -27,7 +27,9 @@ const (
 	// Longest repeating cycle of calls looked for, and how many calls are kept to look in
 	cyclePeriod  = 4
 	cycleHistory = 64
-	// Smallest repeated result worth replacing by a note pointing at the first, and how much of the arguments the note shows
+	// Smallest repeated result worth replacing by a note pointing at the first, and how much of the arguments the note quotes. The note
+	// replaces a large result to save the model's context. The quoted arguments only identify the call, a longer quote ends in "...", and
+	// the full arguments are in the model's own call, which the note gives by its id
 	stubMinChars    = 512
 	stubPreviewRune = 120
 )

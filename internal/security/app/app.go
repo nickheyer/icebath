@@ -95,9 +95,10 @@ func (s *screen) open(audit bool) tea.Cmd {
 		Context: context,
 		Shared:  []string{cards.HubContext},
 		Primary: "hub.use",
-		Columns: []render.Column{{}, {}},
-		Intro:   s.intro,
-		Rows:    s.table,
+		Columns: []render.Column{{}, {Flex: 1}},
+		// When the report was made and what it found sit in the frame's trailer, so no row moves when a report arrives
+		Status: s.status,
+		Rows:   s.table,
 		Group: func(i int) string {
 			if i < 0 || i >= len(s.rows) {
 				return ""
@@ -116,10 +117,14 @@ func (s *screen) open(audit bool) tea.Cmd {
 			}
 			return s.detail(s.rows[i])
 		},
-		Empty: func() string {
-			return tui.Waiting(s.loaded, s.err, "No audit yet. "+s.kit.Env.Keys.Display("hub.refresh")+" audits now.")
+		Facts: func(i int) []render.Fact {
+			if i < 0 || i >= len(s.rows) {
+				return nil
+			}
+			return facts(s.rows[i])
 		},
-		Free: map[string]bool{"hub.refresh": true, "security.all": true},
+		Empty: func() string { return tui.Waiting(s.loaded, s.err, "No audit yet.") },
+		Free:  map[string]bool{"hub.refresh": true, "security.all": true},
 		Hints: func(_ *cards.List, i int) []wm.Hint {
 			var out []wm.Hint
 			if i >= 0 && i < len(s.rows) && s.rows[i].finding != nil {
@@ -144,7 +149,7 @@ func (s *screen) open(audit bool) tea.Cmd {
 			"security.all": func(l *cards.List, _ int) tea.Cmd {
 				n := s.repairable()
 				if n == 0 {
-					return s.hub.Done("These issues require manual fixes.")
+					return s.hub.Say("These issues need manual fixes.", cards.NoteInfo)
 				}
 				l.Confirm(cards.Question{Text: fmt.Sprintf("Fix %s?", strs.Count(n, "finding")), Verb: "Fix"},
 					func() tea.Cmd { return s.repair(nil) })
@@ -178,11 +183,10 @@ func (s *screen) open(audit bool) tea.Cmd {
 	}))
 }
 
-// Lines above the rows: when the report was made and how many findings stand at each severity
-func (s *screen) intro() []string {
-	t := s.kit.Env.Theme
+// status returns the frame's trailer: when the report was made and how many open findings it has at each severity.
+func (s *screen) status() string {
 	if s.report == nil {
-		return []string{render.Dim("Security issues in your configuration and installed packages.", t)}
+		return ""
 	}
 	counts := map[string]int{}
 	for _, finding := range s.report.GetFindings() {
@@ -198,13 +202,9 @@ func (s *screen) intro() []string {
 	}
 	at := "Audited " + render.Relative(s.report.GetAt().AsTime())
 	if len(tally) == 0 {
-		return []string{render.Good(at+". Nothing unsafe found.", t)}
+		return at + " · Nothing unsafe found"
 	}
-	line := at + ": " + strings.Join(tally, ", ") + "."
-	if counts[security.Critical.String()]+counts[security.High.String()] > 0 {
-		return []string{render.Bad(line, t)}
-	}
-	return []string{render.Warm(line, t)}
+	return at + " · " + strings.Join(tally, ", ")
 }
 
 // Cells of the rows, made again only once another report is shown or the look changed, the very rows handed back otherwise
@@ -221,7 +221,7 @@ func (s *screen) table() [][]string {
 		case r.finding != nil:
 			cells[i] = []string{tinted(r.finding.GetSeverity(), r.finding.GetTitle(), t), render.Dim(r.finding.GetCheckTitle(), t)}
 		case r.check.GetFailure() != "":
-			cells[i] = []string{r.check.GetTitle(), render.Warm(strs.Clip(strs.Line(r.check.GetFailure()), 80), t)}
+			cells[i] = []string{r.check.GetTitle(), render.Warm(strs.Line(r.check.GetFailure()), t)}
 		case r.check.GetSkipped() != "":
 			cells[i] = []string{render.Dim(r.check.GetTitle(), t), render.Dim(r.check.GetSkipped(), t)}
 		default:
@@ -259,8 +259,8 @@ func group(r row) string {
 	return "Nothing found"
 }
 
-// Lines under the list about a row: why the finding is unsafe, what to do and what a repair does. What a check looked at, or why it could
-// not
+// detail returns the lines under the list about a row: why the finding is unsafe, what to do, and whether it is dismissed. A check row
+// says what it looked at, or why it could not check.
 func (s *screen) detail(r row) []string {
 	t := s.kit.Env.Theme
 	if r.finding == nil {
@@ -274,25 +274,35 @@ func (s *screen) detail(r row) []string {
 		if skipped := r.check.GetSkipped(); skipped != "" {
 			lines = append(lines, render.Dim(skipped, t))
 		}
-		return append(lines, render.Dim(r.check.GetName(), t))
+		return lines
+	}
+	f := r.finding
+	var about, fix, dismissed []string
+	if text := f.GetAbout(); text != "" {
+		about = []string{text}
+	}
+	if text := f.GetFix(); text != "" {
+		fix = []string{text}
+	}
+	if f.GetDismissed() {
+		dismissed = []string{render.Dim("Dismissed. It doesn't count.", t)}
+	}
+	return render.Blocks(about, fix, dismissed)
+}
+
+// facts returns a row's labeled values: a finding's severity, check, repair and id, or a check's name.
+func facts(r row) []render.Fact {
+	if r.finding == nil {
+		return []render.Fact{{Label: "Check", Value: r.check.GetName()}}
 	}
 	f := r.finding
 	severity, _ := security.ParseSeverity(f.GetSeverity())
-	lines := []string{tinted(f.GetSeverity(), severity.Title()+", found by the check of "+strs.Lower(f.GetCheckTitle()), t)}
-	if about := f.GetAbout(); about != "" {
-		lines = append(lines, "", about)
+	repairs := ""
+	if !f.GetDismissed() {
+		repairs = f.GetRepairs()
 	}
-	if fix := f.GetFix(); fix != "" {
-		lines = append(lines, "", "What to do: "+fix)
-	}
-	if repairs := f.GetRepairs(); repairs != "" && !f.GetDismissed() {
-		lines = append(lines, "", s.kit.Env.Keys.Display("security.fix")+" fixes it: "+repairs)
-	}
-	if f.GetDismissed() {
-		lines = append(lines, "", render.Dim("Dismissed: it counts for nothing until "+s.kit.Env.Keys.Display("security.dismiss")+
-			" counts it again.", t))
-	}
-	return append(lines, "", render.Dim(f.GetId(), t))
+	return []render.Fact{{Label: "Severity", Value: severity.Title()}, {Label: "Check", Value: f.GetCheckTitle()},
+		{Label: "Fix does", Value: repairs}, {Label: "ID", Value: f.GetId()}}
 }
 
 // How many findings that stand icebath can put right itself
@@ -342,9 +352,9 @@ func (s *screen) audit() tea.Cmd {
 			}
 		}
 		if standing == 0 {
-			return s.hub.Done("Audited. Nothing unsafe found.")
+			return s.hub.Done("Audited, and nothing unsafe was found.")
 		}
-		return s.hub.Done("Audited. " + strs.Agreeing(standing, "finding", "is open", "are open") + ".")
+		return s.hub.Done("Audited, and " + strs.Agreeing(standing, "finding", "is open", "are open") + ".")
 	})
 }
 
@@ -355,7 +365,7 @@ func (s *screen) fix(l *cards.List, i int) tea.Cmd {
 	}
 	finding := s.rows[i].finding
 	if finding.GetRepairs() == "" {
-		return s.hub.Done("This issue needs a manual fix. " + finding.GetFix())
+		return s.hub.Say("This issue needs a manual fix. "+finding.GetFix(), cards.NoteInfo)
 	}
 	l.Confirm(cards.Question{Text: finding.GetRepairs() + " Go ahead?", Verb: "Fix"},
 		func() tea.Cmd { return s.repair([]string{finding.GetId()}) })
@@ -397,6 +407,6 @@ func (s *screen) dismiss(finding *securityv1.Finding) tea.Cmd {
 		if restore {
 			return s.hub.Done("Finding restored.")
 		}
-		return s.hub.Done("Dismissed. Still listed, but excluded from the totals.")
+		return s.hub.Done("Dismissed the finding, which no longer counts in the totals.")
 	})
 }

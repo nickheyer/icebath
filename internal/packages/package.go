@@ -37,7 +37,7 @@ type Package struct {
 	Default bool
 	// Tooling of icebath itself: never listed among the programs nor put on the user's PATH
 	Internal bool
-	// Adds no folder to PATH
+	// OffPath keeps the package's folders off PATH
 	OffPath bool
 	// Commands of it linked into the folder of commands every program's PATH holds, by the names they have among the folders it adds to
 	// PATH, such as python3: in the image always, elsewhere while the settings ask for it
@@ -400,7 +400,7 @@ func presence(bin, entry, target string, emulated []string) string {
 		if err != nil {
 			rel = bin
 		}
-		return fmt.Sprintf("%s is missing from %s, which contains %s", filepath.ToSlash(rel), entry, listing(entry, 12))
+		return fmt.Sprintf("%s is missing from %s, which contains %s", filepath.ToSlash(rel), entry, listing(entry))
 	}
 	if match, known := archMatches(bin, target); known && !match && !slices.Contains(emulated, target) {
 		return fmt.Sprintf("%s is not a program for %s", filepath.Base(bin), target)
@@ -417,8 +417,8 @@ func (h *Packages) verify(p *Package, entry, target string) string {
 	return standard()
 }
 
-// The usual checks: the binary is there and of the target, every library of a Termux closure found, and the binary answers its smoke run
-// when the target is this machine
+// standardVerify runs the usual checks: the binary exists and matches the target, every library in a Termux closure is found, and the
+// binary answers its smoke run when the target is this machine.
 func (h *Packages) standardVerify(p *Package, entry, target string) string {
 	if p.termux(target) {
 		if reason := termuxCheck(p, entry, target); reason != "" {
@@ -460,18 +460,18 @@ func (h *Packages) standardVerify(p *Package, entry, target string) string {
 	case err != nil:
 		return fmt.Sprintf("`%s` could not run: %s", described, err)
 	case result.code != 0:
-		tail := strs.Tail(strings.TrimSpace(strings.ToValidUTF8(result.stdout+result.stderr, "�")), 300)
+		said := strings.TrimSpace(strings.ToValidUTF8(result.stdout+result.stderr, "�"))
 		reason := fmt.Sprintf("`%s` ended with exit code %d", described, result.code)
-		if tail != "" {
-			reason += " and said: " + tail
+		if said != "" {
+			reason += " and said: " + said
 		}
 		return reason
 	}
 	return ""
 }
 
-// Top level names of an entry, for a diagnosis
-func listing(entry string, limit int) string {
+// listing returns every top level name in an entry, for a diagnosis.
+func listing(entry string) string {
 	items, err := os.ReadDir(entry)
 	if err != nil {
 		return "nothing, because it does not exist"
@@ -484,9 +484,5 @@ func listing(entry string, limit int) string {
 	if len(names) == 0 {
 		return "nothing"
 	}
-	shown := strings.Join(names[:min(limit, len(names))], ", ")
-	if len(names) > limit {
-		shown += " and " + strs.Count(len(names)-limit, "more entry")
-	}
-	return shown
+	return strings.Join(names, ", ")
 }

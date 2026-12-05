@@ -143,7 +143,7 @@ func recordText(raw []byte) (string, error) {
 	return string(utf16.Decode(units)), nil
 }
 
-// Record of the first place that has one, nil when none does
+// vscodeRecord reads the VS Code auth record from the first vscodeRecords path that exists. It returns nil when no path has a record
 func vscodeRecord() (*record, error) {
 	home, _ := os.UserHomeDir()
 	for _, rel := range vscodeRecords {
@@ -1081,7 +1081,7 @@ func (app *public) convert(result *msalruntime.AuthResult) (map[string]any, erro
 		return nil, err
 	}
 	if account == nil {
-		return nil, errors.New("The sign-in broker returned no account.")
+		return nil, errors.New("The sign-in broker did not return an account.")
 	}
 	defer account.Release()
 	pop, err := result.IsPopAuthorization()
@@ -1128,7 +1128,7 @@ func (app *public) convert(result *msalruntime.AuthResult) (map[string]any, erro
 		}
 	}
 	if _, ok := out["access_token"]; !ok {
-		return nil, errors.New("The sign-in broker returned no token.")
+		return nil, errors.New("The sign-in broker did not return a token.")
 	}
 	granted, err := result.GrantedScopes()
 	if err != nil {

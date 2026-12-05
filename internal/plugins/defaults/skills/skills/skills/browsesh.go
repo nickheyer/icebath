@@ -8,7 +8,6 @@ import (
 	"sync"
 
 	"github.com/nickheyer/icebath/v2/internal/web"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 const browseShAPI = "https://browse.sh/api/skills"
@@ -92,7 +91,7 @@ func browseMeta(item browseItem) *Meta {
 	if item.Description != nil {
 		description = string(*item.Description)
 	}
-	return &Meta{Name: string(item.Name), Description: strs.Fit(description, 1024, "..."), Source: "browse-sh", Identifier: "browse-sh/" + string(item.Slug), Trust: "community",
+	return &Meta{Name: string(item.Name), Description: description, Source: "browse-sh", Identifier: "browse-sh/" + string(item.Slug), Trust: "community",
 		Tags: append([]string{}, item.Tags...), Extra: map[string]any{"slug": string(item.Slug), "hostname": string(item.Hostname),
 			"category": string(item.Category), "source_url": string(item.SourceURL), "recommended_method": string(item.RecommendedMethod),
 			"proxies": value(item.Proxies, false), "install_count": value(item.InstallCount, 0)}}

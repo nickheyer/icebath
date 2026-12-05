@@ -68,7 +68,7 @@ func (c checks) termux(_ context.Context, cfg *config.Config) ([]doctor.Finding,
 		}
 		if len(closure.Stranded) > 0 {
 			fine = false
-			out = append(out, doctor.Finding{Status: doctor.Warn, Text: "Some files of " + name + " find none of their libraries",
+			out = append(out, doctor.Finding{Status: doctor.Warn, Text: "Some " + name + " files can't find their libraries",
 				Detail: strings.Join(closure.Stranded, ", "), Fix: "Termux built them with no library path. Install Termux's own " +
 					strings.Fields(closure.Taken[0])[0] + " with " + termux.Install(strings.Fields(closure.Taken[0])[0]) + " if you need them.",
 				Key: "termux-stranded:" + name})

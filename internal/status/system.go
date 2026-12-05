@@ -45,8 +45,8 @@ type build struct {
 	tags []string
 }
 
-// The build of this process as the install host reads it, the one version identity of icebath: stamped by version control, or given with
-// -X where the build had none, such as a build by Nix or in the image's build stage
+// built returns this process's build, read the way the install host reads it, icebath's single version identity: stamped by version
+// control, or given with -X when the build has no stamp, such as a Nix build or one in the image's build stage.
 func built() build {
 	running := install.Running()
 	b := build{commit: running.Commit, when: running.Time, modified: running.Modified,
@@ -57,23 +57,23 @@ func built() build {
 	return b
 }
 
-// The version as a user reads it, the commit of a build given none
+// version returns the version in words, or for a build without a version, the commit's git short hash.
 func (b build) version() string {
 	switch {
 	case b.tag != "":
 		return b.tag
 	case b.commit != "":
-		return "development build " + strs.Head(b.commit, 8)
+		return "development build " + strs.Head(b.commit, 7)
 	}
 	return "development build"
 }
 
-// Rows of the program: its version, the commit it was built from, the Go it was built with, the features it was built with, where it is
-// and this process of it
+// program returns the program's rows: its version, its full build commit, its Go version, its build features, its location and this
+// process.
 func (o own) program(b build) []Row {
 	rows := []Row{{Label: "Version", Value: cmp.Or(b.tag, "Development build")}}
 	if b.commit != "" {
-		commit := strs.Head(b.commit, 12)
+		commit := b.commit
 		if !b.when.IsZero() {
 			commit += " of " + b.when.Local().Format(time.DateOnly)
 		}

@@ -34,7 +34,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Most a message holds
+// messageLimit keeps a message under the SimpleX limit for one message. The host splits a longer reply into several messages.
 const messageLimit = 15000
 
 // How long a command waits for the program's answer, how long a file a user sent is waited on, and how often the socket is checked

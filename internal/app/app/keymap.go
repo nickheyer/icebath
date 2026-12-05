@@ -30,8 +30,8 @@ func editKeys(kit *tui.Kit, settings configv1connect.ConfigServiceClient) tea.Cm
 	})
 }
 
-// /keys export [file]: the keys that differ from their defaults written to a keymap file, which /keys import takes on another computer; to
-// icebath-keys.yaml in the folder the window works in where no file is named
+// exportKeys answers /keys export [file]: it writes the keys that differ from their defaults to a keymap file, which /keys import reads on
+// another computer. Without a file it writes icebath-keys.yaml in the window's working folder, and the result shows the file's full path.
 func exportKeys(kit *tui.Kit, named string) tea.Cmd {
 	path := keymapPath(kit, cmp.Or(named, keymapFile))
 	file := kit.Env.Keys.File(true)
@@ -39,10 +39,9 @@ func exportKeys(kit *tui.Kit, named string) tea.Cmd {
 		err := fsx.Write(path, file, 0o600)
 		return func() tea.Cmd {
 			if err != nil {
-				return kit.WM.Toast("Your shortcuts were not exported to "+fsx.Tilde(path)+". "+strs.Full(err.Error()), wm.Error, wm.DefaultToastTTL)
+				return kit.WM.Toast("Your shortcuts were not exported to "+filepath.Clean(path)+". "+strs.Full(err.Error()), wm.Error, wm.DefaultToastTTL)
 			}
-			return kit.WM.Toast("Exported your changed shortcuts to "+fsx.Tilde(path)+". Use /keys import with that file on another computer.",
-				wm.Success, wm.DefaultToastTTL)
+			return kit.WM.Toast("Exported your changed shortcuts to "+filepath.Clean(path)+".", wm.Success, wm.DefaultToastTTL)
 		}
 	})
 }
@@ -54,9 +53,9 @@ func importKeys(kit *tui.Kit, settings configv1connect.ConfigServiceClient, name
 		file, err := os.ReadFile(path)
 		return func() tea.Cmd {
 			if err != nil {
-				return kit.WM.Toast("The keymap "+fsx.Tilde(path)+" could not be read. "+strs.Full(err.Error()), wm.Error, wm.DefaultToastTTL)
+				return kit.WM.Toast("The keymap "+filepath.Clean(path)+" could not be read. "+strs.Full(err.Error()), wm.Error, wm.DefaultToastTTL)
 			}
-			return takeKeymap(kit, settings, file, fsx.Tilde(path))
+			return takeKeymap(kit, settings, file, filepath.Clean(path))
 		}
 	})
 }

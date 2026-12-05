@@ -33,9 +33,9 @@ const (
 	BlockExit = 2
 	// Said when a hook blocks without saying why
 	defaultBlock = "A shell hook blocked this call."
-	// Characters of a hook's error output kept for the log and a block's message
+	// Characters of a hook's error output kept for the log
 	stderrLimit = 400
-	notDirect   = "can't run by itself on Windows. Start it with its interpreter, such as bash"
+	notDirect   = "can't run on its own on Windows. Start it with its interpreter, such as bash"
 )
 
 // Fields of an event written at the top of a hook's input rather than under extra
@@ -299,11 +299,13 @@ func evaluate(spec Spec, run *Run) map[string]any {
 		if parsed := parse(spec.Event, run.Stdout); parsed != nil && parsed["action"] == hooks.Block {
 			return parsed
 		}
-		message := limited
+		// The block's message is the hook's full error output, which the agent and the user read
+		message := stderr
 		if message == "" {
 			message = defaultBlock
 		}
-		log.Info().Msgf("shell hook exited %d, so it blocks (event=%s command=%s): %s", BlockExit, spec.Event, spec.Written, message)
+		log.Info().Msgf("shell hook exited %d, so it blocks (event=%s command=%s): %s", BlockExit, spec.Event, spec.Written, strs.Head(message,
+			stderrLimit))
 		return map[string]any{"action": hooks.Block, "message": message}
 	}
 	if code != 0 {
@@ -312,7 +314,7 @@ func evaluate(spec Spec, run *Run) map[string]any {
 	stdout := strings.TrimSpace(run.Stdout)
 	parsed := parse(spec.Event, stdout)
 	if parsed == nil && closed && code != 0 {
-		return failedClosed(spec, fmt.Sprintf("It ended with exit code %d and gave no answer.", code))
+		return failedClosed(spec, fmt.Sprintf("It ended with exit code %d and did not answer.", code))
 	}
 	if parsed == nil && closed && stdout != "" && !object(stdout) {
 		return failedClosed(spec, "Its answer is not a JSON object.")

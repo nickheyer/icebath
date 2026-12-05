@@ -28,12 +28,16 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Most a message and a caption hold, in the UTF-16 units Telegram counts, most buttons under one message, and most pictures of one album
+// Telegram's documented Bot API limits: 4,096 characters in a message and 1,024 in a caption, counted in UTF-16 units, 200 characters in
+// a callback query answer, 120 in the bot's short description, 100 buttons under one message and 10 pictures in one album. The host
+// splits a longer reply into several messages.
 const (
-	messageLimit = 4096
-	captionLimit = 1024
-	buttonsMost  = 100
-	albumMost    = 10
+	messageLimit     = 4096
+	captionLimit     = 1024
+	answerLimit      = 200
+	shortDescription = 120
+	buttonsMost      = 100
+	albumMost        = 10
 )
 
 // Seconds Telegram holds a request for new messages open, and how long the request may take on top of that
@@ -87,9 +91,9 @@ var updates = []string{"message", "edited_message", "channel_post", "edited_chan
 	"business_connection", "business_message", "edited_business_message", "deleted_business_messages", "inline_query", "message_reaction"}
 
 const hint = "You are on Telegram. Standard Markdown is shown as rich text: bold, italic, struck text, code, blocks of code, links and " +
-	"quotes all render, tables are shown as a block of plain text, so prefer short lists to wide tables. Keep replies conversational; a " +
+	"quotes all render, tables are shown as a block of plain text, so prefer short lists to wide tables. Keep replies conversational. A " +
 	"long one is split into several messages. To send a file, put MEDIA:/absolute/path on its own line: images show as photos, audio " +
-	"plays in the chat, and with [[audio_as_voice]] in the reply an audio file is sent as a voice message. Other files arrive as documents."
+	"plays in the chat, and when the reply has [[audio_as_voice]], an audio file is sent as a voice message. Other files arrive as documents."
 
 // Registers Telegram with the chat apps. The speech of the computer, when there is any, is what reads how large and how long the videos
 // the bot sends are and takes the picture Telegram shows of each before it plays
@@ -174,6 +178,8 @@ type bot struct {
 	// those words, the oldest first
 	carried  map[string]string
 	carrying []string
+	// presses has each pressed button's chat and message by its callback query id, for an answer too long for a toast (send.go).
+	presses map[string]pressed
 	// Ends the asking for messages, and is closed once it ended
 	stop context.CancelFunc
 	done chan struct{}
@@ -344,7 +350,7 @@ func connect(ctx context.Context, link *gateway.Link, sounds *speech.Speech) (ga
 	fallbacks := usable(listed)
 	if len(fallbacks) < len(listed) {
 		link.Log().Warn().Strs("listed", listed).Strs("kept", fallbacks).
-			Msg("Fallback addresses that are no IPv4 addresses on the open internet are left out")
+			Msg("Fallback addresses that are not public IPv4 addresses were left out")
 	}
 	discover := link.Config.GetBool(telegramconfig.Discover)
 	if own && (len(fallbacks) > 0 || discover) {
@@ -407,7 +413,9 @@ func (b *bot) status(ctx context.Context, online bool) {
 	if online {
 		said = cfg.GetString(telegramconfig.StatusOnline)
 	}
-	if err := b.call(ctx, "setMyShortDescription", map[string]any{"short_description": strs.Clip(strs.Line(said), 117)}, nil); err != nil {
+	// The short description can't be split, so a status text over Telegram's 120 character limit for it is cut at the limit
+	if err := b.call(ctx, "setMyShortDescription", map[string]any{"short_description": strs.Fit(strs.Line(said), shortDescription, "...")},
+		nil); err != nil {
 		b.link.Log().Debug().Err(err).Msg("Telegram did not take the status of the bot")
 	}
 }
@@ -486,7 +494,7 @@ func (b *bot) poll(ctx context.Context) {
 					b.link.Lost(errors.New("Telegram took the bot's token away. Copy a new one from @BotFather into Token in /settings telegram."))
 					return
 				case http.StatusConflict:
-					b.link.Lost(errors.New("Another program asks Telegram for this bot's messages. Stop it, or give this profile a bot of its own."))
+					b.link.Lost(errors.New("Another program asks Telegram for this bot's messages. Stop it, or give this profile its own bot."))
 					return
 				}
 			}
@@ -549,7 +557,7 @@ func (b *bot) Posted(w http.ResponseWriter, r *http.Request) {
 	}
 	var u update
 	if err := json.NewDecoder(io.LimitReader(r.Body, 8<<20)).Decode(&u); err != nil {
-		http.Error(w, "That is no update.", http.StatusBadRequest)
+		http.Error(w, "That is not a Telegram update.", http.StatusBadRequest)
 		return
 	}
 	b.took(u)

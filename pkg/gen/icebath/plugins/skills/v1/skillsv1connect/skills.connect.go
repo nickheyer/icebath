@@ -330,7 +330,7 @@ type SkillsServiceClient interface {
 	Browse(context.Context, *v1.BrowseRequest) (SkillsServiceBrowseClientStream, error)
 	// A skill of the hub read without installing it: what it says of itself and the start of its SKILL.md, after what was said finding it
 	Inspect(context.Context, *v1.InspectRequest) (SkillsServiceInspectClientStream, error)
-	// Fetches a skill into quarantine and scans it; installs it at once when asked to go ahead, else leaves it for the user's yes
+	// Fetches a skill into quarantine and scans it. Installs it at once when asked to go ahead, otherwise leaves it for the user's yes
 	Stage(context.Context, *v1.StageRequest) (SkillsServiceStageClientStream, error)
 	// Installs a skill Stage left for the user's yes
 	Commit(context.Context, *v1.CommitRequest) (SkillsServiceCommitClientStream, error)
@@ -358,7 +358,7 @@ type SkillsServiceClient interface {
 	Waiting(context.Context, *v1.WaitingRequest) (*v1.WaitingResponse, error)
 	// Approves a held write, which applies it and those to the same skills held before it, or refuses it
 	Answer(context.Context, *v1.AnswerRequest) (*v1.AnswerResponse, error)
-	// Puts what a person changed in place of a held write before they approve it
+	// Puts what a user changed in place of a held write before they approve it
 	Revise(context.Context, *v1.ReviseRequest) (*v1.ReviseResponse, error)
 }
 
@@ -539,7 +539,7 @@ type SkillsServiceHandler interface {
 	Browse(context.Context, *v1.BrowseRequest, SkillsServiceBrowseServerStream) error
 	// A skill of the hub read without installing it: what it says of itself and the start of its SKILL.md, after what was said finding it
 	Inspect(context.Context, *v1.InspectRequest, SkillsServiceInspectServerStream) error
-	// Fetches a skill into quarantine and scans it; installs it at once when asked to go ahead, else leaves it for the user's yes
+	// Fetches a skill into quarantine and scans it. Installs it at once when asked to go ahead, otherwise leaves it for the user's yes
 	Stage(context.Context, *v1.StageRequest, SkillsServiceStageServerStream) error
 	// Installs a skill Stage left for the user's yes
 	Commit(context.Context, *v1.CommitRequest, SkillsServiceCommitServerStream) error
@@ -567,7 +567,7 @@ type SkillsServiceHandler interface {
 	Waiting(context.Context, *v1.WaitingRequest) (*v1.WaitingResponse, error)
 	// Approves a held write, which applies it and those to the same skills held before it, or refuses it
 	Answer(context.Context, *v1.AnswerRequest) (*v1.AnswerResponse, error)
-	// Puts what a person changed in place of a held write before they approve it
+	// Puts what a user changed in place of a held write before they approve it
 	Revise(context.Context, *v1.ReviseRequest) (*v1.ReviseResponse, error)
 }
 

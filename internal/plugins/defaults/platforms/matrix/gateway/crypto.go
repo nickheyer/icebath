@@ -206,10 +206,10 @@ func (k *keys) trust(ctx context.Context) {
 	}
 }
 
-// Gives an account that has no keys to sign its devices with new ones, as an app of Matrix does as it is first set up: they are kept on
-// the homeserver under a new recovery key, which is kept in the profile's settings, and this device is signed with them. The homeserver
-// may ask for the password to take them, which is given where the profile has one. An account that keeps secrets under a recovery key
-// already has the user asked for that key instead
+// establish creates device-signing keys for an account without them, the same way a Matrix app does at first setup. The keys are stored
+// on the homeserver under a new recovery key, which is saved in the profile's settings, and this device is signed with them. The
+// homeserver can require the account password to accept the keys, and icebath sends the password when the profile has a password. When
+// the account already stores secrets under a recovery key, the user is asked for that key instead
 func (k *keys) establish(ctx context.Context) {
 	present, err := k.mach.GetOwnCrossSigningPublicKeys(ctx)
 	if err != nil {

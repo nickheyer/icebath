@@ -14,7 +14,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/pet/v1/petv1connect"
 )
 
-// The hatch as the service tells it
+// hatching returns the hatch in the service's message.
 func hatching(it hatchery.Hatch) *petv1.Hatching {
 	out := &petv1.Hatching{Id: it.ID, Concept: it.Concept, Style: it.Style, Looks: int32(it.Looks), Title: it.Title, Service: it.Service,
 		Model: it.Model, Price: it.Price, State: it.State, Picked: int32(it.Picked), Rows: it.Rows, Done: int32(it.Done), Total: int32(it.Total),
@@ -26,7 +26,7 @@ func hatching(it hatchery.Hatch) *petv1.Hatching {
 	return out
 }
 
-// Settings of the profile the request names and the hatch of the id, refused when the hatch is of another profile
+// hatchOf returns the request profile's settings and the hatch with the id. A hatch from another profile is refused as missing.
 func (s *service) hatchOf(ctx context.Context, profile, id string) (*config.Config, hatchery.Hatch, error) {
 	cfg, err := server.Profile(ctx, s.config, profile)
 	if err != nil {
@@ -34,12 +34,12 @@ func (s *service) hatchOf(ctx context.Context, profile, id string) (*config.Conf
 	}
 	it, err := s.hatches.Get(id)
 	if err != nil || it.Profile != cfg.Profile() {
-		return nil, hatchery.Hatch{}, connect.NewError(connect.CodeNotFound, "There is no hatch of that id in this profile.")
+		return nil, hatchery.Hatch{}, connect.NewError(connect.CodeNotFound, "There is no hatch with that id in this profile.")
 	}
 	return cfg, it, nil
 }
 
-// Whether a hatch draws the ways the pet looks too: as asked, otherwise as the profile's setting says
+// looking reports whether a hatch draws looking poses: as asked, otherwise as the profile's setting says.
 func looking(cfg *config.Config, asked *bool) bool {
 	if asked != nil {
 		return *asked
@@ -47,7 +47,7 @@ func looking(cfg *config.Config, asked *bool) bool {
 	return cfg.GetBool(petconfig.HatchLooking)
 }
 
-// The hatch as it stands after a change, or why the change was refused
+// answer returns the hatch after a change, or why the change was refused.
 func answer(it hatchery.Hatch, err error) (*petv1.HatchResponse, error) {
 	if err != nil {
 		return nil, connect.NewError(connect.CodeFailedPrecondition, said(err))
@@ -55,7 +55,7 @@ func answer(it hatchery.Hatch, err error) (*petv1.HatchResponse, error) {
 	return &petv1.HatchResponse{Hatch: hatching(it)}, nil
 }
 
-// What a hatch costs with the profile's settings, or why it can't draw
+// Quote returns a hatch's cost with the profile's settings, or why the profile can't hatch.
 func (s *service) Quote(ctx context.Context, request *petv1.QuoteRequest) (*petv1.QuoteResponse, error) {
 	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
 	if err != nil {
@@ -66,7 +66,7 @@ func (s *service) Quote(ctx context.Context, request *petv1.QuoteRequest) (*petv
 		Most: int32(quote.Most), Problem: quote.Problem}, nil
 }
 
-// Starts a hatch of the pet the words describe
+// Hatch starts hatching the described pet.
 func (s *service) Hatch(ctx context.Context, request *petv1.HatchRequest) (*petv1.HatchResponse, error) {
 	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
 	if err != nil {
@@ -76,7 +76,7 @@ func (s *service) Hatch(ctx context.Context, request *petv1.HatchRequest) (*petv
 		looking(cfg, request.Looking)))
 }
 
-// The hatches of the profile
+// Hatches returns the profile's hatches.
 func (s *service) Hatches(ctx context.Context, request *petv1.HatchesRequest) (*petv1.HatchesResponse, error) {
 	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
 	if err != nil {
@@ -89,7 +89,7 @@ func (s *service) Hatches(ctx context.Context, request *petv1.HatchesRequest) (*
 	return response, nil
 }
 
-// The hatch as it stands, then every change of it, until it ended or the window stopped following
+// Follow sends the hatch now, then every change, until the hatch ends or the window stops following it.
 func (s *service) Follow(ctx context.Context, request *petv1.HatchIdRequest, stream petv1connect.PetServiceFollowServerStream) error {
 	if _, _, err := s.hatchOf(ctx, request.GetProfile(), request.GetId()); err != nil {
 		return err
@@ -99,7 +99,7 @@ func (s *service) Follow(ctx context.Context, request *petv1.HatchIdRequest, str
 	})
 }
 
-// A first look of the hatch, or the sheet of the pet it made
+// Look returns one of the hatch's first looks, or the hatched pet's sheet.
 func (s *service) Look(ctx context.Context, request *petv1.LookRequest) (*petv1.LookResponse, error) {
 	if _, _, err := s.hatchOf(ctx, request.GetProfile(), request.GetId()); err != nil {
 		return nil, err
@@ -110,12 +110,12 @@ func (s *service) Look(ctx context.Context, request *petv1.LookRequest) (*petv1.
 	}
 	data, err := read()
 	if err != nil {
-		return nil, connect.NewError(connect.CodeNotFound, "That picture of the hatch is not there.")
+		return nil, connect.NewError(connect.CodeNotFound, "The hatch picture is missing.")
 	}
 	return &petv1.LookResponse{Data: data}, nil
 }
 
-// Draws the moves of the look picked
+// Pick draws the picked look's moves.
 func (s *service) Pick(ctx context.Context, request *petv1.PickRequest) (*petv1.HatchResponse, error) {
 	cfg, _, err := s.hatchOf(ctx, request.GetProfile(), request.GetId())
 	if err != nil {
@@ -124,7 +124,7 @@ func (s *service) Pick(ctx context.Context, request *petv1.PickRequest) (*petv1.
 	return answer(s.hatches.Pick(cfg, request.GetId(), int(request.GetLook())))
 }
 
-// Draws one more first look to pick from
+// Another draws one more first look to choose from.
 func (s *service) Another(ctx context.Context, request *petv1.HatchIdRequest) (*petv1.HatchResponse, error) {
 	cfg, _, err := s.hatchOf(ctx, request.GetProfile(), request.GetId())
 	if err != nil {
@@ -133,7 +133,7 @@ func (s *service) Another(ctx context.Context, request *petv1.HatchIdRequest) (*
 	return answer(s.hatches.Another(cfg, request.GetId()))
 }
 
-// Keeps the pet a hatch made, and shows it when asked
+// Keep keeps the hatched pet, and shows it when asked.
 func (s *service) Keep(ctx context.Context, request *petv1.KeepRequest) (*petv1.KeepResponse, error) {
 	cfg, _, err := s.hatchOf(ctx, request.GetProfile(), request.GetId())
 	if err != nil {
@@ -151,7 +151,7 @@ func (s *service) Keep(ctx context.Context, request *petv1.KeepRequest) (*petv1.
 	return &petv1.KeepResponse{Hatch: hatching(it), Pet: s.pet(installed)}, nil
 }
 
-// Lets go of the pet a hatch made, or stops a hatch being drawn
+// Discard discards the hatched pet, or stops a hatch being drawn.
 func (s *service) Discard(ctx context.Context, request *petv1.HatchIdRequest) (*petv1.HatchResponse, error) {
 	if _, _, err := s.hatchOf(ctx, request.GetProfile(), request.GetId()); err != nil {
 		return nil, err
@@ -159,7 +159,7 @@ func (s *service) Discard(ctx context.Context, request *petv1.HatchIdRequest) (*
 	return answer(s.hatches.Discard(request.GetId()))
 }
 
-// Goes on with a hatch that stopped or failed
+// Resume continues a stopped or failed hatch.
 func (s *service) Resume(ctx context.Context, request *petv1.HatchIdRequest) (*petv1.HatchResponse, error) {
 	cfg, _, err := s.hatchOf(ctx, request.GetProfile(), request.GetId())
 	if err != nil {

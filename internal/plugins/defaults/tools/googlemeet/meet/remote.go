@@ -115,7 +115,7 @@ func (m *Meet) pick(ctx context.Context, cfg *config.Config) (*peers.Target, err
 	wait.Wait()
 	switch len(found) {
 	case 0:
-		return nil, errors.New("None of this profile's reachable peers can join Google Meet calls. Add one in /peers, or give a peer.")
+		return nil, errors.New("None of this profile's reachable peers can join Google Meet calls. Add a peer in /peers, or give a peer.")
 	case 1:
 		return &found[0], nil
 	}

@@ -63,8 +63,8 @@ func (s steps) model(_ context.Context, cfg *config.Config) firstrun.Found {
 	return found
 }
 
-// What this computer has that a provider of each kind takes without being asked for anything: a key in the environment and the sign-in
-// of another program first. A server of this computer that needs no key only when none of those is there
+// offers lists the credentials on this computer that providers can use without asking the user: environment keys and other programs'
+// sign-ins first. Local servers that do not need a key are listed only when no key or sign-in is found.
 func (s steps) offers(cfg *config.Config) []string {
 	var keyed, local []string
 	for _, spec := range s.providers.Specs() {
@@ -79,7 +79,7 @@ func (s steps) offers(cfg *config.Config) []string {
 		case credentials.Environment:
 			keyed = append(keyed, spec.Label()+"'s key in "+credential.Source)
 		case credentials.External:
-			keyed = append(keyed, "the sign-in of "+credential.Source+" for "+spec.Label())
+			keyed = append(keyed, credential.Source+"'s sign-in for "+spec.Label())
 		case credentials.Unneeded:
 			local = append(local, spec.Label()+" on this computer")
 		}

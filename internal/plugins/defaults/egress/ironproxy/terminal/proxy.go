@@ -81,7 +81,7 @@ var headered = []provider{
 	{env: "GEMINI_API_KEY", hosts: []string{"generativelanguage.googleapis.com"}, headers: []string{"x-goog-api-key"}, aliases: []string{"GOOGLE_API_KEY"}},
 }
 
-// Credentials no header swap can stand in for: signed requests and service account files
+// Uncoverable lists credentials that a header swap can't replace: signed requests and service account files
 var Uncoverable = []string{"AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "GOOGLE_APPLICATION_CREDENTIALS"}
 
 // DefaultDenyCIDRs lists the ranges the proxy blocks by default, whatever the allowed hosts resolve to.
@@ -460,7 +460,8 @@ func (e *Egress) defaultListen(ctx context.Context, port int) string {
 	return fmt.Sprintf("127.0.0.1:%d", port)
 }
 
-// Addresses no bridge has
+// Ranges for checking a reported bridge address: the shared address space counts as private, and a bridge address is never in a
+// reserved range
 var (
 	sharedSpace = netip.MustParsePrefix("100.64.0.0/10")
 	reserved    = []netip.Prefix{netip.MustParsePrefix("0.0.0.0/8"), netip.MustParsePrefix("240.0.0.0/4")}

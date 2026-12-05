@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -12,7 +13,6 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/slash"
 	"github.com/nickheyer/icebath/v2/internal/trajectories"
-	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
@@ -115,7 +115,7 @@ func (v *Verbs) list(c *call) (string, error) {
 	cfg := c.from.Config
 	saving := "Sessions are not saved as trajectories. /trajectory save on saves them."
 	if trajectories.Saving(cfg) {
-		saving = "Every session's trajectory is saved as each reply ends, in " + fsx.Tilde(trajectories.Folder(cfg)) + "."
+		saving = "Every session's trajectory is saved as each reply ends, in " + filepath.Clean(trajectories.Folder(cfg)) + "."
 	}
 	lines := []string{saving}
 	files := v.trajectories.Kept(cfg)
@@ -128,7 +128,7 @@ func (v *Verbs) list(c *call) (string, error) {
 			continue
 		}
 		lines = append(lines, fmt.Sprintf("**%s**: %s, %s, %s", listed.Title, strs.Count(int(listed.Lines), "trajectory"),
-			strs.Size(float64(listed.Size)), fsx.Tilde(listed.Path)))
+			strs.Size(float64(listed.Size)), filepath.Clean(listed.Path)))
 	}
 	return strings.Join(lines, "\n"), nil
 }
@@ -203,11 +203,11 @@ func (v *Verbs) compress(c *call) (string, error) {
 	if job.Dry {
 		verb = "Planning to compress"
 	}
-	return fmt.Sprintf("%s %s as %s. Follow it with /trajectory show %s, or on the Trajectories screen.", verb, fsx.Tilde(job.Input),
+	return fmt.Sprintf("%s %s as %s. Follow it with /trajectory show %s, or on the Trajectories screen.", verb, filepath.Clean(job.Input),
 		job.ID, job.ID), nil
 }
 
-// One line of how a compression stands
+// line returns one line with a compression job's status and its full input path.
 func line(job *trajectories.Job) string {
 	out := fmt.Sprintf("**%s** %s: %d of %d done, %d compressed, %d under the budget", job.ID, job.State, job.Done, job.Total,
 		job.Compressed, job.Skipped)
@@ -217,13 +217,13 @@ func line(job *trajectories.Job) string {
 	if job.Dry {
 		out += ", planned only"
 	}
-	return out + ". " + fsx.Tilde(job.Input)
+	return out + ". " + filepath.Clean(job.Input)
 }
 
 func (v *Verbs) jobs(c *call) (string, error) {
 	jobs := v.trajectories.Jobs(c.from.Config)
 	if len(jobs) == 0 {
-		return "No compression yet. Start one with /trajectory compress <file or folder>.", nil
+		return "No compressions yet.", nil
 	}
 	lines := make([]string, len(jobs))
 	for i, job := range jobs {
@@ -246,7 +246,7 @@ func (v *Verbs) show(c *call) (string, error) {
 		lines = append(lines, job.Reason)
 	}
 	if !job.Dry {
-		lines = append(lines, "Output: "+fsx.Tilde(job.Output))
+		lines = append(lines, "Output: "+filepath.Clean(job.Output))
 		if job.Model != "" {
 			lines = append(lines, "Summaries by "+job.Model+".")
 		}
@@ -258,7 +258,7 @@ func (v *Verbs) show(c *call) (string, error) {
 			fmt.Sprintf("Summaries: %d asked, %d failed.", a.Calls, a.Errors))
 	}
 	if job.MetricsFile != "" {
-		lines = append(lines, "Metrics: "+fsx.Tilde(job.MetricsFile))
+		lines = append(lines, "Metrics: "+filepath.Clean(job.MetricsFile))
 	}
 	return strings.Join(lines, "\n"), nil
 }

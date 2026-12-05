@@ -30,6 +30,3 @@ release:
 
 setup:
 	bash scripts/release/setup.sh
-
-screens:
-	bash scripts/ib-tour/ib-tour.sh

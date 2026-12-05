@@ -36,33 +36,30 @@ func (s *settings) files() (*cards.List, tea.Cmd) {
 	var loaded bool
 	var failed error
 	where := func(path string, exists bool) string {
-		if exists {
+		if exists || path == "" {
 			return path
 		}
-		return path + " (not made yet)"
+		return path + " (not created yet)"
 	}
-	detail := func() []string {
-		var lines []string
-		if own := files.GetOwn(); own != "" {
-			lines = append(lines, "Settings file: "+where(own, files.GetOwnExists()))
-		}
-		// The dated copies icebath keeps of the settings file, which a broken one is put back from
-		if copies := files.GetBackups(); copies != "" && files.GetOwnExists() {
-			lines = append(lines, "Copies of it: "+copies)
-		}
-		lines = append(lines, "Keys file: "+where(files.GetEnv(), files.GetEnvExists()))
-		if shared := files.GetShared(); shared != "" {
-			lines = append(lines, "Shared settings file: "+where(shared, files.GetSharedExists()))
-		}
+	// note says how the files are edited, under the list after what the selected row does
+	note := func() string {
 		switch {
 		case files.GetManagedSystem() != "":
-			lines = append(lines, render.Dim(files.GetManagedSystem()+" manages this install, so its files are not edited here.", t))
+			return render.Dim(files.GetManagedSystem()+" manages this install, so its files are not edited here.", t)
 		case files.GetOwn() == "":
-			lines = append(lines, render.Dim("This profile's settings are stored without a file. Use /settings to edit them.", t))
-		default:
-			lines = append(lines, render.Dim("Changes apply the next time icebath reads the setting.", t))
+			return render.Dim("This profile's settings are stored without a file. Use /settings to edit them.", t)
 		}
-		return lines
+		return render.Dim("Changes apply the next time icebath reads the setting.", t)
+	}
+	// facts lists the files' paths. Backups are the dated copies icebath keeps to restore a broken settings file
+	facts := func() []render.Fact {
+		copies := ""
+		if files.GetOwnExists() {
+			copies = files.GetBackups()
+		}
+		return []render.Fact{{Label: "Settings file", Value: where(files.GetOwn(), files.GetOwnExists())}, {Label: "Backups", Value: copies},
+			{Label: "Keys file", Value: where(files.GetEnv(), files.GetEnvExists())},
+			{Label: "Shared settings", Value: where(files.GetShared(), files.GetSharedExists())}}
 	}
 	var view *cards.List
 	var reread func() tea.Cmd
@@ -92,7 +89,7 @@ func (s *settings) files() (*cards.List, tea.Cmd) {
 		Context: cards.HubContext,
 		Primary: "hub.use",
 		Intro:   func() []string { return []string{"Edit settings and API keys"} },
-		Columns: []render.Column{{}, {Flex: 1, Whole: true}},
+		Columns: []render.Column{{}, {Flex: 1}},
 		Rows: func() [][]string {
 			rows := make([][]string, len(acts))
 			for i, act := range acts {
@@ -102,11 +99,12 @@ func (s *settings) files() (*cards.List, tea.Cmd) {
 		},
 		Detail: func(i int) []string {
 			if view.Shows(1) {
-				return detail()
+				return []string{note()}
 			}
-			return append([]string{acts[i].about, ""}, detail()...)
+			return []string{acts[i].about, note()}
 		},
-		Empty: func() string { return tui.Waiting(loaded, failed, "No editable settings files.") },
+		Facts: func(int) []render.Fact { return facts() },
+		Empty: func() string { return tui.Waiting(loaded, failed, "No settings files yet.") },
 		Hints: func(_ *cards.List, i int) []wm.Hint {
 			if i < 0 {
 				return nil
@@ -131,29 +129,29 @@ func (s *settings) fileActions(files *configv1.FilesResponse, keysHere bool) []a
 	own, shared := files.GetOwn(), files.GetShared()
 	managed := files.GetManagedSystem() != ""
 	if !managed && own != "" {
-		out = append(out, action{title: "Settings", about: "Edit this profile's config.yaml. It is validated when you close the editor", verb: "edit",
+		out = append(out, action{title: "Settings", about: "Edit and validate this profile's config.yaml", verb: "edit",
 			run: func() tea.Cmd { return s.editSettings(files, own, files.GetOwnExists()) }})
 		// Offered before the file is there too: the first key a user keeps by hand makes it
 		if keysHere {
-			out = append(out, action{title: "Keys", about: ".env, where your API keys are kept", verb: "edit",
+			out = append(out, action{title: "Keys", about: "Edit the API keys in this profile's .env", verb: "edit",
 				run: func() tea.Cmd { return s.editKeys(files.GetEnv()) }})
 		}
 	}
 	if !managed && shared != "" {
-		out = append(out, action{title: "Shared settings", about: "Edit the shared config.yaml. It is validated when you close the editor",
+		out = append(out, action{title: "Shared settings", about: "Edit and validate the shared config.yaml",
 			verb: "edit", run: func() tea.Cmd { return s.editSettings(files, shared, files.GetSharedExists()) }})
 	}
 	// Offered whatever files are there: it says which keys are missing too, and takes away the keys of no setting Remote Config holds
-	out = append(out, action{title: "Check", about: "Mistakes in the settings files, and keys that are missing", verb: "check", run: s.check})
+	out = append(out, action{title: "Check", about: "Find errors and missing keys", verb: "check", run: s.check})
 	if own != "" {
-		out = append(out, action{title: "Settings path", about: "Path to this profile's config.yaml", verb: "copy",
+		out = append(out, action{title: "Settings path", about: "This profile's config.yaml", verb: "copy",
 			run: func() tea.Cmd { return s.copy(own, "settings file") }})
 	}
 	if shared != "" {
-		out = append(out, action{title: "Shared settings path", about: "Path to shared config.yaml", verb: "copy",
+		out = append(out, action{title: "Shared settings path", about: "The shared config.yaml", verb: "copy",
 			run: func() tea.Cmd { return s.copy(shared, "shared settings file") }})
 	}
-	return append(out, action{title: "Keys path", about: "Path to .env", verb: "copy", run: func() tea.Cmd { return s.copy(files.GetEnv(), "keys file") }})
+	return append(out, action{title: "Keys path", about: "This profile's .env", verb: "copy", run: func() tea.Cmd { return s.copy(files.GetEnv(), "keys file") }})
 }
 
 // Whether the file is on this machine, where the editor runs, rather than on the machine of a server the app reaches. It looks at the disk,
@@ -183,7 +181,7 @@ func (s *settings) edit(path string, then func() tea.Cmd) tea.Cmd {
 // Why the file was not opened in an editor, where it is when none was found so the user can open it themselves
 func unedited(path string, err error) string {
 	if errors.Is(err, tui.ErrNoEditor) {
-		return "No editor was found. Set EDITOR, or open the file yourself: " + path
+		return "The file was not opened because no editor was found. Set EDITOR, or open " + path + " yourself."
 	}
 	return tui.Reason(err)
 }
@@ -194,7 +192,7 @@ func (s *settings) editSettings(files *configv1.FilesResponse, path string, exis
 	open := func(made bool) tea.Cmd {
 		note := func() tea.Cmd { return nil }
 		if made {
-			note = func() tea.Cmd { return s.hub.Done("Made " + path + " from the example.") }
+			note = func() tea.Cmd { return s.hub.Done("Created " + path + " from the example.") }
 		}
 		return tui.Async(func() func() tea.Cmd {
 			local := s.local(files, path)
@@ -245,7 +243,7 @@ func (s *settings) editKeys(path string) tea.Cmd {
 		// A keys file that is not there yet is made empty and readable by its owner alone, so the editor does not make one others can read
 		file, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY, 0o600)
 		if err != nil {
-			return nil, errors.New("Could not make the keys file. " + strs.Capital(strings.TrimSuffix(err.Error(), ".")) + ".")
+			return nil, errors.New("The keys file was not created because " + strings.TrimSuffix(err.Error(), ".") + ".")
 		}
 		return before, file.Close()
 	}, func(before map[string]string) tea.Cmd {
@@ -264,9 +262,9 @@ func (s *settings) editKeys(path string) tea.Cmd {
 					}
 				}
 				if updated == 0 {
-					return s.hub.Done("Keys reloaded. No changes.")
+					return s.hub.Done("No keys changed in the keys file.")
 				}
-				return s.hub.Done("Read the keys file again. " + strs.Count(updated, "key") + " changed.")
+				return s.hub.Done(strs.Count(updated, "key") + " changed in the keys file.")
 			})
 		})
 	})
@@ -282,26 +280,19 @@ func (s *settings) check() tea.Cmd {
 	}, func(report *configv1.CheckResponse) tea.Cmd {
 		s.hub.Quiet()
 		t := s.kit.Env.Theme
-		var lines []string
-		part := func(heading string, body []string) {
-			if len(body) == 0 {
-				return
+		problems := []string{render.Good("No problems found in the settings files.", t)}
+		if found := report.GetDiagnostics(); len(found) > 0 {
+			problems = nil
+			for _, problem := range found {
+				problems = append(problems, render.Warm(problem, t))
 			}
-			lines = append(append(lines, "", render.Heading(heading, t)), body...)
-		}
-		if problems := report.GetDiagnostics(); len(problems) > 0 {
-			lines = append(lines, render.Heading("Problems", t))
-			for _, problem := range problems {
-				lines = append(lines, render.Warm(problem, t))
-			}
-		} else {
-			lines = append(lines, render.Good("No problems found in the settings files.", t))
+			problems = render.Section("Problems", problems, t)
 		}
 		var missing, set, unset []string
 		named := func(variable *configv1.Variable) string {
 			line := variable.GetName()
 			if about := variable.GetAbout(); about != "" {
-				line += render.Dim("  "+about, t)
+				line += render.Dim(" · "+about, t)
 			}
 			return line
 		}
@@ -319,28 +310,16 @@ func (s *settings) check() tea.Cmd {
 				unset = append(unset, variable.GetName())
 			}
 		}
-		part("Missing keys", missing)
-		part("Keys set", set)
+		var others []string
 		if len(unset) > 0 {
 			verb := " are not set."
 			if len(unset) == 1 {
 				verb = " is not set."
 			}
-			lines = append(lines, "", strs.Count(len(unset), "other key")+verb, render.Dim(strings.Join(unset, ", "), t))
+			others = []string{strs.Count(len(unset), "other key") + verb, render.Dim(strings.Join(unset, ", "), t)}
 		}
-		// Wrapped once for each width the page is drawn at, not again on every view
-		var wrapped []string
-		width := -1
-		spec := cards.PageSpec{Title: "Check", Key: "settings:check", Fitted: true,
-			Lines: func(w int) []string {
-				if w != width {
-					width, wrapped = w, nil
-					for _, line := range lines {
-						wrapped = append(wrapped, strings.Split(render.Wrap(line, max(w, 8)), "\n")...)
-					}
-				}
-				return wrapped
-			}}
+		lines := render.Blocks(problems, render.Section("Missing keys", missing, t), render.Section("Keys set", set, t), others)
+		spec := cards.PageSpec{Title: "Check", Key: "settings:check", Lines: func(int) []string { return lines }}
 		// Keys of no setting Remote Config holds have no file to take them out of, so the report takes them away itself
 		if strays := report.GetStrays(); len(strays) > 0 {
 			spec.Context = cards.HubContext

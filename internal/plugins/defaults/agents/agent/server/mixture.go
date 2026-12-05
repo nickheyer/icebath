@@ -49,7 +49,10 @@ const (
 		"should happen next, what risks or mistakes you see, and how the acting agent should proceed.]"
 	staleAdvice = "This guidance was produced earlier in this turn, before the tool results below it. Check the transcript before acting on " +
 		"it: a step it suggests may already have run, and repeating a completed tool call is never the next step.\n"
-	imageOnlyNote   = "[user sent non-text content (e.g. an image attachment)]"
+	imageOnlyNote = "[user sent non-text content (e.g. an image attachment)]"
+	// Each adviser reads a tool call's arguments up to adviceArgsChars and a tool result up to adviceToolChars, a budget for the advisers'
+	// context: a longer text keeps its start and end with "...[N characters omitted]..." between them. Advisers give advice and do not run tools
+	adviceArgsChars = 400
 	adviceToolChars = 4000
 	adviceWorkers   = 8
 )
@@ -75,8 +78,8 @@ type mixture struct {
 	adviceTimeout          time.Duration
 }
 
-// The mixture of the name the settings hold, as it is read for use: a session's as it took them when it first ran or the user last
-// picked one, otherwise, for a name the profile defined since, the profile's
+// mixtureNamed reads the named mixture from the settings for use: the session's copy, saved when the session first ran or the user last
+// picked a mixture, otherwise the profile's definition for a name added to the profile later.
 func mixtureNamed(settings *config.Config, name string) (mixture, bool) {
 	presets, _ := settings.Get(agentconfig.MixturePresets).(map[string]any)
 	if m, ok := mixtureIn(presets, name); ok {
@@ -199,13 +202,13 @@ func (a *Agent) bindMixture(ctx context.Context, r *run, settings *config.Config
 	case !ok && q.mixture == "":
 		return nil, nil
 	case !ok:
-		return nil, fmt.Errorf("There is no mixture named %s. Add one in /settings mixtures.", name)
+		return nil, fmt.Errorf("There is no mixture named %s. Add the mixture in /settings mixtures.", name)
 	case !m.enabled && q.mixture == "":
 		return nil, nil
 	case !m.enabled:
 		return nil, fmt.Errorf("The mixture %s is turned off. Turn it on in /settings mixtures.", m.name)
 	case m.model == "":
-		return nil, fmt.Errorf("The mixture %s has no acting model. Pick one in /settings mixtures.", m.name)
+		return nil, fmt.Errorf("The mixture %s has no acting model. Pick the model in /settings mixtures.", m.name)
 	}
 	name, model := m.provider, m.model
 	if id, bare := a.resolver().Split(settings, model); id != "" && name == "" {
@@ -290,7 +293,7 @@ func advisory(history []*sessionsv1.Message) []*sessionsv1.Message {
 				parts = append(parts, text)
 			}
 			for _, call := range m.GetToolCalls() {
-				parts = append(parts, "[called tool "+call.GetName()+" with "+strs.Head(call.GetArguments(), 400)+"]")
+				parts = append(parts, "[called tool "+call.GetName()+" with "+adviceCut(call.GetArguments(), adviceArgsChars)+"]")
 			}
 			if len(parts) > 0 {
 				add(sessionsv1.Role_ROLE_ASSISTANT, strings.Join(parts, "\n"))
@@ -313,7 +316,7 @@ func advisory(history []*sessionsv1.Message) []*sessionsv1.Message {
 	return out
 }
 
-// Head and tail of a text over the budget, with how much was left out between
+// adviceCut returns a text within the budget: its head and tail, and between them the count of characters left out.
 func adviceCut(text string, budget int) string {
 	half := budget / 2
 	return strs.Middle(text, half, budget-half, func(omitted, _ int) string { return fmt.Sprintf("\n...[%d characters omitted]...\n", omitted) })
@@ -392,7 +395,7 @@ func (a *Agent) askAdvisers(ctx context.Context, r *run, settings *config.Config
 				out[i] = advice{label: label, text: "the reply was stopped first", failed: true}
 			case err != nil:
 				log.Warn().Str("session", r.sessionID()).Str("adviser", slot).Err(err).Msg("A mixture adviser failed")
-				out[i] = advice{label: label, text: "its call failed: " + strs.Clip(strings.TrimSuffix(maskedFailure(tui.Reason(err)), "."), 300), failed: true}
+				out[i] = advice{label: label, text: "its call failed: " + strings.TrimSuffix(maskedFailure(tui.Reason(err)), "."), failed: true}
 			case strings.TrimSpace(thinkBlocks.ReplaceAllString(text, "")) == "":
 				out[i] = advice{label: label, text: "its answer was empty", failed: true}
 			default:
@@ -518,7 +521,7 @@ func (a *Agent) Mixtures(id string) (string, error) {
 	settings := a.settings(r)
 	names := agentconfig.MixtureNames(settings)
 	if len(names) == 0 {
-		return "There are no mixtures. Add one in /settings mixtures.", nil
+		return "There are no mixtures. Add a mixture in /settings mixtures.", nil
 	}
 	active := mixtureSet(settings)
 	// The mixture /moa sends a message through, marked as the default
@@ -576,7 +579,7 @@ func (a *Agent) MixtureMessage(ctx context.Context, id, text string) (string, er
 		return "", err
 	}
 	return a.enqueue(ctx, id, queued{text: text, mixture: m.name}, "",
-		"Queued for the mixture "+m.name+" after the current reply: “"+steerPreview(text)+"”.")
+		"Queued for the mixture "+m.name+" after the current reply: “"+strs.Line(text)+"”.")
 }
 
 // defaultMixture returns the mixture /moa sends a message through: the one the Default setting names, otherwise the first by name that is
@@ -587,13 +590,13 @@ func defaultMixture(settings *config.Config) (mixture, error) {
 		case !m.enabled:
 			return mixture{}, fmt.Errorf("The mixture %s is turned off. Turn it on in /settings mixtures.", m.name)
 		case m.model == "":
-			return mixture{}, fmt.Errorf("The mixture %s has no acting model. Pick one in /settings mixtures.", m.name)
+			return mixture{}, fmt.Errorf("The mixture %s has no acting model. Pick the model in /settings mixtures.", m.name)
 		}
 		return m, nil
 	}
 	names := agentconfig.MixtureNames(settings)
 	if len(names) == 0 {
-		return mixture{}, errors.New("There are no mixtures yet. Add one in /settings mixtures, then send this again.")
+		return mixture{}, errors.New("There are no mixtures yet. Add a mixture in /settings mixtures, then send this again.")
 	}
 	for _, name := range names {
 		if m, ok := mixtureNamed(settings, name); ok && m.enabled && m.model != "" {

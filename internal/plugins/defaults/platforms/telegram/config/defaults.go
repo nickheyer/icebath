@@ -79,7 +79,7 @@ func Register(cfg *config.Config) {
 			Help:    "Forward webhook requests here through a tunnel or proxy. Leave empty to use /api/platforms/telegram/events on the built-in API.",
 			Default: "127.0.0.1:8443", Empty: true, Env: []string{"TELEGRAM_WEBHOOK_LISTEN"}, Advanced: true},
 		config.Setting{Key: WebhookSecret, Title: "Webhook secret", About: "Secret required on incoming webhook requests.",
-			Help: "Use letters, digits, dashes, and underscores. Requests without the secret are rejected. Leave empty to generate one on each connection.", Default: "", Empty: true, Secret: true, Env: []string{"TELEGRAM_WEBHOOK_SECRET"}, Advanced: true},
+			Help: "Letters, digits, dashes and underscores. Leave empty to generate a secret on each connection.", Default: "", Empty: true, Secret: true, Env: []string{"TELEGRAM_WEBHOOK_SECRET"}, Advanced: true},
 		config.Setting{Key: DropPending, Title: "Discard backlog",
 			About:   "Discard messages received while icebath was offline.",
 			Help:    "Telegram keeps pending messages for a day. Enable to discard them when the bot connects.",

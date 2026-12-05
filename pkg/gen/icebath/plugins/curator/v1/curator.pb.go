@@ -136,7 +136,7 @@ type Skill struct {
 	Provenance string `protobuf:"bytes,10,opt,name=provenance,proto3" json:"provenance,omitempty"`
 	// The curator may manage it, so it can be pinned, adopted or archived
 	Eligible bool `protobuf:"varint,11,opt,name=eligible,proto3" json:"eligible,omitempty"`
-	// The curator tends it: one the agent wrote or the person adopted, or a bundled one the curator may archive
+	// The curator tends it: one the agent wrote or the user adopted, or a bundled one the curator may archive
 	Tended bool `protobuf:"varint,12,opt,name=tended,proto3" json:"tended,omitempty"`
 	// A scheduled job, a bundle or every session loads it by name, so the curator never archives or merges it
 	Needed        bool `protobuf:"varint,13,opt,name=needed,proto3" json:"needed,omitempty"`
@@ -627,7 +627,7 @@ type SnapshotsResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Newest first
 	Snapshots []*Snapshot `protobuf:"bytes,1,rep,name=snapshots,proto3" json:"snapshots,omitempty"`
-	// Whether a run takes one first, and how many are kept
+	// enabled means each run takes a snapshot first, and keep is the number of snapshots kept.
 	Enabled       bool  `protobuf:"varint,2,opt,name=enabled,proto3" json:"enabled,omitempty"`
 	Keep          int32 `protobuf:"varint,3,opt,name=keep,proto3" json:"keep,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -926,7 +926,7 @@ func (x *RestoreSnapshotRequest) GetFolder() string {
 type TakeSnapshotRequest struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	// Why it is taken, kept with it; taken by hand when empty
+	// Why it is taken, kept with it. Taken by hand when empty
 	Reason        string `protobuf:"bytes,2,opt,name=reason,proto3" json:"reason,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1165,7 +1165,7 @@ func (x *RunRequest) GetPreview() bool {
 	return false
 }
 
-// A step a run took, as a person reads it
+// A step a run took, as a user reads it
 type Line struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Text          string                 `protobuf:"bytes,1,opt,name=text,proto3" json:"text,omitempty"`
@@ -2018,7 +2018,7 @@ func (x *RevertRequest) GetId() string {
 
 type ChangeResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// What became of it, as a person reads it
+	// What became of it, as a user reads it
 	Message       string `protobuf:"bytes,1,opt,name=message,proto3" json:"message,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

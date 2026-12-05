@@ -19,9 +19,6 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
 )
 
-// Longest account of a failed title shown
-const failureChars = 220
-
 // titleParts returns what a title is made from: the typed words with each paste's chip label taken out, and the first paste's text.
 // A message sent with no chip is its own words, with no paste.
 func titleParts(display, text string) (string, string) {
@@ -132,7 +129,7 @@ func (a *Agent) upgradeTitle(ctx context.Context, r *run, store sessions.Store, 
 	title, source, err := sessions.GenerateTitle(ctx, aux, request)
 	if err != nil {
 		log.Warn().Str("session", r.sessionID()).Err(err).Msg("Title generation failed")
-		detail := strs.Fit(strs.Line(maskedFailure(err.Error())), failureChars, "...")
+		detail := strs.Line(maskedFailure(err.Error()))
 		r.mu.Lock()
 		a.notify(r, "⚠ The helper model could not title this session: "+strings.TrimSuffix(cmp.Or(detail, "no reason given"), ".")+
 			". Check its model with /settings session titles.")
@@ -172,8 +169,9 @@ func (a *Agent) titled(r *run, title string) {
 	r.publish(&agentv1.WatchResponse{Event: &agentv1.WatchResponse_Title{Title: title}})
 }
 
-// Tells the watchers of each session this process runs the titles changed in the store, whoever changed them, such as a person renaming
-// the session from the sessions list, until icebath closes
+// followTitles shows each running session's watchers the title changes in the store, whoever made them, such as a user renaming the
+// session from the sessions list, until icebath closes. A session that a compression just continued gave its title to its
+// continuation, which its run moves to a moment later, so the title the run's windows show is never cleared in between.
 func (a *Agent) followTitles() {
 	store, err := a.store()
 	if err != nil {
@@ -194,7 +192,7 @@ func (a *Agent) followTitles() {
 				runs = slices.DeleteFunc(runs, func(r *run) bool { return !slices.Contains(ids, r.sessionID()) })
 			}
 			for _, r := range runs {
-				if session, err := store.Get(a.ctx, r.sessionID()); err == nil {
+				if session, err := store.Get(a.ctx, r.sessionID()); err == nil && session.GetEndReason() != sessions.EndCompression {
 					a.titled(r, session.GetTitle())
 					// A surface changed in the store, such as by a hand-over to a chat app, is the run's too
 					a.surfaced(r, surfaceOf(session))

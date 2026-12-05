@@ -13,13 +13,6 @@ import (
 // Heading of the card of tasks a reply shows its tool calls on
 const taskHeading = "icebath is working"
 
-// Most tasks a card shows, the newest, and most characters of what a task says and of what its call works on
-const (
-	tasksShown   = 8
-	taskTitled   = 120
-	taskSubjects = 64
-)
-
 // What a Tasker says of a chat it has no place for a card of tasks in, such as a chat of Slack outside a thread: the card shows as text
 // there only where the profile shows tool progress in the chats of the app, as any other card the connection could not show does always
 var ErrNoCard = errors.New("This chat can't show a task card.")
@@ -39,10 +32,10 @@ type card struct {
 	text   bool
 }
 
-// Shows the tool calls of the reply under way on its card of tasks, where the connection shows such cards and the profile asks for them:
-// a call that started is added as running, and one that ended is marked done or failed. Calls heard outside a reply, as the session's
-// transcript is read out to a chat that starts following it, are no work under way, and a reply that may be left out shows no card. A
-// card the connection could not show goes on as text, as ErrNoCard says
+// tasked shows the current reply's tool calls on its task card, when the connection shows task cards and the profile asks for them: a
+// started call is added as running, and an ended call is marked done or failed. Calls that arrive outside a reply, such as when a chat
+// starts following a session and its transcript is replayed, are not current work, and a reply that may be left out has no card. A card the
+// connection could not show continues as text, as described for ErrNoCard.
 func (g *Gateway) tasked(ctx context.Context, f *follow, calls []Call) {
 	if !f.replying {
 		return
@@ -74,7 +67,7 @@ func (g *Gateway) tasked(ctx context.Context, f *follow, calls []Call) {
 			c.tasks[at].Status = TaskDone
 		}
 	}
-	shown := slices.Clone(c.tasks[max(0, len(c.tasks)-tasksShown):])
+	shown := slices.Clone(c.tasks)
 	if c.failed {
 		if c.text {
 			g.cardText(ctx, f, shown)
@@ -139,8 +132,8 @@ func (g *Gateway) carded(f *follow) *card {
 	return &card{tasker: tasker, chat: chat}
 }
 
-// Settles the card of tasks of the reply that ended, or that the chat stopped hearing of, where it was shown, and readies the chat for
-// the next reply
+// untask settles a reply's task card when the reply ended or the chat stopped following it, if the card was shown, and readies the chat for
+// the next reply.
 func (g *Gateway) untask(ctx context.Context, f *follow) {
 	c := f.card
 	f.card, f.replying = nil, false
@@ -150,13 +143,13 @@ func (g *Gateway) untask(ctx context.Context, f *follow) {
 	c.tasker.TasksDone(ctx, c.chat)
 }
 
-// What a task says of a tool call: the title the tool is shown by, its name where the host knows no such tool, and what the call works
-// on after it
+// taskTitle returns a task's title for a tool call: the tool's label, or "Tool" when the host does not know the tool, then the call's full
+// subject.
 func (g *Gateway) taskTitle(call Call) string {
 	def, _ := g.toolOf(call.Tool)
 	title := strs.Filled(def.Label(), "Tool")
-	if subject := strs.Clip(def.SubjectOf(call.Arguments), taskSubjects); subject != "" {
+	if subject := def.SubjectOf(call.Arguments); subject != "" {
 		title += " · " + subject
 	}
-	return strs.Clip(title, taskTitled)
+	return title
 }

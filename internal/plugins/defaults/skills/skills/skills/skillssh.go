@@ -327,6 +327,7 @@ func parseDetail(canonical, html string) *detail {
 		if at < 0 {
 			continue
 		}
+		// The verdict is looked for in the 500 characters after the audit's link, which nobody reads
 		if match := auditVerdict.FindStringSubmatch(strs.Head(html[at:], 500)); match != nil {
 			d.SecurityAudits[audit] = strs.Capital(strings.ToLower(match[1]))
 		}

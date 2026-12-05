@@ -166,5 +166,5 @@ func continued(ctx context.Context, conn *connect.Client, service sessionsv1conn
 			return response.GetSession(), nil
 		}
 	}
-	return nil, errors.New("There is no session to continue yet. Run icebath to start one, or icebath sessions list to see your sessions.")
+	return nil, errors.New("There is no session to continue. Run icebath to start a session, or icebath sessions list to see your sessions.")
 }

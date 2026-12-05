@@ -39,7 +39,7 @@ func (r report) Sections(ctx context.Context, ask status.Ask) []status.Section {
 	}
 	where := "on this computer"
 	if placed.Where == botdesktop.Terminal {
-		where = "in the sandbox of " + placed.Backend
+		where = "in the " + placed.Backend + " sandbox"
 	}
 	switch {
 	case !standing.Supported:

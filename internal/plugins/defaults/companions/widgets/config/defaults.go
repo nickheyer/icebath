@@ -87,7 +87,7 @@ func Register(cfg *config.Config) {
 	cfg.Register(config.Sections{{
 		Key:      Key,
 		Title:    "Widgets",
-		About:    "Weather and price widgets beside the window",
+		About:    "Weather and price ticker",
 		Group:    config.GroupApp,
 		Order:    32,
 		Settings: append(settings, perSource()...),

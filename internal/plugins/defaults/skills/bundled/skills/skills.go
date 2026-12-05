@@ -25,7 +25,8 @@ func Register(registry *skills.Registry) {
 	registry.Register(source{files: skills.Archive(archive)})
 }
 
-// The bundled skills, from the folder the profile names instead when it names one that is there
+// Sources returns the bundled skills, or the skills in the folder set by the profile's bundled skills path instead. It returns nil when
+// that path is not a folder
 func (s source) Sources(cfg *config.Config) []skills.Source {
 	if dir := strings.TrimSpace(cfg.GetString(bundledconfig.Path)); dir != "" {
 		if !fsx.IsDir(dir) {

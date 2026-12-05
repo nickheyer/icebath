@@ -1,7 +1,4 @@
-// Bringing in the setup of another agent program, such as Claude Code, Codex or OpenClaw: finding it on this computer, the plan of what of
-// it can come and what it would change, the import through the doors of the features that take each thing, the record that sees a source
-// change and brings it in again, and the undo. The programs are brought by importer plugins, the things they hold are taken in by the
-// features that own them, and the host names none of them
+// Bringing in the setup of another agent program (Claude Code, Codex, OpenClaw, ...)
 package migrate
 
 import (
@@ -189,7 +186,8 @@ type Registrant interface {
 	Sources() []Source
 }
 
-// Registrant whose feature takes in things of other agents' setups. One that only lands returns no sources
+// Taker is a registrant with a feature that imports items from other agents' setups. A registrant that only imports items returns an
+// empty source list.
 type Taker interface {
 	Takes() []Lander
 }

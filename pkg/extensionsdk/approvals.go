@@ -99,7 +99,7 @@ type ApprovalPrompt struct {
 	Deadline time.Time
 	// The smart reviewer judged it dangerous, so allowing it overrides that verdict
 	SmartDenied bool
-	// Changes to files the action makes, none for an action that changes no file
+	// Edits lists the action's file changes. It is empty when the action does not change any files
 	Edits []ApprovalEdit
 	// Session it is asked in, its profile, and where the session runs, such as tui or telegram
 	Session string

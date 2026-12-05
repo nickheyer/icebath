@@ -20,7 +20,7 @@ func (specs) Specs() []provider.Spec {
 		Backoff:            backoff,
 		Native:             provider.Unprefixed,
 		DisplayName:        zaiconfig.Title,
-		Description:        "GLM models from Zhipu AI, with a Z.AI API key",
+		Description:        "GLM models from Zhipu AI",
 		SignupURL:          "https://z.ai/",
 		BaseURL:            zaiconfig.BaseURL,
 		BaseURLEnv:         zaiconfig.BaseURLEnv,

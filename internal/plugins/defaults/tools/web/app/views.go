@@ -10,15 +10,12 @@ import (
 	toolsapp "github.com/nickheyer/icebath/v2/internal/tools/app"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 	"github.com/nickheyer/icebath/v2/pkg/ui/render"
+	"github.com/nickheyer/icebath/v2/pkg/ui/space"
 	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
 )
 
-const (
-	// Most rows of the text of a page shown before the rest is counted, of the one page a call read and of each when it read several
-	pageRows, pagesRows = 200, 40
-	// Most rows a result shows open before it folds
-	openRows = 12
-)
+// openRows is the number of rows a result shows open before it folds.
+const openRows = 12
 
 // Views of the web tools
 type results struct{}
@@ -34,8 +31,8 @@ func (results) Views() []toolsapp.View {
 // Text of a web page on one line, escape sequences it carries dropped
 func plain(text string) string { return strs.Line(ansi.Strip(text)) }
 
-// What the search found, each hit its title, its address and its snippet
-func searched(call toolsapp.Call, _ int, look theme.Theme) *toolsapp.Shown {
+// searched returns a numbered list of the search hits at the width: each hit's title, address and snippet, set under its number.
+func searched(call toolsapp.Call, width int, look theme.Theme) *toolsapp.Shown {
 	var r struct {
 		Success bool   `json:"success"`
 		Error   string `json:"error"`
@@ -67,15 +64,14 @@ func searched(call toolsapp.Call, _ int, look theme.Theme) *toolsapp.Shown {
 	for i, hit := range r.Data.Web {
 		address := plain(hit.URL)
 		title := strs.Filled(plain(hit.Title), address)
-		number := strconv.Itoa(i+1) + ". "
-		under := strings.Repeat(" ", len(number))
-		shown.Rows = append(shown.Rows, render.Heading(number+title, look))
+		lines := []string{render.Heading(title, look)}
 		if address != "" && address != title {
-			shown.Rows = append(shown.Rows, under+render.Dim(address, look))
+			lines = append(lines, render.Dim(address, look))
 		}
 		if about := plain(hit.Description); about != "" {
-			shown.Rows = append(shown.Rows, under+about)
+			lines = append(lines, about)
 		}
+		shown.Rows = append(shown.Rows, render.Item(render.Heading(strconv.Itoa(i+1)+".", look), lines, width)...)
 	}
 	shown.Open = len(shown.Rows) <= openRows
 	return shown
@@ -136,26 +132,38 @@ func extracted(call toolsapp.Call, _ int, look theme.Theme) *toolsapp.Shown {
 		if one.Error != "" {
 			return &toolsapp.Shown{Head: render.Bad(strs.Full(plain(one.Error)), look)}
 		}
-		rows, lines := pageText(one.Content, pageRows, look)
-		head := render.Dim(strs.Count(lines, "line"), look)
+		text := pageText(one.Content, look)
+		head := render.Dim(strs.Count(text.lines, "line"), look)
 		if title := plain(one.Title); title != "" {
 			head = render.Heading(title, look) + render.Dim(" · ", look) + head
 		}
-		return &toolsapp.Shown{Head: head, Rows: rows, Open: len(rows) <= openRows}
+		shown := &toolsapp.Shown{Head: head, Rows: text.rows, Open: len(text.rows) <= openRows}
+		if text.stored != "" {
+			shown.Kept, shown.Open = []toolsapp.KeptText{{Path: text.stored, To: len(text.rows)}}, false
+		}
+		return shown
 	}
 	failed := 0
 	shown := &toolsapp.Shown{}
 	for _, got := range r.Results {
+		// Each page is a block a gap apart from the one before, with its text nested under its name
+		if len(shown.Rows) > 0 {
+			shown.Rows = append(shown.Rows, make([]string, space.Gap)...)
+		}
 		name := render.Heading(strs.Filled(plain(got.Title), plain(got.URL)), look)
 		if got.Error != "" {
 			failed++
-			shown.Rows = append(shown.Rows, name, "  "+render.Bad(strs.Full(plain(got.Error)), look))
+			shown.Rows = append(shown.Rows, name, render.Nested(1, render.Bad(strs.Full(plain(got.Error)), look)))
 			continue
 		}
-		rows, lines := pageText(got.Content, pagesRows, look)
-		shown.Rows = append(shown.Rows, name+render.Dim(" · "+strs.Count(lines, "line"), look))
-		for _, row := range rows {
-			shown.Rows = append(shown.Rows, "  "+row)
+		text := pageText(got.Content, look)
+		shown.Rows = append(shown.Rows, name+render.Dim(" · "+strs.Count(text.lines, "line"), look))
+		from := len(shown.Rows)
+		for _, row := range text.rows {
+			shown.Rows = append(shown.Rows, render.Nested(1, row))
+		}
+		if text.stored != "" {
+			shown.Kept = append(shown.Kept, toolsapp.KeptText{Path: text.stored, From: from, To: len(shown.Rows)})
 		}
 	}
 	head := strs.Count(len(r.Results), "page")
@@ -166,9 +174,17 @@ func extracted(call toolsapp.Call, _ int, look theme.Theme) *toolsapp.Shown {
 	return shown
 }
 
-// Rows of the text of a page, at most keep of its lines with the middle a cut left out marked, the rest counted, and where the whole of
-// it is when it was cut to fit. And how many lines it came with
-func pageText(content string, keep int, look theme.Theme) ([]string, int) {
+// pageLines is a page's text in a view: its rows, how many lines the model got, and the page's kept file when the model got only part.
+type pageLines struct {
+	rows   []string
+	lines  int
+	stored string
+}
+
+// pageText returns every line of the page text that the model got. Where the model got only part, the left-out middle's marker shows as a
+// dim line, and the page's kept file is named so the window shows it in full once the fold opens. A page cut with no kept file ends in
+// one plain line saying only part was kept.
+func pageText(content string, look theme.Theme) pageLines {
 	cut, stored := false, ""
 	if at := strings.LastIndex(content, "\n"+webtools.Truncated+"\n"); at >= 0 {
 		for line := range strings.SplitSeq(content[at:], "\n") {
@@ -179,21 +195,15 @@ func pageText(content string, keep int, look theme.Theme) ([]string, int) {
 		content, cut = content[:at], true
 	}
 	lines := toolsapp.Text(content)
-	rows := make([]string, 0, min(len(lines), keep)+2)
-	for _, line := range lines[:min(len(lines), keep)] {
+	rows := make([]string, 0, len(lines)+1)
+	for _, line := range lines {
 		if line == webtools.Omitted {
-			line = render.Dim(look.Glyphs.Ellipsis, look)
+			line = render.Dim("The page's middle is left out here.", look)
 		}
 		rows = append(rows, line)
 	}
-	if len(lines) > keep {
-		rows = append(rows, render.Dim(strs.Count(len(lines)-keep, "more line"), look))
+	if cut && stored == "" {
+		rows = append(rows, render.Dim("Only part of this page was kept.", look))
 	}
-	switch {
-	case cut && stored != "":
-		rows = append(rows, render.Dim("Cut to fit. The whole page is in "+stored, look))
-	case cut:
-		rows = append(rows, render.Dim("Cut to fit", look))
-	}
-	return rows, len(lines)
+	return pageLines{rows: rows, lines: len(lines), stored: stored}
 }

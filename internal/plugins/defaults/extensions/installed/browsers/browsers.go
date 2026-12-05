@@ -25,7 +25,6 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/profile"
 	"github.com/nickheyer/icebath/v2/internal/uninstall"
 	protocolv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/extensions/protocol/v1"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // Kind of the browsers of extensions, as a call names it
@@ -34,7 +33,7 @@ var kind = extensions.KindOf(&protocolv1.BrowserService{})
 // Word of the grants of a manifest whose extension brings browsers, and what one may do, as the user is told
 const (
 	grant = "browser"
-	trust = "Runs the browsers the agent drives: it sees every page the agent opens and what is typed into them."
+	trust = "Runs the agent's browsers, so it sees every page the agent opens and everything typed into those pages."
 )
 
 // Longest the opening of a browser may take, and a quick call: a close, how it stands, whether it holds a page, a script run on one
@@ -181,7 +180,7 @@ func (s *services) create(ctx context.Context, cfg *config.Config, at site, task
 		return nil, fmt.Errorf("The extension %s did not open a browser: %w", at.from, err)
 	}
 	if opened.GetDevtools() == "" {
-		return nil, fmt.Errorf("The extension %s opened a browser with no DevTools address to drive it through.", at.from)
+		return nil, fmt.Errorf("The extension %s opened a browser without a DevTools address, so the browser can't be driven.", at.from)
 	}
 	session := &browser.Session{ID: opened.GetId(), Name: cmp.Or(opened.GetName(), browser.SessionName(task)), CDP: opened.GetDevtools(),
 		Features: maps.Clone(opened.GetFeatures())}
@@ -198,7 +197,7 @@ func (s *services) close(ctx context.Context, cfg *config.Config, at site, id st
 	s.counted(cfg.Profile(), at.extension+"/"+id, false)
 	var closed protocolv1.Ready
 	if err := s.call(ctx, cfg, at, &protocolv1.BrowserClose{Id: id}, &closed, quick); err != nil {
-		warn(cfg.Profile(), at.from, err, "The extension of a browser did not close one of its browsers")
+		warn(cfg.Profile(), at.from, err, "An extension's browser could not be closed")
 		return false
 	}
 	return closed.GetOk()
@@ -240,8 +239,9 @@ func (s *services) has(cfg *config.Config, at site, task string) bool {
 // keep it
 func (s *services) evaluate(ctx context.Context, cfg *config.Config, at site, title, task, script string, secret bool) (any, error) {
 	if secret && !at.vetted {
-		return nil, fmt.Errorf("The vault fills no saved account into %s, the browser of the extension %s, as only an extension the catalog lists "+
-			"as official or verified is handed accounts. Fill it yourself there, or have pages open in another browser in /browser.", title, at.from)
+		return nil, fmt.Errorf("The vault did not fill a saved account into %s, the browser from the extension %s, because the vault gives "+
+			"accounts only to extensions the catalog lists as official or verified. Fill it in yourself there, or choose another browser for "+
+			"pages in /browser.", title, at.from)
 	}
 	var value protocolv1.BrowserValue
 	if err := s.call(ctx, cfg, at, &protocolv1.BrowserEvaluate{Task: task, Script: script, Secret: secret}, &value, quick); err != nil {
@@ -252,7 +252,7 @@ func (s *services) evaluate(ctx context.Context, cfg *config.Config, at site, ti
 	}
 	var out any
 	if err := json.Unmarshal(value.GetJson(), &out); err != nil {
-		return nil, fmt.Errorf("The extension %s answered a value that is no JSON: %w", at.from, err)
+		return nil, fmt.Errorf("The extension %s returned a value that is not valid JSON: %w", at.from, err)
 	}
 	return out, nil
 }
@@ -279,7 +279,7 @@ type counts struct {
 }
 
 func (c counts) Metrics() []monitoring.Metric {
-	return []monitoring.Metric{{Name: "icebath.extensions.browser.sessions", About: "Browsers the browser services of extensions keep open now",
+	return []monitoring.Metric{{Name: "icebath.extensions.browser.sessions", About: "Open extension browsers, per profile",
 		Unit: "{session}", Kind: monitoring.Gauge, Labels: []monitoring.Label{{Name: "profile", Opaque: true}}, Read: c.open}}
 }
 
@@ -294,15 +294,15 @@ func (c counts) open(context.Context) []monitoring.Point {
 	return out
 }
 
-// Longest the extensions of one profile take to start and list what their browsers left open
+// listWait limits how long one profile's extensions may take to start and list the browsers they left open.
 const listWait = 30 * time.Second
 
 type left struct {
 	services *services
 }
 
-// Browsers the services the extensions of every profile bring left open that outlive icebath, each as its extension lists it, which cost
-// while they run: closed when the program goes
+// Leftovers returns the browsers that every profile's extension browser services left open and that outlive icebath, in each extension's
+// own list. They cost money while they run, and each is closed when the program is removed.
 func (l left) Leftovers(ctx context.Context, cfg *config.Config) []uninstall.Leftover {
 	names, err := profile.Names(cfg)
 	if err != nil {
@@ -321,15 +321,15 @@ func (l left) Leftovers(ctx context.Context, cfg *config.Config) []uninstall.Lef
 				at := site{extension: e.Name, key: item.Key, from: e.Title(), vetted: e.Vetted()}
 				var found protocolv1.BrowserLeftovers
 				if err := guest.Call(listing, kind, item.Key, &protocolv1.BrowserLeft{}, &found, listWait); err != nil {
-					out = append(out, uninstall.Leftover{Title: "Browsers left open", Where: "The extension " + at.from, Part: uninstall.Program,
-						Profile: name, Kept: "The extension did not list the browsers it left open, so they could not be looked at: " +
-							strs.Full(err.Error())})
+					warn(name, at.from, err, "An extension's open browsers could not be listed for an uninstall")
+					out = append(out, uninstall.Leftover{Title: "Extension browsers", Where: at.from, Part: uninstall.Program, Profile: name,
+						Kept: "The extension did not answer, so they were not checked."})
 					continue
 				}
 				for _, one := range found.GetLeftovers() {
 					id := one.GetId()
-					out = append(out, uninstall.Leftover{Title: cmp.Or(strings.TrimSpace(one.GetTitle()), "Browser left open"),
-						Where: cmp.Or(strings.TrimSpace(one.GetWhere()), "The extension "+at.from), Part: uninstall.Program, Profile: name,
+					out = append(out, uninstall.Leftover{Title: cmp.Or(strings.TrimSpace(one.GetTitle()), "Extension browser"),
+						Where: cmp.Or(strings.TrimSpace(one.GetWhere()), at.from), Part: uninstall.Program, Profile: name,
 						Runs: true, Remove: func(ctx context.Context) error {
 							return l.services.call(ctx, settings, at, &protocolv1.BrowserRemove{Id: id}, nil, quick)
 						}})

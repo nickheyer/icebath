@@ -46,6 +46,9 @@ type Platform struct {
 	// Most buttons one message there carries, no limit when zero: a question with more choices lists them in a menu where the app has
 	// Lists, otherwise numbers each in the text for an answer by its number
 	MostButtons int
+	// LongestLabel is the most characters a button or a list choice shows there. A question with a longer choice numbers every choice in
+	// the text, so no choice is cut. It is zero when the app has no label limit.
+	LongestLabel int
 	// People can pick one of a list of choices that opens under a message, such as a select menu, which Outgoing.List fills
 	Lists bool
 	// The same three as the settings of a profile have them, for an app that draws choices for some profiles alone, such as one whose

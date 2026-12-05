@@ -204,7 +204,7 @@ func (p *pool) failedRefresh(ctx context.Context, server, route string, err erro
 		}
 		return nil
 	}); cerr != nil {
-		p.warnEvents(server, "keeping a failed refresh of "+route+" failed", cerr)
+		p.warnEvents(server, "saving the failed refresh for "+route+" failed", cerr)
 	}
 	p.warnEvents(server, fmt.Sprintf("refreshing event subscription %s failed (attempt %d, next in %s)", route, tries, strs.Span(wait)), err)
 	return retry

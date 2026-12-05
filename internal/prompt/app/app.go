@@ -3,6 +3,7 @@ package app
 
 import (
 	"cmp"
+	"strings"
 
 	tea "charm.land/bubbletea/v2"
 	"connectrpc.com/connect/v2"
@@ -81,7 +82,9 @@ func (p *page) open() tea.Cmd {
 		Key:     Screen,
 		Context: cards.HubContext,
 		Primary: "hub.use",
-		Intro:   p.intro,
+		// The intro is static and the sizes sit in the frame's trailer, so no row moves when the size is read
+		Intro:   func() []string { return []string{"Text sent to each new session before your first message."} },
+		Status:  p.status,
 		Columns: []render.Column{{Flex: 1}, {Right: true}, {Right: true}},
 		Rows:    p.table,
 		Group:   func(i int) string { return p.rows[i].group },
@@ -106,20 +109,16 @@ func (p *page) open() tea.Cmd {
 	return tea.Batch(p.kit.WM.ShowOverlay(p.hub), p.read())
 }
 
-// What a session here is sent in all: its instructions in bytes and characters, and the descriptions of its tools. Why it could not be
-// read, and nothing while it is read, whose spinner shows in place of the rows
-func (p *page) intro() []string {
+// status returns the frame's trailer: the model, the total size a session here is sent, its instructions in bytes and characters, and its
+// tool descriptions. It is empty while the size is read, and after a failed read, because a toast says why it failed.
+func (p *page) status() string {
 	size := p.size
-	switch {
-	case p.failure != nil:
-		return []string{render.Dim(tui.Reason(p.failure), p.kit.Env.Theme)}
-	case size == nil:
-		return nil
+	if size == nil {
+		return ""
 	}
-	return []string{"A new session here with " + cmp.Or(size.GetModel(), "no model set") + " is sent " + strs.Size(float64(size.GetBytes()+
-		size.GetToolBytes())) + " before your first message: " + strs.Size(float64(size.GetBytes())) + " of instructions in " +
-		strs.Counted(float64(size.GetChars()), "characters") + ", and " + strs.Size(float64(size.GetToolBytes())) + " describing " +
-		strs.Count(int(size.GetTools()), "tool") + "."}
+	return strings.Join([]string{cmp.Or(size.GetModel(), "No model set"), strs.Size(float64(size.GetBytes()+size.GetToolBytes())) + " in all",
+		strs.Size(float64(size.GetBytes())) + " of instructions in " + strs.Counted(float64(size.GetChars()), "characters"),
+		strs.Size(float64(size.GetToolBytes())) + " for " + strs.Count(int(size.GetTools()), "tool")}, " · ")
 }
 
 // Cells of the rows, made again only once the size read, the surface or the style changed. Otherwise the very cells made before, which the
@@ -193,6 +192,9 @@ func (p *page) read() tea.Cmd {
 			}
 			p.size, p.failure = response, err
 			p.list.Refresh()
+			if err != nil {
+				return p.hub.Fail(tui.Reason(err))
+			}
 			return nil
 		}
 	})

@@ -21,7 +21,8 @@ type notice struct {
 	at      time.Time
 }
 
-// Notices by profile with a read mark per reader, so each window shows each notice once and a command never takes one from a window
+// Notices stores notices per profile with a read mark per reader, so each window shows each notice once and a command never consumes a
+// window's notice
 type Notices struct {
 	mu    sync.Mutex
 	next  uint64

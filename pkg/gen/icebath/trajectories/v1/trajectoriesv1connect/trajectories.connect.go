@@ -120,7 +120,7 @@ type TrajectoriesServiceClient interface {
 	Files(context.Context, *v1.FilesRequest) (*v1.FilesResponse, error)
 	// Turns saving each session's trajectory on or off for the profile
 	Save(context.Context, *v1.SaveRequest) (*v1.ChangeResponse, error)
-	// Sends a file of trajectories to the person's Hugging Face dataset of trajectories, what must not leave this computer masked
+	// Sends a file of trajectories to the user's Hugging Face dataset of trajectories, what must not leave this computer masked
 	Upload(context.Context, *v1.UploadRequest) (*v1.UploadResponse, error)
 	// Starts a compression of a file or a folder of trajectories to the token budget
 	Compress(context.Context, *v1.CompressRequest) (*v1.JobResponse, error)
@@ -151,7 +151,7 @@ type TrajectoriesServiceHandler interface {
 	Files(context.Context, *v1.FilesRequest) (*v1.FilesResponse, error)
 	// Turns saving each session's trajectory on or off for the profile
 	Save(context.Context, *v1.SaveRequest) (*v1.ChangeResponse, error)
-	// Sends a file of trajectories to the person's Hugging Face dataset of trajectories, what must not leave this computer masked
+	// Sends a file of trajectories to the user's Hugging Face dataset of trajectories, what must not leave this computer masked
 	Upload(context.Context, *v1.UploadRequest) (*v1.UploadResponse, error)
 	// Starts a compression of a file or a folder of trajectories to the token budget
 	Compress(context.Context, *v1.CompressRequest) (*v1.JobResponse, error)

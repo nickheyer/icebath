@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/memory"
@@ -33,8 +34,10 @@ const (
 	// Shortest message worth a query or a curate, and shortest answer worth handing on
 	shortest       = 10
 	shortestAnswer = 20
-	// Most of an answer the model is handed
+	// The model's context budget, in characters, for a search's answer: a longer answer is cut and ends with Cut
 	answerChars = 8000
+	// Linux's limit for one program argument (MAX_ARG_STRLEN, 128 KiB). A query or a curated text is one argument to brv
+	argumentBytes = 128<<10 - 1
 )
 
 // Names of the tools of ByteRover
@@ -121,10 +124,10 @@ func (k kinds) Kinds() []memory.Kind {
 		Settings: []string{byteroverconfig.APIKey, byteroverconfig.AutoExtract},
 		Tools: []tools.Def{
 			tool(Query, "ByteRover search", "Search the ByteRover knowledge tree", "Search the ByteRover knowledge tree for what "+
-				"earlier sessions learned: memories, knowledge of projects, decisions and patterns. Use it for any question past context "+
+				"earlier sessions learned: memories, project knowledge, decisions and patterns. Use it for any question past context "+
 				"would help with.", "query", "What to search for.", tools.ReadOnly, tools.IconSearch),
 			tool(Curate, "ByteRover save", "Save something to the ByteRover knowledge tree", "Keep something worth remembering across "+
-				"sessions in the ByteRover knowledge tree, such as a decision, a fix, a preference of the user or a pattern of a project. "+
+				"sessions in the ByteRover knowledge tree, such as a decision, a fix, a user preference or a project pattern. "+
 				"ByteRover files it where it belongs.", "content", "What to remember.", tools.Mutates, tools.IconRecord),
 			tool(Status, "ByteRover status", "Check the ByteRover knowledge tree", "Check ByteRover: the version of brv, how big the "+
 				"knowledge tree is and whether it is synced to the cloud.", "", "", tools.ReadOnly, tools.IconRead),
@@ -136,7 +139,7 @@ func (k kinds) Kinds() []memory.Kind {
 			return ""
 		},
 		Prompt: func(*config.Config) string {
-			return "# ByteRover memory\nOn: a knowledge tree of what earlier sessions learned. Search it with brv_query, keep what matters " +
+			return "# ByteRover memory\nOn: a knowledge tree of earlier sessions' lessons. Search it with brv_query, keep what matters " +
 				"with brv_curate, and check it with brv_status."
 		},
 		Open: func(cfg *config.Config) (memory.Service, error) {
@@ -160,7 +163,7 @@ type service struct {
 	cfg   *config.Config
 	// Folder of the profile's tree, which brv runs in
 	dir string
-	// Curates run one after another, so the tree takes them in order
+	// curating runs curates in sequence, so the tree applies them in order
 	curating sync.Mutex
 	pending  sync.WaitGroup
 }
@@ -191,7 +194,20 @@ func (s *service) run(ctx context.Context, timeout time.Duration, args ...string
 }
 
 func (s *service) query(ctx context.Context, query string) (string, error) {
-	return s.run(ctx, queryTimeout, "query", "--", strs.Head(strings.TrimSpace(query), 5000))
+	return s.run(ctx, queryTimeout, "query", "--", argument(strings.TrimSpace(query)))
+}
+
+// argument gives the text in full as an argument of brv. An argument can't be split, so text over Linux's argumentBytes limit is cut at
+// the limit, on a character boundary, and ends with "...".
+func argument(text string) string {
+	if len(text) <= argumentBytes {
+		return text
+	}
+	text = text[:argumentBytes-len("...")]
+	for !utf8.ValidString(text) {
+		text = text[:len(text)-1]
+	}
+	return text + "..."
 }
 
 // Curates the content in the background, after the curates before it
@@ -202,7 +218,7 @@ func (s *service) curate(content string) {
 	s.pending.Go(func() {
 		s.curating.Lock()
 		defer s.curating.Unlock()
-		_, _ = s.run(context.Background(), curateTimeout, "curate", "--", content)
+		_, _ = s.run(context.Background(), curateTimeout, "curate", "--", argument(content))
 	})
 }
 
@@ -222,7 +238,7 @@ func (s *service) Sync(_ context.Context, _ string, turn memory.Exchange) error 
 	if len([]rune(strings.TrimSpace(turn.User))) < shortest {
 		return nil
 	}
-	s.curate("User: " + strs.Head(turn.User, 2000) + "\nAssistant: " + strs.Head(turn.Assistant, 2000))
+	s.curate("User: " + turn.User + "\nAssistant: " + turn.Assistant)
 	return nil
 }
 
@@ -232,19 +248,19 @@ func (s *service) Ended(context.Context, string, []memory.Exchange) error { retu
 // What the compaction folded away was curated before it, as it was handed to Checkpoint
 func (s *service) Compacted(context.Context, string, []memory.Exchange) error { return nil }
 
-// Curates the last ten messages of the user and the agent a compaction is about to fold away, alpha's pre-compression flush. It hands
-// the summary nothing, and keeps no durable checkpoint
+// Checkpoint curates every user and agent message that a compaction is about to fold away, in full. It adds nothing to the summary, and
+// does not keep a durable checkpoint.
 func (s *service) Checkpoint(_ context.Context, _ string, folding []memory.Exchange, _ bool) (string, error) {
 	var parts []string
 	for _, exchange := range folding {
 		if text := strings.TrimSpace(exchange.User); text != "" {
-			parts = append(parts, "user: "+strs.Head(text, 500))
+			parts = append(parts, "user: "+text)
 		}
 		if text := strings.TrimSpace(exchange.Assistant); text != "" {
-			parts = append(parts, "assistant: "+strs.Head(text, 500))
+			parts = append(parts, "assistant: "+text)
 		}
 	}
-	if parts = parts[max(0, len(parts)-10):]; len(parts) > 0 {
+	if len(parts) > 0 {
 		s.curate("[Pre-compression context]\n" + strings.Join(parts, "\n"))
 	}
 	return "", nil

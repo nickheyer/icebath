@@ -57,7 +57,7 @@ func (screens) Screens(conn *connect.Client) []tui.Screen {
 		Slash:   []string{"proxy"},
 		Usage:   "[@profile]",
 		Actions: actions,
-		Where:   map[string]string{tokensContext: "Stand-in tokens of the key proxy"},
+		Where:   map[string]string{tokensContext: "Key proxy stand-in tokens"},
 		Pickers: map[string]tui.Picker{ironconfig.Proxy: {
 			Open: func(kit *tui.Kit, hub *cards.Hub, ask tui.Ask) tea.Cmd {
 				return (&page{kit: kit, hub: hub, service: service, settings: settings, profile: ask.Profile}).open()
@@ -149,7 +149,6 @@ func (p *page) open() tea.Cmd {
 		Key:     "proxy",
 		Context: cards.HubContext,
 		Primary: "hub.use",
-		Intro:   p.intro,
 		Columns: configapp.Columns,
 		Rows: func() [][]string {
 			shown = p.rows()
@@ -165,7 +164,8 @@ func (p *page) open() tea.Cmd {
 			}
 			return ""
 		},
-		Detail: func(i int) []string { return p.detail(shown[i], p.list.Cut(i, 2)) },
+		Detail: func(i int) []string { return p.detail(shown[i]) },
+		Facts:  func(i int) []render.Fact { return p.options.Facts(shown[i].setting) },
 		Empty:  func() string { return tui.Waiting(p.loaded, p.err, "") },
 		Free:   map[string]bool{"hub.refresh": true},
 		Hints: func(_ *cards.List, i int) []wm.Hint {
@@ -214,7 +214,7 @@ func (p *page) open() tea.Cmd {
 				case r.reload:
 					return p.reload()
 				case r.rules:
-					return tea.Batch(clip.Copy(p.status.GetConfig()), p.hub.Done("Copied the path of the rules file."))
+					return tea.Batch(clip.Copy(p.status.GetConfig()), p.hub.Done("Copied the rules file path."))
 				case r.again:
 					return p.turn(&egressv1.TurnRequest{On: true, Again: true, Stopped: p.stays}, "Setup")
 				case r.rotate:
@@ -258,20 +258,6 @@ func (p *page) running() bool { return p.status.GetPid() != 0 && p.status.GetLis
 // Whether the proxy is set up: its settings file, certificate and tokens written
 func (p *page) configured() bool {
 	return p.status.GetConfig() != "" && p.status.GetAuthority() != "" && len(p.status.GetMappings()) > 0
-}
-
-// What the page is, then while the keys are hidden but something keeps the proxy from hiding them, what and what to do
-func (p *page) intro() []string {
-	t := p.kit.Env.Theme
-	lines := []string{"Keeps your API keys out of Docker sandboxes."}
-	switch {
-	case !p.loaded || p.err != nil || !p.on():
-	case !p.configured():
-		lines = append(lines, render.Warm("The proxy is not set up, so Docker sandboxes can't start. Setup sets it up.", t))
-	case !p.running():
-		lines = append(lines, render.Warm("The proxy is not running, so Docker sandboxes can't start. Start starts it.", t))
-	}
-	return lines
 }
 
 func (p *page) rows() []row {
@@ -341,7 +327,7 @@ func (p *page) cells(r row) []string {
 }
 
 // Lines under the rows about the row in hand
-func (p *page) detail(r row, cut bool) []string {
+func (p *page) detail(r row) []string {
 	t := p.kit.Env.Theme
 	switch {
 	case r.hide && p.on() && p.running():
@@ -351,7 +337,7 @@ func (p *page) detail(r row, cut bool) []string {
 		return []string{"Docker sandboxes reach providers through the proxy, which puts your real keys in on the way out.",
 			render.Dim("Turning it off stops the proxy.", t)}
 	case r.hide:
-		return []string{"Send the traffic of Docker sandboxes through a proxy on this computer that puts your real API keys in on the way out, " +
+		return []string{"Send Docker sandbox traffic through a proxy on this computer that adds your real API keys on the way out, " +
 			"so a sandbox never holds them.", render.Dim("Turning it on sets the proxy up first, on a page that shows how it goes.", t)}
 	case r.start:
 		return []string{"Start the proxy with the settings it was set up with, so Docker sandboxes can start."}
@@ -364,10 +350,10 @@ func (p *page) detail(r row, cut bool) []string {
 	case r.rules:
 		return []string{"The rules the proxy follows, which you may edit by hand."}
 	case r.again:
-		return []string{"Make tokens for the providers you added since, and write the settings of the proxy again.",
+		return []string{"Make tokens for the providers you added since, and rewrite the proxy settings.",
 			render.Dim("Tokens you have are kept, so running sandboxes keep working.", t)}
 	case r.rotate:
-		return []string{"Make a new token for every provider, and write the settings of the proxy again.",
+		return []string{"Make a new token for every provider, and rewrite the proxy settings.",
 			render.Dim("Running sandboxes hold the old tokens, so they must restart.", t)}
 	case r.starts:
 		return []string{"Whether setting the proxy up starts it once the setup is done.", render.Dim("Off leaves the proxy stopped.", t)}
@@ -375,24 +361,26 @@ func (p *page) detail(r row, cut bool) []string {
 		return []string{"The stand-in token sandboxes hold for each provider key, and the sites it is swapped for on.",
 			render.Dim("They show in part until you show them in full.", t)}
 	case r.setting != nil:
-		return p.options.Detail(r.setting, cut)
+		return p.options.Detail(r.setting)
 	}
 	return nil
 }
 
 // Reads how the proxy stands and the options, then draws the page again and runs said
 func (p *page) load(said func() tea.Cmd) tea.Cmd {
-	return tea.Batch(p.stand(said), p.options.Load(nil))
+	return tea.Batch(p.readState(said), p.options.Load(nil))
 }
 
-// Reads how the proxy stands, then draws the page again and runs said, such as to say what a change came to once the rows show it, while
-// the spinner of the change turns on until then. An answer that comes after the answer of a later read keeps how the later one found it
-func (p *page) stand(said func() tea.Cmd) tea.Cmd {
+// readState reads the proxy's state, then draws the page again and runs said, such as to report a change's outcome once the rows show it,
+// while the change's spinner turns until then. An answer that comes after a later read's answer keeps the later status, and a failed read
+// raises its reason once as a toast.
+func (p *page) readState(said func() tea.Cmd) tea.Cmd {
 	p.asked++
 	asked := p.asked
 	return tui.Async(func() func() tea.Cmd {
 		status, err := p.service.Status(p.kit.Env.Ctx, &egressv1.StatusRequest{Profile: p.profile})
 		return func() tea.Cmd {
+			var cmds []tea.Cmd
 			if asked > p.taken {
 				p.taken = asked
 				p.loaded, p.err = true, err
@@ -400,11 +388,14 @@ func (p *page) stand(said func() tea.Cmd) tea.Cmd {
 					p.status = status
 				}
 				p.list.Refresh()
+				if err != nil {
+					cmds = append(cmds, p.hub.Fail(tui.Reason(err)))
+				}
 			}
-			if said == nil {
-				return nil
+			if said != nil {
+				cmds = append(cmds, said())
 			}
-			return said()
+			return tea.Batch(cmds...)
 		}
 	})
 }
@@ -515,12 +506,6 @@ func (p *page) tokens() tea.Cmd {
 		Context: tokensContext,
 		Shared:  []string{cards.HubContext},
 		Primary: "hub.use",
-		Intro: func() []string {
-			if full {
-				return []string{render.Warm("The tokens show in full. Anyone who sees the screen sees them.", t)}
-			}
-			return []string{"The token a sandbox holds for each provider key, which the proxy swaps for the real key on the way out."}
-		},
 		Columns: []render.Column{{Title: "Variable"}, {Title: "Sites", Flex: 1}, {Title: "Token"}},
 		Rows: func() [][]string {
 			rows := make([][]string, len(mappings))
@@ -564,9 +549,9 @@ func (p *page) start() tea.Cmd {
 		return p.service.Start(p.kit.Env.Ctx, &egressv1.StartRequest{Profile: p.profile})
 	}, func(started *egressv1.StartResponse) tea.Cmd {
 		if refusal := started.GetRefusal(); refusal != "" {
-			return p.stand(func() tea.Cmd { return p.hub.Fail("The proxy did not start. " + refusal + " " + started.GetHint()) })
+			return p.readState(func() tea.Cmd { return p.hub.Fail("The proxy did not start. " + refusal + " " + started.GetHint()) })
 		}
-		return p.stand(func() tea.Cmd {
+		return p.readState(func() tea.Cmd {
 			return p.hub.Done(fmt.Sprintf("The proxy runs as process %d on port %d.", started.GetPid(), started.GetPort()))
 		})
 	})
@@ -578,7 +563,7 @@ func (p *page) stop() tea.Cmd {
 	return tui.Call(p.hub, func() (*egressv1.StopResponse, error) {
 		return p.service.Stop(p.kit.Env.Ctx, &egressv1.StopRequest{Profile: p.profile})
 	}, func(*egressv1.StopResponse) tea.Cmd {
-		return p.stand(func() tea.Cmd { return p.hub.Done("The proxy stopped.") })
+		return p.readState(func() tea.Cmd { return p.hub.Done("The proxy stopped.") })
 	})
 }
 
@@ -596,6 +581,6 @@ func (p *page) reload() tea.Cmd {
 	return tui.Call(p.hub, func() (*egressv1.ReloadResponse, error) {
 		return p.service.Reload(p.kit.Env.Ctx, &egressv1.ReloadRequest{Profile: p.profile})
 	}, func(*egressv1.ReloadResponse) tea.Cmd {
-		return p.stand(func() tea.Cmd { return p.hub.Done("The proxy read its rules again.") })
+		return p.readState(func() tea.Cmd { return p.hub.Done("The proxy read its rules again.") })
 	})
 }

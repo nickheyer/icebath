@@ -382,7 +382,7 @@ func (b *Browser) localDefault(ctx context.Context, cfg *config.Config, port int
 		lines = []string{"Start a browser with remote debugging with this command, then connect again:", command}
 	} else {
 		lines = []string{"No Chrome, Edge, Brave or other Chromium browser was found on this computer.",
-			fmt.Sprintf("Install one, or start one with --remote-debugging-port=%d, then connect again.", launch)}
+			fmt.Sprintf("Install a Chromium browser, start it with --remote-debugging-port=%d, then connect again.", launch)}
 	}
 	lines = append(lines, "The browser is not connected yet.")
 	for _, line := range lines {

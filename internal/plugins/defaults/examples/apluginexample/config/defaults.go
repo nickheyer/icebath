@@ -6,7 +6,7 @@ func Register(cfg *config.Config) {
 	cfg.Register(config.Sections{{
 		Key:   Key,
 		Title: "Example plugin",
-		About: "Shows how a plugin adds settings of its own",
+		About: "Settings template for plugin authors",
 		Settings: []config.Setting{
 			{Key: Greeting, Title: "Greeting", About: "The text the example plugin shows.", Default: "hello"},
 		},

@@ -11,7 +11,7 @@ func Register(cfg *config.Config) {
 		Key:    Key,
 		Global: true,
 		Title:  "Updates",
-		About:  "How icebath finds and installs new versions",
+		About:  "Checks, channels and server restarts",
 		Group:  config.GroupApp,
 		Order:  62,
 		Settings: []config.Setting{

@@ -20,12 +20,13 @@ import (
 // Environment variable naming the handles the guard inherits
 const guardHandlesEnv = "ICEBATH_TTY_GUARD_HANDLES"
 
-// Guard of Windows PowerShell, the handles it inherits named in order: its control lines, its answer, the capture, the real stderr and the
-// console ends. Started in a process group of its own, it hears no console interrupt. A pump in a second runspace reads the capture from
-// the start and holds every byte, the marker the program writes at a clean end cut out and noted as seen, as is the capture's end. After
-// d it waits two seconds at the most for that, shows what it held, passes the rest on and answers. Once the program is gone without a d
-// it writes the undo bytes, puts the console modes back and waits 300 ms at the most for the capture's end before it shows and passes
-// on. It then waits for the capture's end and exits, a line on the real stderr naming whatever failed. A q ends it at once
+// powershellGuard is the Windows PowerShell guard. It inherits handles in this order: its control lines, its answer, the capture, the real
+// stderr and the console ends. It starts in its own process group, so console interrupts do not reach it. A pump in a second runspace reads
+// the capture from the start and buffers every byte, cutting out the marker that the program writes at a clean end and recording that it
+// saw the marker, and it records the capture's end the same way. After d it waits up to two seconds for that, shows the buffered output,
+// forwards the rest and answers. When the program exits without a d, it writes the undo bytes, restores the console modes and waits up to
+// 300 ms for the capture's end before it shows and forwards the output. It then waits for the capture's end and exits, with a line on the
+// real stderr for any failure. A q ends it immediately
 const powershellGuard = `$ErrorActionPreference = 'Stop'
 $handles = ([string]$env:` + guardHandlesEnv + `).Split(',')
 if ($handles.Count -ne 6) { exit 2 }

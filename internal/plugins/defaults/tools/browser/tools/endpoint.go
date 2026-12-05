@@ -145,7 +145,7 @@ func resolveCDP(ctx context.Context, env httpx.Env, endpoint string, said func(s
 		return raw
 	}
 	if ws == "" {
-		log.Warn().Str("endpoint", said(redactEndpoint(version))).Msg("browser: CDP discovery returned no webSocketDebuggerUrl")
+		log.Warn().Str("endpoint", said(redactEndpoint(version))).Msg("browser: CDP discovery did not return a webSocketDebuggerUrl")
 		return raw
 	}
 	return ws

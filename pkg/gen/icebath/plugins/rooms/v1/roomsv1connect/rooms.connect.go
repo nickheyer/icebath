@@ -233,17 +233,17 @@ type RoomsServiceClient interface {
 	Capabilities(context.Context, *v1.CapabilitiesRequest) (*v1.CapabilitiesResponse, error)
 	// Rooms, the one that changed last first, each with how its work stands at a glance
 	List(context.Context, *v1.ListRequest) (*v1.ListResponse, error)
-	// One room: its members, how its work stands, the replies not over yet and what waits on the person
+	// One room: its members, how its work stands, the replies not over yet and what waits on the user
 	State(context.Context, *v1.StateRequest) (*v1.StateResponse, error)
 	// Events of the log of a room after a cursor, oldest first, or its newest ones
 	Log(context.Context, *v1.LogRequest) (*v1.LogResponse, error)
-	// Makes a room that seats profiles of this computer; the room that is there already when it is the same one
+	// Makes a room that seats profiles of this computer. The room that is there already when it is the same one
 	Create(context.Context, *v1.CreateRequest) (*v1.CreateResponse, error)
 	// Gives the room another name
 	Rename(context.Context, *v1.RenameRequest) (*v1.RenameResponse, error)
 	// Disbands the room for good: its work stops, its log stays readable for a time and its id is never used again
 	Disband(context.Context, *v1.DisbandRequest) (*v1.DisbandResponse, error)
-	// Posts a message of the person, which starts a discussion among the members
+	// Posts a message of the user, which starts a discussion among the members
 	Send(context.Context, *v1.SendRequest) (*v1.SendResponse, error)
 	// Keeps a file in the room for a message that is sent next
 	Upload(context.Context, *v1.UploadRequest) (*v1.UploadResponse, error)
@@ -288,17 +288,17 @@ type RoomsServiceHandler interface {
 	Capabilities(context.Context, *v1.CapabilitiesRequest) (*v1.CapabilitiesResponse, error)
 	// Rooms, the one that changed last first, each with how its work stands at a glance
 	List(context.Context, *v1.ListRequest) (*v1.ListResponse, error)
-	// One room: its members, how its work stands, the replies not over yet and what waits on the person
+	// One room: its members, how its work stands, the replies not over yet and what waits on the user
 	State(context.Context, *v1.StateRequest) (*v1.StateResponse, error)
 	// Events of the log of a room after a cursor, oldest first, or its newest ones
 	Log(context.Context, *v1.LogRequest) (*v1.LogResponse, error)
-	// Makes a room that seats profiles of this computer; the room that is there already when it is the same one
+	// Makes a room that seats profiles of this computer. The room that is there already when it is the same one
 	Create(context.Context, *v1.CreateRequest) (*v1.CreateResponse, error)
 	// Gives the room another name
 	Rename(context.Context, *v1.RenameRequest) (*v1.RenameResponse, error)
 	// Disbands the room for good: its work stops, its log stays readable for a time and its id is never used again
 	Disband(context.Context, *v1.DisbandRequest) (*v1.DisbandResponse, error)
-	// Posts a message of the person, which starts a discussion among the members
+	// Posts a message of the user, which starts a discussion among the members
 	Send(context.Context, *v1.SendRequest) (*v1.SendResponse, error)
 	// Keeps a file in the room for a message that is sent next
 	Upload(context.Context, *v1.UploadRequest) (*v1.UploadResponse, error)

@@ -291,8 +291,8 @@ type sending struct {
 	secret string
 }
 
-// Post of the body to the target of the profile, signed with its secret when it has one: icebath's own signature of the body, and the
-// generic one over the time of each try and the body, which a receiver that refuses an event sent again checks
+// delivery prepares the body's post to the profile's target. When the target has a secret, the post includes icebath's body signature,
+// and each try adds the generic signature over the try's time and the body, which receivers check to refuse replayed events
 func delivery(cfg *config.Config, event string, target *Target, body []byte, id string) *sending {
 	headers := map[string]string{"Content-Type": "application/json", "User-Agent": "Icebath-Agent-Outbound-Webhook", "X-Icebath-Event": event,
 		"X-Icebath-Delivery": id}

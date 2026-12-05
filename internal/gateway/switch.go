@@ -14,11 +14,8 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Sessions of a chat listed at once, and the most of a session's last reply shown as a chat goes back to it
-const (
-	earlierShown = 20
-	recapLimit   = 600
-)
+// earlierShown is the number of a chat's most recent sessions that /resume lists.
+const earlierShown = 20
 
 // Word after /resume that lists every session of the profile, for a user who may approve others
 const everySession = "all"
@@ -79,14 +76,14 @@ func (g *Gateway) Resumable(ctx context.Context, cfg *config.Config, session str
 	return out, nil
 }
 
-// Whether the one who wrote may go back to any session of the profile from this chat: an approver of the app, in a chat of their own
+// approver reports whether the writer may go back to any of the profile's sessions from this chat: an app approver, in a direct chat.
 func (g *Gateway) approver(link *Link, r *route, from Person) bool {
 	return cmp.Or(r.chat().Kind, Direct) == Direct && g.access.Approver(link.Config, link.Platform.Name, from.ID)
 }
 
-// What a session is called in a list: its title, or the start of its id when it has none
+// titled returns a session's name in a list: its title, or its id when it has no title.
 func titled(session *sessionsv1.Session) string {
-	return cmp.Or(strings.TrimSpace(session.GetTitle()), "Session "+strs.Head(session.GetId(), 8))
+	return cmp.Or(strings.TrimSpace(session.GetTitle()), "Session "+session.GetId())
 }
 
 // Answers /resume and /sessions typed in the chat a session of the profile talks to, in that chat: with nothing after it, the sessions the
@@ -238,10 +235,11 @@ func listing(listed []*sessionsv1.Session, current string, every bool, held func
 	return b.String()
 }
 
-// The last thing the agent said in the session, as lines after what a chat is told as it goes back there, empty when it said nothing
+// recap returns the agent's full last reply in the session, as lines after the message a chat sees when it goes back there. It is empty
+// when the agent has not replied.
 func (g *Gateway) recap(ctx context.Context, store sessions.Store, session string) string {
 	if said := lastSaid(ctx, store, session); said != "" {
-		return " The last thing said there:\n\n" + strs.Clip(said, recapLimit)
+		return " The last thing said there:\n\n" + said
 	}
 	return ""
 }
@@ -260,22 +258,19 @@ func lastSaid(ctx context.Context, store sessions.Store, session string) string 
 	return ""
 }
 
-// Most of the last thing said in a session that a list of sessions an app shows itself holds
-const resumableLast = 100
-
-// A session a chat can go back to with /resume, as an app shows it in a list of its own, such as Telegram's /topic
+// Resumable is a session a chat can go back to with /resume, for an app that lists sessions its own way, such as Telegram's /topic.
 type Resumable struct {
 	ID, Title string
-	// Messages it holds, and the start of the last thing said in it on one line, empty when nothing was
+	// Messages is its message count, and Last is the agent's full last reply on one line. Last is empty when the agent has not replied.
 	Messages int
 	Last     string
 	// The chat talks to it now, or another chat does, so it goes on here only once that one started over
 	Current, Held bool
 }
 
-// The sessions the user can go back to with /resume in the chat of the connection's app, the one last written in first, as /resume lists
-// them there: on an app with SharedThreads, those of every thread of the user's chat. For an app that lists them its own way, such as
-// with the status of a command of its own. None for a connection no host keeps
+// Resumable returns the sessions the user can go back to with /resume in the connection app's chat, most recently written first, in the
+// /resume order: on an app with SharedThreads, the sessions from every thread in the user's chat. It is for an app that lists them its own
+// way, such as with its own command's status. A connection without a host gets an empty list.
 func (l *Link) Resumable(ctx context.Context, chat Chat, person Person) ([]Resumable, error) {
 	g := l.host
 	if g == nil {
@@ -303,7 +298,7 @@ func (l *Link) Resumable(ctx context.Context, chat Chat, person Person) ([]Resum
 	out := make([]Resumable, 0, len(listed))
 	for _, session := range listed {
 		out = append(out, Resumable{ID: session.GetId(), Title: titled(session), Messages: int(session.GetMessages()),
-			Last: strs.Clip(strs.Line(lastSaid(ctx, store, session.GetId())), resumableLast), Current: session.GetId() == current,
+			Last: strs.Line(lastSaid(ctx, store, session.GetId())), Current: session.GetId() == current,
 			Held: session.GetId() != current && g.held(session.GetId(), r)})
 	}
 	return out, nil

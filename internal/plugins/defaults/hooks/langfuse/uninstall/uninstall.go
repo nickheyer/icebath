@@ -15,17 +15,18 @@ import (
 type left struct {
 	config *config.Config
 	mu     sync.Mutex
-	// Address of the Langfuse each profile sent its traces to, as the last look before an uninstall found them
+	// sent maps each profile to the Langfuse address it sent traces to, as read by the last plan before an uninstall.
 	sent map[string]string
 }
 
-// Langfuse leaves nothing on this computer outside the folders of the profiles. What it sent stays in the user's Langfuse project, which
-// the account of an uninstall says
+// Register adds Langfuse's registrant. Langfuse creates nothing on this computer outside the profile folders. Its traces stay in the
+// user's Langfuse project, which the uninstall's account notes.
 func Register(registry *uninstall.Registry, cfg *config.Config) {
 	registry.Register(&left{config: cfg, sent: map[string]string{}})
 }
 
-// Nothing to remove. The profiles that send traces are noted, so the account names them once their settings are gone
+// Leftovers returns nothing to remove. It notes the profiles that send traces, so the account can mention them after their settings are
+// removed.
 func (l *left) Leftovers(context.Context, *config.Config) []uninstall.Leftover {
 	names, err := profile.Names(l.config)
 	if err != nil {
@@ -41,14 +42,14 @@ func (l *left) Leftovers(context.Context, *config.Config) []uninstall.Leftover {
 	return nil
 }
 
-// Where the traces of the profiles whose data went still are
+// Told returns where the traces of each removed profile remain.
 func (l *left) Told(scope uninstall.Scope) []string {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	var out []string
 	for _, name := range slices.Sorted(maps.Keys(l.sent)) {
 		if scope.Takes(uninstall.Data, name) {
-			out = append(out, "The traces the profile "+name+" sent stay in its Langfuse project at "+l.sent[name]+". Delete them there.")
+			out = append(out, "Traces from profile "+name+" remain in Langfuse at "+l.sent[name]+".")
 		}
 	}
 	return out

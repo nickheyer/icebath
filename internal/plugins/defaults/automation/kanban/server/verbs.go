@@ -96,16 +96,14 @@ type call struct {
 	slash.Given
 }
 
-// Runs the line, the board given over the one in use and over --board in the line. What it answered, or an error the user reads
+// Run runs the line on the board given, which replaces the board in use and --board in the line. It returns the full
+// answer, or an error the user reads. A chat app splits a long answer into several messages.
 func (v *Verbs) Run(ctx context.Context, from From, slug, line string) (string, error) {
 	said, err := v.answered(ctx, from, slug, line)
-	if !from.Chat {
+	if !from.Chat || err != nil {
 		return said, err
 	}
-	if err != nil {
-		return "", errors.New(clipped(err.Error()))
-	}
-	return clipped(cmp.Or(strings.TrimSpace(said), "(no output)")), nil
+	return cmp.Or(strings.TrimSpace(said), "(no output)"), nil
 }
 
 // What the line answers, uncut

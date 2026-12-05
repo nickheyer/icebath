@@ -12,12 +12,8 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
 )
 
-const (
-	// Most rows of what a page script printed shown before the rest is counted
-	outputRows = 200
-	// Most rows a result shows open before it folds
-	openRows = 12
-)
+// openRows is the number of rows a result shows open before it folds.
+const openRows = 12
 
 // Views of the browser tools
 type views struct{}
@@ -65,7 +61,8 @@ type ran struct {
 	Real       string `json:"real_profile_unavailable"`
 }
 
-// The screenshot the script took, what it printed, and why it stopped when it failed: the last line of its errors, never their trace
+// execResult shows the screenshot the script took and every line it printed. A script that failed is headed by the last line of its errors,
+// and every line of its errors follows what it printed.
 func (v views) execResult(call toolsapp.Call, width int, look theme.Theme) *toolsapp.Shown {
 	var r ran
 	if !call.Decode(&r) {
@@ -75,8 +72,9 @@ func (v views) execResult(call toolsapp.Call, width int, look theme.Theme) *tool
 	data, _, _ := generation.Inline(call.Display)
 	picture := toolsapp.PictureOf(data, r.Screenshot, 0)
 	shown := &toolsapp.Shown{Pictures: toolsapp.Pictures(picture)}
+	var notes []string
 	if r.Real != "" {
-		shown.Rows = append(shown.Rows, toolsapp.Notes(look, "Your own browser profile could not be used, so the page opened signed out of your sites.")...)
+		notes = toolsapp.Notes(look, "Your own browser profile could not be used, so the page opened signed out of your sites.")
 	}
 	output := toolsapp.Text(r.Output)
 	switch {
@@ -89,7 +87,13 @@ func (v views) execResult(call toolsapp.Call, width int, look theme.Theme) *tool
 	default:
 		shown.Head = render.Dim("Done", look)
 	}
-	shown.Rows = append(shown.Rows, toolsapp.Clip(output, outputRows, look)...)
+	var errors []string
+	if r.Code != 0 {
+		for _, line := range toolsapp.Text(r.Stderr) {
+			errors = append(errors, render.Bad(line, look))
+		}
+	}
+	shown.Rows = render.Blocks(notes, output, errors)
 	shown.Open = picture != nil || len(shown.Rows) <= openRows
 	return shown
 }
@@ -239,8 +243,8 @@ var filledWords = map[string]string{"login": "the password", "payment": "the car
 // What each kind of saved item is called
 var kindWords = map[string]string{"login": "Account", "payment": "Card", "address": "Address"}
 
-// The saved items as a table, or what was filled, saved or unlocked, by the action of the call
-func vaultResult(call toolsapp.Call, width int, look theme.Theme) *toolsapp.Shown {
+// vaultResult shows the saved items, or what was filled, saved or unlocked, by the call's action.
+func vaultResult(call toolsapp.Call, _ int, look theme.Theme) *toolsapp.Shown {
 	var args struct {
 		Action string `json:"action"`
 	}
@@ -250,14 +254,14 @@ func vaultResult(call toolsapp.Call, width int, look theme.Theme) *toolsapp.Show
 	}
 	switch args.Action {
 	case "list":
-		return vaultList(r, width, look)
+		return vaultList(r, look)
 	case "unlock":
 		if r.Already {
 			return &toolsapp.Shown{Head: render.Dim(r.Display+" was already unlocked", look)}
 		}
 		return &toolsapp.Shown{Head: render.Good(r.Display+" unlocked", look)}
 	case "save_login":
-		shown := &toolsapp.Shown{Head: render.Good("Saved the account of "+site(r.Origin), look), Open: true}
+		shown := &toolsapp.Shown{Head: render.Good("Saved the account for "+site(r.Origin), look), Open: true}
 		if r.Identity != "" {
 			shown.Rows = append(shown.Rows, render.Dim("Signs in as "+r.Identity, look))
 		}
@@ -282,8 +286,9 @@ func vaultResult(call toolsapp.Call, width int, look theme.Theme) *toolsapp.Show
 	return &toolsapp.Shown{Head: head}
 }
 
-// The saved items in a table of their name, kind, site and account, then the managers locked and those that could not be read
-func vaultList(r vaulted, width int, look theme.Theme) *toolsapp.Shown {
+// vaultList shows each saved item on its own line with its name, kind, site and account, wrapped whole at the view's width, then the
+// managers locked and those that could not be read.
+func vaultList(r vaulted, look theme.Theme) *toolsapp.Shown {
 	head := "Nothing saved"
 	if len(r.Items) > 0 {
 		head = strs.Count(len(r.Items), "saved item")
@@ -292,17 +297,18 @@ func vaultList(r vaulted, width int, look theme.Theme) *toolsapp.Shown {
 		head += " · " + strs.Count(len(r.Locked), "manager") + " locked"
 	}
 	shown := &toolsapp.Shown{Head: render.Dim(head, look)}
-	if len(r.Items) > 0 {
-		cells := make([][]string, len(r.Items))
-		for i, item := range r.Items {
-			where := site(item.Origin)
-			if where == "" && item.Available {
-				where = render.Dim("Any site", look)
-			}
-			cells[i] = []string{item.Label, strs.Filled(kindWords[item.Kind], strs.Capital(item.Kind)), where, item.Identity}
+	for _, item := range r.Items {
+		where := site(item.Origin)
+		if where == "" && item.Available {
+			where = "Any site"
 		}
-		cols := []render.Column{{Title: "Name", Flex: 1}, {Title: "Kind"}, {Title: "Site", Flex: 1}, {Title: "Account", Flex: 1}}
-		shown.Rows = strings.Split(render.Table(cols, cells, width, look), "\n")
+		parts := []string{strs.Filled(kindWords[item.Kind], strs.Capital(item.Kind))}
+		for _, part := range []string{where, item.Identity} {
+			if part != "" {
+				parts = append(parts, part)
+			}
+		}
+		shown.Rows = append(shown.Rows, item.Label+render.Dim(" · "+strings.Join(parts, " · "), look))
 	}
 	for _, locked := range r.Locked {
 		shown.Rows = append(shown.Rows, render.Dim(locked.Display+" is locked", look))

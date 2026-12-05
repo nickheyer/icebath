@@ -89,7 +89,7 @@ func TestAPercentSignIsAPlaceholderOnlyWhereFmtFormatsAnArgument(t *testing.T) {
 		{"%.f and %.0f", []Verb{{1, ".0f"}, {2, ".0f"}}, 2},
 		{"%[2]*[1]d", []Verb{{1, "*[2]d"}}, 2},
 		{"%*d", []Verb{{2, "*[1]d"}}, 2},
-		{"%.*f of %s", []Verb{{2, ".*[1]f"}, {3, "s"}}, 3},
+		{"%.*f in %s", []Verb{{2, ".*[1]f"}, {3, "s"}}, 3},
 		{"%[2]s then %s then %[1]q", []Verb{{2, "s"}, {3, "s"}, {1, "q"}}, 3},
 		{"%.", nil, 0},
 		{"%»", nil, 0},
@@ -148,7 +148,7 @@ func TestAPercentSignIsAPlaceholderOnlyWhereFmtFormatsAnArgument(t *testing.T) {
 	}
 	for key, entry := range catalog {
 		if !Agree(key, entry.Text, plural.Other, false) {
-			t.Errorf("the German words of %q are said to take other placeholders: %q", key, entry.Text)
+			t.Errorf("the German text for %q has different placeholders: %q", key, entry.Text)
 		}
 	}
 	for _, c := range []struct {

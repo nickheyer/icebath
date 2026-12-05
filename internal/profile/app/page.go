@@ -2,6 +2,7 @@ package app
 
 import (
 	"errors"
+	"path/filepath"
 	"strconv"
 	"strings"
 
@@ -9,7 +10,6 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/profile"
 	profileconfig "github.com/nickheyer/icebath/v2/internal/profile/config"
-	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	profilev1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/profile/v1"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 	"github.com/nickheyer/icebath/v2/pkg/tui"
@@ -75,7 +75,7 @@ func (p *profiles) page(name string) tea.Cmd {
 	return p.hub.Push(p.pageList(name))
 }
 
-// The page of one profile, read again with the profiles
+// pageList returns one profile's page, read again with the profiles.
 func (p *profiles) pageList(name string) *cards.List {
 	t := p.kit.Env.Theme
 	var shown []string
@@ -131,7 +131,13 @@ func (p *profiles) pageList(name string) *cards.List {
 			}
 			return nil
 		},
-		Empty: func() string { return name + " is no longer there." },
+		Facts: func(i int) []render.Fact {
+			if row := now(); row != nil {
+				return p.pageFacts(row, shown[i])
+			}
+			return nil
+		},
+		Empty: func() string { return "There is no profile " + name + "." },
 		Hints: func(_ *cards.List, i int) []wm.Hint {
 			if row := now(); row != nil && i >= 0 && i < len(shown) {
 				return p.pageHints(row, shown[i])
@@ -175,7 +181,7 @@ func (p *profiles) pageCells(row *profilev1.Profile, kind string, t theme.Theme)
 	case rowSync:
 		return []string{"Sync imports", "", strs.OnOff(row.GetSyncImports())}
 	case rowDetails:
-		return []string{"Details", "", render.Dim(fsx.Tilde(row.GetPath()), t)}
+		return []string{"Details", "", render.Dim(filepath.Clean(row.GetPath()), t)}
 	case rowDist:
 		return []string{"Distribution details", opens, render.Dim(row.GetDistribution()+version(row.GetDistributionVersion()), t)}
 	case rowUpdate:
@@ -184,13 +190,13 @@ func (p *profiles) pageCells(row *profilev1.Profile, kind string, t theme.Theme)
 	return []string{"Delete", "", ""}
 }
 
-// Lines under the rows of a profile's page about the row in hand
+// pageDetail returns the lines under a profile page's rows about the selected row.
 func (p *profiles) pageDetail(row *profilev1.Profile, kind string) []string {
 	t := p.kit.Env.Theme
 	name := row.GetName()
 	switch kind {
 	case rowSwitch:
-		return []string{"Switch this terminal to " + name + ". Other terminals keep their profile.", render.Dim("Also /profiles "+name, t)}
+		return []string{"Switch this terminal to " + name + ". Other terminals keep their profile."}
 	case rowStartup:
 		return []string{"New terminals open with " + name + " when nothing picks another. Open terminals keep their profile."}
 	case rowDescribe:
@@ -200,14 +206,14 @@ func (p *profiles) pageDetail(row *profilev1.Profile, kind string) []string {
 		}
 		return lines
 	case rowWrite:
-		return []string{"The helper model reads the skills and settings of " + name + " and writes what it is for."}
+		return []string{"The helper model reads the skills and settings in " + name + " and writes a description."}
 	case rowRename:
 		if row.GetDefault() {
 			return []string{"Set or clear the default profile's display name. Its folder remains default."}
 		}
 		return []string{"Renames its sessions and shell command too. Active sessions stop during the rename."}
 	case rowExport:
-		return []string{"Export settings, skills and appearance. Keys and sessions are excluded.", render.Dim("Also /export "+name, t)}
+		return []string{"Export settings, skills and appearance. Keys and sessions are excluded."}
 	case rowShell:
 		return []string{"A command named " + name + " that opens icebath on this profile."}
 	case rowBundled:
@@ -216,7 +222,7 @@ func (p *profiles) pageDetail(row *profilev1.Profile, kind string) []string {
 	case rowSync:
 		return []string{"Keep imported settings synced with other agents."}
 	case rowDetails:
-		return p.facts(row)
+		return nil
 	case rowDist:
 		return []string{"Version, requirements and source."}
 	case rowUpdate:
@@ -226,39 +232,45 @@ func (p *profiles) pageDetail(row *profilev1.Profile, kind string) []string {
 	return []string{"Delete " + name + " with its settings, keys, sessions, skills and files. Sessions running on it in any terminal stop."}
 }
 
-// Lines of the details of a profile: where it is kept, its model and skills, its files, its distribution and its shell command
-func (p *profiles) facts(row *profilev1.Profile) []string {
+// pageFacts returns the labeled values under a profile page's rows: the switch and export rows' slash commands, and the profile's facts on
+// the details row.
+func (p *profiles) pageFacts(row *profilev1.Profile, kind string) []render.Fact {
+	switch kind {
+	case rowSwitch:
+		return []render.Fact{{Label: "Command", Value: "/profiles " + row.GetName()}}
+	case rowExport:
+		return []render.Fact{{Label: "Command", Value: "/export " + row.GetName()}}
+	case rowDetails:
+		return p.facts(row)
+	}
+	return nil
+}
+
+// facts returns a profile's labeled values: its folder, model and skills, its files, its distribution, its shell command and former names.
+func (p *profiles) facts(row *profilev1.Profile) []render.Fact {
 	there := func(yes bool) string {
 		if yes {
-			return "there"
+			return "Present"
 		}
-		return "not made yet"
+		return "Not created yet"
 	}
-	lines := []string{"Folder: " + fsx.Tilde(row.GetPath())}
-	if model := row.GetModel(); model != "" {
-		if row.GetProvider() != "" {
-			model += " · " + row.GetProvider()
-		}
-		lines = append(lines, "Model: "+model)
+	model := row.GetModel()
+	if model != "" && row.GetProvider() != "" {
+		model += " · " + row.GetProvider()
 	}
-	lines = append(lines, "Skills: "+strconv.Itoa(int(row.GetSkills())), "Keys file: "+there(row.GetHasEnv()), "Personality file SOUL.md: "+there(row.GetHasSoul()))
+	dist := ""
 	if row.GetDistribution() != "" {
-		lines = append(lines, "Distribution: "+row.GetDistribution()+version(row.GetDistributionVersion()))
-		if source := row.GetDistributionSource(); source != "" {
-			lines = append(lines, "Installed from: "+source)
-		}
+		dist = row.GetDistribution() + version(row.GetDistributionVersion())
 	}
-	if alias := p.aliases[row.GetName()]; alias != "" {
-		command := "Shell command: " + alias
-		if path, err := profile.AliasPath(alias); err == nil {
-			command += ", kept at " + fsx.Tilde(path)
-		}
-		lines = append(lines, command)
+	command := p.aliases[row.GetName()]
+	if path, err := profile.AliasPath(command); command != "" && err == nil {
+		command += " in " + filepath.Clean(path)
 	}
-	if previous := row.GetPreviousNames(); len(previous) > 0 {
-		lines = append(lines, "Was called: "+strings.Join(previous, ", "))
-	}
-	return lines
+	return []render.Fact{{Label: "Folder", Value: filepath.Clean(row.GetPath())}, {Label: "Model", Value: model},
+		{Label: "Skills", Value: strconv.Itoa(int(row.GetSkills()))}, {Label: "Keys file", Value: there(row.GetHasEnv())},
+		{Label: "SOUL.md", Value: there(row.GetHasSoul())}, {Label: "Distribution", Value: dist},
+		{Label: "Installed from", Value: row.GetDistributionSource()}, {Label: "Shell command", Value: command},
+		{Label: "Was called", Value: strings.Join(row.GetPreviousNames(), ", ")}}
 }
 
 func (p *profiles) pageHints(row *profilev1.Profile, kind string) []wm.Hint {
@@ -370,7 +382,7 @@ func (p *profiles) describeAuto(l *cards.List, row *profilev1.Profile) tea.Cmd {
 	if strings.TrimSpace(row.GetDescription()) == "" || row.GetDescriptionAuto() {
 		return write()
 	}
-	l.Confirm(cards.Question{Text: "Replace the description you wrote of " + row.GetName() + " with one the helper model writes?", Verb: "Replace"},
+	l.Confirm(cards.Question{Text: "Replace your description of " + row.GetName() + "? The helper model writes a new description.", Verb: "Replace"},
 		write)
 	return nil
 }
@@ -443,14 +455,14 @@ func (p *profiles) renamed(row *profilev1.Profile, page *cards.List, done *profi
 	if row.GetActive() {
 		cmds = append(cmds, p.kit.Changed(profileconfig.Active, strconv.Quote(renamed)))
 	}
-	told := row.GetName() + " is called " + renamed + " now."
+	told := "Renamed " + row.GetName() + " to " + renamed + "."
 	if joined(failed...) != "" {
 		return tea.Batch(append(cmds, p.hub.Fail(joined(told, joined(failed...))))...)
 	}
-	return tea.Batch(append(cmds, p.hub.Done(told+" Its sessions and shell command follow."))...)
+	return tea.Batch(append(cmds, p.hub.Done("Renamed "+row.GetName()+" to "+renamed+", with its sessions and shell command."))...)
 }
 
-// Asks before a profile is deleted, saying what goes with it, then says what failed. The page of the profile closes with it
+// remove asks before a profile is deleted, saying what is deleted with it, then reports what failed. The profile's page closes with it.
 func (p *profiles) remove(l *cards.List, row *profilev1.Profile, page *cards.List) tea.Cmd {
 	switch {
 	case row.GetDefault():
@@ -492,7 +504,7 @@ func (p *profiles) remove(l *cards.List, row *profilev1.Profile, page *cards.Lis
 			told := "Deleted " + name + "."
 			// A folder that would not go is said whatever else failed, with what to do about it
 			if failure := done.GetFailure(); failure != "" {
-				failed = append(failed, failure, "Remove "+fsx.Tilde(done.GetPath())+" yourself.")
+				failed = append(failed, failure, "Remove "+filepath.Clean(done.GetPath())+" yourself.")
 			}
 			if joined(failed...) != "" {
 				return tea.Batch(append(cmds, p.hub.Fail(joined(told, joined(failed...))))...)
@@ -545,29 +557,7 @@ func (p *profiles) syncImports(row *profilev1.Profile) tea.Cmd {
 	})
 }
 
-// Page of lines on the hub, wrapped to its width
-func (p *profiles) lines(title, key string, lines []string) tea.Cmd {
-	return p.hub.Push(cards.NewPage(p.kit.Env, cards.PageSpec{Title: title, Key: key, Lines: wrapped(lines)}))
-}
-
-// Lines of a page wrapped to the width it reads them at, wrapped again only at another width and handed back as wrapped meanwhile, which
-// tells the page they did not change
-func wrapped(lines []string) func(w int) []string {
-	width := -1
-	var out []string
-	return func(w int) []string {
-		if w == width {
-			return out
-		}
-		width, out = w, nil
-		for _, line := range lines {
-			out = append(out, strings.Split(render.Wrap(line, max(w, 8)), "\n")...)
-		}
-		return out
-	}
-}
-
-// Page of what a profile's distribution is and needs
+// info shows a page about a profile's distribution and its requirements.
 func (p *profiles) info(row *profilev1.Profile) tea.Cmd {
 	p.hub.Busy("Reading the distribution...")
 	return tui.Call(p.hub, func() (*profilev1.InfoResponse, error) {
@@ -576,7 +566,9 @@ func (p *profiles) info(row *profilev1.Profile) tea.Cmd {
 		if !response.GetFound() {
 			return p.hub.Fail(row.GetName() + " has no distribution.yaml, so it was not installed from a distribution.")
 		}
-		return p.lines("Distribution details", "distribution:"+row.GetName(), manifestLines(response.GetManifest(), p.kit.Env.Theme))
+		m := response.GetManifest()
+		return p.hub.Push(cards.NewPage(p.kit.Env, cards.PageSpec{Title: "Distribution details", Key: "distribution:" + row.GetName(),
+			Lines: func(w int) []string { return manifestLines(m, w, p.kit.Env.Theme) }}))
 	})
 }
 
@@ -614,7 +606,7 @@ func (p *profiles) update(row *profilev1.Profile, settings bool) tea.Cmd {
 	})
 }
 
-// What a requirement of a distribution needs, in a few words
+// needs returns what a distribution requirement needs, in a few words.
 func needs(requirement *profilev1.Requirement) string {
 	switch {
 	case requirement.GetSet():
@@ -625,34 +617,28 @@ func needs(requirement *profilev1.Requirement) string {
 	return "not set"
 }
 
-// Lines of what a distribution is: its name and version, what it says it does, who made it, what it needs and where it came from
-func manifestLines(m *profilev1.Manifest, t theme.Theme) []string {
-	lines := []string{render.Heading(m.GetName()+version(m.GetVersion()), t)}
+// manifestLines returns a distribution's lines at width w: its name, version and description, its facts, and a section for its keys.
+func manifestLines(m *profilev1.Manifest, w int, t theme.Theme) []string {
+	head := []string{render.Heading(m.GetName()+version(m.GetVersion()), t)}
 	if m.GetDescription() != "" {
-		lines = append(lines, m.GetDescription())
+		head = append(head, m.GetDescription())
 	}
-	lines = append(lines, "")
-	// What it owns is what an update or an install over the profile replaces
-	for _, fact := range [][2]string{{"Made by", m.GetAuthor()}, {"License", m.GetLicense()}, {"Needs icebath", m.GetRequires()}, {"From", m.GetSource()},
-		{"Installed", m.GetInstalledAt()}, {"Its own files", strings.Join(m.GetOwned(), ", ")}} {
-		if fact[1] != "" {
-			lines = append(lines, fact[0]+": "+fact[1])
+	// Its own files are the files that an update or an install over the profile replaces
+	facts := []render.Fact{{Label: "Made by", Value: m.GetAuthor()}, {Label: "License", Value: m.GetLicense()},
+		{Label: "Needs icebath", Value: m.GetRequires()}, {Label: "From", Value: m.GetSource()}, {Label: "Installed", Value: m.GetInstalledAt()},
+		{Label: "Its own files", Value: strings.Join(m.GetOwned(), ", ")}}
+	var keys []render.Fact
+	for _, requirement := range m.GetEnv() {
+		said := strs.Capital(needs(requirement))
+		if about := requirement.GetDescription(); about != "" {
+			said += ". " + strings.TrimSuffix(about, ".")
 		}
-	}
-	if env := m.GetEnv(); len(env) > 0 {
-		lines = append(lines, "", render.Heading("Keys it uses", t))
-		for _, requirement := range env {
-			line := requirement.GetName() + render.Dim(", "+needs(requirement), t)
-			if about := requirement.GetDescription(); about != "" {
-				line += render.Dim(". "+about, t)
-			}
-			if def := requirement.GetDefault(); def != "" {
-				line += render.Dim(" Default: "+def, t)
-			}
-			lines = append(lines, line)
+		if def := requirement.GetDefault(); def != "" {
+			said += ". Default: " + def
 		}
+		keys = append(keys, render.Fact{Label: requirement.GetName(), Value: said})
 	}
-	return lines
+	return render.Blocks(head, render.Facts(facts, w, t), render.Section("Keys it uses", render.Facts(keys, w, t), t))
 }
 
 // Version of a distribution as said after its name, nothing when it has none

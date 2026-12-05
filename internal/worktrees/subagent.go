@@ -16,7 +16,6 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/git"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // Longest one git step of a subagent's tree may take
@@ -121,7 +120,7 @@ func (w *Worktrees) FinishSubagent(cfg *config.Config, tree Tree) Leftover {
 			return l.unproven(fmt.Sprintf("git %s could not run: %v", probe.label, err), "commits/dirty")
 		}
 		if result.Code != 0 {
-			failed = append(failed, fmt.Sprintf("%s exit %d: %s", probe.label, result.Code, strs.Head(strings.TrimSpace(result.Stderr), 200)))
+			failed = append(failed, fmt.Sprintf("%s exit %d: %s", probe.label, result.Code, strings.TrimSpace(result.Stderr)))
 			unmeasured = append(unmeasured, probe.field)
 			continue
 		}

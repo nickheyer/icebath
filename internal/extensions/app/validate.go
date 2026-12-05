@@ -26,7 +26,7 @@ func (s *extensions) askValidate() tea.Cmd {
 	f := s.kit.Flow(s.hub, "Validate an extension or a pack")
 	fields := []cards.Field{{ID: "path", Label: "Folder or pack", Required: true, Path: cards.PathFile,
 		Help: "An extension's folder or a pack's file you write. Its code runs as a trial, reaching nothing outside it."}}
-	return f.Ask("What to validate.", fields, "Validate", func(values map[string]string) tea.Cmd {
+	return f.Ask("", fields, "Validate", func(values map[string]string) tea.Cmd {
 		return s.validate(f, strings.TrimSpace(values["path"]))
 	})
 }
@@ -198,19 +198,16 @@ func (s *extensions) doctorPage() tea.Cmd {
 		Key:     Screen + ".doctor",
 		Context: cards.HubContext,
 		Primary: "hub.use",
-		Intro: func() []string {
-			return []string{"Checks your extensions: loading, pins, updates, grants, responses, settings and declarations."}
-		},
-		Columns: []render.Column{{}, {Max: 28}, {Flex: 1}},
+		Columns: []render.Column{{}, {Rank: render.Stays}, {Flex: 1}},
 		Rows: func() [][]string {
 			t := s.kit.Env.Theme
 			cells := make([][]string, len(rows))
 			for i, r := range rows {
 				switch {
 				case r.repair != nil && r.repair.GetError() != "":
-					cells[i] = []string{render.Bad("✗", t), r.check.GetTitle(), render.Bad("The repair failed", t)}
+					cells[i] = []string{render.Bad(t.Glyphs.Fail, t), r.check.GetTitle(), render.Bad("The repair failed", t)}
 				case r.repair != nil:
-					cells[i] = []string{render.Good("✓", t), r.check.GetTitle(), render.Good("Repaired: ", t) + r.repair.GetSaid()}
+					cells[i] = []string{render.Good(t.Glyphs.Success, t), r.check.GetTitle(), render.Good("Repaired: ", t) + r.repair.GetSaid()}
 				default:
 					cells[i] = []string{findingMark(r.finding, t), r.check.GetTitle(), r.finding.GetText()}
 				}
@@ -225,28 +222,28 @@ func (s *extensions) doctorPage() tea.Cmd {
 			if r.repair != nil {
 				return []string{strs.Filled(r.repair.GetError(), r.repair.GetSaid())}
 			}
-			lines := []string{strs.Full(r.finding.GetText())}
+			t := s.kit.Env.Theme
+			found := []string{strs.Full(r.finding.GetText())}
 			if detail := r.finding.GetDetail(); detail != "" {
-				lines = append(lines, render.Dim(detail, s.kit.Env.Theme))
+				found = append(found, render.Dim(detail, t))
 			}
-			if fix := r.finding.GetFix(); fix != "" && r.finding.GetStatus() != doctorv1.Status_STATUS_GOOD {
-				lines = append(lines, "", fix)
+			var fix, dismissed []string
+			if text := r.finding.GetFix(); text != "" && r.finding.GetStatus() != doctorv1.Status_STATUS_GOOD {
+				fix = []string{text}
 			}
 			if r.finding.GetDismissed() {
-				lines = append(lines, "", "Dismissed: the doctor no longer counts it.")
+				dismissed = []string{render.Dim("Dismissed. The doctor no longer counts it.", t)}
 			}
-			return append(lines, render.Dim(r.finding.GetRef(), s.kit.Env.Theme))
+			return render.Blocks(found, fix, dismissed)
 		},
-		Empty: func() string {
-			switch {
-			case running:
-				return cards.Loading
-			case failed != nil:
-				return tui.Reason(failed)
+		Facts: func(i int) []render.Fact {
+			if i < 0 || i >= len(rows) {
+				return nil
 			}
-			return "Every extension checked is fine."
+			return []render.Fact{{Label: "Check", Value: rows[i].check.GetName()}, {Label: "Reference", Value: rows[i].finding.GetRef()}}
 		},
-		Free: map[string]bool{"hub.refresh": true},
+		Empty: func() string { return tui.Waiting(!running, failed, "No problems found.") },
+		Free:  map[string]bool{"hub.refresh": true},
 		Hints: func(_ *cards.List, i int) []wm.Hint {
 			hints := []wm.Hint{{Action: "hub.refresh", Label: "again"}}
 			if i >= 0 && i < len(rows) && rows[i].finding != nil {
@@ -283,18 +280,18 @@ func (s *extensions) doctorPage() tea.Cmd {
 	return tea.Batch(expanded, s.hub.Push(view), again())
 }
 
-// Mark of a finding of the doctor in its color
+// findingMark returns a doctor finding's mark in its color, from the theme's glyphs like the doctor's own page.
 func findingMark(f *doctorv1.Finding, t theme.Theme) string {
 	if f.GetDismissed() {
-		return render.Dim("·", t)
+		return render.Dim(t.Glyphs.Mask, t)
 	}
 	switch f.GetStatus() {
 	case doctorv1.Status_STATUS_GOOD:
-		return render.Good("✓", t)
+		return render.Good(t.Glyphs.Success, t)
 	case doctorv1.Status_STATUS_WARN:
-		return render.Warm("⚠", t)
+		return render.Warm(t.Glyphs.Warn, t)
 	case doctorv1.Status_STATUS_FAIL:
-		return render.Bad("✗", t)
+		return render.Bad(t.Glyphs.Fail, t)
 	}
-	return render.Cool("·", t)
+	return render.Cool(t.Glyphs.Mask, t)
 }

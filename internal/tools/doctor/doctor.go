@@ -38,7 +38,7 @@ func (c checks) schemas(_ context.Context, cfg *config.Config) ([]doctor.Finding
 		if unfit.Def.MCP != "" {
 			fix = "Report to the " + unfit.Def.MCP + " MCP server's author that its tool's input schema is not a valid JSON schema."
 		}
-		out = append(out, doctor.Finding{Status: doctor.Warn, Text: "The schema of " + unfit.Def.Label() + " can't be made valid, so the agent " +
+		out = append(out, doctor.Finding{Status: doctor.Warn, Text: "The " + unfit.Def.Label() + " schema can't be made valid, so the agent " +
 			"can't see its arguments", Detail: unfit.Why, Key: "unfit:" + unfit.Def.Name, Fix: fix + " Or turn the tool off in /tools.",
 			Repair: func(context.Context) (string, error) {
 				turned, err := c.tools.Turn(cfg, []string{unfit.Def.Name}, false)
@@ -135,8 +135,8 @@ func (c checks) search(_ context.Context, cfg *config.Config) ([]doctor.Finding,
 	return []doctor.Finding{{Status: doctor.Good, Text: "Tool search matches its settings"}}, nil
 }
 
-// Tools turned on for the profile whose checks say they can't run, those that lack the same thing told together, as the agent is
-// offered them. And names of turned off tools no tool has
+// ready reports the profile's enabled tools that can't run according to their checks, grouped by the missing requirement, in the
+// agent's tool order. It also reports turned-off tool names that do not match any tool.
 func (c checks) ready(_ context.Context, cfg *config.Config) ([]doctor.Finding, error) {
 	disabled := cfg.GetStringSlice(toolsconfig.Disabled)
 	var defs []tools.Def

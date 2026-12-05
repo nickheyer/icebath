@@ -173,11 +173,11 @@ func TestManifestFindings(t *testing.T) {
 		{"unknown split", "name: clock\nsettings:\n  - {key: zones, type: list, split: tabs, about: The zones.}\n", Warned, 3, "The setting zones splits as tabs, which icebath does not know, so it splits into words. It takes words, names, lines or arguments."},
 		{"copy", "name: clock\nsettings:\n  - {key: zone, title: The zone its clock starts in on its first day, about: Where its time is.}\n", Warned, 3,
 			"The copy of the setting zone: its title is 45 characters long, over 28."},
-		{"copy words", "name: clock\nsettings:\n  - {key: zone, title: Zone, about: Where its time is.}\n", Warned, 3, "its about holds the word its."},
+		{"copy words", "name: clock\nsettings:\n  - {key: zone, title: Zone, about: Where its time is.}\n", Warned, 3, "its about contains the word its."},
 		{"kind no build takes", "name: clock\ngrants:\n  kinds: [memroy]\n", Warned, 3, "It grants the kind memroy, which does not exist in this icebath, so the grant has no effect. Did you mean memory?"},
 		{"request no build answers", "name: clock\ngrants:\n  requests: [mail]\n", Warned, 3, "It grants the request mail, which does not exist in this icebath"},
 		{"relative path", "name: clock\ngrants:\n  read: [notes]\n", Warned, 3, "It grants read for notes, which is not an absolute path"},
-		{"every file", "name: clock\ngrants:\n  write: ['~']\n", Warned, 3, "It grants write of ~, every file there"},
+		{"every file", "name: clock\ngrants:\n  write: ['~']\n", Warned, 3, "It grants write for ~, which covers every file there"},
 		{"every host", "name: clock\ngrants:\n  net: '*'\n", Warned, 3, "It grants every web host"},
 		{"no host", "name: clock\ngrants:\n  net: [https://api.example.com/v1]\n", Warned, 3, "which is not a host name"},
 		{"variable in lower case", "name: clock\nneeds: [api_key]\n", Warned, 2, "It uses the variable api_key. Variable names are upper case"},
@@ -217,7 +217,7 @@ func TestCopyAndNearest(t *testing.T) {
 	}
 	for word, want := range map[string]string{"runtme": "runtime", "grnts": "grants", "settings": "settings", "zzzzzz": ""} {
 		if got := Nearest(word, []string{"runtime", "grants", "settings"}); got != want {
-			t.Errorf("nearest of %s is %q, want %q", word, got, want)
+			t.Errorf("Nearest(%q) = %q, want %q", word, got, want)
 		}
 	}
 }

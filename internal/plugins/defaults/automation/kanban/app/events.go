@@ -64,20 +64,23 @@ func (p *page) events(task *kanbanv1.Row) tea.Cmd {
 		t := p.kit.Env.Theme
 		lines := []string{render.Heading(e.GetKind(), t) + render.Dim(" · "+timeOf(e.GetAt()).Local().Format("2006-01-02 15:04:05"), t),
 			strings.TrimSpace(e.GetTask() + " " + e.GetTitle())}
-		if e.GetAssignee() != "" {
-			lines = append(lines, render.Dim("for "+e.GetAssignee(), t))
-		}
-		if e.GetRun() != 0 {
-			lines = append(lines, render.Dim("attempt "+strconv.FormatInt(e.GetRun(), 10), t))
-		}
 		if payload := carried(e); payload != "" {
-			lines = append(lines, "", payload)
+			return render.Blocks(lines, strings.Split(render.Untab(payload), "\n"))
 		}
 		return lines
 	}
+	// facts returns an event's assignee and attempt, which the kit lays out under its lines
+	facts := func(e *kanbanv1.Event) []render.Fact {
+		attempt := ""
+		if e.GetRun() != 0 {
+			attempt = strconv.FormatInt(e.GetRun(), 10)
+		}
+		return []render.Fact{{Label: "Assignee", Value: e.GetAssignee()}, {Label: "Attempt", Value: attempt}}
+	}
+	// An event's payload is long text, so its row leaves it to the detail pane, which shows it in full
 	cells := func(e *kanbanv1.Event) []string {
 		t := p.kit.Env.Theme
-		row := []string{render.Dim(timeOf(e.GetAt()).Local().Format("15:04:05"), t), e.GetKind(), render.Dim(strs.Line(carried(e)), t)}
+		row := []string{render.Dim(timeOf(e.GetAt()).Local().Format("15:04:05"), t), e.GetKind()}
 		if task == nil {
 			row = slices.Insert(row, 1, cmp.Or(e.GetTitle(), e.GetTask()))
 		}
@@ -125,8 +128,10 @@ func (p *page) events(task *kanbanv1.Row) tea.Cmd {
 				if !loaded {
 					p.hub.Quiet()
 				}
-				// A read that brings no new event and no failure, after one that brought no failure either, changes nothing on the page
+				// A read without new events or a failure, after a read that did not fail either, changes nothing on the page. The first
+				// failure after a good read raises its reason as a toast, so the watch's reads do not repeat it.
 				changed := !loaded || err != nil || failed != nil
+				told := err != nil && failed == nil
 				loaded, failed = true, err
 				if err == nil {
 					cursor = got.GetCursor()
@@ -137,6 +142,9 @@ func (p *page) events(task *kanbanv1.Row) tea.Cmd {
 				}
 				if changed {
 					list.Refresh()
+				}
+				if told {
+					return p.hub.Fail(tui.Reason(err))
 				}
 				return nil
 			}
@@ -191,7 +199,7 @@ func (p *page) events(task *kanbanv1.Row) tea.Cmd {
 				{ID: "assignee", Label: "Assigned to", Kind: cards.FieldChoice, Value: assignee, Choices: people, Unset: true},
 				{ID: "tenant", Label: "Tenant", Value: tenant},
 				{ID: "kinds", Label: "Event types", Kind: cards.FieldList, Value: cards.ItemsValue(kinds), Choices: eventKinds(),
-					Help: "Every kind when none is picked."},
+					Help: "Leave empty for every kind."},
 			},
 			Submit: "Show",
 			Pick:   p.choose,
@@ -203,9 +211,9 @@ func (p *page) events(task *kanbanv1.Row) tea.Cmd {
 		})
 		return p.hub.Push(form)
 	}
-	columns := []render.Column{{}, {Max: 22}, {Flex: 1}}
+	columns := []render.Column{{}, {Flex: 1}}
 	if task == nil {
-		columns = slices.Insert(columns, 1, render.Column{Max: 28})
+		columns = slices.Insert(columns, 1, render.Column{})
 	}
 	list = cards.NewList(p.kit.Env, cards.ListSpec{
 		Title:   title,
@@ -215,7 +223,6 @@ func (p *page) events(task *kanbanv1.Row) tea.Cmd {
 		Primary: "hub.use",
 		Follow:  true,
 		Columns: columns,
-		Yield:   []int{len(columns) - 1},
 		// The rows made as the events came, handed back as the very rows until new ones come or the look changes
 		Rows: func() [][]string {
 			if look != p.kit.Env.Theme.ID() {
@@ -229,17 +236,16 @@ func (p *page) events(task *kanbanv1.Row) tea.Cmd {
 			}
 			return details[i]
 		},
-		Status: func() string { return narrowing() + " · following new events" },
-		// A read that fails while events show is said above them, the events read before kept
-		Banner: func() string {
-			if failed == nil || len(events) == 0 {
-				return ""
+		Facts: func(i int) []render.Fact {
+			if i < 0 || i >= len(events) {
+				return nil
 			}
-			return render.Warm("New events could not be read. "+strs.Full(tui.Reason(failed)), p.kit.Env.Theme)
+			return facts(events[i])
 		},
+		Status: func() string { return narrowing() + " · following new events" },
 		Empty: func() string {
 			if !loaded {
-				// The spinner along the bottom tells of the first read
+				// The hub's foot shows the first read's spinner.
 				return ""
 			}
 			return tui.Waiting(loaded, failed, "No events yet.")
@@ -260,9 +266,9 @@ func (p *page) events(task *kanbanv1.Row) tea.Cmd {
 				if i < 0 || i >= len(details) {
 					return nil
 				}
-				lines := details[i]
+				lines, labeled := details[i], facts(events[i])
 				return p.hub.Push(cards.NewPage(p.kit.Env, cards.PageSpec{Title: title, Key: "kanban.event",
-					Lines: func(int) []string { return lines }}))
+					Lines: func(w int) []string { return render.Blocks(lines, render.Facts(labeled, w, p.kit.Env.Theme)) }}))
 			},
 			"hub.edit": func(*cards.List, int) tea.Cmd {
 				if task != nil {

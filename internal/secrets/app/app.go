@@ -151,6 +151,8 @@ type page struct {
 	opened bool
 	// Count of the reads of the stores asked for, the one whose answer was taken last, and the one the hub says it waits for, zero for none
 	asked, heard, told uint64
+	// note is the number of the busy note that a refetch shows until told answers
+	note int
 }
 
 // Row of the first view: a store, the order of the stores, an option, or the row of the advanced options with its cells
@@ -171,7 +173,7 @@ func (p *page) open(target string) tea.Cmd {
 		Key:     Screen,
 		Context: cards.HubContext,
 		Primary: "hub.use",
-		Intro:   p.intro,
+		Intro:   func() []string { return []string{"Load API keys from Bitwarden, 1Password or a command."} },
 		Columns: configapp.Columns,
 		Rows: func() [][]string {
 			shown = p.rows()
@@ -193,8 +195,9 @@ func (p *page) open(target string) tea.Cmd {
 			}
 			return ""
 		},
-		Detail: func(i int) []string { return p.detail(shown[i], p.root.Cut(i, 2)) },
-		Empty:  func() string { return tui.Waiting(p.loaded, p.err, "No secret store is installed.") },
+		Detail: func(i int) []string { return p.detail(shown[i]) },
+		Facts:  func(i int) []render.Fact { return p.options.Facts(shown[i].setting) },
+		Empty:  func() string { return tui.Waiting(p.loaded, p.err, "No secret stores yet.") },
 		Free:   map[string]bool{"hub.refresh": true},
 		OnFocus: func(*cards.List) tea.Cmd {
 			if !p.opened || p.hub.Depth() > 0 {
@@ -243,17 +246,6 @@ func (p *page) open(target string) tea.Cmd {
 	p.options = configapp.NewRows(p.kit, hub, p.settings, p.profile)
 	p.watch(p.root)
 	return tea.Batch(cmd, p.load(func() tea.Cmd { return p.reach(target) }))
-}
-
-// What the area is, then in the warm color the variables two stores both hold
-func (p *page) intro() []string {
-	lines := []string{"Load API keys from Bitwarden, 1Password or a command."}
-	if p.loaded && p.err == nil {
-		for _, conflict := range p.state.GetConflicts() {
-			lines = append(lines, render.Warm(conflict, p.kit.Env.Theme))
-		}
-	}
-	return lines
 }
 
 // Rows of the first view
@@ -320,14 +312,14 @@ func (p *page) orderWords() string {
 }
 
 // Lines under the rows about the row in hand
-func (p *page) detail(r row, cut bool) []string {
+func (p *page) detail(r row) []string {
 	switch {
 	case r.source != nil:
 		return p.storeAbout(r.source)
 	case r.order:
 		return []string{"The order the stores are asked in. The first store to give a variable wins it."}
 	case r.setting != nil:
-		return p.options.Detail(r.setting, cut)
+		return p.options.Detail(r.setting)
 	}
 	return nil
 }
@@ -386,7 +378,7 @@ func (p *page) load(then func() tea.Cmd) tea.Cmd {
 
 // Fetches every store again, the hub saying so until they answer, then reads them
 func (p *page) reload() tea.Cmd {
-	p.hub.Busy("Fetching from every store again...")
+	p.note = p.hub.Busy("Fetching from every store again...")
 	cmd := p.read(func() (*secretsv1.SourcesResponse, error) {
 		return p.service.Reload(p.kit.Env.Ctx, &secretsv1.ReloadRequest{Profile: p.profile})
 	}, nil)
@@ -402,12 +394,10 @@ func (p *page) read(call func() (*secretsv1.SourcesResponse, error), then func()
 	return tui.Async(func() func() tea.Cmd {
 		response, err := call()
 		return func() tea.Cmd {
-			// The note that says the stores are fetched again goes once they answer, a note saying what came of other work meanwhile kept
+			// A refetch's busy note ends when it answers, and a note for other work started in the meantime stays
 			if p.told > 0 && at >= p.told {
 				p.told = 0
-				if p.hub.Waiting() {
-					p.hub.Quiet()
-				}
+				p.hub.Over(p.note)
 			}
 			if at <= p.heard {
 				if then == nil || err != nil || !p.loaded || p.err != nil {
@@ -421,12 +411,8 @@ func (p *page) read(call func() (*secretsv1.SourcesResponse, error), then func()
 				p.state = response
 			}
 			p.refresh()
-			switch {
-			case err != nil && p.hub.Top() != p.root:
-				// The first view says why in place of its rows. A view over it has the reason under it
+			if err != nil {
 				return p.hub.Fail(tui.Reason(err))
-			case err != nil:
-				return nil
 			}
 			// The option rows join the stores once they are read. A failure to read them is said under the view by the rows themselves
 			return p.options.Load(then)

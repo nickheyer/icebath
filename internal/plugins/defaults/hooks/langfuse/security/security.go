@@ -20,7 +20,7 @@ func Register(registry *security.Registry) {
 func (checks) Checks(*config.Config) []security.Check {
 	return []security.Check{
 		{Name: "langfuse.cleartext", Title: "How traces reach Langfuse", Run: cleartext},
-		{Name: "langfuse.capture", Title: "What traces carry", Run: capture},
+		{Name: "langfuse.capture", Title: "Trace contents", Run: capture},
 		{Name: "langfuse.attribution", Title: "Whom traces name", Run: attribution},
 	}
 }

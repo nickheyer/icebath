@@ -1,5 +1,6 @@
-// Package hatch makes a pet from words: first looks drawn by an image model, the look picked drawn again as a strip of poses for each
-// state, each strip cut into frames, the frames put on one scale and one baseline, and the sheet of petdex composed and checked
+// Package hatch makes a pet from a description: an image model draws first looks, then draws the picked look again as a strip of poses
+// for each state. Each strip is cut into frames, the frames go on one scale and one baseline, and the petdex sheet is composed and
+// checked.
 package hatch
 
 import (
@@ -12,32 +13,35 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"unicode/utf8"
 )
 
 const (
-	// Pictures drawn at once, tries of each row, and the rows a pet needs at least
+	// parallel is the limit for pictures drawn at once, attempts the tries per row, and minFilled the fewest rows a pet needs.
 	parallel  = 4
 	attempts  = 3
 	minFilled = 6
 )
 
-// Rows a pet can't do without
+// required has the rows that every pet needs.
 var required = []string{"idle", "running-right", "waving"}
 
-// Draws one picture: from the prompt, held to the picture handed when there is one, in the shape asked for, square or landscape. Honours
-// the context, so a hatch stopped ends at once
+// Draw draws one picture from the prompt, kept to the reference picture when one is given, in the requested shape, square or landscape.
+// It honours the context, so a stopped hatch ends immediately.
 type Draw func(ctx context.Context, prompt string, from []byte, aspect string) ([]byte, error)
 
-// Shapes of the pictures a hatch asks for
+// Square and Landscape are the picture shapes that a hatch requests.
 const (
 	Square    = "square"
 	Landscape = "landscape"
 )
 
-// A first look drawn: its place among those asked for, and its picture with the background keyed out as PNG. Or why it was not drawn
+// Look is a first look: its number among the requested looks, its keyed picture as PNG, and its original drawing with the flat background
+// as PNG, the source of the moves. Err says why it was not drawn.
 type Look struct {
 	Index int
 	PNG   []byte
+	Drawn []byte
 	Err   error
 }
 
@@ -45,8 +49,34 @@ type Look struct {
 // with the seven between down and up mirrored
 var lookStrip = RowSpec{State: "looking", Row: -1, Frames: 9}
 
-// Rows a hatch draws one by one: every row of the sheet, running-left mirrored among them, and the strip of the ways the pet looks when it
-// looks around
+// FramesOf returns the frame count in a state's strip, and zero when no strip is drawn for the state.
+func FramesOf(state string) int {
+	if state == lookStrip.State {
+		return lookStrip.Frames
+	}
+	for _, spec := range append(slices.Clone(RowSpecs), LookSpecs...) {
+		if spec.State == state {
+			return spec.Frames
+		}
+	}
+	return 0
+}
+
+// stateWords has each row's state in a user's words.
+var stateWords = map[string]string{"idle": "resting", "running-right": "walking right", "running-left": "walking left", "waving": "waving",
+	"jumping": "jumping", "failed": "sad", "waiting": "waiting", "running": "working", "review": "reviewing", "looking": "looking around",
+	"look-1-8": "looking around", "look-9-16": "looking around"}
+
+// Words returns a row's state in a user's words, such as "walking right" for running-right.
+func Words(state string) string {
+	if words, ok := stateWords[state]; ok {
+		return words
+	}
+	return state
+}
+
+// Steps returns the rows that a hatch counts one by one: every sheet row, running-left mirrored among them, and the looking poses' strip
+// when the pet looks around.
 func Steps(looking bool) int {
 	if looking {
 		return len(RowSpecs) + 1
@@ -54,16 +84,16 @@ func Steps(looking bool) int {
 	return len(RowSpecs)
 }
 
-// Pictures drawn in all for a hatch of so many first looks: the looks, then every row but the one mirrored, and the strip of the ways the
-// pet looks when it looks around, once each and at most three times each
+// Pictures returns the fewest and most pictures that a hatch with the first looks draws: the looks, then every row except the mirrored
+// row, and the looking poses' strip when the pet looks around, each row once at the fewest and three times at the most.
 func Pictures(looks int, looking bool) (least, most int) {
 	rows := Steps(looking) - 1
 	return looks + rows, looks + rows*attempts
 }
 
-// Draws the first looks of a pet the words describe, four at a time, each a little different from the others, handing each to done as
-// it comes with its background keyed out. Those skip says were drawn before are not drawn again. The looks drawn, in their order, and an
-// error in words when none could be
+// Looks draws the first looks for the described pet, four at a time, each slightly different from the others, and passes each look to
+// done when it arrives with its background keyed out. Looks that skip reports were drawn before are not drawn again. It returns the drawn
+// looks in their order, and an error in words when no look could be drawn.
 func Looks(ctx context.Context, draw Draw, concept, style string, n int, skip func(i int) bool, done func(look Look)) ([]Look, error) {
 	var indices []int
 	for i := range max(n, 1) {
@@ -79,7 +109,7 @@ func Looks(ctx context.Context, draw Draw, concept, style string, n int, skip fu
 		look := Look{Index: i}
 		data, err := draw(ctx, BuildBasePrompt(concept, style, variation), nil, Square)
 		if err == nil {
-			look.PNG, err = keyed(data)
+			look.PNG, look.Drawn, err = keyed(data)
 		}
 		look.Err = err
 		mu.Lock()
@@ -128,17 +158,21 @@ func each(ctx context.Context, items []int, work func(item int)) {
 	wg.Wait()
 }
 
-// Picture with a flat background keyed out and nothing of the key left in clear pixels, as PNG
-func keyed(data []byte) ([]byte, error) {
+// keyed returns a drawn picture with its flat background keyed out and no key color left in clear pixels, and the original picture, both
+// as PNG regardless of the format that the service returned.
+func keyed(data []byte) ([]byte, []byte, error) {
 	img, err := decode(data)
 	if err != nil {
-		return nil, fmt.Errorf("the generated picture is invalid: %w", err)
+		return nil, nil, fmt.Errorf("The image service returned a picture that can't be read: %v", err)
 	}
-	var buf bytes.Buffer
-	if err := png.Encode(&buf, ClearTransparentRGB(RemoveBackground(img, nil, keyThreshold))); err != nil {
-		return nil, err
+	var cut, drawn bytes.Buffer
+	if err := png.Encode(&cut, ClearTransparentRGB(RemoveBackground(img, nil, keyThreshold))); err != nil {
+		return nil, nil, err
 	}
-	return buf.Bytes(), nil
+	if err := png.Encode(&drawn, img); err != nil {
+		return nil, nil, err
+	}
+	return cut.Bytes(), drawn.Bytes(), nil
 }
 
 // How far a hatch got: a row drawn or given up on, with its state, the rows done and of how many. The sheet being put together
@@ -156,12 +190,12 @@ const (
 	StepCompose = "compose"
 )
 
-// Draws the rows of a pet held to the look picked, four at a time and each tried three times, the first two cut strictly and the last
-// leniently. Rows handed in were drawn before and are not drawn again, and each row drawn is handed to row as it comes. Running left is
-// running right mirrored, the pet at rest falls back to the look itself. A pet that looks around gets the sixteen ways it looks from one
-// strip of nine and the look itself as its neutral frame, or the first layout with a warning when that strip could not be drawn. Then
-// every frame goes on one scale and baseline and the sheet is composed and checked. The sheet, what its check found, and an error in words
-// when the pet can't be made of what was drawn
+// Hatch draws a pet's rows kept to the picked look, four at a time with three tries each, the first two cut strictly and the last
+// leniently. The given rows were drawn before and are not drawn again, and each new row is passed to row when it arrives. Running left
+// is running right mirrored, and the resting row falls back to the look itself. A pet that looks around gets its sixteen looking poses
+// from one strip of nine and the look itself as its neutral frame, or the first layout with a warning when that strip could not be drawn.
+// Then every frame goes on one scale and baseline, and the sheet is composed and checked. It returns the sheet, the check's result, and
+// an error in words when the drawn rows can't make a pet.
 func Hatch(ctx context.Context, draw Draw, base []byte, style string, looking bool, drawn map[string][]*image.NRGBA, row func(state string,
 	frames []*image.NRGBA), progress func(step Step)) (*image.NRGBA, AtlasValidation, error) {
 	if progress == nil {
@@ -211,7 +245,7 @@ func Hatch(ctx context.Context, draw Draw, base []byte, style string, looking bo
 	}
 	front, err := SingleFrame(base, false)
 	if err != nil {
-		return nil, AtlasValidation{}, fmt.Errorf("the selected look is invalid: %w", err)
+		return nil, AtlasValidation{}, fmt.Errorf("The picked look can't be read: %v", err)
 	}
 	if len(frames["idle"]) == 0 {
 		frames["idle"] = []*image.NRGBA{front}
@@ -225,7 +259,7 @@ func Hatch(ctx context.Context, draw Draw, base []byte, style string, looking bo
 		frames[LookSpecs[0].State], frames[LookSpecs[1].State] = ways[:LookSpecs[0].Frames], ways[LookSpecs[0].Frames:]
 		frames[neutralState] = []*image.NRGBA{front}
 	} else if looking {
-		looking, lost = false, "its look directions could not be drawn, so it stays still when idle"
+		looking, lost = false, "The looking poses could not be drawn, so the pet does not look around."
 	}
 	progress(Step{Kind: StepCompose})
 	var ordered []StateFrames
@@ -240,24 +274,24 @@ func Hatch(ctx context.Context, draw Draw, base []byte, style string, looking bo
 		validation.Warnings = append(validation.Warnings, lost)
 	}
 	if !validation.OK {
-		return nil, validation, fmt.Errorf("the sheet made of the rows can't be used: %s", strings.Join(validation.Errors, "; "))
+		return nil, validation, errors.New("The sheet can't be used. " + strings.Join(validation.Errors, " "))
 	}
 	var missing []string
 	for _, state := range required {
 		if !slices.Contains(validation.FilledStates, state) {
-			missing = append(missing, state)
+			missing = append(missing, Words(state))
 		}
 	}
 	if len(missing) > 0 {
-		return nil, validation, fmt.Errorf("the rows %s could not be drawn, and a pet needs them", strings.Join(missing, ", "))
+		return nil, validation, fmt.Errorf("The %s moves could not be drawn, and every pet needs them", strings.Join(missing, ", "))
 	}
 	if len(validation.FilledStates) < minFilled {
-		return nil, validation, fmt.Errorf("only %d of %d rows could be drawn", len(validation.FilledStates), len(layout(looking)))
+		return nil, validation, fmt.Errorf("Only %d of %d rows of moves could be drawn", len(validation.FilledStates), len(layout(looking)))
 	}
 	return sheet, validation, nil
 }
 
-// Draws the strip of a row and cuts it into frames, three times at most: the first two cut strictly, the last leniently
+// drawRow draws a row's strip and cuts it into frames, with three tries at most: the first two cut strictly, the last leniently.
 func drawRow(ctx context.Context, draw Draw, spec RowSpec, base []byte, style string) ([]*image.NRGBA, error) {
 	var last error
 	for attempt := range attempts {
@@ -282,7 +316,7 @@ func drawRow(ctx context.Context, draw Draw, spec RowSpec, base []byte, style st
 	return nil, last
 }
 
-// The error given most often, the first of them winning a tie
+// mostCommon returns the most frequent error. In a tie, the earliest error wins.
 func mostCommon(errs []error) error {
 	counts := map[string]int{}
 	for _, err := range errs {
@@ -308,8 +342,9 @@ var hints = []struct {
 	{[]string{"rate limit", "429"}, "The image service is limiting how fast it draws. Wait a moment and try again."},
 }
 
-// What an image service's failure means for a person: advice for a refusal it is known for, otherwise the first line of what it said, cut
-// to 200 characters
+// Explain returns what an image service's failure means for the user: advice for a refusal it is known for, otherwise the first line of
+// its message. A line over explainMost characters keeps its first sentence, and then its first words up to the limit, never part of a
+// word.
 func Explain(err error) string {
 	text := err.Error()
 	low := strings.ToLower(text)
@@ -321,8 +356,18 @@ func Explain(err error) string {
 		}
 	}
 	first, _, _ := strings.Cut(strings.TrimSpace(text), "\n")
-	if runes := []rune(first); len(runes) > 200 {
-		first = string(runes[:200])
+	if utf8.RuneCountInString(first) <= explainMost {
+		return first
 	}
-	return first
+	if sentence, _, found := strings.Cut(first, ". "); found && utf8.RuneCountInString(sentence) < explainMost {
+		return sentence + "."
+	}
+	words := strings.Fields(first)
+	for len(words) > 1 && utf8.RuneCountInString(strings.Join(words, " ")) > explainMost {
+		words = words[:len(words)-1]
+	}
+	return strings.Join(words, " ")
 }
+
+// explainMost is the character limit for an image service's message in a hatch's failure.
+const explainMost = 200

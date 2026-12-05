@@ -48,16 +48,16 @@ func ParseUntil(text string, now time.Time) (time.Time, error) {
 			"9am, or a date and time such as 2026-12-02T09:00.", strings.TrimSpace(text))
 	}
 	if !at.After(now) {
-		return time.Time{}, errors.New("That time is past. Give one to come, such as 3h or 2026-12-02T09:00.")
+		return time.Time{}, errors.New("That time is in the past. Give a future time, such as 3h or 2026-12-02T09:00.")
 	}
 	return at, nil
 }
 
-// Pauses the job, saying why, until the time given, when it resumes by itself. Zero for a pause with no end. Its next run is kept, as
-// alpha's pause keeps it, so a resume keeps a run that came meanwhile due for its misfire rule
+// PauseUntil pauses the job with a reason until the given time, when it resumes automatically. A zero time pauses it with no end. Its
+// next run is saved, matching alpha's pause, so after a resume, a run that came due in the meantime follows its misfire rule
 func (s *Scheduler) PauseUntil(ctx context.Context, cfg *config.Config, ref, why string, until time.Time) (*Job, error) {
 	if !until.IsZero() && !until.After(time.Now()) {
-		return nil, errors.New("That time is past. Give one to come, such as 3h or 2026-12-02T09:00.")
+		return nil, errors.New("That time is in the past. Give a future time, such as 3h or 2026-12-02T09:00.")
 	}
 	return s.change(ctx, cfg, ref, func(job *Job) error { return pause(job, why, until, time.Now()) })
 }

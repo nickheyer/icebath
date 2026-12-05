@@ -418,7 +418,7 @@ func (f symptoms) failures() []Diagnosis {
 	if failures >= threshold*2 {
 		severity = Critical
 	}
-	snippet := errorSnippet(f.task.LastFailure)
+	snippet := strings.TrimSpace(f.task.LastFailure)
 	label := cmp.Or(failureLabels[recent], "failure")
 	var title, detail string
 	switch {
@@ -428,7 +428,7 @@ func (f symptoms) failures() []Diagnosis {
 			"found), so the dispatcher blocked the task instead of spending the %d-attempt retry budget on it. Full last error:\n\n%s\n\n"+
 			"Fix the assignee profile's provider credentials/model, then unblock the task.", limit, snippet)
 	case snippet != "":
-		title = fmt.Sprintf("Agent %s x%d: %s", label, failures, headline(snippet, 160))
+		title = fmt.Sprintf("Agent %s x%d", label, failures)
 		detail = fmt.Sprintf("This task has failed %d times in a row (most recent: %s). Full last error:\n\n%s\n\nThe dispatcher circuit "+
 			"breaker is configured for %d consecutive non-success attempts. Fix the root cause and reclaim or unblock the task to retry.",
 			failures, label, snippet, limit)
@@ -484,12 +484,12 @@ scan:
 	if crashes >= threshold*2 {
 		severity = Critical
 	}
-	snippet := errorSnippet(failure)
+	snippet := strings.TrimSpace(failure)
 	title := fmt.Sprintf("Agent crashed %dx (no error recorded)", crashes)
 	detail := fmt.Sprintf("The last %d runs ended with outcome=crashed but no error text was captured. Check the worker log for more.",
 		crashes)
 	if snippet != "" {
-		title = fmt.Sprintf("Agent crashed %dx: %s", crashes, headline(snippet, 160))
+		title = fmt.Sprintf("Agent crashed %dx", crashes)
 		detail = fmt.Sprintf("The last %d runs ended with outcome=crashed. Full last error:\n\n%s", crashes, snippet)
 	}
 	return []Diagnosis{{
@@ -603,7 +603,7 @@ func (f symptoms) stuckBlocked() []Diagnosis {
 		}
 	}
 	hours := int64(age / time.Hour)
-	detail := fmt.Sprintf("This task transitioned to blocked %dh ago and has had no comments or unblock attempts since. Blocked tasks are "+
+	detail := fmt.Sprintf("This task transitioned to blocked %dh ago and has not had any comments or unblock attempts since. Blocked tasks are "+
 		"waiting for human input. Check the block reason and either unblock with feedback or answer with a comment.", hours)
 	return []Diagnosis{{
 		Task:     f.task.ID,
@@ -816,15 +816,6 @@ func latestOf(times ...time.Time) time.Time {
 		}
 	}
 	return newest
-}
-
-// First 500 characters of an error trimmed, with an ellipsis when it was longer. Empty for none
-func errorSnippet(text string) string {
-	text = strings.TrimSpace(text)
-	if head := strs.Head(text, 500); len(head) < len(text) {
-		return head + "..."
-	}
-	return text
 }
 
 // A length of time as a warning shows it: hours with one decimal from an hour on, otherwise whole minutes

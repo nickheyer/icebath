@@ -29,7 +29,7 @@ func (c *catalog) List(context.Context, *providerv1.ListRequest) (*providerv1.Li
 	return &providerv1.ListResponse{Providers: []*providerv1.Provider{
 		{Name: "acme", Spec: "openai", DisplayName: "Acme", Ready: true, Known: true, BaseUrl: "https://acme.example/v1", DefaultModel: "a1",
 			State: "Connected", KeyEnv: []string{"ACME_API_KEY"}},
-		{Name: "other", Spec: "anthropic", DisplayName: "Other", Known: true, Why: "It needs an API key. Add one in /providers.", State: "Needs a key"},
+		{Name: "other", Spec: "anthropic", DisplayName: "Other", Known: true, Why: "It needs an API key. Add the key in /providers.", State: "Needs a key"},
 		{Name: "shy", DisplayName: "Shy", Ready: true, Hidden: true},
 	}}, nil
 }
@@ -173,7 +173,7 @@ func TestWhatAProfileOffers(t *testing.T) {
 	if _, priced := acme["pricing"].(map[string]any)["a2"]; priced {
 		t.Errorf("a model of no known price is priced: %v", acme["pricing"])
 	}
-	if other["slug"] != "other" || other["authenticated"] != false || other["warning"] != "It needs an API key. Add one in /providers." ||
+	if other["slug"] != "other" || other["authenticated"] != false || other["warning"] != "It needs an API key. Add the key in /providers." ||
 		other["total_models"] != float64(0) || other["source"] != "unconfigured" {
 		t.Errorf("the provider that is not ready is %v", other)
 	}

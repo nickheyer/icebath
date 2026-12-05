@@ -181,9 +181,9 @@ func (s *Store) unlink(blobs []string) {
 	}
 }
 
-// Removes the files of the folder of bytes no blob of the file of the rooms knows, and what a write of bytes or a sweep that stopped half
-// way left behind. How many files of bytes went. Files of bytes are set aside while the file of the rooms is held for a write, so bytes a
-// write is placing are never taken for strays, and every icebath may do this at once. Bytes on their way in are left an hour
+// strays removes unknown files from the blob folder, including leftovers from a blob write or sweep that stopped halfway, and returns the
+// removed file count. Unknown blob files are moved aside while the rooms database is locked for a write, so a blob being written is never
+// treated as a stray, and every icebath can sweep at the same time. Staged blob files are kept for UploadTTL
 func (s *Store) strays(ctx context.Context) (int, error) {
 	dir := s.blobFolder()
 	entries, err := os.ReadDir(dir)

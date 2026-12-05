@@ -216,7 +216,7 @@ func (r *reading) memory() {
 	}
 	if path := r.file("USER.md"); path != "" {
 		if found := entries(path); len(found) > 0 {
-			r.add(migrate.Thing{Key: "memory/user", Title: "What it knew of you", From: fsx.Tilde(path), Option: "user-profile",
+			r.add(migrate.Thing{Key: "memory/user", Title: "Its notes about you", From: fsx.Tilde(path), Option: "user-profile",
 				Value: migrate.Memory{User: true, Entries: found}})
 		}
 	}
@@ -412,7 +412,7 @@ func (r *reading) keys() {
 			return
 		}
 		seen[name+"\x00"+key] = true
-		r.add(migrate.Thing{Key: "provider/" + migrate.Slug(name, "provider") + "/key", Title: "Key of " + name, From: from,
+		r.add(migrate.Thing{Key: "provider/" + migrate.Slug(name, "provider") + "/key", Title: name + " key", From: from,
 			Option: "provider-keys", Secret: true, Value: migrate.Provider{Name: name, Address: address, Variable: variable, Key: key}})
 	}
 	providers := table(r.settings, "models", "providers")

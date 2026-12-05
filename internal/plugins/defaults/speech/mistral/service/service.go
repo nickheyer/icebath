@@ -97,7 +97,7 @@ func call(ctx context.Context, job *speech.Job, address, apiKey, kind string, bo
 func synthesize(ctx context.Context, job *speech.Job, request speech.Request) (string, error) {
 	apiKey := key(job)
 	if apiKey == "" {
-		return "", speech.Misconfigured(config.KeyEnv + " not set. Get one at " + config.Link)
+		return "", speech.Misconfigured("Mistral needs " + config.KeyEnv + " to read text aloud. Get a key at " + config.Link)
 	}
 	payload, err := json.Marshal(map[string]any{"model": job.Text(config.TTSModel, config.DefaultModel), "input": request.Text,
 		"voice_id": job.Text(config.VoiceID, config.DefaultVoice), "response_format": speech.ResponseFormat(request.Path)})

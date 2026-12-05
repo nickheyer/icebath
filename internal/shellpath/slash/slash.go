@@ -2,12 +2,12 @@ package slash
 
 import (
 	"context"
+	"path/filepath"
 	"strings"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/shellpath"
 	"github.com/nickheyer/icebath/v2/internal/slash"
-	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
@@ -48,7 +48,7 @@ func help() string {
 	return "/path\nShows how this computer's shells find icebath, your profile commands and the completions."
 }
 
-// said returns the report as text, by its parts, with what to do about each thing that is wrong.
+// said returns the report as text, part by part, with the fix for each problem.
 func said(report shellpath.Report) string {
 	var b strings.Builder
 	b.WriteString("How this computer's shells find icebath:\n")
@@ -73,7 +73,7 @@ func said(report shellpath.Report) string {
 	if files := report.Files(); len(files) > 0 {
 		named := make([]string, len(files))
 		for i, file := range files {
-			named[i] = fsx.Tilde(file)
+			named[i] = filepath.Clean(file)
 		}
 		b.WriteString("\nThe /path page in an icebath terminal on this computer writes " + strs.And(named) + ".")
 	}

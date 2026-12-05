@@ -5,6 +5,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/nickheyer/icebath/v2/pkg/ui/render"
 )
 
 // Text of the lines, the spans of each joined
@@ -60,7 +62,7 @@ func TestEachWidgetReadsItsService(t *testing.T) {
 	facts := []string{"Paris, France", "Overcast", "7°C, feels like 4°C", "wind 10 km/h", "humidity 90%"}
 	var rows []string
 	for i := range facts {
-		rows = append(rows, cloud[i]+" "+facts[i])
+		rows = append(rows, cloud[i]+strings.Repeat(" ", render.ColumnGap)+facts[i])
 	}
 	if got := text(weather.Lines(40)); got != strings.Join(rows, "\n") {
 		t.Errorf("the weather shows\n%s", got)
@@ -122,13 +124,13 @@ func TestEachWidgetReadsItsService(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := text(quote.Lines(30, true)); got != "AAPL 350.46 USD ▼3.54 -1.00%\n▁█▄▆▁▁▂" {
+	if got := text(quote.Lines(30, true)); got != "AAPL 350.46 USD ▼3.54 -1.00%\n\n▁█▄▆▁▁▂" {
 		t.Errorf("Yahoo Finance's AAPL shows %q", got)
 	}
 	if got := text(quote.Lines(30, false)); got != "AAPL 350.46 USD ▼3.54 -1.00%" {
 		t.Errorf("the ticker with no room for the sparkline shows %q", got)
 	}
-	if lines := quote.Lines(30, true); lines[0][2].Role != "error" || lines[1][0].Role != "error" {
+	if lines := quote.Lines(30, true); lines[0][2].Role != "error" || lines[len(lines)-1][0].Role != "error" {
 		t.Errorf("a fall shows %+v", lines)
 	}
 	quote, err = yahoo.Read("BTC-USD", Answer{Status: 200, Body: []byte(`{"chart":{"result":[{"meta":{"currency":"USD","symbol":"BTC-USD",` +
@@ -139,7 +141,7 @@ func TestEachWidgetReadsItsService(t *testing.T) {
 		t.Errorf("Yahoo Finance's BTC-USD shows %q, %v", got, err)
 	}
 	// Yahoo Finance answered 404 for a symbol that does not exist
-	if _, err := yahoo.Read("ZZZZQQQX", Answer{Status: 404}, nil); err == nil || err.Error() != "Yahoo Finance has no prices of ZZZZQQQX." {
+	if _, err := yahoo.Read("ZZZZQQQX", Answer{Status: 404}, nil); err == nil || err.Error() != "Yahoo Finance has no prices for ZZZZQQQX." {
 		t.Errorf("a symbol Yahoo Finance does not know says %v", err)
 	} else if _, unknown := errors.AsType[Unknown](err); !unknown {
 		t.Errorf("a symbol nobody knows is told as a failure of the service: %#v", err)
@@ -151,7 +153,7 @@ func TestEachWidgetReadsItsService(t *testing.T) {
 			t.Errorf("a %d says %v", status, err)
 		}
 	}
-	if _, err := yahoo.Read("AAPL", Answer{Status: 503}, nil); err == nil || strings.Contains(err.Error(), "turned icebath away") {
+	if _, err := yahoo.Read("AAPL", Answer{Status: 503}, nil); err == nil || strings.Contains(err.Error(), "refused icebath") {
 		t.Errorf("a failure of the service says %v", err)
 	} else if _, unknown := errors.AsType[Unknown](err); unknown {
 		t.Errorf("a failure of the service is told as a symbol nobody knows: %v", err)
@@ -189,7 +191,7 @@ func TestEachWidgetReadsItsService(t *testing.T) {
 		`"symbolType":"symbol","code":0,"name":"Apple Inc.","last":"350.61","change":"-3.39","change_pct":"-0.96%",` +
 		`"previous_day_closing":"354.00","currencyCode":"USD","ExtendedMktQuote":{"last":"350.90","change":"-3.10",` +
 		`"change_pct":"-0.88%"}}]}}`)}, &chart)
-	if got := text(quote.Lines(30, true)); err != nil || got != "AAPL 350.61 USD ▼3.39 -0.96%\n▁█▄" {
+	if got := text(quote.Lines(30, true)); err != nil || got != "AAPL 350.61 USD ▼3.39 -0.96%\n\n▁█▄" {
 		t.Errorf("CNBC's AAPL with the day of its chart shows %q, %v", got, err)
 	}
 	// Assembled: CNBC's quote of BTC.CM=, asked beside MSFT, its fields as each was quoted from the answer, joined in this order
@@ -200,7 +202,7 @@ func TestEachWidgetReadsItsService(t *testing.T) {
 		t.Errorf("CNBC's bitcoin, its thousands set off by commas, shows %q, %v", got, err)
 	}
 	if _, err := cnbc.Read("ZZZZQQQX", Answer{Status: 200, Body: []byte(`{"FormattedQuoteResult":{"FormattedQuote":` +
-		`[{"symbol":"ZZZZQQQX","code":1}]}}`)}, nil); err == nil || err.Error() != "CNBC has no prices of ZZZZQQQX." {
+		`[{"symbol":"ZZZZQQQX","code":1}]}}`)}, nil); err == nil || err.Error() != "CNBC has no prices for ZZZZQQQX." {
 		t.Errorf("a symbol CNBC does not know says %v", err)
 	} else if _, unknown := errors.AsType[Unknown](err); !unknown {
 		t.Errorf("a symbol CNBC does not know is told as a failure: %#v", err)
@@ -218,11 +220,11 @@ func TestEachWidgetReadsItsService(t *testing.T) {
 		`[1796046600,59145.49,59259.99,59222.32,59151.7,18.17980663]]`)}
 	quote, err = coinbase.Read("BTC-USD", Answer{Status: 200, Body: []byte(`{"open":"58013.15","high":"61435.11","low":"57776.64",` +
 		`"last":"60736.36","volume":"12683.4096344"}`)}, &candles)
-	if got := text(quote.Lines(30, true)); err != nil || got != "BTC-USD 60736.36 USD ▲2723.21 +4.69%\n█▁" {
+	if got := text(quote.Lines(30, true)); err != nil || got != "BTC-USD 60736.36 USD ▲2723.21 +4.69%\n\n█▁" {
 		t.Errorf("Coinbase's BTC-USD, the candles of the last day only, shows %q, %v", got, err)
 	}
 	// Coinbase answered 404 for a market it does not trade
-	if _, err := coinbase.Read("ZZZQ-USD", Answer{Status: 404}, nil); err == nil || err.Error() != "Coinbase has no prices of ZZZQ-USD." {
+	if _, err := coinbase.Read("ZZZQ-USD", Answer{Status: 404}, nil); err == nil || err.Error() != "Coinbase has no prices for ZZZQ-USD." {
 		t.Errorf("a market Coinbase does not trade says %v", err)
 	}
 	twelveData, _ := SourceNamed(SourceTwelveData)
@@ -247,7 +249,7 @@ func TestEachWidgetReadsItsService(t *testing.T) {
 			`"open":"350.59","high":"350.76","low":"350.46","close":"350.76","volume":"5297"},{"datetime":"2026-12-01 14:10:00",` +
 			`"open":"350.66","high":"350.725","low":"350.48","close":"350.56","volume":"7122"},{"datetime":"2026-11-30 14:20:00",` +
 			`"high":"355.4","low":"355.01","close":"355.040009","volume":"160445"}],"status":"ok"}`)})
-	if got := text(quote.Lines(30, true)); err != nil || got != "AAPL 350.76 USD ▼3.24 -0.92%\n▁█" {
+	if got := text(quote.Lines(30, true)); err != nil || got != "AAPL 350.76 USD ▼3.24 -0.92%\n\n▁█" {
 		t.Errorf("Twelve Data's AAPL with the day of its series shows %q, %v", got, err)
 	}
 	// Twelve Data answered 401 to a key it does not take and to its demo key outside its symbols. Its documentation lists 429 for an

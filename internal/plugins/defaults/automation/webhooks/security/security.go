@@ -19,8 +19,8 @@ type checks struct {
 	hooks *server.Service
 }
 
-// Where the webhooks of a profile take their events from: a listener other computers reach unencrypted, and webhooks that take events no
-// signature proves
+// Register adds the webhook event source checks: a listener that other computers reach unencrypted, and webhooks that accept unsigned
+// events
 func Register(registry *security.Registry, hooks *server.Service) {
 	registry.Register(checks{hooks: hooks})
 }
@@ -118,7 +118,7 @@ func (c checks) unsigned(_ context.Context, cfg *config.Config) ([]security.Find
 			continue
 		}
 		out = append(out, security.Finding{Key: hook.Name, Severity: security.Low,
-			Title: "The webhook " + hook.Name + " takes events no signature proves",
+			Title: "The webhook " + hook.Name + " accepts unsigned events",
 			About: "Any program on this computer, including a page open in a local browser, can post an event to it and start an agent run " +
 				"with the posted content.",
 			Fix: "Have the webhook check signatures in /webhooks and give the service that posts to it its secret."})

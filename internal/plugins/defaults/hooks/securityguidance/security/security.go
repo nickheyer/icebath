@@ -18,7 +18,7 @@ func Register(registry *security.Registry) {
 }
 
 func (checks) Checks(*config.Config) []security.Check {
-	return []security.Check{{Name: "security_guidance.off", Title: "What warns of dangerous code the agent writes", Run: off}}
+	return []security.Check{{Name: "security_guidance.off", Title: "Security guidance for agent-written code", Run: off}}
 }
 
 // Whether security guidance is off, so nothing hands the agent guidance on eval of input, shell commands built from strings, unsafe loads

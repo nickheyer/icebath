@@ -160,12 +160,13 @@ func (r *Relay) handler(profile, bound string) http.Handler {
 	})
 }
 
-// The client a request comes from, refused in the dialect when its key is none of a client of the profile, or its limit is reached
+// admit returns the client that sent the request. It refuses the request in the dialect when the key does not belong to any client in
+// the profile, or when the client reached its limit
 func (r *Relay) admit(w http.ResponseWriter, request *http.Request, cfg *config.Config, d dialect) (Client, bool) {
 	client, ok := r.holder(cfg, keyOf(request))
 	if !ok {
 		d.fail(w, &failure{Status: http.StatusUnauthorized, Kind: "authentication",
-			Message: "The relay takes requests with a key of one of its clients alone. Make one on the page of the relay in icebath."})
+			Message: "The relay only accepts requests with a client key. Create a client on the relay page in icebath."})
 		return Client{}, false
 	}
 	if wait, ok := r.allow(cfg, client); !ok {
@@ -241,7 +242,7 @@ func (r *Relay) serve(w http.ResponseWriter, request *http.Request, profile, nam
 		served.Outcome = "failed"
 	case err != nil:
 		served.Outcome = "refused"
-		r.log(cfg, fmt.Sprintf("%s asked %s of %s and was refused: %s", client.Name, route.Model, route.Provider, strs.Line(err.Error())))
+		r.log(cfg, fmt.Sprintf("A request from %s for %s on %s was refused: %s", client.Name, route.Model, route.Provider, strs.Line(err.Error())))
 	default:
 		served.Usage = response.Usage
 		if response.Usage != nil && r.models.Host() != nil {
@@ -283,8 +284,8 @@ func failed(err error) *failure {
 	return f
 }
 
-// Providers of the profile a client may reach: those the settings offer, every one when they name none, and of them those the client is
-// held to, by name
+// offered returns the profile's providers that the client can reach: those in Available providers, or all providers when that list is
+// empty, limited to the client's own providers when the client has a list
 func (r *Relay) offered(cfg *config.Config, client Client) []provider.Instance {
 	allowed := cfg.GetStringSlice(relayconfig.Providers)
 	var out []provider.Instance
@@ -300,13 +301,14 @@ func (r *Relay) offered(cfg *config.Config, client Client) []provider.Instance {
 	return out
 }
 
-// The route and the client of the transport that answer the model a request names: provider/model goes to that provider, a model alone
-// to the provider of new sessions where it is offered, otherwise to the first provider offered. The model as answers name it
+// resolve returns the route and transport client for the requested model, and the model name for answers. provider/model goes to that
+// provider. A bare model goes to the new-session provider when the relay offers it, otherwise to the first offered provider
 func (r *Relay) resolve(ctx context.Context, cfg *config.Config, client Client, asked string) (provider.Route, provider.Client, string, error) {
 	offered := r.offered(cfg, client)
 	if len(offered) == 0 {
 		return provider.Route{}, nil, "", &failure{Status: http.StatusForbidden, Kind: "permission",
-			Message: "The relay offers " + client.Name + " no provider. Add one to Providers offered, or to the client's."}
+			Message: "The relay does not offer any providers to " + client.Name + ". Check Available providers in the relay settings and " +
+				"the client's providers."}
 	}
 	asked = strings.TrimSpace(asked)
 	chosen, model := offered[0], asked
@@ -329,7 +331,8 @@ func (r *Relay) resolve(ctx context.Context, cfg *config.Config, client Client, 
 	}
 	if model == "" {
 		return provider.Route{}, nil, "", &failure{Status: http.StatusBadRequest, Kind: "invalid_request",
-			Message: "The request names no model, and " + chosen.Label() + " has no default one. Name one, such as " + chosen.ID + "/<model>."}
+			Message: "The request has no model, and " + chosen.Label() + " has no default model. Give a model, such as " + chosen.ID +
+				"/<model>."}
 	}
 	route, err := r.credentials.Route(ctx, chosen, model, nil)
 	if err != nil {

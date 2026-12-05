@@ -27,7 +27,7 @@ func (c checks) Checks(*config.Config) []doctor.Check {
 		{Name: "extensions.installed", Title: "Extensions", Area: doctor.AreaExtensions, Order: 30, Run: c.installed},
 		{Name: "extensions.catalog", Title: "Extension catalog", Area: doctor.AreaExtensions, Order: 31, Reach: doctor.Online,
 			Run: c.catalog},
-		{Name: "extensions.requests", Title: "What extensions ask icebath for", Area: doctor.AreaExtensions, Order: 32, Run: c.requests},
+		{Name: "extensions.requests", Title: "Extension requests", Area: doctor.AreaExtensions, Order: 32, Run: c.requests},
 	}
 }
 
@@ -54,7 +54,7 @@ func (c checks) catalog(ctx context.Context, cfg *config.Config) ([]doctor.Findi
 	address := cfg.GetString(extensionsconfig.CatalogURL)
 	if address == "" {
 		return []doctor.Finding{{Status: doctor.Note, Text: "No extension catalog is set, so extensions come only from addresses and " +
-			"folders", Key: "none", Fix: "Set Catalog in Extensions in /settings to use one."}}, nil
+			"folders", Key: "none", Fix: "Set Catalog in Extensions in /settings to use a catalog."}}, nil
 	}
 	entries, _, err := c.extensions.Offered(ctx, cfg, true)
 	switch {

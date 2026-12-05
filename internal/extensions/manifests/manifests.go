@@ -611,7 +611,7 @@ func (c *checker) grants(root *yaml.Node) {
 				c.add(nodes[i], Warned, "It grants %s for %s, which is not an absolute path, so every request is refused. Start it with /, ~ "+
 					"or one of %s.", key, p, strs.And(c.rules.Roots))
 			case p == "/" || p == "~" || p == "~/":
-				c.add(nodes[i], Warned, "It grants %s of %s, every file there: grant the folders it needs alone.", key, p)
+				c.add(nodes[i], Warned, "It grants %s for %s, which covers every file there. Grant only the folders it needs.", key, p)
 			}
 		}
 	}
@@ -710,12 +710,12 @@ func OptionCopy(title, about string) []string {
 		out = append(out, fmt.Sprintf("the title %s is %d characters long, over 24.", strs.Typed(title), len(title)))
 	}
 	if len(about) > 70 {
-		out = append(out, fmt.Sprintf("the about of %s is %d characters long, over 70.", title, len(about)))
+		out = append(out, fmt.Sprintf("the about for %s is %d characters long, over 70.", title, len(about)))
 	}
 	if strings.HasSuffix(about, ".") {
-		out = append(out, "the about of "+title+" ends with a period.")
+		out = append(out, "the about for "+title+" ends with a period.")
 	}
-	return append(out, banned("about of "+title, about)...)
+	return append(out, banned("about for "+title, about)...)
 }
 
 // Words the copy of settings never holds, each with what to say of it
@@ -742,7 +742,7 @@ func banned(what, text string) []string {
 	var out []string
 	for _, word := range bannedWords {
 		if word.pattern.MatchString(text) {
-			out = append(out, "its "+what+" holds "+word.said+".")
+			out = append(out, "its "+what+" contains "+word.said+".")
 		}
 	}
 	return out

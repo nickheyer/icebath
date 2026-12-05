@@ -24,7 +24,8 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Most a message holds, in bytes, under the limit Teams puts on a whole post
+// messageLimit is the most bytes icebath puts in one Teams message, under Teams' documented 28 KB limit for a whole message. The host
+// splits a longer reply into several messages.
 const messageLimit = 20000
 
 // Longest a call of a service of Microsoft's may take
@@ -46,10 +47,10 @@ const mostSent = 500
 // Hosts of Microsoft's that the bot's token is sent to
 var serviceHosts = []string{"smba.trafficmanager.net", "smba.infra.gov.teams.microsoft.us"}
 
-const hint = "You are in Microsoft Teams. Markdown is shown: bold, italic, struck text, links, lists, quotes, code and blocks of code; " +
-	"headings become bold lines and tables are shown as a block of plain text. To send a file, put MEDIA:/absolute/path on a line of " +
-	"its own: images show in the chat, and other files are offered to the user in a chat with one person and put into the files of " +
-	"a channel."
+const hint = "You are in Microsoft Teams. Markdown is shown: bold, italic, struck text, links, lists, quotes, code and blocks of code. " +
+	"Headings become bold lines and tables are shown as a block of plain text. To send a file, put MEDIA:/absolute/path on its own " +
+	"line: images show in the chat, and other files are offered to the user in a chat with one person and put into a channel's " +
+	"files."
 
 // Markdown as Teams shows it, which reads Markdown itself and has neither headings nor tables: a heading is a bold line, a table a
 // block of plain text, and everything else goes as it was written
@@ -147,7 +148,7 @@ func connect(ctx context.Context, link *gateway.Link) (gateway.Connection, error
 	}}
 	b.graph = &wire.Token{Fetch: func(ctx context.Context) (string, time.Duration, error) {
 		if b.tenant == "" {
-			return "", 0, errors.New("The bot names no organisation to sign in to for files. Set Organisation in /settings teams.")
+			return "", 0, errors.New("The bot has no organisation set for signing in to files. Set Organisation in /settings teams.")
 		}
 		return b.signIn(ctx, b.tenant, "https://graph.microsoft.com/.default")
 	}}
@@ -247,7 +248,7 @@ func (b *bot) trusted(address string) bool {
 // for Agent 365
 func (b *bot) admit(ctx context.Context, token, service string) error {
 	if token == "" {
-		return errors.New("the post carries no token")
+		return errors.New("the post has no token")
 	}
 	// Who the token says signed it tells whose keys it is checked with, and nothing more
 	unverified := wire.Peek(token)
@@ -260,7 +261,7 @@ func (b *bot) admit(ctx context.Context, token, service string) error {
 		}
 		caller := strs.Filled(claims.Text("azp"), claims.Text("appid"))
 		if !claims.For(audiences...) || !strings.EqualFold(caller, agentPlatform) {
-			return errors.New("the token is of an app that may not post here")
+			return errors.New("the token belongs to an app that is not allowed to post here")
 		}
 		return nil
 	}
@@ -363,7 +364,7 @@ func (b *bot) Posted(w http.ResponseWriter, r *http.Request) {
 	}
 	if !b.trusted(a.ServiceURL) {
 		b.link.Log().Warn().Str("service", a.ServiceURL).Msg("A post that names a service of nobody known was turned away")
-		http.Error(w, "The service is not one of Microsoft's.", http.StatusForbidden)
+		http.Error(w, "The service is not a Microsoft service.", http.StatusForbidden)
 		return
 	}
 	b.learn(a)
@@ -413,7 +414,7 @@ func (b *bot) learn(a activity) {
 	b.mu.Unlock()
 	if changed {
 		if err := fsx.Write(b.chatsPath(), data, 0o600); err != nil {
-			b.link.Log().Warn().Err(err).Msg("The chats of Teams could not be kept")
+			b.link.Log().Warn().Err(err).Msg("The Teams chat list could not be saved")
 		}
 	}
 }

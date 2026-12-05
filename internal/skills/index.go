@@ -33,7 +33,7 @@ type IndexOptions struct {
 }
 
 const oneShotGuidance = "## Skills\n" +
-	"Scan the skills below and load one with skill_view(name) only when it carries domain knowledge you lack " +
+	"Scan the skills below and load a skill with skill_view(name) only when it carries domain knowledge you lack " +
 	"for THIS task (an API, a tool's commands, a project's conventions). Do not load general process skills " +
 	"(testing, debugging, review methodology) for work you already know how to do.\n"
 

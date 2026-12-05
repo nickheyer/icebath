@@ -214,9 +214,9 @@ func stepped(ctx context.Context, src string, b *sqlite.Backup, wait time.Durati
 	}
 }
 
-// Why the database at the path can't be used, nil when SQLite finds it whole: a file that holds nothing or no database, or what PRAGMA
-// integrity_check finds in it. PRAGMA quick_check, which leaves out the indexes, for a file larger than limit when limit is above zero.
-// Only SQLite reads the file, so a database this process holds open keeps its locks
+// Verify returns why the database at the path can't be used, or nil when SQLite finds it intact: an empty file or one that is not a
+// database, or every finding of PRAGMA integrity_check. A file larger than a positive limit gets PRAGMA quick_check, which skips the
+// indexes. Only SQLite reads the file, so a database this process has open keeps its locks.
 func Verify(ctx context.Context, path string, limit int64) error {
 	info, err := os.Stat(path)
 	if err != nil {
@@ -262,10 +262,7 @@ func Verify(ctx context.Context, path string, limit int64) error {
 	if len(found) == 1 && found[0] == "ok" {
 		return nil
 	}
-	if len(found) > 5 {
-		found = append(found[:5], strconv.Itoa(len(found)-5)+" more")
-	}
-	return fmt.Errorf("%s is damaged: %s.", path, strings.Join(found, "; "))
+	return fmt.Errorf("%s is damaged: %s.", path, strings.Join(found, ", "))
 }
 
 // Writes the database at src over the one at dst through SQLite, page by page into the file in place, so it keeps its identity and the

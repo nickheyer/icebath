@@ -1,7 +1,7 @@
-// Schedulers outside icebath the code of the extensions of a profile brings, each a clock the scheduler of jobs can pick for the profile by
-// name: the extension says which jobs to fire as it is asked, over and over, and icebath claims each fire so no two icebaths run one. An
-// extension that stops, is updated or ends the asking leaves the jobs to icebath's own clock until it is started again, which the cron
-// doctor and the Jobs screen say in words
+// Package scheduler registers outside schedulers from a profile's extensions. Each is a clock that the profile's job scheduler can pick by
+// name. icebath repeatedly asks the extension which jobs to fire, and claims each fire so two icebaths never run the same fire. When an
+// extension stops, is updated or stops answering, icebath's built-in clock runs the jobs until the extension starts again, and the cron
+// doctor and the Jobs screen report this
 package scheduler
 
 import (
@@ -54,13 +54,13 @@ type clocks struct {
 
 func Register(registry *runner.Registry, kinds *extensions.Registry, metrics *monitoring.Registry) {
 	kinds.Register(extensions.Parts{Take: []extensions.Kind{{Noun: "job scheduler", Spec: &protocolv1.CronScheduler{}, Grant: "scheduler",
-		Trust: "Decides when your scheduled jobs run: it can run any job of the profile at any time, or keep one from running."}}})
+		Trust: "Decides when your scheduled jobs run: it can run any job at any time, or block any job from running."}}})
 	c := &clocks{host: kinds.Host(), metrics: metrics, handles: map[string]string{}}
 	registry.Register(c)
 	metrics.Register(c)
 }
 
-// Starts no runs of its own
+// Sources returns nil because clocks do not start runs themselves
 func (*clocks) Sources() []runner.Source { return nil }
 
 // Schedulers the extensions of the profile bring, as their code last registered them, a name once and only one a setting can hold. The

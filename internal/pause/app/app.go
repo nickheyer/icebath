@@ -53,6 +53,8 @@ type watch struct {
 	state   *pausev1.GetResponse
 	list    *cards.List
 	hub     *cards.Hub
+	// failed is the reason that the screen's last stop read failed, and nil after a read that worked
+	failed error
 }
 
 // start follows the server's stream of stops off the UI loop, and shows a stop over the window's profile on the bar.
@@ -152,16 +154,16 @@ func (w *watch) open(kit *tui.Kit, _ string) tea.Cmd {
 		Primary: "hub.use",
 		Columns: []render.Column{{}, {Flex: 1}},
 		Intro: func() []string {
-			return []string{"While icebath is paused, nothing starts automatically: jobs, webhooks, loops and the board wait, and chat app " +
-				"messages are dropped. /pause and /unpause do the same from any session."}
+			return []string{"Pausing holds jobs, webhooks, loops and the board, and drops chat app messages."}
 		},
+		IntroFacts: func() []render.Fact { return []render.Fact{{Label: "Commands", Value: "/pause, /unpause"}} },
 		Rows: func() [][]string {
 			shown = rows()
 			cells := make([][]string, len(shown))
 			for i, r := range shown {
 				switch {
 				case r.stop != nil:
-					cells[i] = []string{render.Warm("⏸ "+strs.Capital(r.stop.GetScope())+" is paused", t), render.Dim(since(r.stop), t)}
+					cells[i] = []string{render.Warm(strs.Capital(r.stop.GetScope())+" is paused", t), render.Dim(since(r.stop), t)}
 				case r.pause != "":
 					cells[i] = []string{r.pause, ""}
 				default:
@@ -181,17 +183,20 @@ func (w *watch) open(kit *tui.Kit, _ string) tea.Cmd {
 			case r.stop != nil:
 				return []string{r.stop.GetNotice()}
 			case r.held != nil:
-				// How many of its kind wait for the stop to be lifted, as /pause status says it
-				if n := r.held.GetWaiting(); n > 0 {
-					return []string{r.held.GetResume(), "Waiting now: " + strs.Number(float64(n)) + "."}
-				}
 				return []string{r.held.GetResume()}
 			case r.everyone:
 				return []string{"Every profile and every icebath on this computer, until the stop is lifted."}
 			}
 			return []string{"Only this window's profile, until the stop is lifted."}
 		},
-		Empty: func() string { return tui.Waiting(w.state != nil, nil, "Nothing to show.") },
+		Facts: func(i int) []render.Fact {
+			// The count of held items waiting for the stop to be lifted, which /pause status shows too
+			if r := shown[i]; r.held != nil && r.held.GetWaiting() > 0 {
+				return []render.Fact{{Label: "Waiting", Value: strs.Number(float64(r.held.GetWaiting()))}}
+			}
+			return nil
+		},
+		Empty: func() string { return tui.Waiting(w.state != nil || w.failed != nil, w.failed, "No stops yet.") },
 		Hints: func(_ *cards.List, i int) []wm.Hint {
 			if i < 0 || i >= len(shown) {
 				return nil
@@ -230,7 +235,9 @@ func (w *watch) read() tea.Cmd {
 	return tui.Async(func() func() tea.Cmd {
 		response, err := w.service.Get(ctx, &pausev1.GetRequest{})
 		return func() tea.Cmd {
+			w.failed = err
 			if err != nil {
+				w.list.Refresh()
 				return w.hub.Fail("The emergency stop status could not be read. " + tui.Reason(err))
 			}
 			w.take(response)

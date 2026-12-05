@@ -318,9 +318,9 @@ func (h *Extensions) pinned(ctx context.Context, cfg *config.Config, entry packs
 	return &r.Review, nil
 }
 
-// Puts the files of an entry of a pack at its pin in the staging folder and says where they came from. An entry of the catalog pinned to
-// the commit the catalog reviewed is the catalog's install with its tier. At any other commit it keeps the entry but no tier, so what only
-// an official or verified entry may bring is left out of it, and its scan is that of the community
+// stagePinned puts a pack entry's files at its pin in the staging folder and records their source. A catalog entry pinned to the commit the
+// catalog reviewed installs like the catalog with its tier. At any other commit it keeps the entry but no tier, so it can't add what only
+// an official or verified entry may add, and it gets the community scan.
 func (h *Extensions) stagePinned(ctx context.Context, cfg *config.Config, r *review, entry packs.Entry, catalog []Entry) error {
 	if entry.Repo == "" {
 		at := slices.IndexFunc(catalog, func(e Entry) bool { return e.Name == entry.Name })
@@ -337,7 +337,7 @@ func (h *Extensions) stagePinned(ctx context.Context, cfg *config.Config, r *rev
 			r.Record.Tier = listed.Tier
 		} else {
 			listed.Tier = "community"
-			r.Notes = append(r.Notes, "The pack pins it at "+Short(entry.Ref)+", not at "+Short(listed.Commit)+" that the catalog reviewed, so "+
+			r.Notes = append(r.Notes, "The pack pins it at "+entry.Ref+", not at "+listed.Commit+" that the catalog reviewed, so "+
 				"it is installed as any repository is, and the catalog's update is offered after.")
 		}
 		r.Entry = &listed
@@ -530,10 +530,10 @@ func (h *Extensions) CancelPack(cfg *config.Config, token string) {
 	}
 }
 
-// Installs a pack the user agreed to as a whole, each part through the install of its own: an extension that needs the user's own word
-// goes in only with it, one the scan found dangerous only with their anyway, each with the values it needs as given. Then the settings
-// seeded, the user's own values kept. Then the skills through the hub's scan. What went in stays whatever failed after it, each part
-// says what became of it, and the profile remembers the pack and what it brought, so installing it again finishes it
+// InstallPack installs a pack the user agreed to, each part with its own install: an extension that needs the user's approval is installed
+// only with it, one the scan found dangerous only when the user chose anyway, each with its given values. Then the settings are seeded,
+// keeping the user's own values, then the skills go through the hub's scan. Installed parts stay even when a later part fails, each part
+// reports its outcome, and the profile records the pack and its additions, so installing it again completes it.
 func (h *Extensions) InstallPack(ctx context.Context, cfg *config.Config, token string, answer PackAnswer) ([]PackStep, error) {
 	r := h.takePack(cfg, token)
 	if r == nil {
@@ -555,7 +555,7 @@ func (h *Extensions) InstallPack(ctx context.Context, cfg *config.Config, token 
 			continue
 		case part.Installed != nil:
 			in[name] = true
-			steps = append(steps, PackStep{Part: title, Done: true, Said: title + " is installed already at " + Short(part.Entry.Ref) + "."})
+			steps = append(steps, PackStep{Part: title, Done: true, Said: title + " is installed already at " + part.Entry.Ref + "."})
 			continue
 		case len(part.Asks) > 0 && !slices.Contains(answer.Agreed, name):
 			h.Cancel(cfg, part.Review.Token)
@@ -571,9 +571,9 @@ func (h *Extensions) InstallPack(ctx context.Context, cfg *config.Config, token 
 		if part.Review.Replaces == nil {
 			record.Brought = append(record.Brought, e.Name)
 		}
-		said := "Installed " + title + " at " + Short(part.Entry.Ref) + "."
+		said := "Installed " + title + " at " + part.Entry.Ref + "."
 		if e.Manifest != nil {
-			said = "Installed " + strings.TrimSpace(title+" "+e.Manifest.Version) + " at " + Short(part.Entry.Ref) + "."
+			said = "Installed " + strings.TrimSpace(title+" "+e.Manifest.Version) + " at " + part.Entry.Ref + "."
 			if missing := Unset(cfg, needNames(e.Manifest.Needs)); missing != "" {
 				said += " It needs " + missing + " set before it works."
 			}
@@ -725,7 +725,7 @@ func (h *Extensions) Brought(cfg *config.Config, name string) (extensions, skill
 	records := h.Packs(cfg)
 	at := slices.IndexFunc(records, func(r PackRecord) bool { return r.Name == name })
 	if at < 0 {
-		return nil, nil, fmt.Errorf("The profile installed no pack called %s.", name)
+		return nil, nil, fmt.Errorf("There is no installed pack called %s.", name)
 	}
 	others := map[string]bool{}
 	for i, r := range records {

@@ -316,6 +316,12 @@ func (s *FileSync) syncBackOnce(lock string) error {
 	return nil
 }
 
+// SyncTemp returns the temporary files and folders that copying sandbox files back created in the temporary folder.
+func SyncTemp() []string {
+	found, _ := filepath.Glob(filepath.Join(os.TempDir(), syncBackPrefix+"*"))
+	return found
+}
+
 // Removes copy back temp files a killed process left, those of a live process kept until they are stale
 func removeStaleSyncTemp() {
 	candidates, _ := filepath.Glob(filepath.Join(os.TempDir(), syncBackPrefix+"*"))

@@ -77,11 +77,11 @@ func (c checks) apps(_ context.Context, cfg *config.Config) ([]doctor.Finding, e
 			out = append(out, doctor.Finding{Status: doctor.Fail, Text: title + " can't connect", Detail: strs.Line(app.Problem),
 				Key: "failed:" + name, Fix: "Check the " + title + " settings in /chatapps. icebath keeps retrying meanwhile.",
 				Repair: func(context.Context) (string, error) {
-					return "Made the connection of " + title + " again", c.gateway.Reconnect(profileName, name)
+					return "Reconnected " + title, c.gateway.Reconnect(profileName, name)
 				}})
 		case app.State == gateway.Connecting && !app.Since.IsZero() && time.Since(app.Since) > stuck:
 			out = append(out, doctor.Finding{Status: doctor.Warn, Text: title + " has been connecting for " + strs.Span(time.Since(app.Since).Round(time.Second)),
-				Detail: strs.Line(app.Problem), Key: "stuck:" + name, Fix: "Check the network and the settings of " + title + " in /chatapps."})
+				Detail: strs.Line(app.Problem), Key: "stuck:" + name, Fix: "Check the network and the " + title + " settings in /chatapps."})
 		case app.State == gateway.Connected:
 			connected++
 		}

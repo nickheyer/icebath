@@ -41,7 +41,7 @@ type From struct {
 	Cwd     string
 }
 
-const guide = "/design — manage Elephant-Goldfish Model, Hallmark and Impeccable skill packs\n" +
+const guide = "/design: manage Elephant-Goldfish Model, Hallmark and Impeccable skill packs\n" +
 	"\n" +
 	"  status                 Show pack status, Impeccable's engine and Hallmark lint status\n" +
 	"  on <pack>, off <pack>  Enable or disable egm, hallmark or impeccable for this profile\n" +
@@ -59,14 +59,14 @@ const installUsage = "/hallmark-install [--dry-run] [--force] [--remove]\n" +
 	"  --remove   switch Hallmark off"
 
 const hookUsage = "/hallmark-install-hook [--global] [--print] [--remove]\n" +
-	"  Lints what the agent writes in the project of this session against Hallmark.\n" +
+	"  Lints what the agent writes in this session's project against Hallmark.\n" +
 	"  --global  lint in every project instead\n" +
 	"  --print   say which settings it would set and set nothing\n" +
 	"  --remove  stop linting there"
 
 // What the lint covers, as Hallmark's own hook installer says it
 const lintCovers = "It lints Hallmark .html and .css files, and .jsx, .tsx, .vue, .svelte and .astro files inside a project with a .hallmark " +
-	"folder, as they are written. It advises and never blocks. Remove it with --remove."
+	"folder, while they are written. It advises and never blocks. Remove it with --remove."
 
 // Runs a line of one of the commands for who typed it: the command first, its words after
 func (v *Verbs) Line(ctx context.Context, from From, line string) (string, error) {
@@ -102,8 +102,8 @@ func (v *Verbs) Run(ctx context.Context, from From, line string) (string, error)
 	}
 	reads := verb == "status" || verb == "engine" && len(rest) == 0 || slash.Helping(verb)
 	if from.Limited && !reads {
-		return "", errors.New("You may only read here: /design " + verb + " changes the settings of this profile or downloads to this " +
-			"computer, which its owner does.")
+		return "", errors.New("You can only read here: /design " + verb + " changes this profile's settings or downloads to this " +
+			"computer, which only its owner can do.")
 	}
 	usage := func(text string) error { return slash.Wrong(Command, text, "Give what it takes after it.") }
 	switch {
@@ -168,8 +168,8 @@ func (v *Verbs) Engine(ctx context.Context, cfg *config.Config, install bool) (E
 
 // Words of where an engine was found
 var sources = map[string]string{engine.Named: "the program the settings name", engine.Bundled: "the build the skill ships",
-	engine.Home: "the one Impeccable's installer put in your home folder", engine.Cached: "a checked download",
-	engine.Path: "the one on the search path", engine.Downloaded: "downloaded and checked just now"}
+	engine.Home: "the engine Impeccable's installer put in your home folder", engine.Cached: "a checked download",
+	engine.Path: "the engine on the search path", engine.Downloaded: "downloaded and checked just now"}
 
 func engineText(report EngineReport) string {
 	if report.Err != nil {
@@ -178,7 +178,7 @@ func engineText(report EngineReport) string {
 	}
 	said := "Impeccable's engine is " + report.Engine.Program + ", " + sources[report.Engine.Source] + "."
 	if report.Engine.Version != "" {
-		said += " It says it is engine " + report.Engine.Version + "; the skill pins " + report.Pinned + "."
+		said += " It reports engine " + report.Engine.Version + ", and the skill pins " + report.Pinned + "."
 	}
 	for _, passed := range report.Passed {
 		said += "\n" + passed
@@ -210,7 +210,7 @@ func (v *Verbs) status(ctx context.Context, cfg *config.Config) string {
 			lines = append(lines, "Impeccable's engine is "+report.Engine.Program+", "+sources[report.Engine.Source]+".")
 		}
 		if packs.HooksOff(cfg) {
-			lines = append(lines, "Impeccable's checks of what the agent writes are off.")
+			lines = append(lines, "Impeccable's checks on the agent's writing are off.")
 		}
 	}
 	if packs.On(cfg, packs.Hallmark) {
@@ -221,10 +221,10 @@ func (v *Verbs) status(ctx context.Context, cfg *config.Config) string {
 		case len(lint) > 0:
 			lines = append(lines, "Hallmark's lint runs in "+strs.And(lint)+".")
 		default:
-			lines = append(lines, "Hallmark's lint runs nowhere. /hallmark-install-hook runs it in the project of a session.")
+			lines = append(lines, "Hallmark's lint is off everywhere. /hallmark-install-hook runs it in a session's project.")
 		}
 		if _, ok := v.packs.Node(); !ok {
-			lines = append(lines, "Node, which Hallmark's scripts run on, is not installed yet.")
+			lines = append(lines, "Node, which runs Hallmark's scripts, is not installed yet.")
 		}
 	}
 	return strings.Join(lines, "\n")
@@ -279,7 +279,7 @@ func (v *Verbs) Install(ctx context.Context, from From, line string) (string, er
 		return out.String() + installUsage, nil
 	}
 	if from.Limited {
-		return "", errors.New("You may only read here: /hallmark-install changes the settings of this profile, which its owner does.")
+		return "", errors.New("You can only read here: /hallmark-install changes this profile's settings, which only its owner can do.")
 	}
 	dry := has["--dry-run"]
 	if has["--remove"] {
@@ -302,7 +302,7 @@ func (v *Verbs) Install(ctx context.Context, from From, line string) (string, er
 		if ok, said, err := v.gate(ctx, cfg, "theme", "index"); err != nil {
 			return "", err
 		} else if !ok {
-			out.WriteString("  The theme index could not be rebuilt: " + strs.Head(said, 200) + "\n")
+			out.WriteString("  The theme index could not be rebuilt: " + said + "\n")
 		}
 	}
 	themes := []string{"validate"}
@@ -333,12 +333,12 @@ func (v *Verbs) Install(ctx context.Context, from From, line string) (string, er
 	}
 	fmt.Fprintf(&out, "Hallmark installer%s · files: %s\n\nicebath:\n", suffix, tree.Payload(payload.HallmarkSkill))
 	if dry {
-		fmt.Fprintf(&out, "  would switch Hallmark on in the settings of the profile %s\n", cfg.Profile())
+		fmt.Fprintf(&out, "  would switch Hallmark on in profile %s's settings\n", cfg.Profile())
 	} else {
 		if err := cfg.Set(designconfig.Hallmark, true); err != nil {
 			return out.String(), err
 		}
-		fmt.Fprintf(&out, "  switched on in the settings of the profile %s\n", cfg.Profile())
+		fmt.Fprintf(&out, "  switched on in profile %s's settings\n", cfg.Profile())
 	}
 	out.WriteString("\nDone. Load it with /hallmark:hallmark.\n")
 	return out.String(), nil
@@ -368,9 +368,9 @@ func (v *Verbs) InstallHook(ctx context.Context, from From, line string) (string
 		project = filepath.Clean(fsx.ExpandHome(from.Cwd))
 	}
 	if from.Limited && !has["--print"] {
-		return "", errors.New("You may only read here: /hallmark-install-hook changes the settings of this profile, which its owner does.")
+		return "", errors.New("You can only read here: /hallmark-install-hook changes this profile's settings, which only its owner can do.")
 	}
-	scope := "every project of the profile " + cfg.Profile()
+	scope := "every project in profile " + cfg.Profile()
 	if !global {
 		scope = project + " for the profile " + cfg.Profile()
 	}
@@ -386,11 +386,11 @@ func (v *Verbs) InstallHook(ctx context.Context, from From, line string) (string
 	}
 	if has["--print"] {
 		if global {
-			return "# set in the settings of the profile " + cfg.Profile() + ":\n" + designconfig.HallmarkLint + ": true\n", nil
+			return "# set in profile " + cfg.Profile() + "'s settings:\n" + designconfig.HallmarkLint + ": true\n", nil
 		}
 		next := append(slices.Clone(without), project)
 		slices.Sort(next)
-		lines := []string{"# set in the settings of the profile " + cfg.Profile() + ":", designconfig.HallmarkLintProjects + ":"}
+		lines := []string{"# set in profile " + cfg.Profile() + "'s settings:", designconfig.HallmarkLintProjects + ":"}
 		for _, p := range next {
 			lines = append(lines, "  - "+p)
 		}
@@ -398,7 +398,7 @@ func (v *Verbs) InstallHook(ctx context.Context, from From, line string) (string
 	}
 	if has["--remove"] {
 		if global && !cfg.GetBool(designconfig.HallmarkLint) || !global && !listed {
-			return "No Hallmark lint runs in " + scope + "; nothing to remove.\n", nil
+			return "No Hallmark lint runs in " + scope + ", so there is nothing to remove.\n", nil
 		}
 		if global {
 			err = cfg.Set(designconfig.HallmarkLint, false)
@@ -426,7 +426,7 @@ func (v *Verbs) InstallHook(ctx context.Context, from From, line string) (string
 	}
 	if _, ok := v.packs.Node(); !ok {
 		if _, err := v.packs.Hallmark(ctx, cfg, true, "lint-hook"); err != nil {
-			said += "Node, which the lint runs on, could not be set up, so the lint waits for it: " + err.Error() + "\n"
+			said += "Node, which runs the lint, could not be set up, so the lint waits for it: " + err.Error() + "\n"
 		}
 	}
 	return said, nil

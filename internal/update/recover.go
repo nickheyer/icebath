@@ -91,7 +91,7 @@ func (u *Updater) Recover() (string, error) {
 	case said != "":
 		return said, nil
 	case len(marked) > 0:
-		return "Marked the receipts of " + strs.Count(len(marked), "update") + " that ended part way as interrupted.", nil
+		return "Marked " + strs.Count(len(marked), "unfinished update") + " as interrupted.", nil
 	}
 	return "Nothing an update left was waiting.", nil
 }

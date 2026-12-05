@@ -95,7 +95,10 @@ func (p *page) open() tea.Cmd {
 		Key:     Screen,
 		Context: cards.HubContext,
 		Primary: "hub.use",
+		// The intro is the server this terminal uses, known as the page opens, and the server new terminals use sits in the frame's trailer
+		// once it is read, so no row moves when it is
 		Intro:   p.intro,
+		Status:  p.status,
 		Columns: configapp.Columns,
 		Rows: func() [][]string {
 			p.rows = p.order()
@@ -115,7 +118,8 @@ func (p *page) open() tea.Cmd {
 			}
 			return p.named + " terminals"
 		},
-		Detail: func(i int) []string { return p.detail(p.rows[i], p.list.Cut(i, 2)) },
+		Detail: func(i int) []string { return p.detail(p.rows[i]) },
+		Facts:  func(i int) []render.Fact { return p.options.Facts(p.rows[i].setting) },
 		Hints: func(_ *cards.List, i int) []wm.Hint {
 			if i < 0 || i >= len(p.rows) {
 				return nil
@@ -157,13 +161,12 @@ func (p *page) open() tea.Cmd {
 	p.hub = hub
 	p.options = configapp.NewRows(p.kit, p.hub, p.settings, p.profile)
 	p.options.Watch(p.list)
-	// The note says the page is being read until the server and the options both were, or until the options could not be, which says why
-	// in its place
-	p.hub.Busy("Reading the server of " + p.named + "...")
+	// A busy note shows until both the server and the options are read, whether or not the reads work
+	note := p.hub.Busy("Reading the server for " + p.named + "...")
 	reads := 2
 	read := func() tea.Cmd {
-		if reads--; reads == 0 && p.hub.Waiting() {
-			p.hub.Quiet()
+		if reads--; reads == 0 {
+			p.hub.Over(note)
 		}
 		return nil
 	}
@@ -177,33 +180,37 @@ func (p *page) load(then func() tea.Cmd) tea.Cmd {
 		return func() tea.Cmd {
 			p.saved, p.err, p.loaded = saved, err, true
 			p.list.Refresh()
+			if err != nil {
+				return tea.Batch(p.hub.Fail(tui.Reason(err)), then())
+			}
 			return then()
 		}
 	})
 }
 
-// Which server this terminal uses now, and which one new terminals of the profile use when that is another
+// intro returns the line over the rows: the server this terminal uses now, which is known as the page opens.
 func (p *page) intro() []string {
 	t := p.kit.Env.Theme
-	var lines []string
 	switch {
 	case p.unreached != "" && p.using == "":
-		lines = append(lines, render.Warm(p.unreached+" This terminal uses icebath's own server until it starts again.", t))
+		return []string{render.Warm(p.unreached+" This terminal uses icebath's own server until it starts again.", t)}
 	case p.using == "":
-		lines = append(lines, "This terminal uses icebath's own server.")
-	default:
-		lines = append(lines, "This terminal uses the server at "+state.Address(p.using)+".")
+		return []string{"This terminal uses icebath's own server."}
 	}
+	return []string{"This terminal uses the server at " + state.Address(p.using) + "."}
+}
+
+// status returns the frame's trailer: the server that the profile's new terminals use, when it differs from this terminal's server.
+func (p *page) status() string {
 	switch {
-	case p.err != nil:
-		lines = append(lines, render.Bad(tui.Reason(p.err), t))
-	case !p.loaded:
+	case !p.loaded || p.err != nil:
+		return ""
 	case p.named != p.state.Profile():
-		lines = append(lines, "Terminals on "+p.named+" use "+serverWords(p.saved)+".")
+		return p.named + " terminals use " + serverWords(p.saved)
 	case p.saved != p.using:
-		lines = append(lines, render.Warm("This terminal connects to "+serverWords(p.saved)+" next.", t))
+		return "Next start uses " + serverWords(p.saved)
 	}
-	return lines
+	return ""
 }
 
 // Server in words: icebath's own for none, otherwise its address without the password
@@ -249,7 +256,7 @@ func (p *page) cells(r row) []string {
 	return p.options.Cells(r.setting)
 }
 
-func (p *page) detail(r row, cut bool) []string {
+func (p *page) detail(r row) []string {
 	t := p.kit.Env.Theme
 	switch {
 	case r.other:
@@ -261,7 +268,7 @@ func (p *page) detail(r row, cut bool) []string {
 		return []string{"Copy the address and password another computer uses to connect to this one.",
 			render.Dim("It uses Public address when set, otherwise this computer's network address. Others reach it while icebath server runs here.", t)}
 	}
-	return p.options.Detail(r.setting, cut)
+	return p.options.Detail(r.setting)
 }
 
 // The note after the profile's server is saved: this terminal connects to it at once when it is on the profile, other terminals when they

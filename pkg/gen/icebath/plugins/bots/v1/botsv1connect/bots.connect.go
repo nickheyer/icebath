@@ -154,13 +154,13 @@ type BotsServiceClient interface {
 	Bot(context.Context, *v1.BotRequest) (*v1.BotResponse, error)
 	// Makes a profile of this icebath a bot, or gives a bot another title
 	Add(context.Context, *v1.AddRequest) (*v1.AddResponse, error)
-	// Takes a profile of this icebath off the roster; its Bot Session stays
+	// Takes a profile of this icebath off the roster. Its Bot Session stays
 	Remove(context.Context, *v1.RemoveRequest) (*v1.RemoveResponse, error)
 	// The Bot Session of a bot of this icebath, made when it has none
 	Chat(context.Context, *v1.ChatRequest) (*v1.ChatResponse, error)
 	// Puts the Bot Session of a bot of this icebath aside, so its next message starts a new one
 	Fresh(context.Context, *v1.FreshRequest) (*v1.FreshResponse, error)
-	// Sends a message to a bot, which answers it in its Bot Session; waits a while for the answer when asked
+	// Sends a message to a bot, which answers it in its Bot Session. Waits a while for the answer when asked
 	Send(context.Context, *v1.SendRequest) (*v1.SendResponse, error)
 	// Messages to and from the bots of this icebath, or of one bot, newest first
 	Messages(context.Context, *v1.MessagesRequest) (*v1.MessagesResponse, error)
@@ -190,13 +190,13 @@ type BotsServiceHandler interface {
 	Bot(context.Context, *v1.BotRequest) (*v1.BotResponse, error)
 	// Makes a profile of this icebath a bot, or gives a bot another title
 	Add(context.Context, *v1.AddRequest) (*v1.AddResponse, error)
-	// Takes a profile of this icebath off the roster; its Bot Session stays
+	// Takes a profile of this icebath off the roster. Its Bot Session stays
 	Remove(context.Context, *v1.RemoveRequest) (*v1.RemoveResponse, error)
 	// The Bot Session of a bot of this icebath, made when it has none
 	Chat(context.Context, *v1.ChatRequest) (*v1.ChatResponse, error)
 	// Puts the Bot Session of a bot of this icebath aside, so its next message starts a new one
 	Fresh(context.Context, *v1.FreshRequest) (*v1.FreshResponse, error)
-	// Sends a message to a bot, which answers it in its Bot Session; waits a while for the answer when asked
+	// Sends a message to a bot, which answers it in its Bot Session. Waits a while for the answer when asked
 	Send(context.Context, *v1.SendRequest) (*v1.SendResponse, error)
 	// Messages to and from the bots of this icebath, or of one bot, newest first
 	Messages(context.Context, *v1.MessagesRequest) (*v1.MessagesResponse, error)

@@ -175,8 +175,8 @@ func (c *child) spawned() Spawned {
 		State: c.status, Calls: c.tools, Tool: c.tool, Doing: c.doing, Started: c.started}
 }
 
-// No subagent of the id was started by that one in the session, or nothing of it is kept any more
-var ErrNoSubagent = errors.New("You did not start a subagent with that id in this session, or it ended too long ago and was removed.")
+// ErrNoSubagent refuses a subagent id that the caller did not start in the session.
+var ErrNoSubagent = errors.New("You did not start a subagent with that id in this session.")
 
 // Starts a subagent for a session of the profile on behalf of by (the extension foo), its questions and approvals shown as from's, through
 // the delegation's own door: its pause, depth and budget, the placement of its route on the profile's providers, the session's approvals
@@ -246,7 +246,9 @@ func (a *Agent) Spawn(ctx context.Context, cfg *config.Config, session, by, from
 	return Spawned{}, errors.New("The delegation did not start a subagent.")
 }
 
-// A subagent by started in the session, as it stands: running, or ended with what it came to as the ledger of delegations keeps it
+// Subagent returns the subagent that by started in the session, with its current state: running, or ended with the result from its
+// delegation's record. The record is found in the ledger, and after the delegation owes its session nothing, in the session's records in
+// the store, for as long as the session exists. A session that continued the starting session after a compression finds it too.
 func (a *Agent) Subagent(session, by, id string) (Spawned, error) {
 	if c := a.tree.find(id); c != nil {
 		if c.by != by || c.parent.sessionID() != session {
@@ -254,29 +256,56 @@ func (a *Agent) Subagent(session, by, id string) (Spawned, error) {
 		}
 		return c.spawned(), nil
 	}
-	for _, kept := range a.async.read() {
-		at := slices.Index(kept.Subagents, id)
-		if kept.By != by || kept.Session != session || at < 0 || at >= len(kept.Goals) || at >= len(kept.Indexes) {
-			continue
-		}
-		out := Spawned{ID: id, Delegation: kept.ID, Goal: kept.Goals[at], Role: kept.Role, Model: kept.Model, State: kept.State,
-			Started: kept.Dispatched}
-		for _, e := range kept.Results {
-			if e.TaskIndex != kept.Indexes[at] {
-				continue
-			}
-			out.Done, out.State, out.Error, out.APICalls, out.Duration, out.Cost = true, e.Status, e.Error, e.APICalls, e.Duration, e.Cost
-			out.Model = cmp.Or(e.Model, out.Model)
-			if e.Summary != nil {
-				out.Summary = cmp.Or(e.forced, *e.Summary)
-			}
-			if e.Tokens != nil {
-				out.Input, out.Output = e.Tokens.Input, e.Tokens.Output
+	records := a.async.read()
+	for _, kept := range records {
+		if kept.Session == session {
+			if out, ok := kept.spawned(by, id); ok {
+				return out, nil
 			}
 		}
-		return out, nil
+	}
+	// A session that continued the starting session after a compression has another id, so the conversation is matched next
+	if store, err := a.store(); err == nil {
+		if read, err := store.Get(a.ctx, session); err == nil && read.GetConversationId() != "" {
+			for _, kept := range records {
+				if kept.Session != session && kept.Conversation == read.GetConversationId() {
+					if out, ok := kept.spawned(by, id); ok {
+						return out, nil
+					}
+				}
+			}
+		}
+	}
+	for _, kept := range a.async.kept(a.ctx, []string{session}, by, false) {
+		if out, ok := kept.spawned(by, id); ok {
+			return out, nil
+		}
 	}
 	return Spawned{}, ErrNoSubagent
+}
+
+// spawned returns the subagent with the id that by started in the record's delegation, with its result when it ended. It returns false
+// when the delegation did not start that subagent for by.
+func (r *record) spawned(by, id string) (Spawned, bool) {
+	at := slices.Index(r.Subagents, id)
+	if r.By != by || at < 0 || at >= len(r.Goals) || at >= len(r.Indexes) {
+		return Spawned{}, false
+	}
+	out := Spawned{ID: id, Delegation: r.ID, Goal: r.Goals[at], Role: r.Role, Model: r.Model, State: r.State, Started: r.Dispatched}
+	for _, e := range r.Results {
+		if e.TaskIndex != r.Indexes[at] {
+			continue
+		}
+		out.Done, out.State, out.Error, out.APICalls, out.Duration, out.Cost = true, e.Status, e.Error, e.APICalls, e.Duration, e.Cost
+		out.Model = cmp.Or(e.Model, out.Model)
+		if e.Summary != nil {
+			out.Summary = cmp.Or(e.forced, *e.Summary)
+		}
+		if e.Tokens != nil {
+			out.Input, out.Output = e.Tokens.Input, e.Tokens.Output
+		}
+	}
+	return out, true
 }
 
 // Waits until the subagent by started in the session ended or the context did, then gives it as it stands

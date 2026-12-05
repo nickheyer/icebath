@@ -206,30 +206,21 @@ func active(op *mcpv1.Operation) *mcpv1.Target {
 	return nil
 }
 
-// What the card is, then a line for each target: its name, state and detail
+// lines returns what the card is, then a line for each target with the same mark and words as the tool's result, then when the agent
+// stops waiting, each a block.
 func (c *connections) lines(op *mcpv1.Operation) []string {
 	t := c.kit.Env.Theme
-	out := []string{asked, ""}
-	for _, target := range op.GetTargets() {
-		line := target.GetName() + " · " + cmp.Or(targetWords[target.GetState()], target.GetState())
-		if detail := strings.TrimSpace(target.GetDetail()); detail != "" {
-			line += " · " + detail
-		}
-		switch target.GetState() {
-		case "connected":
-			line = render.Good(line, t)
-		case "failed":
-			line = render.Warm(line, t)
-		case "skipped", "not_connected":
-			line = render.Dim(line, t)
-		}
-		out = append(out, line)
+	targets := make([]string, len(op.GetTargets()))
+	for i, target := range op.GetTargets() {
+		mark, line := targetLine(target.GetName(), target.GetState(), target.GetDetail(), 0, t)
+		targets[i] = mark + " " + line
 	}
-	// When the agent stops waiting and goes on with the servers it has
+	var deadline []string
 	if op.GetDeadline() != nil && op.GetSettled() == "" {
-		out = append(out, "", render.Dim("The agent waits until "+op.GetDeadline().AsTime().Local().Format("15:04")+", then continues with the connected servers.", t))
+		deadline = []string{render.Dim("The agent waits until "+op.GetDeadline().AsTime().Local().Format("15:04")+", then continues with the "+
+			"connected servers.", t)}
 	}
-	return out
+	return render.Blocks([]string{asked}, targets, deadline)
 }
 
 // View of the card for the target that waits on the user, and what it was built for
@@ -269,7 +260,7 @@ func (c *connections) view(card *connection) (wm.Card, string) {
 			Key:     Screen + ".connection:" + op.GetId() + ":" + subject,
 			Context: connectionContext,
 			Lines: func(int) []string {
-				return append(c.lines(card.op), append([]string{""}, lines()...)...)
+				return render.Blocks(c.lines(card.op), lines())
 			},
 			Hints:   func(*cards.Page) []wm.Hint { return hints },
 			Actions: actions,
@@ -299,7 +290,7 @@ func (c *connections) view(card *connection) (wm.Card, string) {
 		card.hub.Busy("Checking " + name + " again...")
 		return tui.Call(card.hub, func() (*mcpv1.WakeResponse, error) {
 			return c.service.Wake(c.kit.Env.Ctx, &mcpv1.WakeRequest{Id: id, Profile: card.profile})
-		}, func(*mcpv1.WakeResponse) tea.Cmd { return card.hub.Say("Checking "+name+" again...", cards.NoteInfo) })
+		}, func(*mcpv1.WakeResponse) tea.Cmd { return card.hub.Done("Checking " + name + " again.") })
 	}
 	link := strings.TrimSpace(target.GetConnectUrl())
 	switch {
@@ -365,7 +356,7 @@ func (c *connections) view(card *connection) (wm.Card, string) {
 	verb := cmp.Or(verbs[target.GetAction()], "Connect")
 	return cards.NewForm(c.kit.Env, cards.FormSpec{
 		Title:  verb + " " + name,
-		Intro:  append(append(c.lines(op), notes()...), "Esc goes on without "+name+"."),
+		Intro:  render.Blocks(c.lines(op), append(notes(), "Esc continues without "+name+".")),
 		Fields: fields,
 		Submit: strings.TrimSuffix(verb, " to"),
 		Done: func(_ *cards.Form, values map[string]string) tea.Cmd {

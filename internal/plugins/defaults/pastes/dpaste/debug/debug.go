@@ -54,14 +54,14 @@ func upload(ctx context.Context, client *http.Client, text string, keep time.Dur
 	defer response.Body.Close()
 	body, _ := io.ReadAll(io.LimitReader(response.Body, 4096))
 	if response.StatusCode != http.StatusCreated && response.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("it answered %s: %s", response.Status, strs.Clip(strs.Line(string(body)), 200))
+		return "", fmt.Errorf("it answered %s: %s", response.Status, strs.Line(string(body)))
 	}
 	address := strings.TrimSpace(response.Header.Get("Location"))
 	if !owns(address) {
 		address = strings.TrimSpace(string(body))
 	}
 	if !owns(address) {
-		return "", fmt.Errorf("it gave no address of a paste but %q", strs.Clip(address, 80))
+		return "", fmt.Errorf("it returned %q instead of a paste address", address)
 	}
 	return address, nil
 }

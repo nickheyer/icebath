@@ -65,7 +65,9 @@ type ran struct {
 	} `json:"tool_errors"`
 }
 
-// How the run ended, how long it took and the tools it called, over what it printed. A failure heads it with what went wrong
+// result shows how the run ended, how long it took and the tools it called, over every line it printed. A failure is headed by the first
+// sentence of its error, and the whole error follows the output. When the model got only the output's start and end, the window reads the
+// full output from its kept file once the fold opens.
 func result(call toolsapp.Call, _ int, look theme.Theme) *toolsapp.Shown {
 	var r ran
 	if !call.Decode(&r) {
@@ -92,20 +94,27 @@ func result(call toolsapp.Call, _ int, look theme.Theme) *toolsapp.Shown {
 		parts = append(parts, render.Dim(strs.Count(r.Calls, "tool call"), look))
 	}
 	head := strings.Join(parts, render.Dim(" · ", look))
+	var failure []string
+	if r.Status != "success" {
+		for _, line := range toolsapp.Text(strs.Filled(r.Summary, r.Error)) {
+			failure = append(failure, render.Bad(line, look))
+		}
+	}
 	var notes []string
 	if n := len(r.ToolErrors); n > 0 {
 		notes = append(notes, fmt.Sprintf("%s of the script failed", strs.Count(n, "tool call")))
 		for _, failed := range r.ToolErrors {
-			notes = append(notes, "  "+strs.Line(failed.Error))
+			notes = append(notes, render.Nested(1, strs.Line(failed.Error)))
 		}
-	}
-	if r.Spill != "" {
-		notes = append(notes, "Only the start and end are kept here. All of it is in "+r.Spill)
 	}
 	if r.Kernel != nil && r.Kernel.StateLost {
 		notes = append(notes, "Python started over, so what earlier runs kept is gone")
 	}
-	shown := &toolsapp.Shown{Head: head, Rows: append(toolsapp.Notes(look, notes...), rows...), Open: len(rows) <= outputOpen}
+	noted := toolsapp.Notes(look, notes...)
+	shown := &toolsapp.Shown{Head: head, Rows: append(append(noted, rows...), failure...), Open: len(rows)+len(failure) <= outputOpen}
+	if r.Spill != "" {
+		shown.Kept, shown.Open = []toolsapp.KeptText{{Path: r.Spill, From: len(noted), To: len(noted) + len(rows)}}, false
+	}
 	if !shown.Open {
 		shown.Folded = head + render.Dim(" · "+lastRow(rows), look)
 	}

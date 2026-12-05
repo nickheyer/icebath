@@ -37,8 +37,8 @@ func (checks) Checks(*config.Config) []security.Check {
 	}
 }
 
-// Every address of a service a user wrote in a setting that is plain HTTP or WebSocket on another computer: what goes there, the key of
-// the section with it where the section keeps one, crosses the network where others on it read it
+// addresses reports each service address in a user's settings that uses plain HTTP or WebSocket to another computer: the traffic, with
+// the section's key when the section stores a key, crosses the network where other users on the network can read it
 func addresses(_ context.Context, cfg *config.Config) ([]security.Finding, error) {
 	var out []security.Finding
 	for _, section := range cfg.Sections() {

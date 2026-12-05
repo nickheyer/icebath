@@ -25,7 +25,9 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Most a message holds, and most the text over buttons holds, which Slack shows as a block of its own
+// messageLimit keeps a message under Slack's documented 40,000 character limit for a message's text, past which Slack truncates it. The
+// host splits a longer reply into several messages. blockLimit is Slack's 3,000 character limit for a section block's text, and the text
+// over buttons is split into sections within it.
 const (
 	messageLimit = 39000
 	blockLimit   = 3000
@@ -51,12 +53,12 @@ const (
 
 // What the agent is told of how Slack shows its replies, by the layout the profile has them in
 var layoutHints = map[string]string{
-	slackconfig.LayoutText: "You are on Slack. Standard Markdown is rewritten to Slack's own marks: bold, italic, struck text, code, blocks of " +
-		"code, links, quotes and lists all show, headings become bold lines, and tables are shown as a block of plain text, so prefer lists.",
+	slackconfig.LayoutText: "You are on Slack. Standard Markdown is rewritten to Slack's own marks: bold, italic, struck text, code, code " +
+		"blocks, links, quotes and lists all show, headings become bold lines, and tables are shown as a plain text block, so prefer lists.",
 	slackconfig.LayoutMarkdown: "You are on Slack, which renders standard Markdown in your replies: headings, bold, italic, struck " +
-		"text, code, blocks of code, links, quotes and lists all show.",
+		"text, code, code blocks, links, quotes and lists all show.",
 	slackconfig.LayoutBlocks: "You are on Slack, where your replies are laid out in Slack's blocks: headings, bold, italic, struck text, code, " +
-		"blocks of code, links, quotes, lists and real tables all show, so use a table where it makes an answer clearer.",
+		"code blocks, links, quotes, lists and real tables all show, so use a table where it makes an answer clearer.",
 }
 
 // What the agent is told of writing on Slack whatever the layout of its replies
@@ -65,16 +67,17 @@ const fileHint = " Keep replies conversational. To send a file, put MEDIA:/absol
 
 func Register(registry *gateway.Registry) {
 	registry.Register(gateway.Platform{
-		Name:        slackconfig.Name,
-		Title:       "Slack",
-		About:       "Your app in a Slack workspace",
-		Limit:       messageLimit,
-		Render:      func(markdown string) string { return markup.Render(markdown, markup.Slack) },
-		Buttons:     true,
-		MostButtons: mostButtons,
-		Lists:       true,
-		MostFiles:   mostFiles,
-		Hint:        layoutHints[slackconfig.LayoutText] + fileHint,
+		Name:         slackconfig.Name,
+		Title:        "Slack",
+		About:        "Your app in a Slack workspace",
+		Limit:        messageLimit,
+		Render:       func(markdown string) string { return markup.Render(markdown, markup.Slack) },
+		Buttons:      true,
+		MostButtons:  mostButtons,
+		LongestLabel: optionLimit,
+		Lists:        true,
+		MostFiles:    mostFiles,
+		Hint:         layoutHints[slackconfig.LayoutText] + fileHint,
 		HintOf: func(cfg *config.Config) string {
 			if hint, ok := layoutHints[cfg.GetString(slackconfig.Layout)]; ok {
 				return hint + fileHint
@@ -163,9 +166,9 @@ type app struct {
 	done    chan struct{}
 	// The socket was open once, after which a failure for good ends the connection
 	open atomic.Bool
-	// Slack shows no status under threads for the app, which is no agent of Slack's
+	// statusless is set when Slack does not show a thread status for the app, because the app is not a Slack agent.
 	statusless atomic.Bool
-	// Slack streams no replies of the app
+	// unstreamed is set when Slack refuses to stream the app's replies.
 	unstreamed atomic.Bool
 }
 
@@ -339,8 +342,8 @@ func explained(err error) error {
 		strings.Contains(said, "account_inactive"):
 		return errors.New("Slack does not know the app's tokens. Copy the bot token and the app token again into /settings slack.")
 	case strings.Contains(said, "not_allowed_token_type"):
-		return errors.New("The Slack app token is not an app-level token. Create one that starts with xapp, with the connections write " +
-			"scope, and put it into App token in /settings slack.")
+		return errors.New("The Slack app token is not an app-level token. Create an app-level token that starts with xapp and has the " +
+			"connections write scope, then put it into App token in /settings slack.")
 	case strings.Contains(said, "missing_scope"):
 		return fmt.Errorf("Slack says the app lacks a scope: %s. Add it on your app's OAuth and Permissions page and install the "+
 			"app again.", said)

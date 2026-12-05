@@ -15,9 +15,12 @@ import (
 
 	terminalconfig "github.com/nickheyer/icebath/v2/internal/terminal/config"
 	"github.com/nickheyer/icebath/v2/pkg/sqlitex"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Most the worker context shows: closed attempts, comments, and characters of a summary, error or metadata, of the body and of one comment
+// The worker context's budgets keep it within the model's context: how many closed attempts and comments it shows, and how many
+// characters it shows for a summary, error or metadata, for the body and for one comment. Text past a budget is cut with a marker that
+// says how much was left out.
 const (
 	contextAttempts = 10
 	contextComments = 30
@@ -205,7 +208,7 @@ func (s *Store) recentWork(ctx context.Context, task Task, now time.Time) ([]str
 				return err
 			}
 			lines = append(lines, fmt.Sprintf("- %s — %s (%s): %s", id, title, contextStamp(timeOf(ended), now),
-				cmp.Or(headline(summary, 200), "(no summary)")))
+				cmp.Or(contextCap(strs.Line(summary), contextField), "(no summary)")))
 		}
 		return rows.Err()
 	})

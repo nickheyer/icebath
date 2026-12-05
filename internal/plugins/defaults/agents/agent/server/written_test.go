@@ -23,7 +23,7 @@ func TestModelsAreToldAsWritten(t *testing.T) {
 		t.Fatal(err)
 	}
 	if name, model := agent.Answers().Main(settings); name != "acme" || model != "${ICEBATH_TEST_DEFAULT_MODEL}" {
-		t.Errorf("the API is told the profile answers with %q of %q", model, name)
+		t.Errorf("the API reports that the profile answers with model %q from provider %q", model, name)
 	}
 	said, err := agent.Status(id)
 	if err != nil {

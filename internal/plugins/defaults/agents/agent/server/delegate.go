@@ -263,9 +263,9 @@ func (a *Agent) delegateWith(ctx context.Context, parent *run, call *tools.Call,
 	return tools.JSON(a.execute(ctx, b, true))
 }
 
-// The batch of a spawn of delegate_task with the subagent of each of its tasks made, those the delegation refuses left out. nil and the
-// result of the call when the call is refused: spawning paused, the depth limit reached, tasks that do not read, toolsets no tool belongs
-// to, no task placed, the budget of a one-shot run spent, or a subagent that could not be made
+// prepared builds the batch for a delegate_task spawn, creating a subagent for each task and leaving out refused tasks.
+// When the call is refused it returns nil and the call's result: spawning paused, the depth limit reached, unreadable tasks, toolsets
+// without any tools, no task given, a one-shot run's budget spent, or a subagent that could not be created.
 func (a *Agent) prepared(ctx context.Context, parent *run, call *tools.Call, how delegating) (*batch, string) {
 	route := how.route
 	args := call.Args
@@ -612,7 +612,7 @@ func (a *Agent) stopped(ctx context.Context, b *batch, results []*entry) {
 			if status != "ok" && status != "error" {
 				status = "unknown"
 			}
-			steps = append(steps, hooks.Step{Tool: strs.Head(cmp.Or(s.Tool, "unknown"), 256), Input: map[string]any{"argument_keys": s.Input.Keys,
+			steps = append(steps, hooks.Step{Tool: cmp.Or(s.Tool, "unknown"), Input: map[string]any{"argument_keys": s.Input.Keys,
 				"targets": s.Input.Targets}, In: s.ArgsBytes, Out: s.Result, Status: status})
 		}
 		a.hooks.Fire(ctx, b.cfg, hooks.SubagentStopped{Parent: hooks.Optional(b.parent.sessionID()), ParentTurn: hooks.TurnOf(ctx).ID,

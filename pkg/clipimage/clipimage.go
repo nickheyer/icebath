@@ -236,8 +236,9 @@ func Sources(sys System) []string {
 	return append(sources, "xclip")
 }
 
-// The image on the clipboard as a PNG within the bounds, read with the programs of the system in turn: ErrNone when none of them found one;
-// one found that can't be a PNG within the bounds is refused in words. A context that ends says how long the reading took
+// Read returns the clipboard image as a PNG within the bounds, trying the system's clipboard programs in turn. It returns ErrNone when the
+// clipboard has no image, and an error when the image found can't be a PNG within the bounds. When the context ends, the error gives how
+// long the reading took
 func Read(ctx context.Context, sys System, run Runner) (Image, error) {
 	dir, err := os.MkdirTemp("", "icebath-clipboard-")
 	if err != nil {

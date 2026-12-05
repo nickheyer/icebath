@@ -375,9 +375,9 @@ func priceSource(found pricing, spec provider.Spec) string {
 	case found.version == "models.dev":
 		return "models.dev"
 	case found.source == FromPriceList:
-		return "the published prices of " + spec.Label()
+		return spec.Label() + "'s published prices"
 	case spec.Aggregator:
-		return "the list of models of " + spec.Label()
+		return spec.Label() + "'s model list"
 	}
 	return "the provider's list of models"
 }
@@ -407,10 +407,10 @@ func Costly(model string, price provider.Price, priced bool, source string, inpu
 	var text strings.Builder
 	switch {
 	case in != nil || out != nil:
-		fmt.Fprintf(&text, "%s costs %s a million tokens read and %s a million written, past the limits of %s and %s that Model guards "+
-			"set.", model, dollars(in), dollars(out), dollars(ratOf(input)), dollars(ratOf(output)))
+		fmt.Fprintf(&text, "%s costs %s a million tokens read and %s a million written, over the %s and %s limits set in Model "+
+			"guards.", model, dollars(in), dollars(out), dollars(ratOf(input)), dollars(ratOf(output)))
 		if price.Threshold > 0 && price.Above != nil {
-			fmt.Fprintf(&text, " Once a request holds more than %s tokens, all of it costs %s and %s.", strs.Thousands(price.Threshold),
+			fmt.Fprintf(&text, " When a request has more than %s tokens, the full request costs %s and %s.", strs.Thousands(price.Threshold),
 				dollars(rat(price.Above.Input, true)), dollars(rat(price.Above.Output, true)))
 		}
 		if source != "" {

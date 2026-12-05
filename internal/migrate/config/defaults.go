@@ -6,7 +6,7 @@ func Register(cfg *config.Config) {
 	cfg.Register(config.Sections{{
 		Key:   Key,
 		Title: "Other agents",
-		About: "Import settings and sessions from other agents",
+		About: "Import settings and sessions",
 		Group: config.GroupApp,
 		Order: 46,
 		Settings: []config.Setting{

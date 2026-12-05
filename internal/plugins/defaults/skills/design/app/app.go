@@ -17,7 +17,6 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/config/v1/configv1connect"
 	designv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/design/v1"
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/design/v1/designv1connect"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
 	"github.com/nickheyer/icebath/v2/pkg/tui"
 	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
 	"github.com/nickheyer/icebath/v2/pkg/ui/keys"
@@ -97,7 +96,7 @@ func (p *page) open(words string) tea.Cmd {
 		Shared:  []string{designContext},
 		Primary: "hub.use",
 		Columns: configapp.Columns,
-		Intro:   p.intro,
+		Status:  p.trailer,
 		Rows: func() [][]string {
 			p.rows = p.order()
 			cells := make([][]string, len(p.rows))
@@ -119,7 +118,25 @@ func (p *page) open(words string) tea.Cmd {
 			if i < 0 || i >= len(p.rows) {
 				return nil
 			}
-			return p.detail(p.rows[i], p.list.Cut(i, 2))
+			return p.detail(p.rows[i])
+		},
+		Facts: func(i int) []render.Fact {
+			if i < 0 || i >= len(p.rows) {
+				return nil
+			}
+			switch r := p.rows[i]; {
+			case r.pack != nil:
+				node := ""
+				if r.pack.GetName() == "hallmark" {
+					node = p.status.GetNode()
+				}
+				return []render.Fact{{Label: "Author", Value: r.pack.GetAuthor()}, {Label: "License", Value: r.pack.GetLicense()},
+					{Label: "Homepage", Value: r.pack.GetHomepage()}, {Label: "Skills", Value: strings.Join(r.pack.GetSkills(), ", ")},
+					{Label: "Node", Value: node}}
+			case r.engine:
+				return p.engineFacts()
+			}
+			return p.options.Facts(p.rows[i].setting)
 		},
 		Words: func(i int) string {
 			if pack := p.rows[i].pack; pack != nil {
@@ -196,20 +213,12 @@ func (p *page) order() []row {
 	return rows
 }
 
-// Where the packs are served from, and the variables that override the settings
-func (p *page) intro() []string {
-	if !p.loaded || p.err != nil {
-		return nil
+// trailer returns the frame's trailer: the packs' serving folder.
+func (p *page) trailer() string {
+	if !p.loaded || p.err != nil || p.status.GetFolder() == "" {
+		return ""
 	}
-	t := p.kit.Env.Theme
-	lines := []string{"Skills icebath carries: each pack's skills load by their slash commands."}
-	if folder := p.status.GetFolder(); folder != "" {
-		lines = append(lines, render.Dim("Served from "+folder+".", t))
-	}
-	for _, over := range p.status.GetOverrides() {
-		lines = append(lines, render.Warm(over, t))
-	}
-	return lines
+	return "Served from " + p.status.GetFolder()
 }
 
 // Cells of a row
@@ -234,63 +243,51 @@ func (p *page) cells(r row) []string {
 
 // Words of where an engine was found
 var sources = map[string]string{"named": "The program the settings name.", "bundled": "The build the skill ships.",
-	"home": "The one Impeccable's installer put in your home folder.", "cached": "A download checked against the digest the skill pins.",
-	"path": "The one on the search path.", "downloaded": "Downloaded and checked just now."}
+	"home": "Installed in your home folder by Impeccable's installer.", "cached": "A download checked against the skill's pinned digest.",
+	"path": "Found on the search path.", "downloaded": "Downloaded and checked just now."}
 
 // Lines under the list about the row in hand
-func (p *page) detail(r row, cut bool) []string {
+func (p *page) detail(r row) []string {
 	t := p.kit.Env.Theme
 	switch {
 	case r.pack != nil:
 		pack := r.pack
 		lines := []string{pack.GetAbout()}
-		credit := strings.TrimSpace(strings.Join([]string{pack.GetAuthor(), pack.GetLicense(), pack.GetHomepage()}, " · "))
-		lines = append(lines, render.Dim(strings.Trim(credit, " ·"), t))
-		if skills := pack.GetSkills(); len(skills) > 0 {
-			lines = append(lines, render.Dim(strs.Count(len(skills), "skill")+": "+strings.Join(skills, ", "), t))
+		if pack.GetName() == "hallmark" && p.status.GetNode() == "" {
+			lines = append(lines, render.Warm("Node is not installed yet. Hallmark's scripts and lint need it, and checking Hallmark installs it.", t))
 		}
-		if pack.GetName() == "hallmark" {
-			if node := p.status.GetNode(); node != "" {
-				lines = append(lines, render.Dim("Its scripts and its lint run on "+node+".", t))
-			} else {
-				lines = append(lines, render.Warm("Node, which its scripts and its lint run on, is not installed yet: checking Hallmark "+
-					"installs it.", t))
-			}
-			lines = append(lines, p.press("design.hallmark", "checks every theme and reference of Hallmark, then switches it on.")...)
-		}
-		return append(lines, p.press("hub.use", "switches it on or off for this profile.")...)
+		return lines
 	case r.engine:
 		e := p.status.GetEngine()
 		var lines []string
-		if e.GetProgram() != "" {
-			lines = append(lines, e.GetProgram(), render.Dim(sources[e.GetSource()], t))
-		} else if e.GetError() != "" {
+		switch {
+		case e.GetProgram() != "":
+			lines = append(lines, sources[e.GetSource()])
+		case e.GetError() != "":
 			lines = append(lines, render.Warm(e.GetError(), t))
 		}
-		lines = append(lines, render.Dim("The skill pins engine "+e.GetPinned()+", "+e.GetAsset()+" on this computer, kept at "+e.GetCache()+".", t))
-		for _, passed := range e.GetPassed() {
-			lines = append(lines, render.Dim(passed, t))
-		}
 		if !p.status.GetChecks() {
-			lines = append(lines, render.Dim("Impeccable's checks of what the agent writes are off.", t))
+			lines = append(lines, render.Dim("Impeccable's checks on the agent's writing are off.", t))
 		}
-		for _, tally := range p.status.GetTallies() {
-			lines = append(lines, render.Dim(tally.GetSaid()+" since icebath started", t))
-		}
-		return append(lines, p.press("hub.use", "finds the engine, or downloads it and checks it.")...)
+		return lines
 	case r.setting != nil:
-		return p.options.Detail(r.setting, cut)
+		return p.options.Detail(r.setting)
 	}
 	return nil
 }
 
 // The line that says what the key of the action does, as the user bound it. None while no key is
-func (p *page) press(action, does string) []string {
-	key := p.kit.Env.Keys.Display(action)
-	if key == "" {
-		return nil
+// engineFacts returns the Impeccable engine's labeled values: its program, the engine the skill pins with its asset and store, the checks
+// it passed, and its counts since icebath started.
+func (p *page) engineFacts() []render.Fact {
+	e := p.status.GetEngine()
+	var tallies []string
+	for _, tally := range p.status.GetTallies() {
+		tallies = append(tallies, tally.GetSaid())
 	}
-	return []string{render.Dim(strs.Capital(key)+" "+does, p.kit.Env.Theme)}
+	return []render.Fact{{Label: "Program", Value: e.GetProgram()}, {Label: "Pinned", Value: e.GetPinned()}, {Label: "Asset", Value: e.GetAsset()},
+		{Label: "Stored in", Value: e.GetCache()}, {Label: "Passed", Value: strings.Join(e.GetPassed(), "\n")},
+		{Label: "Since start", Value: strings.Join(tallies, "\n")}}
 }
 
 func (p *page) hints(_ *cards.List, i int) []wm.Hint {
@@ -359,22 +356,16 @@ func (p *page) engine() tea.Cmd {
 	}, func(response *designv1.EngineResponse) tea.Cmd {
 		e := response.GetEngine()
 		if e.GetProgram() == "" {
-			return tea.Batch(p.hub.Fail(cmp.Or(e.GetError(), "No engine of Impeccable could be had.")), p.load())
+			return tea.Batch(p.hub.Fail(cmp.Or(e.GetError(), "Impeccable's engine could not be found or downloaded.")), p.load())
 		}
 		return tea.Batch(p.hub.Done("Impeccable's engine is "+e.GetProgram()+"."), p.load())
 	})
 }
 
-// Shows a long answer on a page of its own
+// show shows a long answer on its own page, which wraps it to its width.
 func (p *page) show(title, text string) tea.Cmd {
-	lines := strings.Split(text, "\n")
-	page := cards.NewPage(p.kit.Env, cards.PageSpec{Title: title, Key: Screen + ":said", Lines: func(w int) []string {
-		var out []string
-		for _, line := range lines {
-			out = append(out, strings.Split(render.Wrap(line, max(w, 8)), "\n")...)
-		}
-		return out
-	}})
+	lines := strings.Split(render.Untab(text), "\n")
+	page := cards.NewPage(p.kit.Env, cards.PageSpec{Title: title, Key: Screen + ":said", Lines: func(int) []string { return lines }})
 	return p.hub.Push(page)
 }
 

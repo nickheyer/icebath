@@ -71,7 +71,9 @@ var groups = map[string]string{cleanup.Auto: "Deleted by the next run", cleanup.
 // Order of the groups
 var order = []string{cleanup.Auto, cleanup.Ask, cleanup.Keep, cleanup.Drop, cleanup.Gone}
 
+// row is one list row: the run row that cleans up now, a tracked path, a setting, or the row that opens the advanced settings.
 type row struct {
+	run      bool
 	item     *diskcleanupv1.Item
 	setting  *configv1.Setting
 	advanced bool
@@ -105,7 +107,6 @@ func (p *page) open(words string) tea.Cmd {
 		Shared:  []string{cleanupContext},
 		Primary: "hub.use",
 		Columns: configapp.Columns,
-		Intro:   p.intro,
 		Rows: func() [][]string {
 			p.rows = p.order()
 			cells := make([][]string, len(p.rows))
@@ -115,8 +116,11 @@ func (p *page) open(words string) tea.Cmd {
 			return cells
 		},
 		Group: func(i int) string {
-			if item := p.rows[i].item; item != nil {
-				return groups[item.GetDue()]
+			switch r := p.rows[i]; {
+			case r.run:
+				return ""
+			case r.item != nil:
+				return groups[r.item.GetDue()]
 			}
 			return "Settings"
 		},
@@ -124,7 +128,20 @@ func (p *page) open(words string) tea.Cmd {
 			if i < 0 || i >= len(p.rows) {
 				return nil
 			}
-			return p.detail(p.rows[i], p.list.Cut(i, 2))
+			return p.detail(p.rows[i])
+		},
+		Facts: func(i int) []render.Fact {
+			if i < 0 || i >= len(p.rows) {
+				return nil
+			}
+			if p.rows[i].run {
+				return p.runFacts()
+			}
+			if item := p.rows[i].item; item != nil {
+				return []render.Fact{{Label: "Category", Value: item.GetCategory()}, {Label: "Size", Value: cleanup.Size(item.GetSize())},
+					{Label: "Age", Value: strs.Count(int(item.GetDays()), "day")}, {Label: "Created by", Value: item.GetBy()}}
+			}
+			return p.options.Facts(p.rows[i].setting)
 		},
 		Words: func(i int) string { return p.rows[i].item.GetPath() },
 		Empty: func() string { return tui.Waiting(p.loaded, p.err, "") },
@@ -137,6 +154,8 @@ func (p *page) open(words string) tea.Cmd {
 				}
 				r := p.rows[i]
 				switch {
+				case r.run:
+					return p.run(l)
 				case r.item != nil:
 					return p.delete(l, r.item)
 				case r.setting != nil:
@@ -178,12 +197,15 @@ func (p *page) open(words string) tea.Cmd {
 	return tea.Batch(cmds...)
 }
 
-// Rows: the tracked paths by group, then the settings
+// order returns the rows once disk cleanup's status is read: the run row, the tracked paths by group, then the settings.
 func (p *page) order() []row {
 	if !p.loaded {
 		return nil
 	}
 	var rows []row
+	if p.err == nil {
+		rows = append(rows, row{run: true})
+	}
 	for _, due := range order {
 		for _, item := range p.status.GetItems() {
 			if item.GetDue() == due {
@@ -203,41 +225,37 @@ func (p *page) order() []row {
 	return rows
 }
 
-// What is tracked and what the next run frees, what disk cleanup freed so far, its last run and its next, or that it is off
-func (p *page) intro() []string {
-	if !p.loaded || p.err != nil {
-		return nil
-	}
-	t := p.kit.Env.Theme
-	s := p.status
-	var auto, total int64
-	due := 0
-	for _, item := range s.GetItems() {
+// due returns the number of paths that the next run deletes, the space it frees, and the space that every tracked path takes.
+func (p *page) due() (due int, freed, total int64) {
+	for _, item := range p.status.GetItems() {
 		total += item.GetSize()
 		if item.GetDue() == cleanup.Auto {
-			auto += item.GetSize()
+			freed += item.GetSize()
 			due++
 		}
 	}
-	lines := []string{fmt.Sprintf("Tracks %s of the files the agent made, %s in all. The next run deletes %s and frees %s.",
-		strs.Count(len(s.GetItems()), "path"), cleanup.Size(total), strs.Count(due, "path"), cleanup.Size(auto))}
-	if !s.GetEnabled() {
-		lines = append(lines, render.Warm("Disk cleanup is off for this profile, so it tracks nothing new. Turn on Tracking below.", t))
+	return due, freed, total
+}
+
+// runFacts returns the run row's facts: what disk cleanup freed so far, its last run and its next.
+func (p *page) runFacts() []render.Fact {
+	s, last, next := p.status, "", ""
+	if run := s.GetLast(); run != nil {
+		last = fmt.Sprintf("%s, deleted %s", render.Relative(run.GetAt().AsTime()), strs.Count(int(run.GetDeleted()), "path"))
 	}
-	facts := []string{"Freed so far " + cleanup.Size(s.GetFreed())}
-	if last := s.GetLast(); last != nil {
-		facts = append(facts, fmt.Sprintf("last run %s deleted %s", render.Relative(last.GetAt().AsTime()), strs.Count(int(last.GetDeleted()), "path")))
+	if at := s.GetNext(); at != nil {
+		next = at.AsTime().Local().Format(time.DateTime)
 	}
-	if next := s.GetNext(); next != nil {
-		facts = append(facts, "next run "+next.AsTime().Local().Format(time.DateTime))
-	}
-	return append(lines, render.Dim(strings.Join(facts, ", ")+".", t))
+	return []render.Fact{{Label: "Freed so far", Value: cleanup.Size(s.GetFreed())}, {Label: "Last run", Value: last}, {Label: "Next run", Value: next}}
 }
 
 // Cells of a row
 func (p *page) cells(r row) []string {
 	t := p.kit.Env.Theme
 	switch {
+	case r.run:
+		_, freed, _ := p.due()
+		return []string{"Clean up now", "", render.Dim("Frees "+cleanup.Size(freed), t)}
 	case r.item != nil:
 		item := r.item
 		age := strs.Count(int(item.GetDays()), "day") + " old"
@@ -248,24 +266,23 @@ func (p *page) cells(r row) []string {
 	return p.advanced
 }
 
-// Lines under the list about the row in hand
-func (p *page) detail(r row, cut bool) []string {
+// detail returns the lines under the list about the selected row: what the run row tracks and frees, or a tracked path and why it is never
+// deleted, with its facts after them. The hint bar shows the keys that run, delete or forget.
+func (p *page) detail(r row) []string {
 	t := p.kit.Env.Theme
 	switch {
+	case r.run:
+		due, freed, total := p.due()
+		return []string{fmt.Sprintf("Tracks %s that the agent created, %s in all. The next run deletes %s and frees %s.",
+			strs.Count(len(p.status.GetItems()), "path"), cleanup.Size(total), strs.Count(due, "path"), cleanup.Size(freed))}
 	case r.item != nil:
-		item := r.item
-		lines := []string{item.GetPath()}
-		facts := []string{item.GetCategory(), cleanup.Size(item.GetSize()), strs.Count(int(item.GetDays()), "day") + " old"}
-		if by := item.GetBy(); by != "" {
-			facts = append(facts, "made by "+by)
-		}
-		lines = append(lines, render.Dim(strings.Join(facts, ", "), t))
-		if why := item.GetWhy(); why != "" {
+		lines := []string{r.item.GetPath()}
+		if why := r.item.GetWhy(); why != "" {
 			lines = append(lines, render.Warm("Never deleted: "+why+".", t))
 		}
-		return append(lines, render.Dim("Enter deletes it after you say so; the remove key stops tracking it and leaves it where it is.", t))
+		return lines
 	case r.setting != nil:
-		return p.options.Detail(r.setting, cut)
+		return p.options.Detail(r.setting)
 	}
 	return nil
 }
@@ -276,6 +293,8 @@ func (p *page) hints(_ *cards.List, i int) []wm.Hint {
 		return []wm.Hint{run}
 	}
 	switch r := p.rows[i]; {
+	case r.run:
+		return []wm.Hint{{Action: "hub.use", Label: "run"}}
 	case r.item != nil && r.item.GetDue() != cleanup.Drop && r.item.GetDue() != cleanup.Gone:
 		return []wm.Hint{{Action: "hub.use", Label: "delete"}, {Action: "hub.remove", Label: "forget"}, run}
 	case r.item != nil:
@@ -305,16 +324,9 @@ func (p *page) load() tea.Cmd {
 	})
 }
 
-// Asks before the run, saying what it deletes and frees, then runs it and says what it did
+// run asks before the run, with the paths it deletes and the space it frees, then runs it and reports the outcome in a toast.
 func (p *page) run(l *cards.List) tea.Cmd {
-	var due int
-	var freed int64
-	for _, item := range p.status.GetItems() {
-		if item.GetDue() == cleanup.Auto {
-			due++
-			freed += item.GetSize()
-		}
-	}
+	due, freed, _ := p.due()
 	if due == 0 {
 		return p.hub.Done("Nothing is due now.")
 	}
@@ -335,7 +347,7 @@ func (p *page) said(run *diskcleanupv1.Run) tea.Cmd {
 	text := fmt.Sprintf("Deleted %s and %s, freed %s.", strs.Count(int(run.GetDeleted()), "path"), strs.Count(int(run.GetFolders()), "empty folder"),
 		cleanup.Size(run.GetFreed()))
 	if failed := len(run.GetErrors()); failed > 0 {
-		return p.hub.Fail(text + " " + strs.Count(failed, "deletion") + " failed; cleanup.log says why.")
+		return p.hub.Fail(text + " " + strs.Count(failed, "deletion") + " failed. cleanup.log has the reasons.")
 	}
 	return p.hub.Done(text)
 }

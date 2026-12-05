@@ -66,15 +66,15 @@ func (c checks) runtime(ctx context.Context, cfg *config.Config) ([]doctor.Findi
 	}
 	wrong, err := c.runtimes.Verify()
 	if err != nil {
-		return []doctor.Finding{{Status: doctor.Fail, Text: "The files of the NeMo Relay runtime can't be checked", Detail: doctor.Said(err),
+		return []doctor.Finding{{Status: doctor.Fail, Text: "The NeMo Relay runtime's files can't be checked", Detail: doctor.Said(err),
 			Fix: "Install it again in /programs.", Repair: reinstall, Key: "record"}}, nil
 	}
 	if len(wrong) > 0 {
-		return []doctor.Finding{{Status: doctor.Fail, Text: "Files of the NeMo Relay runtime are not what it installed",
-			Detail: strs.Head(strings.Join(wrong, "; "), 400), Key: "changed",
+		return []doctor.Finding{{Status: doctor.Fail, Text: "The NeMo Relay runtime's files changed since it was installed",
+			Detail: strings.Join(wrong, "; "), Key: "changed",
 			Fix: "Something changed the installed runtime. Install it again in /programs, and check who may write its folder.", Repair: reinstall}}, nil
 	}
-	return []doctor.Finding{{Status: doctor.Good, Text: "The NeMo Relay runtime is installed whole as icebath pins it"}}, nil
+	return []doctor.Finding{{Status: doctor.Good, Text: "The NeMo Relay runtime is fully installed at the version icebath pins"}}, nil
 }
 
 // Whether the runtime of the profile runs: one that can't start and why, one that ended and waits to start again, one that ended often
@@ -164,8 +164,8 @@ func (c checks) plugins(ctx context.Context, cfg *config.Config) ([]doctor.Findi
 		}
 	}
 	if !fsx.IsFile(file) {
-		out = append(out, doctor.Finding{Status: doctor.Note, Text: "No plugins file is there, so NeMo Relay runs no plugin of yours",
-			Detail: file, Key: "file", Fix: "Write one on the NeMo Relay screen in /nemorelay, or name another file under Plugins file in the settings."})
+		out = append(out, doctor.Finding{Status: doctor.Note, Text: "There is no plugins file, so NeMo Relay does not run any of your plugins",
+			Detail: file, Key: "file", Fix: "Write a plugins file on the NeMo Relay screen in /nemorelay, or set another file in Plugins file in the settings."})
 	}
 	validated, err := c.runtimes.Validate(ctx, cfg, nil)
 	if err != nil {
@@ -194,12 +194,12 @@ func (c checks) plugins(ctx context.Context, cfg *config.Config) ([]doctor.Findi
 	if h := c.runtimes.Of(cfg); h != nil {
 		switch activated := h.Standing().Plugins; activated.State {
 		case bridge.Failed, bridge.Foreign:
-			out = append(out, doctor.Finding{Status: doctor.Fail, Text: "The NeMo Relay plugins of this profile are not active", Detail: activated.Failure,
+			out = append(out, doctor.Finding{Status: doctor.Fail, Text: "This profile's NeMo Relay plugins are not active", Detail: activated.Failure,
 				Key: "activation:" + activated.State, Fix: "Correct the plugins file, then start NeMo Relay again with /nemorelay restart."})
 		}
 	}
 	if len(out) == 0 {
-		out = append(out, doctor.Finding{Status: doctor.Good, Text: "The NeMo Relay plugins of this profile load"})
+		out = append(out, doctor.Finding{Status: doctor.Good, Text: "This profile's NeMo Relay plugins load"})
 	}
 	return out, nil
 }

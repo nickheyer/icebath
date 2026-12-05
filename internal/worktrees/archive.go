@@ -22,7 +22,6 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/git"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // Ref namespace holding the archives of removed trees
@@ -113,9 +112,9 @@ func archiveRun(ctx context.Context, dir string, env map[string]string, timeout 
 	return git.Run(ctx, dir, env, timeout, input, args...)
 }
 
-// Last part of the errors of a git run, as an archive failure says it
+// tail returns everything a git run printed to stderr, for an archive failure.
 func tail(stderr string) string {
-	return strs.Tail(strings.TrimSpace(stderr), 300)
+	return strings.TrimSpace(stderr)
 }
 
 // Output of a git run for an archive that must succeed, an ArchiveError naming the command when it doesn't

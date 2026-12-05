@@ -33,6 +33,7 @@ import (
 	appdoctor "github.com/nickheyer/icebath/v2/internal/app/doctor"
 	appserver "github.com/nickheyer/icebath/v2/internal/app/server"
 	appstatus "github.com/nickheyer/icebath/v2/internal/app/status"
+	appuninstall "github.com/nickheyer/icebath/v2/internal/app/uninstall"
 	"github.com/nickheyer/icebath/v2/internal/approvals"
 	approvalsapp "github.com/nickheyer/icebath/v2/internal/approvals/app"
 	approvalscli "github.com/nickheyer/icebath/v2/internal/approvals/cli"
@@ -140,6 +141,7 @@ import (
 	gatewaysetup "github.com/nickheyer/icebath/v2/internal/gateway/setup"
 	gatewayslash "github.com/nickheyer/icebath/v2/internal/gateway/slash"
 	gatewaystatus "github.com/nickheyer/icebath/v2/internal/gateway/status"
+	gatewayuninstall "github.com/nickheyer/icebath/v2/internal/gateway/uninstall"
 	"github.com/nickheyer/icebath/v2/internal/generation"
 	generationbackup "github.com/nickheyer/icebath/v2/internal/generation/backup"
 	generationdoctor "github.com/nickheyer/icebath/v2/internal/generation/doctor"
@@ -395,6 +397,7 @@ import (
 	toolsapp "github.com/nickheyer/icebath/v2/internal/tools/app"
 	toolscli "github.com/nickheyer/icebath/v2/internal/tools/cli"
 	toolsdoctor "github.com/nickheyer/icebath/v2/internal/tools/doctor"
+	documentuninstall "github.com/nickheyer/icebath/v2/internal/tools/document/uninstall"
 	toolsmonitoring "github.com/nickheyer/icebath/v2/internal/tools/monitoring"
 	"github.com/nickheyer/icebath/v2/internal/tools/redact"
 	redactdoctor "github.com/nickheyer/icebath/v2/internal/tools/redact/doctor"
@@ -755,9 +758,9 @@ func compose(ctx context.Context, end context.CancelFunc, cfg *config.Config) *p
 			switch owner := session.GetOwner(); {
 			case owner.GetProcess() == self.Key():
 			case owner.GetPurpose() == running.AsServer:
-				return "The server is running a session of " + name + ". Close it there, or wait for it to finish."
+				return "The server is running a session for the profile " + name + ". Close it there, or wait for it to finish."
 			default:
-				return "Another terminal is running a session of " + name + ". Close it there, or wait for it to finish."
+				return "Another terminal is running a session for the profile " + name + ". Close it there, or wait for it to finish."
 			}
 		}
 		return ""
@@ -962,8 +965,8 @@ func compose(ctx context.Context, end context.CancelFunc, cfg *config.Config) *p
 	memorysetup.Register(fr)
 	contextssetup.Register(fr)
 	checkpointssetup.Register(fr)
-	// References as the app completes them, the prefixes no message reads checked, what they read beyond a session's folder audited,
-	// how they stand reported, and the messages and references expanded measured
+	// References are completed in the app, their prefixes are checked by the doctor, their reads outside a session's folder are audited,
+	// their status is reported, and expanded messages and references are measured
 	referencesserver.Register(srv, cfg, rf, s)
 	referencesdoctor.Register(dr, rf)
 	referencesstatus.Register(su, rf)
@@ -1183,9 +1186,9 @@ func compose(ctx context.Context, end context.CancelFunc, cfg *config.Config) *p
 	uninstalldoctor.Register(dr, un)
 	uninstallstatus.Register(su, un)
 	uninstallbackup.Register(bk)
-	// What the core features leave on this computer outside the folders of the profiles: the install itself with the other terminals and
-	// servers, the programs icebath started that still run, the shell commands of the profiles, the keys of the vaults in the keychain, the
-	// lock of the agent desktops, what the package manager fetched, and the recordings of voice mode
+	// The core features' leftovers outside the profile folders: the install with the other terminals and servers, the programs icebath
+	// started that still run, the profile shell commands, the vault keys in the keychain, the agent desktop lock and packages, the package
+	// manager's downloads, the voice recordings, the chat account locks, the document converter cache and the terminal key settings
 	others := installuninstall.Register(un, tm)
 	terminaluninstall.Register(un, tm)
 	profileuninstall.Register(un)
@@ -1193,6 +1196,9 @@ func compose(ctx context.Context, end context.CancelFunc, cfg *config.Config) *p
 	botdesktopuninstall.Register(un)
 	packagesuninstall.Register(un, pk)
 	speechuninstall.Register(un)
+	gatewayuninstall.Register(un)
+	documentuninstall.Register(un)
+	appuninstall.Register(un)
 	// The folder of the archives of the backups when the settings put it outside the settings folder
 	backupuninstall.Register(un, bk)
 	// Updates of icebath as the app, /update, chat apps and other programs reach them, the app told what befalls them and what an update of
@@ -1479,7 +1485,7 @@ func compose(ctx context.Context, end context.CancelFunc, cfg *config.Config) *p
 			record, err := running.Join(dir, running.Process{Key: running.NewKey(), Purpose: purpose, Install: install.ID(),
 				Program: fsx.Resolved(program), Version: install.Running().Version, Start: picked, Spawner: terminal.SpawnedBy()})
 			if err != nil {
-				return fmt.Errorf("icebath could not keep its record among the processes of %s, so it can't run sessions there: %w", dir, err)
+				return fmt.Errorf("icebath could not add its record to the process list in %s, so it can't run sessions there: %w", dir, err)
 			}
 			self = record
 			pr.Running(self)
@@ -1539,7 +1545,7 @@ func compose(ctx context.Context, end context.CancelFunc, cfg *config.Config) *p
 			// The profile is told once of the setups of other agent programs found on this computer, which /migrate brings in
 			mg.Start()
 		}
-		// The server serves every profile: secret stores, schedules, chat apps and sessions no terminal runs
+		// The server serves every profile: secret stores, schedules, chat apps and sessions that are not running in a terminal
 		serve := func(ctx context.Context) error {
 			// The server reaps the processes orphaned below it, and ends those left in its container once everything stopped
 			made.server.Adopt()

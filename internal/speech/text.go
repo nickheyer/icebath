@@ -7,8 +7,6 @@ import (
 	"unicode/utf8"
 
 	"github.com/dlclark/regexp2/v2"
-
-	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // Mark a heading carries until whitespace smoothing folds it into the next line
@@ -139,14 +137,11 @@ func matches(re *regexp2.Regexp, text string) bool {
 	return err == nil && ok
 }
 
-// Spoken script of text an assistant wrote: reasoning blocks, markdown, symbols, identifiers and layout turned into what a voice reads
-// well, cut to limit characters when the limit is positive
-func Spoken(text string, limit int) string {
+// Spoken returns the whole spoken script of text an assistant wrote: reasoning blocks, markdown, symbols, identifiers and layout turned
+// into what a voice reads well.
+func Spoken(text string) string {
 	for _, step := range []func(string) string{nonspoken, unmarked, symbols, identifiers, smoothed, flattened} {
 		text = step(text)
-	}
-	if head := strs.Head(text, limit); limit > 0 && len(head) < len(text) {
-		text = strings.TrimRightFunc(head, unicode.IsSpace)
 	}
 	return text
 }

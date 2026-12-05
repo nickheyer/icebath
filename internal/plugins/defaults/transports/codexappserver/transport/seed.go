@@ -8,14 +8,15 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Most characters of what was said before a fresh thread is told, the newest kept, and the most of each tool result it is told
+// seedChars is the model's context budget, in characters, for what was said before a fresh thread: past it the oldest messages are left
+// out with the "[earlier messages left out]" marker. seedResults is the budget for each tool result, which is cut with a marker past it.
 const (
 	seedChars   = 32_000
 	seedResults = 400
 )
 
 // What opens what a fresh thread is told of the session so far
-const seedHeader = "What was said before in this session of icebath, which the thread you are in now did not see (take it as having happened):"
+const seedHeader = "The earlier conversation in this icebath session, which the thread you are in now did not see (take it as having happened):"
 
 // What the session said before the request's new input, as a fresh thread is told it with its instructions: each message of the user,
 // of the agent and each tool result in short, the newest last, the oldest left out past the limit. Empty when nothing was said
@@ -60,7 +61,7 @@ func seedRow(message *sessionsv1.Message) string {
 		return strings.Join(lines, "\n")
 	case sessionsv1.Role_ROLE_TOOL:
 		if text != "" {
-			return "[TOOL RESULT]\n" + strs.Fit(text, seedResults, " ...")
+			return "[TOOL RESULT]\n" + strs.Fit(text, seedResults, " ... [cut]")
 		}
 	}
 	return ""

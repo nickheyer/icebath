@@ -11,7 +11,6 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	batchconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/batch/config"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // A toolset distribution: the chance in percent each entry is given to a row, an entry being toolsets or tools given together, joined by +
@@ -106,7 +105,7 @@ func lookup(cfg *config.Config, name string) (Distribution, bool) {
 func Choices(values *config.Config) []config.Option {
 	var options []config.Option
 	for _, d := range Distributions(values) {
-		options = append(options, config.Option{Value: d.Name, Title: d.Name, About: strs.Clip(d.About, 70)})
+		options = append(options, config.Option{Value: d.Name, Title: d.Name, About: d.About})
 	}
 	return options
 }

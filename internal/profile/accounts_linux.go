@@ -218,9 +218,9 @@ func lookup(name string) (server.Account, bool, error) {
 	return account, true, nil
 }
 
-// Gives the account of the name the ids asked for, zero leaving one as it is: the uid of its passwd line, and the gid of that line and of
-// its own group, the group of its name, otherwise the one of its gid. An id another account or group has too is taken anyway, as usermod -o
-// and groupmod -o take one. What was done, as sentences a user reads
+// remap gives the named account the requested uid and gid, where a zero id leaves that id unchanged: the uid in its passwd line, and the
+// gid in that line and in its own group (the group with its name, otherwise the group with its old gid). An id that another account or
+// group already has is still used, matching usermod -o and groupmod -o. It returns what was done, as sentences for the user
 func remap(name string, uid, gid int) ([]string, error) {
 	var done []string
 	err := lockAccounts(func() error {

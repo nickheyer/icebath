@@ -232,7 +232,7 @@ func (r *run) lookup(name string) (*mcpv1.Server, error) {
 	if len(names) > 0 {
 		r.Info("Your servers: " + strings.Join(names, ", "))
 	} else {
-		r.Info("You have no MCP servers yet. Add one with icebath mcp install <name> or icebath mcp add.")
+		r.Info("No MCP servers yet.")
 	}
 	return nil, nil
 }
@@ -258,11 +258,7 @@ func (r *run) list() error {
 	}
 	if len(servers) == 0 {
 		r.Blank()
-		r.Info("You have no MCP servers yet.")
-		r.Blank()
-		r.Info("Add one from the catalog with icebath mcp install <name>, or one of your own with:")
-		r.Info("  icebath mcp add <name> --url <endpoint>")
-		r.Info("  icebath mcp add <name> --command <cmd> --args <arg>...")
+		r.Info("No MCP servers yet.")
 		r.Blank()
 		return nil
 	}
@@ -913,8 +909,8 @@ func (r *run) rebuildExclude(name string, exclude, tools []string, chosen map[in
 		if len(shadowed) > 5 {
 			more = " and " + strs.Number(float64(len(shadowed)-5)) + " more"
 		}
-		r.Warning(fmt.Sprintf("%s you turned back on still match %s, so they stay off: %s%s. Turn them on under Tools on the page of %s in "+
-			"/mcp, which drops the pattern.", strs.Count(len(shadowed), "tool"), strings.Join(globs, ", "),
+		r.Warning(fmt.Sprintf("%s you turned back on still match %s, so they stay off: %s%s. Open %s in /mcp and turn "+
+			"them on under Tools, which removes the pattern.", strs.Count(len(shadowed), "tool"), strings.Join(globs, ", "),
 			strings.Join(shadowed[:min(5, len(shadowed))], ", "), more, name))
 	}
 	return append(globs, slices.Sorted(func(yield func(string) bool) {
@@ -990,8 +986,8 @@ func (r *run) configure(name string) error {
 		r.Failure(reason(err))
 		return exit(1)
 	}
-	r.Success(fmt.Sprintf("Saved, with %s of %s on.", strs.Number(float64(count)), strs.Count(len(found), "tool")))
-	r.Info("The change takes effect in new sessions, or after /reload-mcp in an open one.")
+	r.Success(fmt.Sprintf("Saved, with %s out of %s on.", strs.Number(float64(count)), strs.Count(len(found), "tool")))
+	r.Info("The change takes effect in new sessions, or after /reload-mcp in open sessions.")
 	return nil
 }
 
@@ -1065,7 +1061,7 @@ func formatRow(row pickerRow) string {
 func (r *run) printRows(rows []pickerRow, future []*mcpv1.Entry) {
 	r.Blank()
 	if len(rows) == 0 {
-		r.Say("  The catalog is empty and you have no MCP servers yet. Add one with icebath mcp add.", cli.Dim)
+		r.Say("  No catalog entries or MCP servers yet.", cli.Dim)
 		r.Blank()
 		return
 	}
@@ -1076,8 +1072,6 @@ func (r *run) printRows(rows []pickerRow, future []*mcpv1.Entry) {
 		table = append(table, []string{row.name, row.status, row.description})
 	}
 	r.Table([]string{"Name", "State", "About"}, table)
-	r.Blank()
-	r.Say("  Install one with icebath mcp install <name>, or pick from a list with icebath mcp picker.", cli.Dim)
 	if len(future) > 0 {
 		r.Blank()
 		for _, entry := range future {
@@ -1401,7 +1395,7 @@ func (r *run) selectTools(entry *mcpv1.Entry, prior *mcpv1.Server) error {
 		return err
 	}
 	if len(entry.GetDefaultExcluded()) > 0 && priorInclude == nil {
-		edit := "To change it, turn its tools on or off under Tools on the page of " + name + " in /mcp, or run " + hint + "."
+		edit := "To change it, open " + name + " in /mcp and turn its tools on or off under Tools, or run " + hint + "."
 		if priorExclude != nil {
 			r.Say("  Kept your list of " + strs.Count(len(priorExclude), "tool") + " to leave out. " + edit)
 		} else {

@@ -44,7 +44,8 @@ var safeEnv = []string{"-e", "PATH=/usr/sbin:/usr/bin:/sbin:/bin", "-e", "LD_PRE
 var throwawayConfinement = []string{"--cap-drop", "ALL", "--cap-add", "CHOWN", "--cap-add", "DAC_OVERRIDE", "--cap-add", "FOWNER",
 	"--security-opt", "no-new-privileges", "--pids-limit", "64", "--label", "icebath-handback=1"}
 
-// Whether the daemon maps container users to others of the host, rootless or with user namespaces, so ownership needs no handing back
+// remapsUsers reports whether the daemon maps container users to other host users, in rootless mode or with user namespaces, so files do
+// not need an ownership handback
 func (r *registrant) remapsUsers(ctx context.Context, docker engine) bool {
 	daemon := docker.daemon()
 	r.mu.Lock()

@@ -248,6 +248,37 @@ var windows = []struct {
 // The window the backend advertises that a verified one may stand in for
 const advertised = 272_000
 
+// Model families with a window that the backend caps at the advertised one, far below the window the same models have on the direct API
+var capped = []string{"gpt-5.4", "gpt-5.5", "gpt-5.6", "gpt-6-sol", "gpt-6.1-sol", "gpt-6-luna"}
+
+// cappedStart is the window share at which sessions on a capped model are summarized, so more of the small window is used first.
+const cappedStart = 0.85
+
+// StartShare returns the start share for a capped model when its window here is at most the advertised one. A 900k variant counts as
+// capped when the backend did not give it a larger window.
+func StartShare(model string, window int) (provider.StartShare, bool) {
+	s := slug(model)
+	if base := variantBase(s); base != "" {
+		s = base
+	} else {
+		s = strings.TrimSuffix(s, VariantSuffix)
+	}
+	if window > advertised || !cappedFamily(s) {
+		return provider.StartShare{}, false
+	}
+	return provider.StartShare{Share: cappedStart, Floor: true}, true
+}
+
+// cappedFamily reports whether the slug belongs to a capped model family.
+func cappedFamily(s string) bool {
+	if strings.Contains(s, "astra") || s == "gpt-daybreak-blue-latest" {
+		return true
+	}
+	return slices.ContainsFunc(capped, func(family string) bool {
+		return s == family || strings.HasPrefix(s, family+"-") || strings.HasPrefix(s, family+".")
+	})
+}
+
 // Window verified above the advertised one for the base of a 900k variant
 func verified(model string) (int, bool) {
 	base := variantBase(model)

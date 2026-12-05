@@ -82,7 +82,7 @@ func (g *Gateway) consumed(ctx context.Context, link *Link, r *route, message Me
 	}
 	if taken.Reply != "" {
 		if err := g.reply(ctx, link, message, taken.Reply, false); err != nil {
-			link.Log().Warn().Str("chat", message.Chat.ID).Err(err).Msg("What a hook said in place of a reply could not be posted")
+			link.Log().Warn().Str("chat", message.Chat.ID).Err(err).Msg("A hook's replacement reply could not be posted")
 		}
 	}
 	return true

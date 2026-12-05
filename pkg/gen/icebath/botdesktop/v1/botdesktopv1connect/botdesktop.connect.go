@@ -125,11 +125,11 @@ type DesktopServiceClient interface {
 	Status(context.Context, *v1.StatusRequest) (*v1.Screen, error)
 	// Starts the screen, one already up kept
 	Start(context.Context, *v1.StartRequest) (*v1.Screen, error)
-	// Stops the screen, handing control back to the agent first; refused while a person holds it unless forced
+	// Stops the screen, handing control back to the agent first. Refused while a user holds it unless forced
 	Stop(context.Context, *v1.StopRequest) (*v1.StopReply, error)
-	// A picture of the screen saved into the image cache, withheld while a person holds it
+	// A picture of the screen saved into the image cache, withheld while a user holds it
 	Thumbnail(context.Context, *v1.ThumbnailRequest) (*v1.ThumbnailReply, error)
-	// A person takes the screen under the viewer id of their client
+	// A user takes the screen under the viewer id of their client
 	Take(context.Context, *v1.TakeRequest) (*v1.Lease, error)
 	// Hands the screen back to the agent, by the viewer that took it or with force by anyone
 	Release(context.Context, *v1.ReleaseRequest) (*v1.Lease, error)
@@ -195,11 +195,11 @@ type DesktopServiceHandler interface {
 	Status(context.Context, *v1.StatusRequest) (*v1.Screen, error)
 	// Starts the screen, one already up kept
 	Start(context.Context, *v1.StartRequest) (*v1.Screen, error)
-	// Stops the screen, handing control back to the agent first; refused while a person holds it unless forced
+	// Stops the screen, handing control back to the agent first. Refused while a user holds it unless forced
 	Stop(context.Context, *v1.StopRequest) (*v1.StopReply, error)
-	// A picture of the screen saved into the image cache, withheld while a person holds it
+	// A picture of the screen saved into the image cache, withheld while a user holds it
 	Thumbnail(context.Context, *v1.ThumbnailRequest) (*v1.ThumbnailReply, error)
-	// A person takes the screen under the viewer id of their client
+	// A user takes the screen under the viewer id of their client
 	Take(context.Context, *v1.TakeRequest) (*v1.Lease, error)
 	// Hands the screen back to the agent, by the viewer that took it or with force by anyone
 	Release(context.Context, *v1.ReleaseRequest) (*v1.Lease, error)

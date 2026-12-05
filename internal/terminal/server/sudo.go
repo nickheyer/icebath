@@ -22,7 +22,7 @@ func (s *service) Asks(ctx context.Context, request *terminalv1.SudoAsksRequest,
 	if err := out.SendHeaders(); err != nil {
 		return err
 	}
-	// Send only asks of work with no session, of sessions no window holds, or of sessions this window holds
+	// Send only the requests for work without a session, for sessions that are not open in any window, or for sessions open in this window
 	window := server.WindowID(ctx)
 	for {
 		select {

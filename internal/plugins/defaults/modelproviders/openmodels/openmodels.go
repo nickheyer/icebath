@@ -18,9 +18,10 @@ type maker struct {
 	accounts []string
 	hub      string
 	families []family
-	// Starts of the names of the maker's models it publishes on the hub, where it serves others it does not. Every name of it when none
+	// open lists the name prefixes of the models the maker publishes on the hub, when it also serves unpublished models. When it is empty,
+	// every model name is published
 	open []string
-	// The maker publishes no tokenizer of its models, so a name of it is never tried on the hub
+	// closed means the maker does not publish tokenizers for its models, so its model names are never tried on the hub
 	closed bool
 }
 

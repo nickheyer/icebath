@@ -186,12 +186,12 @@ func (j *Job) failed() bool {
 	return j.reason == "lost" || j.reason == "failed_start" || j.reason == "exited" && (j.code == nil || *j.code != 0)
 }
 
-// Title of the completions with each one's output tail, for the result and all notice modes
+// completionReport returns the completions' title with each job's whole retained output, for the result and all notice modes.
 func completionReport(jobs []*Job) string {
 	parts := []string{CompletionTitle(jobs)}
 	for _, j := range jobs {
 		j.mu.Lock()
-		tail := strings.TrimSpace(j.tailLocked(1000))
+		tail := strings.TrimSpace(j.tailLocked(maxOutput))
 		j.mu.Unlock()
 		if tail = Redact(j.Config, tail, j.Command, false); tail == "" {
 			continue
@@ -204,9 +204,9 @@ func completionReport(jobs []*Job) string {
 	return strings.Join(parts, "\n\n")
 }
 
-// Command on one line, cut at 80 characters
+// shortCommand returns the whole command on one line.
 func shortCommand(command string) string {
-	return strs.Fit(strs.Line(command), 80, "...")
+	return strs.Line(command)
 }
 
 // Short title of one or more completions, as the user sees them
@@ -348,6 +348,7 @@ func (r *Jobs) beat(j *Job, now time.Time) {
 	j.beatSeq++
 	seq, interval := j.beatSeq, j.heartbeat
 	j.mu.Unlock()
+	// A heartbeat is model-facing: heartbeatChars is its context budget, and the text says how many earlier characters it left out.
 	omitted := 0
 	if n := utf8.RuneCountInString(output); n > heartbeatChars {
 		omitted, output = n-heartbeatChars, strs.Tail(output, heartbeatChars)
@@ -367,7 +368,7 @@ func (r *Jobs) beat(j *Job, now time.Time) {
 	r.progress(j, text, title)
 }
 
-// Scans fresh output for the job's watch patterns and delivers rate limited notices of the lines that match
+// matchPatterns scans new output for the job's watch patterns and delivers rate-limited notices for the matching lines.
 func (r *Jobs) matchPatterns(j *Job, text string) {
 	j.mu.Lock()
 	if len(j.patterns) == 0 || j.watchOff || j.exited {
@@ -425,9 +426,10 @@ func (r *Jobs) matchPatterns(j *Job, text string) {
 	}
 	j.mu.Unlock()
 	if r.admit(j, now) {
+		// A watch match is model-facing: 20 lines and 2000 characters are its context budget, and the text says when it was truncated.
 		output := r.Transform(context.Background(), j.Config, j, term.StripANSI(strings.Join(lines[:min(len(lines), 20)], "\n")), j.Command, nil, j.Call)
 		output = Redact(j.Config, output, j.Command, false)
-		if utf8.RuneCountInString(output) > 2000 {
+		if utf8.RuneCountInString(output) > 2000 || len(lines) > 20 {
 			output = strs.Head(output, 2000) + "\n...(truncated)"
 		}
 		text := fmt.Sprintf("[IMPORTANT: Background process %s matched watch pattern \"%s\".\nCommand: %s\nMatched output:\n%s", j.ID, pattern,

@@ -60,7 +60,7 @@ func head(kind string, r result, look theme.Theme) string {
 	if r.Duration > 0 {
 		about = append(about, strs.Span(time.Duration(r.Duration*float64(time.Second)).Round(time.Second)))
 	}
-	return render.Heading(kind, look) + render.Dim("  "+strings.Join(about, " · "), look)
+	return render.Heading(kind, look) + render.Dim(" · "+strings.Join(about, " · "), look)
 }
 
 // The image drawn with where it is kept under it. A result that is no image the tool made reads as its failure
@@ -77,31 +77,24 @@ func (v *views) picture(call toolsapp.Call, width int, look theme.Theme) *toolsa
 		}
 		shown.Pictures = toolsapp.Pictures(toolsapp.PictureOf(data, kept, 0))
 	}
-	lines := []string{r.Image, sandbox(r.Visible)}
-	if r.Public != r.Image {
-		lines = append(lines, r.Public)
-	}
-	for _, line := range append(lines, revised(r.Revised), r.Notice) {
-		if line = strings.TrimSpace(line); line != "" {
-			shown.Rows = append(shown.Rows, render.Truncate(render.Dim(line, look), max(width-2, 8), look))
-		}
-	}
+	shown.Rows = savedRows(r, r.Image, width, look, render.Fact{Label: "In the sandbox", Value: r.Visible},
+		render.Fact{Label: "Revised prompt", Value: strings.TrimSpace(r.Revised)})
 	return shown
 }
 
-// Path the agent's commands see the image at, said under its own
-func sandbox(path string) string {
-	if path == "" {
-		return ""
+// savedRows returns the rows under a made image or video at the width: where it is saved, its public address and the extra facts as kit facts,
+// then the storage notice.
+func savedRows(r result, file string, width int, look theme.Theme, more ...render.Fact) []string {
+	public := ""
+	if r.Public != file {
+		public = r.Public
 	}
-	return "In the sandbox: " + path
-}
-
-func revised(prompt string) string {
-	if prompt == "" {
-		return ""
+	facts := append([]render.Fact{{Label: "Saved", Value: file}, {Label: "Public", Value: public}}, more...)
+	var notice []string
+	for _, line := range toolsapp.Text(r.Notice) {
+		notice = append(notice, render.Dim(line, look))
 	}
-	return "Revised prompt: " + prompt
+	return render.Blocks(render.Facts(facts, width, look), notice)
 }
 
 // Line of the video and where it is. A result that is no video the tool made reads as its failure
@@ -111,14 +104,6 @@ func film(call toolsapp.Call, width int, look theme.Theme) *toolsapp.Shown {
 		return toolsapp.Failure(call, look)
 	}
 	shown := &toolsapp.Shown{Head: head("Video", r, look), Open: true}
-	lines := []string{r.Video}
-	if r.Public != r.Video {
-		lines = append(lines, r.Public)
-	}
-	for _, line := range append(lines, r.Notice) {
-		if line = strings.TrimSpace(line); line != "" {
-			shown.Rows = append(shown.Rows, render.Truncate(render.Dim(line, look), max(width-2, 8), look))
-		}
-	}
+	shown.Rows = savedRows(r, r.Video, width, look)
 	return shown
 }

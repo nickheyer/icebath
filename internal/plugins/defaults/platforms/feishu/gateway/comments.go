@@ -20,16 +20,15 @@ const documentPrefix = "doc:"
 // What the id of a reply in a comment's thread starts with, before the comment and the reply
 const replyPrefix = "reply:"
 
-// Word the agent answers a comment with that needs no reply
+// noReply is the word the agent answers with when a comment does not need a reply
 const noReply = "NO_REPLY"
 
-// Most a reply to a comment holds, how much of a comment's thread the agent is shown, and how often the platform is asked for a
-// reply it does not list yet
+// replyLimit is the most characters icebath puts in one comment reply: a longer reply is split into several replies. replyTries is how
+// often Feishu is asked for a reply it does not list yet, and commentNotice is Feishu's error code for a comment that does not accept
+// replies.
 const (
 	replyLimit    = 4000
-	threadShown   = 20
 	replyTries    = 6
-	quoteShown    = 500
 	commentNotice = 1069302
 )
 
@@ -183,13 +182,9 @@ func (b *bot) commented(e envelope) {
 	if whole {
 		lines = append(lines, "The comment is on the document as a whole.")
 	} else if quote != "" {
-		lines = append(lines, "The comment is on this text of the document: \""+strs.Clip(quote, quoteShown)+"\"")
+		lines = append(lines, "The comment is on this text of the document: \""+quote+"\"")
 	}
-	shown := replies[:target]
-	if len(shown) > threadShown {
-		shown = shown[len(shown)-threadShown:]
-	}
-	if len(shown) > 0 {
+	if shown := replies[:target]; len(shown) > 0 {
 		lines = append(lines, "The thread so far:")
 		for _, reply := range shown {
 			who := "you"
@@ -317,7 +312,8 @@ func (b *bot) comment(ctx context.Context, chat gateway.Chat, out gateway.Outgoi
 	return sent, nil
 }
 
-// Changes a reply the bot posted into the thread of a comment. One changed to say that no reply is needed is taken back
+// recomment changes a reply the bot posted into a comment thread, and takes it back when it changes to say that no reply is needed. A text
+// over replyLimit fills the reply with its first part and continues in new replies in the thread, so nothing is cut.
 func (b *bot) recomment(ctx context.Context, chat gateway.Chat, target, text string) error {
 	file, token, _ := document(chat.ID)
 	comment, reply, ok := replyOf(target)
@@ -329,7 +325,17 @@ func (b *bot) recomment(ctx context.Context, chat gateway.Chat, target, text str
 	if text == "" || strings.Contains(text, noReply) {
 		return settled(b.call(ctx, http.MethodDelete, path, url.Values{"file_type": {file}}, nil, nil))
 	}
-	return settled(b.call(ctx, http.MethodPut, path, url.Values{"file_type": {file}}, replyBody(strs.Clip(text, replyLimit)), nil))
+	parts := gateway.Split(text, replyLimit, markup.Same, func(part string) int { return len([]rune(part)) })
+	if err := b.call(ctx, http.MethodPut, path, url.Values{"file_type": {file}}, replyBody(parts[0]), nil); err != nil {
+		return settled(err)
+	}
+	thread := "/open-apis/drive/v1/files/" + url.PathEscape(token) + "/comments/" + url.PathEscape(comment) + "/replies"
+	for _, part := range parts[1:] {
+		if err := b.call(ctx, http.MethodPost, thread, url.Values{"file_type": {file}}, replyBody(part), nil); err != nil {
+			return settled(err)
+		}
+	}
+	return nil
 }
 
 // Sets or takes off the bot's mark on a reply in the thread of a comment

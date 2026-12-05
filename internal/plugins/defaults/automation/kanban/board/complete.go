@@ -131,7 +131,7 @@ func (s *Store) Complete(ctx context.Context, id string, done Completion) (Lande
 		// A task that left review since the gates read it needs the words a completion outside review needs
 		if now.Status != Review && summary == "" && result == "" && strings.TrimSpace(now.Result) == "" {
 			refused = &Refusal{Kind: RefusedEvidence, Message: fmt.Sprintf("completion blocked: %s has no result or summary evidence", id)}
-			return t.event(id, 0, EventEmptyResult, map[string]any{"result_preview": nil, "summary_preview": nil})
+			return t.event(id, 0, EventEmptyResult, map[string]any{"result": nil, "summary": nil})
 		}
 		if accepted != nil {
 			if accepted.Contract != "" && accepted.Contract != now.Contract {
@@ -176,7 +176,7 @@ func (s *Store) Complete(ctx context.Context, id string, done Completion) (Lande
 		if review && handoff == "" {
 			note = completedNote
 		}
-		payload := map[string]any{"result_len": len([]rune(result)), "summary": strs.Nullable(headline(note, 400)), "actor": done.Actor}
+		payload := map[string]any{"result_len": len([]rune(result)), "summary": strs.Nullable(strings.TrimSpace(note)), "actor": done.Actor}
 		if len(verified) > 0 {
 			payload["verified_cards"] = verified
 		}
@@ -232,7 +232,7 @@ func (s *Store) gate(ctx context.Context, task Task, cards []string, summary, re
 			refused = waiting(task.ID, open)
 			return nil
 		}
-		preview := strs.Nullable(headline(cmp.Or(summary, result), 200))
+		said := strs.Nullable(strings.TrimSpace(cmp.Or(summary, result)))
 		if cards != nil {
 			own, phantom, err := t.verify(task, cards)
 			if err != nil {
@@ -242,19 +242,19 @@ func (s *Store) gate(ctx context.Context, task Task, cards []string, summary, re
 				refused = &Refusal{Kind: RefusedPhantom, Cards: phantom, Message: "completion blocked: claimed created_cards that do not exist or " +
 					"were not created by this worker: " + strings.Join(phantom, ", ")}
 				return t.event(task.ID, 0, EventPhantomCards, map[string]any{"phantom_cards": phantom, "verified_cards": own,
-					"summary_preview": preview})
+					"summary": said})
 			}
 			verified = own
 		}
 		if task.Status != Review && summary == "" && result == "" && strings.TrimSpace(task.Result) == "" {
 			refused = &Refusal{Kind: RefusedEvidence, Message: fmt.Sprintf("completion blocked: %s has no result or summary evidence", task.ID)}
-			return t.event(task.ID, 0, EventEmptyResult, map[string]any{"result_preview": strs.Nullable(headline(result, 200)),
-				"summary_preview": strs.Nullable(headline(summary, 200))})
+			return t.event(task.ID, 0, EventEmptyResult, map[string]any{"result": strs.Nullable(strings.TrimSpace(result)),
+				"summary": strs.Nullable(strings.TrimSpace(summary))})
 		}
 		if task.Role == RoleVerifier && metadata["gate"] != "pass" {
 			refused = &Refusal{Kind: RefusedGate, Message: `a verifier passes the gate with metadata {"gate": "pass"}. Otherwise block and list the ` +
 				`missing work`}
-			return t.event(task.ID, 0, EventGateRefused, map[string]any{"gate": metadata["gate"], "summary_preview": preview})
+			return t.event(task.ID, 0, EventGateRefused, map[string]any{"gate": metadata["gate"], "summary": said})
 		}
 		return nil
 	})

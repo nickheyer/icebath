@@ -245,7 +245,7 @@ func (s *Services) draw(ctx context.Context, job *generation.Job, request genera
 	}
 	data := generation.List(reply, "data")
 	if len(data) == 0 {
-		return call.Fail("xAI returned no image data", "empty_response")
+		return call.Fail("xAI did not return any image data", "empty_response")
 	}
 	first := generation.Object(data[0])
 	output := generation.Object(first["file_output"])

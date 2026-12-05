@@ -338,7 +338,7 @@ func (s *scope) storeSnapshot(snapshot string) string {
 	path, err := func() (string, error) {
 		content := redactText(snapshot)
 		if n := utf8.RuneCountInString(content); n > maxStored {
-			content = strs.Head(content, maxStored) + fmt.Sprintf("\n\n[... stored copy truncated at %s chars of %s ...]", strs.Thousands(maxStored), strs.Thousands(n))
+			content = strs.Head(content, maxStored) + fmt.Sprintf("\n\n[... stored copy truncated at %s chars, %s total ...]", strs.Thousands(maxStored), strs.Thousands(n))
 		}
 		dir := filepath.Join(s.cfg.ProfileDir(s.cfg.Profile()), "cache", "web")
 		if st, err := os.Lstat(dir); err == nil && st.Mode()&os.ModeSymlink != 0 {

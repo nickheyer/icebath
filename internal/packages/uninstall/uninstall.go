@@ -18,9 +18,9 @@ func Register(host *uninstall.Uninstall, pk *packages.Packages) {
 	host.Register(left{packages: pk})
 }
 
-// What the package manager fetched and built for icebath, such as Chromium, Node and the environments of the Python sets, which goes with
-// the program: an icebath installed again fetches what it needs again, and the pins and choices stay with the settings. Before them go the
-// commands it linked onto PATH, each folder of them a leftover of its own, and only the links it made
+// Leftovers returns what the package manager fetched and built for icebath, such as Chromium, Node and the Python environments, which is
+// removed with the program. An icebath installed again fetches what it needs again, and the pins and choices stay in the settings. The
+// command links it created on PATH are removed first, one item for each link folder, and only links it created are removed.
 func (l left) Leftovers(context.Context, *config.Config) []uninstall.Leftover {
 	var out []uninstall.Leftover
 	var folders []string
@@ -30,13 +30,11 @@ func (l left) Leftovers(context.Context, *config.Config) []uninstall.Leftover {
 		}
 	}
 	for _, folder := range folders {
-		out = append(out, uninstall.Leftover{Title: "Program commands on PATH", Where: folder, Part: uninstall.Program,
-			Remove: l.packages.Unlink})
+		out = append(out, uninstall.Leftover{Title: "Package command links", Where: folder, Part: uninstall.Program, Remove: l.packages.Unlink})
 	}
 	for _, dir := range l.packages.Fetched() {
 		if fsx.Lexists(dir) {
-			out = append(out, uninstall.Leftover{Title: "Package manager programs and downloads", Where: dir, Part: uninstall.Program,
-				Paths: []string{dir}})
+			out = append(out, uninstall.Leftover{Title: "Package manager folder", Where: dir, Part: uninstall.Program, Paths: []string{dir}})
 		}
 	}
 	return out

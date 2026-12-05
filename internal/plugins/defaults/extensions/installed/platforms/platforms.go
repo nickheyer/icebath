@@ -10,7 +10,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"math"
 	"net/http"
 	"os"
 	"slices"
@@ -136,8 +135,8 @@ func (r registered) about() string {
 	return cmp.Or(r.spec.GetAbout(), "From the extension "+r.guest.Extension().Title())
 }
 
-// What of the settings every chat app shares the app has. One that needs no variable set stays off until the user turns it on, as
-// turning it on is what sets it up
+// has lists the shared chat app settings that the app supports. An app that does not need any variables stays off until the user turns
+// it on, because turning it on sets it up
 func (r registered) has() gatewayconfig.Has {
 	spec := r.spec
 	has := gatewayconfig.Has{Reactions: spec.GetReacts(), ReactionsOn: spec.GetReacts() && spec.GetReactionsOn(), Silent: spec.GetSilent(),
@@ -168,9 +167,8 @@ var switches = []string{gatewayconfig.LeafCleanup, gatewayconfig.LeafStreaming, 
 	gatewayconfig.LeafSteerAck, gatewayconfig.LeafReasoning, gatewayconfig.LeafThinking, gatewayconfig.LeafFriendly,
 	gatewayconfig.LeafQuietWarnings, gatewayconfig.LeafFooter, gatewayconfig.LeafTyping}
 
-// The app's own defaults of how its chats show the work on a reply, each kept only where it is what its setting holds: on or off, the
-// length of a preview as a whole number, one of a setting's words, the words shown while the agent thinks, or some of the fields of the
-// footer
+// displays returns the app's own defaults for how its chats show the work on a reply, each kept only where it is a valid value for its
+// setting: on or off, one of the setting's words, the words shown while the agent thinks, or some of the footer fields.
 func displays(given *structpb.Struct) map[string]any {
 	out := map[string]any{}
 	for leaf, value := range given.AsMap() {
@@ -178,10 +176,6 @@ func displays(given *structpb.Struct) map[string]any {
 		case bool:
 			if slices.Contains(switches, leaf) {
 				out[leaf] = v
-			}
-		case float64:
-			if leaf == gatewayconfig.LeafPreview && v >= 0 && v == math.Trunc(v) {
-				out[leaf] = int(v)
 			}
 		case string:
 			if leaf == gatewayconfig.LeafTypingText || leaf != gatewayconfig.LeafFooterFields && slices.Contains(allowed[leaf], v) {
@@ -329,8 +323,8 @@ func rendered(dialect markup.Dialect) func(markdown string) string {
 	return func(markdown string) string { return markup.Render(markdown, dialect) }
 }
 
-// Whether nobody hears a recording on the app: it says so, and plays no speech aloud either, as an app that does is heard whatever it
-// says of recordings
+// soundless reports whether recordings on the app are never heard: the app declares it, and does not play speech or join rooms, because
+// an app that plays speech is heard regardless of its recording setting
 func soundless(spec *protocolv1.ChatApp) bool {
 	return spec.GetSoundless() && !spec.GetTalks() && !spec.GetRooms()
 }

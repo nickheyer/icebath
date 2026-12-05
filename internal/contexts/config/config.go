@@ -44,8 +44,10 @@ const (
 	MicroEveryNTurns  = CompressionKey + ".micro_compact_every_n_turns"
 	MicroDefragTokens = CompressionKey + ".micro_compact_defrag_threshold_tokens"
 
-	CodexAutoraise        = CompressionKey + ".codex_gpt55_autoraise"
-	CodexAutoraiseNotice  = CompressionKey + ".codex_gpt55_autoraise_notice"
+	// ProviderStart applies the start share that a model's provider declares in place of Threshold.
+	ProviderStart       = CompressionKey + ".provider_start"
+	ProviderStartNotice = CompressionKey + ".provider_start_notice"
+
 	CodexNative           = CompressionKey + ".codex_responses_native"
 	CodexCompactThreshold = CompressionKey + ".codex_responses_compact_threshold"
 )

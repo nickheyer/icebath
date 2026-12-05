@@ -120,7 +120,7 @@ func TestChatAppOfAnExtension(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, edits := plain.(gateway.Editor); edits {
-		t.Error("an app that changes no messages gave a connection that says it does")
+		t.Error("an app without message editing returned a connection that can edit")
 	}
 	plain.Close()
 
@@ -220,7 +220,7 @@ func TestChatAppsOfExtensionsThatSpeak(t *testing.T) {
 	cfg := gatewaytest.Config(t, func(*config.Config) {}, nil)
 	ctx := context.Background()
 	loft := gateway.Chat{ID: "loft", Kind: gateway.Group, Topic: "Seeds"}
-	// An app that plays no speech and has no rooms is asked for neither, and says it has no rooms
+	// An app without speech or rooms is not asked for either, and reports that it has no rooms
 	guest := &fake{talk: "talk1"}
 	link, _ := gatewaytest.Link(t, cfg, gateway.Platform{Name: "pigeonpost"})
 	quiet, err := connect(ctx, link, guest, "pigeon", &protocolv1.ChatApp{Name: "pigeon", Soundless: true})
@@ -228,7 +228,7 @@ func TestChatAppsOfExtensionsThatSpeak(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, talks := quiet.(gateway.Talker).Talk(ctx, loft); talks {
-		t.Error("an app that plays no speech took some")
+		t.Error("an app without speech accepted speech")
 	}
 	if _, in := quiet.(gateway.Caller).Room(loft); in || !quiet.(gateway.Roomless).Roomless() {
 		t.Error("an app without rooms has one")
@@ -238,7 +238,7 @@ func TestChatAppsOfExtensionsThatSpeak(t *testing.T) {
 	asked := len(guest.asked)
 	guest.mu.Unlock()
 	if asked != 0 {
-		t.Errorf("an app that plays no speech was asked %v", guest.asked)
+		t.Errorf("an app without speech received requests %v", guest.asked)
 	}
 	quiet.Close()
 	if soundless(&protocolv1.ChatApp{Soundless: true, Talks: true}) || !soundless(&protocolv1.ChatApp{Soundless: true}) {

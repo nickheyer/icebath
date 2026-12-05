@@ -41,7 +41,7 @@ func (c commands) Commands(conn *connect.Client) []*cobra.Command {
 			}
 			console := cli.NewConsole(cmd)
 			if len(response.GetProviders()) == 0 {
-				console.Say("No providers yet. Add one with `icebath providers add <kind>` or `icebath auth add <kind>`.")
+				console.Say("No providers yet. Add a provider with `icebath providers add <kind>` or `icebath auth add <kind>`.")
 				return nil
 			}
 			var rows [][]string
@@ -101,7 +101,7 @@ func (c commands) Commands(conn *connect.Client) []*cobra.Command {
 					rows = append(rows, []string{spec.GetName(), spec.GetDisplayName(), spec.GetDescription(), formats[spec.GetApiMode()],
 						credential(spec.GetDetectedOrigin(), spec.GetDetectedSource(), spec.GetLocal()), strings.Join(spec.GetProviders(), ", ")})
 				}
-				cli.NewConsole(cmd).Table([]string{"Kind", "Title", "What it is", "Request format", "API key", "Your providers"}, rows)
+				cli.NewConsole(cmd).Table([]string{"Kind", "Title", "Description", "Request format", "API key", "Your providers"}, rows)
 				return nil
 			},
 		},

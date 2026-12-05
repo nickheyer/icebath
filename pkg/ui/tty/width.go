@@ -2,6 +2,7 @@ package tty
 
 import (
 	"sort"
+	"strings"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -63,9 +64,20 @@ func (w *widths) clear() {
 	clear(w.classes)
 }
 
-// Width the terminal gives a cluster, false when it is neither measured nor inferable
+// placeholderText is kitty's image placeholder, the first rune in a kitty cell.
+const placeholderText = "\U0010EEEE"
+
+// placeholder reports whether a cluster is a kitty cell: the image placeholder and the marks for its row and column. A kitty cell is one
+// column wide by kitty's definition, and its colors identify its image.
+func placeholder(text string) bool { return strings.HasPrefix(text, placeholderText) }
+
+// of returns the width the terminal gives a cluster, false when it is neither measured nor inferable. A kitty cell is never measured: a
+// probe would draw a piece of its image on the probe's row.
 func (w *widths) of(text string, e enc) (int, bool) {
 	if e == encText && len(text) == 1 && text[0] >= 0x20 && text[0] < 0x7f {
+		return 1, true
+	}
+	if e == encText && placeholder(text) {
 		return 1, true
 	}
 	if n, ok := w.known[probeKey{text, e}]; ok {

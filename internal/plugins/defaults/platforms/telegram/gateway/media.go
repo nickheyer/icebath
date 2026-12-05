@@ -25,9 +25,9 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Size past which a picture that is no JPEG is made one before it is sent as a photo, the longest side of such a JPEG, as Telegram keeps
-// photos no larger, its quality, and the most pixels a picture may have to be read at all, past which it is taken for a decompression
-// bomb and sent as it is
+// Photo limits: shrinkFrom is the size above which a non-JPEG picture is converted to JPEG before it is sent as a photo, photoSide is the
+// JPEG's longest side because Telegram caps photos at that size, photoQuality is its JPEG quality, and pixelsMost is the pixel limit for
+// decoding a picture. A larger picture is treated as a decompression bomb and sent unchanged
 const (
 	shrinkFrom   = 1 << 20
 	photoSide    = 1600

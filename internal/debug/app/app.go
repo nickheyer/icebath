@@ -87,7 +87,6 @@ type report struct {
 	collected *debugv1.CollectResponse
 	shared    *debugv1.ShareResponse
 	reading   bool
-	err       error
 }
 
 func (r *report) open() tea.Cmd {
@@ -108,7 +107,7 @@ func (r *report) open() tea.Cmd {
 				if r.collected == nil || len(r.collected.GetParts()) == 0 {
 					return nil
 				}
-				return tea.Batch(clip.Copy(r.collected.GetParts()[0].GetText()), r.hub.Done("Copied the report. Paste it where you ask for help."))
+				return tea.Batch(clip.Copy(r.collected.GetParts()[0].GetText()), r.hub.Done("Copied the report."))
 			},
 			"debug.pastes": func(*cards.Page) tea.Cmd { return r.pastes() },
 			"hub.refresh":  func(*cards.Page) tea.Cmd { return r.collect() },
@@ -135,12 +134,12 @@ func (r *report) collect() tea.Cmd {
 		collected, err := r.service.Collect(r.kit.Env.Ctx, &debugv1.CollectRequest{Profile: r.profile, Lines: int32(r.lines)})
 		return func() tea.Cmd {
 			r.reading = false
-			r.hub.Quiet()
 			if err != nil {
-				r.err = err
+				// A report from before can't be shared any more, so the page shows nothing and the toast says why
+				r.collected = nil
 				return r.hub.Fail(tui.Reason(err))
 			}
-			r.collected, r.err = collected, nil
+			r.collected = collected
 			return nil
 		}
 	})
@@ -154,50 +153,41 @@ func (r *report) share() tea.Cmd {
 		return r.service.Share(r.kit.Env.Ctx, &debugv1.ShareRequest{Profile: r.profile, Token: token})
 	}, func(shared *debugv1.ShareResponse) tea.Cmd {
 		r.shared = shared
-		if len(shared.GetFailures()) > 0 {
-			return r.hub.Fail("Some logs were not shared. The page says why.")
+		if failures := shared.GetFailures(); len(failures) > 0 {
+			return r.hub.Fail("Some logs were not shared: " + strings.Join(failures, " "))
 		}
-		return r.hub.Done("Shared. Send the links to whoever helps you.")
+		return r.hub.Done("Shared the debug report.")
 	})
 }
 
-// Lines of the page: the links once shared, otherwise what the user is told before it leaves. Then each part as it is uploaded
+// text returns the page's lines: the links after sharing, otherwise the notice about what leaves, then a section for each uploaded part
+// of the report. A report that could not be collected shows nothing, because its toast says why.
 func (r *report) text(w int) []string {
 	t := r.kit.Env.Theme
-	wrap := func(text string) []string { return strings.Split(render.Wrap(text, max(w, 1)), "\n") }
-	var lines []string
-	switch {
-	case r.err != nil:
-		return wrap(render.Bad(tui.Reason(r.err), t))
-	case r.collected == nil:
+	if r.collected == nil {
 		return nil
-	case r.shared != nil:
-		lines = append(lines, render.Good("Shared as:", t))
-		for _, link := range r.shared.GetLinks() {
-			lines = append(lines, wrap(link.GetTitle()+": "+link.GetAddress()+", "+until(link))...)
-		}
-		for _, failure := range r.shared.GetFailures() {
-			lines = append(lines, wrap(render.Warm("Not shared: "+failure, t))...)
-		}
-		lines = append(lines, "", render.Dim("Send these links to whoever helps you. "+r.kit.Env.Keys.Display("debug.pastes")+
-			" lists the reports kept online and deletes one sooner.", t))
-	default:
-		lines = append(lines, wrap(render.Warm(r.collected.GetNotice(), t))...)
-		lines = append(lines, "", render.Dim(r.kit.Env.Keys.Display("debug.share")+" uploads the report below. "+
-			r.kit.Env.Keys.Display("debug.copy")+" copies the report to paste it yourself.", t))
 	}
+	head := []string{render.Warm(r.collected.GetNotice(), t)}
+	if r.shared != nil {
+		links := make([]render.Fact, len(r.shared.GetLinks()))
+		for i, link := range r.shared.GetLinks() {
+			links[i] = render.Fact{Label: link.GetTitle(), Value: link.GetAddress() + ", " + until(link)}
+		}
+		head = render.Section("Links", render.Facts(links, w, t), t)
+	}
+	blocks := [][]string{head}
 	for _, part := range r.collected.GetParts() {
-		lines = append(lines, "", render.Cool("─── "+part.GetTitle()+", "+strs.Size(float64(len(part.GetText())))+" ───", t))
-		lines = append(lines, strings.Split(strings.TrimRight(part.GetText(), "\n"), "\n")...)
+		text := strings.Split(render.Untab(strings.TrimRight(part.GetText(), "\n")), "\n")
+		blocks = append(blocks, render.Section(part.GetTitle()+", "+strs.Size(float64(len(part.GetText()))), text, t))
 	}
-	return lines
+	return render.Blocks(blocks...)
 }
 
 // What becomes of a paste and when, in words
 func until(link *debugv1.Link) string {
 	switch {
 	case link.GetUntil() == nil:
-		return "on " + link.GetService() + " for good"
+		return "on " + link.GetService() + " permanently"
 	case link.GetDeletes():
 		return "on " + link.GetService() + ", deleted at " + link.GetUntil().AsTime().Local().Format(time.DateTime)
 	}

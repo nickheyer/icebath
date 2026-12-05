@@ -11,13 +11,10 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Most of a message's first line that names the thread started for it
-const threadTitle = 80
-
-// Where the talk a message begins goes on, and the name of the thread the host started for it, empty when it started none. In a chat of
-// several people that is a thread under the message, where the profile has the app answer in threads, the app starts them and the chat
-// is not one the profile keeps free of them. In a chat of one person it is a thread made for the talk, on an app with threads in such
-// chats whose connection says the profile wants that. A command is answered where it was written
+// threaded returns where the conversation a message starts continues, and the name of the thread the host started for it, empty when it
+// started none. In a group chat that is a thread under the message, when the profile has the app answer in threads, the app starts them and
+// the profile does not keep the chat free of them. In a direct chat it is a new thread for the conversation, on an app with direct chat
+// threads, when its connection says the profile wants them. A command is answered where it was written.
 func (g *Gateway) threaded(ctx context.Context, link *Link, message Message) (Chat, string) {
 	chat := message.Chat
 	name := link.Platform.Name
@@ -46,9 +43,10 @@ func (g *Gateway) threaded(ctx context.Context, link *Link, message Message) (Ch
 	} else if direct, ok := conn.(DirectThreader); !ok || word != "" || !direct.ThreadsDirect(chat) {
 		return chat, ""
 	}
-	title := strs.Clip(strs.Line(message.Text), threadTitle)
+	// Each app cuts a thread name to its own limit, so the full message goes as the name.
+	title := strs.Line(message.Text)
 	if strings.HasPrefix(strings.TrimSpace(message.Text), "/") {
-		title = strs.Clip(strs.Line(rest), threadTitle)
+		title = strs.Line(rest)
 	}
 	if title == "" {
 		title = "Chat with " + strs.Filled(message.From.Name, message.From.ID, "someone")

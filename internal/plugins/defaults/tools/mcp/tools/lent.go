@@ -26,7 +26,8 @@ type loan struct {
 	cwd, key string
 	// How many programs hold the pool; m.mu held
 	holders int
-	// The pool was let go of, after which it connects no server again whatever still names it; p.mu held
+	// gone marks a released pool, which never connects a server again, regardless of any setting that still refers to it. It is read and
+	// written with p.mu held
 	gone bool
 }
 

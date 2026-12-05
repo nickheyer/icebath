@@ -230,7 +230,7 @@ func (h home) call(ctx context.Context, method, path string, limit time.Duration
 		return err
 	}
 	if response.StatusCode >= 400 {
-		return &refused{status: response.StatusCode, message: strs.Filled(strs.Clip(strings.TrimSpace(string(raw)), 500), http.StatusText(response.StatusCode))}
+		return &refused{status: response.StatusCode, message: strs.Filled(strings.TrimSpace(string(raw)), http.StatusText(response.StatusCode))}
 	}
 	if out == nil || len(bytes.TrimSpace(raw)) == 0 {
 		return nil
@@ -554,6 +554,7 @@ func (r *registrant) list(ctx context.Context, h home, domain, room, name string
 	if most <= 0 {
 		most = h.most
 	}
+	// The list is cut at the profile's result limit, the model's context budget for it, and the result has a truncated note
 	total := len(listed)
 	cut := most > 0 && total > most
 	if cut {
@@ -635,7 +636,7 @@ func (h home) act(ctx context.Context, domain, service, id string, data map[stri
 	if id == "" || len(affected) > 0 || answered != nil {
 		return out, nil
 	}
-	out["success"], out["error"] = false, fmt.Sprintf("%s affected no entities for %s", called, id)
+	out["success"], out["error"] = false, fmt.Sprintf("%s did not affect any entities for %s", called, id)
 	var now entity
 	if err := h.call(ctx, http.MethodGet, "/api/states/"+url.PathEscape(id), 10*time.Second, nil, &now); err != nil {
 		if ctx.Err() != nil {
@@ -643,7 +644,7 @@ func (h home) act(ctx context.Context, domain, service, id string, data map[stri
 		}
 		switch failed, answeredSo := errors.AsType[*refused](err); {
 		case answeredSo && failed.status == http.StatusNotFound:
-			out["error"] = fmt.Sprintf("%s affected no entities: %s does not exist in Home Assistant. Check the exact entity_id with "+
+			out["error"] = fmt.Sprintf("%s did not affect any entities: %s does not exist in Home Assistant. Check the exact entity_id with "+
 				"ha_list_entities.", called, id)
 		case answeredSo:
 			out["error"] = fmt.Sprintf("%s (could not verify %s: HTTP %d)", out["error"], id, failed.status)
@@ -653,7 +654,7 @@ func (h home) act(ctx context.Context, domain, service, id string, data map[stri
 		return out, nil
 	}
 	if actual, _, _ := strings.Cut(now.ID, "."); actual != domain && domain != "homeassistant" {
-		out["error"] = fmt.Sprintf("%s affected no entities: %s exists but is in the '%s' domain, not '%s'. Service calls only affect "+
+		out["error"] = fmt.Sprintf("%s did not affect any entities: %s exists but is in the '%s' domain, not '%s'. Service calls only affect "+
 			"entities in the same domain. Call %s.%s instead.", called, id, actual, domain, actual, service)
 		return out, nil
 	}

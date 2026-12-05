@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
 
 	agentv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/agent/v1"
 	"github.com/nickheyer/icebath/v2/pkg/tui"
@@ -23,31 +24,28 @@ var questionKeys = []keys.Action{
 	{ID: "agent.question.toggle", Context: questionContext, Label: "tick", Doc: "Tick or untick the choice", Default: []string{"space"}},
 	{ID: "agent.question.next", Context: questionContext, Label: "next", Doc: "Go to the next question", Default: []string{"tab"}},
 	{ID: "agent.question.prev", Context: questionContext, Label: "previous", Doc: "Go to the question before", Default: []string{"shift+tab"}},
-	{ID: "agent.question.skip", Context: questionContext, Label: "skip", Doc: "Skip this question", Default: []string{"s"}},
+	{ID: "agent.question.skip", Context: questionContext, Label: "skip", Doc: "Skip this question"},
 	{ID: "agent.question.type", Context: questionContext, Label: "type", Doc: "Type your own answer in the message box", Default: []string{"o"}},
 }
 
-// Questions the agent waits on, asked in the window in place of the prompt: one question open at a time among the others, its choices picked
-// with the arrows and enter or their number, an answer of one's own typed in the prompt
 type inquiry struct {
-	chat   *chat
-	set    *agentv1.Questions
-	active int
-	// Row of the open question under the cursor, the last one typing an answer
-	row int
-	// Ticked choices of the open question
-	marks map[int]bool
-	// Line of the row under the cursor, kept in view
-	cursor int
-	// Answer typed so far to a question asking for a secret, which is typed here, masked, rather than in the prompt and its history
-	secret []rune
-	// Count that moves with every change of the questions or of where they stand, and their lines as last drawn
+	chat    *chat
+	set     *agentv1.Questions
+	active  int
+	row     int          // Row of the open question under the cursor, the last one typing an answer
+	marks   map[int]bool // Ticked choices of the open question
+	cursor  int          // Line of the row under the cursor, kept in view
+	secret  []rune       // Answer typed so far to a question asking for a secret, which is typed here, masked, rather than in the prompt and its history
+	caret   [2]int       // caret is the cursor's line and column
+	typing  bool         // Count that moves with every change of the questions or of where they stand, and their lines as last drawn
 	version int
-	drawn   sheetLines
+	drawn   sheetLines // picks has the choice on each line of the last drawing, -1 for a line without a choice, so a click picks the choice under the pointer
+	picks   []int
+	scroll  sheetScroll
 }
 
-// What a secret shows as, its length kept from view
-const masked = "••••••••"
+// maskedRun is the number of mask marks a locked secret shows regardless of its length, so its length is kept from view.
+const maskedRun = 8
 
 // Heading of the card: which question of how many is open, and who asks when another than the agent does, such as an extension
 func (q *inquiry) Title() string {
@@ -60,6 +58,12 @@ func (q *inquiry) Title() string {
 	}
 	return title
 }
+
+// Grabs reports whether a press on the cell grabs the thumb on the sheet's scrollbar, so the drag moves the thumb.
+func (q *inquiry) Grabs(x, y int) bool { return q.scroll.scroll.Grabs(x, y) }
+
+// Hover lights the part of the sheet's scrollbar under the pointer and reports whether that changed.
+func (q *inquiry) Hover(x, y int) bool { return q.scroll.hover(x, y) }
 
 func (q *inquiry) Key() string               { return q.chat.key + ":question" }
 func (q *inquiry) Init() tea.Cmd             { return nil }
@@ -98,8 +102,13 @@ func (q *inquiry) Answers(action string) bool {
 	return true
 }
 
-// Buttons of the questions: what enter does on the row under the cursor, ticking a choice of a question that takes several, the next
-// question, skipping this one and dismissing them all
+// Typing reports whether typed characters go into the card's own text, which they do while the open question asks for a secret. Number keys
+// type then, so they neither pick a row nor press a button.
+func (q *inquiry) Typing() bool { return q.question().GetSecret() }
+
+// Hints returns the questions' buttons: what enter does on the row under the cursor, ticking the choice when the question accepts several,
+// the next question, skipping this one and dismissing them all. A button without enter, esc, y or n takes a number past the question's
+// numbered rows (keyed), so no button shows a row's number.
 func (q *inquiry) Hints() []wm.Hint {
 	answer := "answer"
 	if q.open() == 1 {
@@ -118,7 +127,8 @@ func (q *inquiry) Hints() []wm.Hint {
 	if len(q.set.GetQuestions()) > 1 {
 		hints = append(hints, wm.Hint{Action: "agent.question.next"})
 	}
-	return append(hints, wm.Hint{Action: "agent.question.skip"}, wm.Hint{Action: "palette.close", Label: "dismiss all"})
+	hints = append(hints, wm.Hint{Action: "agent.question.skip"}, wm.Hint{Action: "palette.close", Label: "dismiss all"})
+	return keyed(q.chat.kit.Env.Keys, q.rows(), hints)
 }
 
 // Questions still without an answer
@@ -133,8 +143,14 @@ func (q *inquiry) open() int {
 }
 
 func (q *inquiry) Update(msg tea.Msg) (wm.Card, tea.Cmd) {
+	if q.scroll.mouse(msg) {
+		return q, nil
+	}
 	switch msg := msg.(type) {
 	case wm.ActionMsg:
+		if q.scroll.act(msg.ID) {
+			return q, nil
+		}
 		q.version++
 		switch msg.ID {
 		case "palette.up":
@@ -174,15 +190,26 @@ func (q *inquiry) Update(msg tea.Msg) (wm.Card, tea.Cmd) {
 			return q, nil
 		}
 		if n, err := strconv.Atoi(msg.String()); err == nil && n >= 1 && n <= q.rows() {
-			q.row = n - 1
-			if q.question().GetMultiSelect() && q.row < len(q.question().GetChoices()) {
-				q.marks[q.row] = !q.marks[q.row]
-				return q, nil
-			}
-			return q, q.pick()
+			return q, q.choose(n - 1)
+		}
+	case tea.MouseClickMsg:
+		// A click on a choice takes it, like its number key
+		if row, ok := pickAt(q.picks, q.scroll.top(), msg.Y); ok && msg.Button == tea.MouseLeft && !q.question().GetSecret() {
+			q.version++
+			return q, q.choose(row)
 		}
 	}
 	return q, nil
+}
+
+// choose takes the choice on a row: it ticks or unticks a choice of a question that takes several, and otherwise picks the row.
+func (q *inquiry) choose(row int) tea.Cmd {
+	q.row = row
+	if q.question().GetMultiSelect() && q.row < len(q.question().GetChoices()) {
+		q.marks[q.row] = !q.marks[q.row]
+		return nil
+	}
+	return q.pick()
 }
 
 // Locks the choice under the cursor, or every choice ticked, or goes to the prompt to type an answer. A secret is locked as typed, none
@@ -253,22 +280,38 @@ func (q *inquiry) refresh(set *agentv1.Questions) {
 	}
 }
 
-// Lines of the questions at the width, drawn again only once the questions, where they stand, the width or the look changed
+// lines returns the questions' lines at the width, drawn again only when the questions, their state, the width or the look changed.
 func (q *inquiry) lines(w int) []string {
 	now := sheetLines{version: q.version, width: w, look: q.chat.kit.Env.Theme.ID()}
 	if q.drawn.holds(now) {
-		q.cursor = q.drawn.cursor
+		q.cursor, q.picks, q.caret, q.typing = q.drawn.cursor, q.drawn.picks, q.drawn.caret, q.drawn.typing
 		return q.drawn.lines
 	}
 	now.lines = q.draw(w)
-	now.cursor = q.cursor
+	now.cursor, now.picks, now.caret, now.typing = q.cursor, q.picks, q.caret, q.typing
 	q.drawn = now
 	return now.lines
 }
 
-// Rows of the questions at the width, each question a block a row apart from the next: its mark in the mark column and its text at
-// space.Lead, its answer under it, and for the open question its choices, the cursor in the mark column
+// Cursor returns the terminal's cursor right after the masked secret while a question asks for one, in the sheet's coordinates, and nil
+// otherwise or while that row is out of view.
+func (q *inquiry) Cursor() *tea.Cursor {
+	if !q.typing || !q.question().GetSecret() {
+		return nil
+	}
+	y := q.caret[0] - q.scroll.top()
+	if y < 0 || y >= q.scroll.scroll.Bar().Height {
+		return nil
+	}
+	return tea.NewCursor(q.caret[1], y)
+}
+
+// draw returns the questions' rows in a sheet w columns wide, each question a block space.Gap rows apart from the next: its mark in the
+// mark column and its text at space.Lead, then a gap and its answer, and for the open question its choices, each a block apart, with the
+// cursor in the mark column. The text ends at the sheet's last text column.
 func (q *inquiry) draw(w int) []string {
+	w = lineWidth(w)
+	q.picks, q.typing = nil, false
 	look := q.chat.kit.Env.Theme
 	g := look.Glyphs
 	paint := func(tint func(string, theme.Theme) string) func(string) string {
@@ -297,45 +340,48 @@ func (q *inquiry) draw(w int) []string {
 			if values := answer.GetValues(); len(values) > 0 {
 				text, tint = strings.Join(values, ", "), paint(render.Good)
 				if question.GetSecret() {
-					text = masked
+					text = strings.Repeat(g.Mask, maskedRun)
 				}
 			}
-			lines = append(lines, atLead("", text, w, tint)...)
+			lines = append(append(lines, make([]string, space.Gap)...), atLead("", text, w, tint)...)
 		}
 		if i != q.active {
 			continue
 		}
+		lines = append(lines, make([]string, space.Gap)...)
 		if question.GetSecret() {
-			lines = append(lines, atLead(g.Forward, render.Warm("Your answer, kept hidden › ", look)+strings.Repeat("•", len(q.secret))+"▏", w, nil)...)
+			// The row wraps a column short of the last text column, so the cursor after the masks always has its cell on the last row
+			typed := atLead(g.Forward, render.Warm("Your answer, kept hidden › ", look)+strings.Repeat(g.Mask, len(q.secret)), max(w-1, 1), nil)
+			lines = append(lines, typed...)
 			q.cursor = len(lines) - 1
+			q.caret, q.typing = [2]int{q.cursor, ansi.StringWidth(typed[len(typed)-1])}, true
 			continue
 		}
 		label := "Type your answer ›"
 		if len(question.GetChoices()) > 0 {
 			label = "Something else: type your answer ›"
 		}
-		choices := append(slices.Clone(question.GetChoices()), label)
-		for r, choice := range choices {
-			box := ""
-			if question.GetMultiSelect() && r < len(question.GetChoices()) {
-				box = g.Todo + " "
+		labels := append(slices.Clone(question.GetChoices()), label)
+		for r := range question.GetChoices() {
+			if question.GetMultiSelect() {
+				box := g.Todo
 				if q.marks[r] {
-					box = g.Done + " "
+					box = g.Done
 				}
-			}
-			lines = append(lines, choiceRows(r+1, len(choices), box+choice, r == q.row, w, look)...)
-			// The selected choice's last row stays visible, so the whole choice shows
-			if r == q.row {
-				q.cursor = len(lines) - 1
+				labels[r] = markCell(box) + labels[r]
 			}
 		}
+		offered, picks, end := choices(labels, q.row, w, look)
+		// The selected choice's last row stays visible, so the whole choice shows
+		q.cursor, q.picks = len(lines)+end, append(unpicked(len(lines)), picks...)
+		lines = append(lines, offered...)
 	}
 	return lines
 }
 
 func (q *inquiry) View(w, h int) string {
 	lines := q.lines(w)
-	return sheetView(lines, min(max(q.cursor-h+1, 0), len(lines)), h)
+	return q.scroll.view(lines, q.picks, q.cursor, w, h, q.chat.kit.Env.Theme)
 }
 
 // Shows the questions the agent waits on in place of the prompt, keeping the one in view as answers come in, and takes them away once settled

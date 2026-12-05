@@ -284,8 +284,8 @@ func checkHook(cfg *config.Config, event string, raw any) error {
 	if command, _ := used[shellconfig.Command].(string); strings.TrimSpace(command) == "" {
 		return &Refusal{Message: "A hook needs a command, such as ~/hooks/check.sh."}
 	}
-	elsewhere := "Only a hook of " + title(hooks.PreToolCall) + " or " + title(hooks.PostToolCall) + " can name tools, and this one " +
-		"runs on " + title(event) + "."
+	elsewhere := "Only " + title(hooks.PreToolCall) + " and " + title(hooks.PostToolCall) + " hooks can set Tools. This hook runs on " +
+		title(event) + "."
 	if err := checkMatcher(entry[shellconfig.Matcher], used[shellconfig.Matcher], point.Tool, elsewhere); err != nil {
 		return err
 	}
@@ -298,7 +298,7 @@ func checkHook(cfg *config.Config, event string, raw any) error {
 		case !ok:
 			return &Refusal{Message: "Block takes on or off."}
 		case on && !point.Blocking:
-			return &Refusal{Message: "Only a hook of " + title(hooks.PreToolCall) + " can block what it runs on, and this one runs on " + title(event) + "."}
+			return &Refusal{Message: "Only " + title(hooks.PreToolCall) + " hooks can block tool calls. This hook runs on " + title(event) + "."}
 		}
 	}
 	return nil
@@ -349,7 +349,7 @@ func checkList(cfg *config.Config, event string, value any) error {
 	}
 	list, ok := value.([]any)
 	if !ok {
-		return &Refusal{Message: "The hooks of " + title(event) + " are a list of hooks."}
+		return &Refusal{Message: "Hooks for " + title(event) + " must be a list."}
 	}
 	seen := map[string]bool{}
 	for _, item := range list {

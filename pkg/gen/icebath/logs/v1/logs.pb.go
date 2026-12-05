@@ -22,7 +22,7 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
-// A log a person reads
+// A log a user reads
 type File struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// What a read names it by, such as icebath, errors or tool_calls
@@ -123,7 +123,7 @@ func (x *File) GetOlder() int32 {
 // Which records of a log are read
 type Filter struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Least level a record has: debug, info, warn or error; any when empty
+	// Least level a record has: debug, info, warn or error. Any when empty
 	Level string `protobuf:"bytes,1,opt,name=level,proto3" json:"level,omitempty"`
 	// Part of icebath the records are of, such as gateway or telegram, or a folder of the code they were written from
 	Component string `protobuf:"bytes,2,opt,name=component,proto3" json:"component,omitempty"`
@@ -202,12 +202,12 @@ func (x *Filter) GetSearch() string {
 	return ""
 }
 
-// One record of a log as a person reads it
+// One record of a log as a user reads it
 type Record struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Unset for a line that says no time
 	Time *timestamppb.Timestamp `protobuf:"bytes,1,opt,name=time,proto3" json:"time,omitempty"`
-	// trace, debug, info, warn, error, fatal or panic; empty for a line that says none
+	// trace, debug, info, warn, error, fatal or panic. Empty for a line that says none
 	Level   string `protobuf:"bytes,2,opt,name=level,proto3" json:"level,omitempty"`
 	Message string `protobuf:"bytes,3,opt,name=message,proto3" json:"message,omitempty"`
 	// Place in the code it was written from, and the part of icebath that is
@@ -219,7 +219,7 @@ type Record struct {
 	Fields []*Field `protobuf:"bytes,8,rep,name=fields,proto3" json:"fields,omitempty"`
 	// The lines as the file holds them
 	Text string `protobuf:"bytes,9,opt,name=text,proto3" json:"text,omitempty"`
-	// The record as a line a person reads
+	// The record as a line a user reads
 	Line          string `protobuf:"bytes,10,opt,name=line,proto3" json:"line,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -658,7 +658,7 @@ type FollowRequest struct {
 	Profile string  `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	File    string  `protobuf:"bytes,2,opt,name=file,proto3" json:"file,omitempty"`
 	Filter  *Filter `protobuf:"bytes,3,opt,name=filter,proto3" json:"filter,omitempty"`
-	// Where each of its files is followed from, as a read gave them; the ends of the files when empty
+	// Where each of its files is followed from, as a read gave them. The ends of the files when empty
 	Offsets       []int64 `protobuf:"varint,4,rep,packed,name=offsets,proto3" json:"offsets,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

@@ -48,7 +48,7 @@ var botsKeys = []keys.Action{
 		Default: []string{"m"}},
 	{ID: "bots.chat", Context: botsContext, Label: "open", Doc: "Open the selected bot's session", Default: []string{"o"}},
 	{ID: "bots.fresh", Context: botsContext, Label: "new",
-		Doc: "Start a new session on the bot's next message", Default: []string{"n"}},
+		Doc: "Start a new session on the bot's next message", Default: []string{"N"}},
 	{ID: "bots.unpause", Context: botsContext, Label: "resume",
 		Doc:     "Resume incoming bot messages before the loop cooldown ends",
 		Default: []string{"u"}},
@@ -158,7 +158,7 @@ func (d *desk) chat(hub *cards.Hub, bot *botsv1.Bot) tea.Cmd {
 // Asks for a message to the bot and sends it, saying how it stands once sent
 func (d *desk) send(hub *cards.Hub, bot *botsv1.Bot, then func() tea.Cmd) tea.Cmd {
 	return d.kit.Ask(hub, "Message to @"+bot.GetHandle(), cards.Field{Label: "Message",
-		Help: "What the bot is sent, as though you typed it in its Bot Session. Its answer shows on its page."}, "Send",
+		Help: "Sent as if typed in the bot's Bot Session."}, "Send",
 		func(text string) tea.Cmd {
 			return act(d, hub, "Sending...", func(ctx context.Context) (*botsv1.SendResponse, error) {
 				return d.service.Send(ctx, &botsv1.SendRequest{Bot: bot.GetHandle(), Text: text})

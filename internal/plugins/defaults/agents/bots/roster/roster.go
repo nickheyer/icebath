@@ -21,11 +21,8 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Most characters of the role of a bot as its teammates read it, and of the title a bot shows
-const (
-	roleChars  = 160
-	TitleChars = 80
-)
+// TitleChars is the character limit for a bot's title.
+const TitleChars = 80
 
 // How long what a peer told of its bots is taken as it stands before the peer is asked again
 const peerFresh = 30 * time.Second
@@ -33,7 +30,7 @@ const peerFresh = 30 * time.Second
 // Longest a peer is waited for as it is asked for its bots
 const peerWait = 10 * time.Second
 
-// Words no alias of a bot can be, as they address everyone, the user or the default profile
+// reserved lists words that bot aliases can't use because they address everyone, the user or the default profile
 var reserved = strs.Set("all", "everyone", "user", "default", mail.DefaultHandle)
 
 var (
@@ -116,7 +113,7 @@ func (r *Roster) Here(name string) (Bot, bool) {
 		Teammate: r.config.In(name).GetBool(botsconfig.Teammates)}, true
 }
 
-// One line of what a bot is: the parts that are set joined by dashes, on one line, cut to what a roster shows
+// Role returns one line of what a bot is: the parts that are set joined by dashes, whole on one line.
 func Role(parts ...string) string {
 	var kept []string
 	for _, part := range parts {
@@ -124,7 +121,7 @@ func Role(parts ...string) string {
 			kept = append(kept, part)
 		}
 	}
-	return strs.Fit(strs.Line(strings.Join(kept, " — ")), roleChars, "...")
+	return strs.Line(strings.Join(kept, " — "))
 }
 
 // The bots of this icebath, the default profile first and the others by name

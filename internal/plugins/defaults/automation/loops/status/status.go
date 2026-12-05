@@ -53,7 +53,7 @@ func (r report) Sections(ctx context.Context, ask status.Ask) []status.Section {
 				item.Rows = append(item.Rows, status.Row{Label: "Next", Value: loop.Next.Local().Format(time.DateTime)})
 			}
 			if loop.Until != "" {
-				item.Rows = append(item.Rows, status.Row{Label: "Until", Value: strs.Clip(strs.Line(loop.Until), 120)})
+				item.Rows = append(item.Rows, status.Row{Label: "Until", Value: strs.Line(loop.Until)})
 			}
 		case entry.Heartbeat != nil:
 			beat := entry.Heartbeat

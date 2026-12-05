@@ -212,7 +212,7 @@ func (s *store) findPrompts(ctx context.Context, request *sessionsv1.RepairPromp
 			var missing []string
 			for _, text := range expected(tools) {
 				if text = strings.TrimSpace(text); text != "" && !strings.Contains(prompt, text) {
-					missing = append(missing, strs.Head(strs.Line(text), 60))
+					missing = append(missing, strs.Line(text))
 				}
 			}
 			if len(missing) > 0 {

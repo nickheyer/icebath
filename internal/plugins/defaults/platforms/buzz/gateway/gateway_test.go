@@ -41,7 +41,7 @@ func TestBuzzKeys(t *testing.T) {
 	} {
 		public, err := publicKey(vector[0])
 		if err != nil || !strings.EqualFold(public, vector[1]) {
-			t.Errorf("the public key of %s is %s, %v", vector[0], public, err)
+			t.Errorf("the public key for %s is %s, %v", vector[0], public, err)
 		}
 		aux, _ := hex.DecodeString(vector[2])
 		message, _ := hex.DecodeString(vector[3])

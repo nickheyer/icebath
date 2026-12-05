@@ -164,9 +164,9 @@ func (e Editors) Keep(ctx context.Context, session string, values map[string]any
 	return e.Agent.keepOwn(ctx, r, values)
 }
 
-// Shows the session to an editor as a window of the app is shown it: the editor is counted among the windows that hold the session
-// open, given what the session showed as the window opened, told how the session stands and what waits on a person there, and from
-// then on everything the session does
+// Watch shows the session to an editor the same way the app shows it to a window: the editor is counted among the windows that keep the
+// session open, gets what the session showed as the window opened, the session's current state and what waits on the user there, and
+// after that everything the session does, which waits in the window's backlog however far behind the editor falls.
 func (e Editors) Watch(ctx context.Context, session, editor string) (acp.Window, acp.Shown, error) {
 	a := e.Agent
 	r, err := a.run(session)
@@ -180,7 +180,7 @@ func (e Editors) Watch(ctx context.Context, session, editor string) (acp.Window,
 	if err := a.attach(r, editor); err != nil {
 		return nil, acp.Shown{}, err
 	}
-	w := &window{agent: a, run: r, editor: editor, events: make(chan *agentv1.WatchResponse, 1024), told: make(chan acp.Event),
+	w := &window{agent: a, run: r, editor: editor, events: make(chan *agentv1.WatchResponse), behind: newBacklog(), told: make(chan acp.Event),
 		marks: map[*agentv1.WatchResponse]acp.End{}, turns: map[string]*ticket{}}
 	w.ctx, w.cancel = context.WithCancel(ctx)
 	state := a.state(r)
@@ -190,7 +190,7 @@ func (e Editors) Watch(ctx context.Context, session, editor string) (acp.Window,
 	var questions *agentv1.Questions
 	err = a.replayed(ctx, r, store, r.sessionID, func(messages []*sessionsv1.Message) {
 		shown = acp.Shown{Messages: messages, Writing: r.text.String(), Thinking: r.reasoning.String(), Busy: r.busy}
-		r.watchers[w.events] = struct{}{}
+		r.watchers[w.events] = w.behind
 		questions = r.questions
 	})
 	if err != nil {
@@ -205,17 +205,18 @@ func (e Editors) Watch(ctx context.Context, session, editor string) (acp.Window,
 	return w, shown, nil
 }
 
-// A session as an editor is shown it: what the session does is told in order, and what the editor sends goes into the session as a
-// window's message does
+// A window is a session shown in an editor: the editor gets everything the session does in order, and what the editor sends goes into the
+// session the same way a window's message goes.
 type window struct {
 	agent  *Agent
 	run    *run
 	editor string
 	ctx    context.Context
 	cancel context.CancelFunc
-	// What the session publishes, among it the marks the window puts in for the ends of what its messages started, and what the editor
-	// is told of it
+	// The session's events reach the window through its backlog, however far behind the editor falls, together with the marks that the
+	// window puts in to end each turn its messages started. The channel is closed once the run is released. Told carries the editor's events
 	events chan *agentv1.WatchResponse
+	behind *backlog
 	told   chan acp.Event
 	left   sync.Once
 
@@ -244,8 +245,9 @@ func (w *window) Close() {
 	w.leave()
 }
 
-// Tells the editor how the session stands as the window opens, then everything the session does until the window closes, the agent
-// lets go of the session or the editor falls too far behind, the last two told to the editor as they happen
+// tell shows the editor the session's current state as the window opens, then everything the session does until the window closes or the
+// agent releases the session, which the editor then hears. An editor that falls behind is never dropped: what it has not taken yet waits
+// in the window's backlog.
 func (w *window) tell(state *agentv1.WatchResponse, prompts []approvals.Prompt, questions *agentv1.Questions) {
 	defer close(w.told)
 	defer w.leave()
@@ -283,33 +285,48 @@ func (w *window) tell(state *agentv1.WatchResponse, prompts []approvals.Prompt, 
 				say(acp.Event{Notice: "The session was closed, so this editor no longer gets its updates. Load it again to continue."})
 				return
 			}
-		case event, ok := <-w.events:
-			if !ok {
-				say(acp.Event{Notice: "This editor fell behind the session, so it no longer gets its updates. Load the session again to follow it."})
+		case <-w.behind.wake:
+			if !w.pass(say) {
 				return
 			}
-			w.mu.Lock()
-			end, marked := w.marks[event]
-			delete(w.marks, event)
-			w.mu.Unlock()
-			if marked {
-				if !say(acp.Event{Ended: &end}) {
-					return
-				}
-				continue
+		case <-w.events:
+			// The run was released: the editor gets what the run did before, then hears that the session closed
+			if w.pass(say) {
+				say(acp.Event{Notice: "The session was closed, so this editor no longer gets its updates. Load it again to continue."})
 			}
-			told, is := editorEvent(event)
-			if !is {
-				continue
-			}
-			if told.Failure != "" {
-				told.Sent = w.sent(told.Failure)
-			}
-			if !say(told) {
-				return
-			}
+			return
 		}
 	}
+}
+
+// pass sends the editor what waits in the window's backlog, in order, and reports false once the editor no longer takes events.
+func (w *window) pass(say func(acp.Event) bool) bool {
+	w.run.mu.Lock()
+	taken := w.behind.take()
+	w.run.mu.Unlock()
+	for _, event := range taken {
+		w.mu.Lock()
+		end, marked := w.marks[event]
+		delete(w.marks, event)
+		w.mu.Unlock()
+		if marked {
+			if !say(acp.Event{Ended: &end}) {
+				return false
+			}
+			continue
+		}
+		told, is := editorEvent(event)
+		if !is {
+			continue
+		}
+		if told.Failure != "" {
+			told.Sent = w.sent(told.Failure)
+		}
+		if !say(told) {
+			return false
+		}
+	}
+	return true
 }
 
 // Whether a message the window sent started the reply that failed for the reason given, which the end of that message tells in place of

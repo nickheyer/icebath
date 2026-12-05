@@ -391,7 +391,7 @@ function Find-Branched([string]$Branch) {
         }
         if ($releases.Count -lt 100) { break }
     }
-    if (-not $best) { Stop-Install "$($script:RepoWeb) has published no release built from the branch $Branch." }
+    if (-not $best) { Stop-Install "$($script:RepoWeb) has not published a release built from the branch $Branch." }
     return $best.tag_name
 }
 
@@ -411,13 +411,13 @@ function Resolve-ArchiveChannel([string]$Asked) {
         if ($destination -ceq 'stable' -or $destination -ceq 'main') { return (Resolve-Tag $destination) }
         $terminal = Read-ChannelRecord $destination
         if ($terminal.state -cne 'active' -or $terminal.policy -cne 'release' -or -not (Test-Head $terminal.head)) {
-            Stop-Install "The channel $Asked is retired into $destination, which delivers no release."
+            Stop-Install "The channel $Asked is retired into $destination, which does not deliver releases."
         }
         if ([long]$record.retired.head.sequence -gt [long]$terminal.head.sequence) { Stop-Install "The channel $Asked is retired into a build $destination never published." }
         $head, $target = $record.retired.head, $destination
     }
     if ($terminal.policy -ceq 'branch') { return (Find-Branched ([string]$terminal.branch)) }
-    if (-not (Test-Head $head)) { Stop-Install "The channel $target has published no build yet." }
+    if (-not (Test-Head $head)) { Stop-Install "The channel $target has not published a build yet." }
     $manifest = Read-ArchiveFile ([string]$head.manifest) ([string]$head.sha256)
     if (-not $manifest) { Stop-Install "The build the channel $target names is not in the channel archive." }
     if ($manifest.schema -ne 1 -or $manifest.channel -cne $target -or [long]$manifest.sequence -ne [long]$head.sequence -or
@@ -440,7 +440,7 @@ function Resolve-Tag([string]$Name) {
     switch -CaseSensitive ($Name) {
         'stable' {
             $latest = Invoke-GitHub "$($script:Repo.Api)/releases/latest" -Missing
-            if (-not $latest) { Stop-Install "$($script:RepoWeb) has published no stable release yet. Pass -Channel main for its newest build." }
+            if (-not $latest) { Stop-Install "$($script:RepoWeb) has not published a stable release yet. Pass -Channel main for its newest build." }
             if ($latest.draft -or $latest.prerelease -or -not (Test-Shape ([string]$latest.tag_name) '^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$')) {
                 Stop-Install "The latest release of $($script:RepoWeb), $($latest.tag_name), is no stable release."
             }
@@ -813,7 +813,7 @@ function Install-Icebath {
             $tag = Resolve-Tag $name
             if (-not (Test-Shape $tag '^v?[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$')) { Stop-Install "The release $tag is named as no version of icebath is." }
             $release = Invoke-GitHub "$($script:Repo.Api)/releases/tags/$tag" -Missing
-            if (-not $release) { Stop-Install "$($script:RepoWeb) has published no release $tag. Its releases are listed at $($script:RepoWeb)/releases." }
+            if (-not $release) { Stop-Install "$($script:RepoWeb) has not published the release $tag. Its releases are listed at $($script:RepoWeb)/releases." }
             if ($release.draft) { Stop-Install "The release $tag of $($script:RepoWeb) is a draft, which nobody may install yet." }
             $published = $release.published_at
             $archive = Get-ArchiveName $tag $arch

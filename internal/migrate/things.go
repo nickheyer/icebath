@@ -268,7 +268,7 @@ func (t Thing) Kind() Kind {
 	return t.Value.Kind()
 }
 
-// Digest of the thing at its source: the one its source gave, otherwise that of its value
+// Sum returns the thing's digest at its source: the digest its source gave, otherwise its value's digest.
 func (t Thing) Sum() string {
 	if t.Digest != "" {
 		return t.Digest
@@ -276,7 +276,7 @@ func (t Thing) Sum() string {
 	return Digest(t.Value)
 }
 
-// What the thing is, in one line a user reads, every secret of it shown by its ends alone
+// Shown returns the whole thing in one line a user reads, with every secret in it shown by its ends only.
 func (t Thing) Shown() string {
 	hidden := func(value string) string {
 		if value == "" {
@@ -303,7 +303,7 @@ func (t Thing) Shown() string {
 		if v.Secret {
 			return v.Name + " = " + hidden(v.Value)
 		}
-		return v.Name + " = " + strs.Clip(v.Value, 80)
+		return v.Name + " = " + v.Value
 	case Model:
 		line := v.Name
 		if v.Provider != "" {
@@ -315,22 +315,22 @@ func (t Thing) Shown() string {
 		return line
 	case Setting:
 		if v.Add {
-			return v.Key + " + " + strs.Clip(fmt.Sprint(v.Value), 80)
+			return v.Key + " + " + fmt.Sprint(v.Value)
 		}
-		return v.Key + " = " + strs.Clip(fmt.Sprint(v.Value), 80)
+		return v.Key + " = " + fmt.Sprint(v.Value)
 	case Identity:
-		return strs.Clip(strs.Line(v.Text), 80)
+		return strs.Line(v.Text)
 	case Instructions:
 		return filepath.Join(v.Folder, v.Name)
 	case Memory:
 		return strs.Count(len(v.Entries), "entry")
 	case Skill:
-		return strs.Filled(strs.Clip(v.Description, 80), v.Name)
+		return strs.Filled(v.Description, v.Name)
 	case Server:
 		if v.URL != "" {
 			return v.URL
 		}
-		return strs.Clip(strs.Quote(append([]string{v.Command}, v.Args...)...), 80)
+		return strs.Quote(append([]string{v.Command}, v.Args...)...)
 	case Rule:
 		if v.Deny {
 			return "never " + v.Pattern
@@ -341,9 +341,9 @@ func (t Thing) Shown() string {
 		if v.Matcher != "" {
 			line += " for " + v.Matcher
 		}
-		return line + ": " + strs.Clip(v.Command, 80)
+		return line + ": " + v.Command
 	case Job:
-		return v.Schedule + ": " + strs.Clip(strs.Line(v.Prompt), 70)
+		return v.Schedule + ": " + strs.Line(v.Prompt)
 	case Person:
 		return v.App + " " + strs.Filled(v.Name, v.ID)
 	case Sessions:

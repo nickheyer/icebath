@@ -49,10 +49,11 @@ func Run(ctx context.Context, teams *pipeline.Pipeline, cfg *config.Config, line
 	}
 	if slash.Helping(verb) {
 		return "Usage: " + Usage + "\nWithout arguments, /teams-pipeline shows the Teams meeting summary status and any problems. " +
-			"token checks the app's sign-in, jobs lists the meetings (optionally by status, such as failed), job shows one, run retries " +
-			"one (force resends its summary to destinations that already received it), ask summarizes a meeting by its id or join address, fetch looks " +
-			"one up without saving anything, subscriptions lists the Microsoft subscriptions, subscribe, renew and unsubscribe change them, " +
-			"maintain renews subscriptions that end soon (dry only lists them), and on or off turns the summaries on or off.", nil
+			"token checks the app's sign-in, jobs lists the meetings (optionally by status, such as failed), job shows a meeting, run " +
+			"retries a meeting (force resends its summary to destinations that already received it), ask summarizes a meeting by its id or " +
+			"join address, fetch looks up a meeting without saving anything, subscriptions lists the Microsoft subscriptions, subscribe, " +
+			"renew and unsubscribe change them, maintain renews subscriptions that end soon (dry only lists them), and on or off turns the " +
+			"summaries on or off.", nil
 	}
 	switch verb {
 	case "status", "show", "validate", "jobs", "list", "job":
@@ -266,7 +267,7 @@ func Detail(job pipeline.Job) string {
 func Fetched(found pipeline.Fetched) string {
 	lines := []string{"Meeting " + found.Meeting.ID + ": " + strs.Filled(found.Meeting.Subject, "no subject")}
 	if found.Transcript != nil {
-		lines = append(lines, "Transcript "+found.Transcript.ID+", starting:\n"+found.Preview)
+		lines = append(lines, "Transcript "+found.Transcript.ID+":\n"+found.Text)
 	} else {
 		lines = append(lines, "No transcript yet.")
 	}
@@ -308,7 +309,7 @@ func Upkept(u msgraph.Upkeep, looking bool) string {
 func Said(s pipeline.Standing) string {
 	var lines []string
 	if s.Enabled {
-		lines = append(lines, "Teams meetings are summarized, through the app of "+s.Creds.From+".")
+		lines = append(lines, "Teams meetings are summarized, through the app registration from "+s.Creds.From+".")
 	} else {
 		lines = append(lines, "Teams meetings are not summarized. /teams-pipeline on starts it.")
 	}

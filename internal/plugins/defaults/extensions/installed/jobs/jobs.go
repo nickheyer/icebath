@@ -19,7 +19,7 @@ func Register(registry *runner.Registry, kinds *extensions.Registry) {
 	registry.Register(blueprints{host: kinds.Host()})
 }
 
-// Starts no runs of its own
+// Sources returns nil because blueprints do not start runs themselves
 func (blueprints) Sources() []runner.Source { return nil }
 
 // Jobs of the extensions turned on in the profile, each keyed under its extension's name so none takes the key of another's or of

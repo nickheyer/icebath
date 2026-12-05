@@ -4,13 +4,13 @@ import (
 	"context"
 	"errors"
 	"os"
+	"path/filepath"
 	"time"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/diagnostics"
 	diagnosticsconfig "github.com/nickheyer/icebath/v2/internal/diagnostics/config"
 	"github.com/nickheyer/icebath/v2/internal/doctor"
-	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
@@ -33,7 +33,8 @@ func (c checks) Checks(*config.Config) []doctor.Check {
 	}
 }
 
-// Whether the live heap of this process nears what it may use, and whether icebath ended itself for lack of memory in the last week
+// memory reports whether this process's live heap is near its limit, and whether icebath stopped itself for lack of memory in the last
+// week.
 func (c checks) memory(_ context.Context, cfg *config.Config) ([]doctor.Finding, error) {
 	levels, heap := c.diagnostics.Levels(), c.diagnostics.Heap()
 	var findings []doctor.Finding
@@ -57,7 +58,7 @@ func (c checks) memory(_ context.Context, cfg *config.Config) ([]doctor.Finding,
 	for _, dump := range c.diagnostics.Dumps() {
 		if dump.Trigger == diagnostics.Last && time.Since(dump.At) < recent {
 			findings = append(findings, doctor.Finding{Status: doctor.Warn, Text: "icebath ended itself for lack of memory in the last week",
-				Detail: strs.Rounded(time.Since(dump.At)) + " ago, " + fsx.Tilde(dump.Main()), Key: "ended",
+				Detail: strs.Rounded(time.Since(dump.At)) + " ago, " + filepath.Clean(dump.Main()), Key: "ended",
 				Fix: "Share the dump for support, the same way /debug shares logs. It contains only code names and " +
 					"numbers."})
 			break
@@ -76,11 +77,11 @@ func (c checks) watch(cfg *config.Config) func(context.Context) (string, error) 
 	}
 }
 
-// What the memory dumps take and whether their folder takes writes. Repairing deletes every dump
+// dumps reports the memory dumps' disk use and whether their folder is writable. Repairing deletes every dump.
 func (c checks) dumps(context.Context, *config.Config) ([]doctor.Finding, error) {
 	folder := c.diagnostics.Folder()
 	if info, err := os.Stat(folder); err == nil && !info.IsDir() {
-		return []doctor.Finding{{Status: doctor.Warn, Text: "The memory dump folder is a file", Detail: fsx.Tilde(folder), Key: "file",
+		return []doctor.Finding{{Status: doctor.Warn, Text: "The memory dump folder is a file", Detail: filepath.Clean(folder), Key: "file",
 			Fix: "Point Dump folder in /settings at a folder, or move the file away."}}, nil
 	} else if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return []doctor.Finding{{Status: doctor.Warn, Text: "The memory dump folder can't be read", Detail: doctor.Said(err),
@@ -95,7 +96,7 @@ func (c checks) dumps(context.Context, *config.Config) ([]doctor.Finding, error)
 		total += dump.Size
 	}
 	return []doctor.Finding{{Status: doctor.Note, Text: "Memory dumps are kept", Key: "kept",
-		Detail: strs.Count(len(dumps), "dump") + ", " + strs.Size(float64(total)) + ", in " + fsx.Tilde(folder),
+		Detail: strs.Count(len(dumps), "dump") + ", " + strs.Size(float64(total)) + ", in " + filepath.Clean(folder),
 		Fix:    "Delete them when they are no longer needed. The oldest are deleted automatically past Dump space.",
 		Repair: func(context.Context) (string, error) {
 			var errs []error

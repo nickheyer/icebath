@@ -35,7 +35,8 @@ func (e *Events) flush() {
 	}
 }
 
-// Sends one event: its name when it has one, and its data, text as it is and any other value as JSON. false once the reader went
+// Send sends one event: its name when the name is not empty, and its data, with text sent unchanged and any other value as JSON. It
+// returns false after the reader disconnects
 func (e *Events) Send(name string, data any) bool {
 	var body string
 	switch value := data.(type) {

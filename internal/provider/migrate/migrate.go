@@ -128,7 +128,7 @@ func (l landers) uses(cfg *config.Config, instance provider.Instance, v migrate.
 func signs(v migrate.Provider) string {
 	switch {
 	case v.SignIn != "":
-		return "the sign-in of " + v.SignIn
+		return "the " + v.SignIn + " sign-in"
 	case v.Key != "":
 		return "the key " + redact.Short(v.Key)
 	case v.Variable != "":
@@ -158,7 +158,7 @@ func (l landers) plan(_ context.Context, cfg *config.Config, thing migrate.Thing
 		return fit
 	}
 	fit.State, fit.Held = migrate.Differs, instance.Label()+" signs in with another key or sign-in"
-	fit.Does = "Adds an account of " + instance.Label() + " that signs in with " + signs(v)
+	fit.Does = "Adds another " + instance.Label() + " account that signs in with " + signs(v)
 	fit.Settles = []migrate.Settle{migrate.Merge}
 	return fit
 }
@@ -272,7 +272,7 @@ func (l landers) land(ctx context.Context, cfg *config.Config, thing migrate.Thi
 	case landed.Did == migrate.Added:
 		landed.Said = fmt.Sprintf("Added the provider %s, signing in with %s.", instance.Label(), signs(v))
 	default:
-		landed.Said = fmt.Sprintf("Added an account of %s that signs in with %s.", instance.Label(), signs(v))
+		landed.Said = fmt.Sprintf("Added another %s account that signs in with %s.", instance.Label(), signs(v))
 	}
 	return landed, nil
 }

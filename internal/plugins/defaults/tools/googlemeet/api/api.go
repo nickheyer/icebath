@@ -103,7 +103,7 @@ func (s served) transcribing(w http.ResponseWriter, r *http.Request, cfg *config
 	if text := strings.TrimSpace(query.Get("last")); text != "" {
 		n, err := strconv.Atoi(text)
 		if err != nil || n < 0 {
-			return refuse(w, http.StatusBadRequest, "invalid", errors.New("The request's last value is not a whole number. Send one, such as last=20."))
+			return refuse(w, http.StatusBadRequest, "invalid", errors.New("The request's last value is not a whole number. Give one such as last=20."))
 		}
 		last = n
 	}

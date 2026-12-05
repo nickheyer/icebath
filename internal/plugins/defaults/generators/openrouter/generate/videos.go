@@ -350,7 +350,7 @@ func (s *Services) runVideo(ctx context.Context, job *generation.Job, route prov
 		if json.Unmarshal(raw, &reply) == nil {
 			detail = generation.Text(generation.Object(reply["error"]), "message")
 		}
-		return "", nil, "", fmt.Sprintf("OpenRouter rejected the request (HTTP %d): %s", status, strs.Filled(detail, strs.Head(string(raw), 300))), "api_error", nil
+		return "", nil, "", fmt.Sprintf("OpenRouter rejected the request (HTTP %d): %s", status, strs.Filled(detail, string(raw))), "api_error", nil
 	}
 	var submitted map[string]any
 	if err := json.Unmarshal(raw, &submitted); err != nil {

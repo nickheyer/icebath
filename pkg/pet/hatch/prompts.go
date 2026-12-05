@@ -5,7 +5,7 @@ import (
 	"strings"
 )
 
-// What each row shows, worded so the model draws no loose effects, motion lines or shadows
+// StateActions has each row's action, worded so the model does not draw loose effects, motion lines or shadows.
 var StateActions = map[string]string{
 	"idle": "a calm idle loop: subtle breathing, a tiny blink or gentle bob, no big gestures",
 	"running-right": "a sideways walk/run locomotion cycle moving to the RIGHT: the character " +
@@ -30,7 +30,7 @@ var StateActions = map[string]string{
 // Styles a pet may be drawn in, by name, auto first
 var Styles = []string{"auto", "pixel", "plush", "clay", "sticker", "flat-vector", "3d-toy", "painterly"}
 
-// Words each style adds to a prompt
+// styleHints has the words that each style adds to a prompt.
 var styleHints = map[string]string{
 	"auto": " Style: crisp 16-bit PIXEL-ART game sprite with visible square pixels, a small " +
 		"limited palette, clean dark outline, flat cel shading, chunky chibi " +
@@ -56,7 +56,7 @@ const promptBackground = "Center the character on a SINGLE flat, uniform, high-c
 	"cleanly. The background color must not appear anywhere on the character. " +
 	"No text, no labels, no speech bubbles, no UI."
 
-// Words the style adds to a prompt, auto's for none, nothing for a style of no known name
+// StyleHint returns the words that the style adds to a prompt: auto's words for an empty style, and "" for an unknown style.
 func StyleHint(style string) string {
 	if style == "" {
 		style = "auto"
@@ -64,7 +64,7 @@ func StyleHint(style string) string {
 	return styleHints[strings.ToLower(strings.TrimSpace(style))]
 }
 
-// Width of the strip a row is assumed to be drawn on, which the spacing of its poses is worded in
+// assumedStripWidth is the strip width that a row prompt assumes, and the prompt words its pose spacing in these pixels.
 const assumedStripWidth = 1536
 
 // Width of each pose and the gap between two, in pixels, for a row of so many frames
@@ -84,7 +84,7 @@ var BaseVariations = []string{
 	"bolder, more saturated colours and a stronger expression matching the concept tone",
 }
 
-// Prompt of a first look: one mascot whole and centred, standing still, the variation telling looks apart
+// BuildBasePrompt returns a first look's prompt: one whole mascot, centred and standing still, with the variation that tells looks apart.
 func BuildBasePrompt(concept, style, variation string) string {
 	concept = strings.TrimSpace(concept)
 	if concept == "" {
@@ -106,7 +106,7 @@ func BuildBasePrompt(concept, style, variation string) string {
 		promptBackground + StyleHint(style)
 }
 
-// Prompt of the strip of a row: so many poses left to right, the character held to the look it is handed
+// BuildRowPrompt returns a row strip's prompt: the frame count's poses from left to right, the character kept to the reference look.
 func BuildRowPrompt(state string, frameCount int, style string) string {
 	action, ok := StateActions[state]
 	if !ok {

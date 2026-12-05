@@ -111,7 +111,7 @@ type AccessServiceClient interface {
 	Deny(context.Context, *v1.DenyRequest) (*v1.DenyResponse, error)
 	// Lets a person in on an app by their id there, without a pairing code
 	Add(context.Context, *v1.PersonRequest) (*v1.PersonResponse, error)
-	// Takes a person's leave to write on an app away, out of the people approved and out of the app's own lists in the settings
+	// Takes a user's leave to write on an app away, out of the people approved and out of the app's own lists in the settings
 	Revoke(context.Context, *v1.PersonRequest) (*v1.RevokeResponse, error)
 	// Shuts a person out on an app, whatever else lets them in
 	Block(context.Context, *v1.PersonRequest) (*v1.PersonResponse, error)
@@ -137,7 +137,7 @@ type AccessServiceHandler interface {
 	Deny(context.Context, *v1.DenyRequest) (*v1.DenyResponse, error)
 	// Lets a person in on an app by their id there, without a pairing code
 	Add(context.Context, *v1.PersonRequest) (*v1.PersonResponse, error)
-	// Takes a person's leave to write on an app away, out of the people approved and out of the app's own lists in the settings
+	// Takes a user's leave to write on an app away, out of the people approved and out of the app's own lists in the settings
 	Revoke(context.Context, *v1.PersonRequest) (*v1.RevokeResponse, error)
 	// Shuts a person out on an app, whatever else lets them in
 	Block(context.Context, *v1.PersonRequest) (*v1.PersonResponse, error)

@@ -350,7 +350,7 @@ func mainGone(place projects.Project) error {
 // yet for a tree to start from, or something that is no folder replaces .worktrees. nil when one can
 func (s *Store) rooted(ctx context.Context, cfg *config.Config, repo string, place projects.Project) error {
 	if s.headless(ctx, cfg, repo) {
-		return fmt.Errorf("The repository %s for the project %s has no commits yet, and a task worktree needs one. Commit to it "+
+		return fmt.Errorf("The repository %s for the project %s has no commits yet, and a task worktree needs a starting commit. Commit to it "+
 			"first, or make it a dir task.", fsx.Tilde(repo), place.Title())
 	}
 	if trees := filepath.Join(repo, ".worktrees"); fsx.Exists(trees) && !fsx.IsDir(trees) {

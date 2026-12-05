@@ -46,7 +46,7 @@ func TestTheSequencesOfANotification(t *testing.T) {
 		if got != c.want {
 			t.Errorf("%s:\n got %q\nwant %q", name, got, c.want)
 		}
-		// Past the sequence's own escapes no escape, BEL or C1 control is left of what the title and the line held
+		// Apart from the sequence's own escapes, no escape, BEL or C1 control from the title or line text remains
 		inner := strings.TrimSuffix(strings.TrimPrefix(got, "\x1b]"), "\x07")
 		if n.Form != NoteOSC99 && strings.ContainsAny(inner, "\x1b\x07\x00\x9b\n") {
 			t.Errorf("%s left a control character in %q", name, got)
@@ -63,7 +63,7 @@ func TestTheSequencesOfANotification(t *testing.T) {
 	}
 	if old := NotifierOf(env("TERM_PROGRAM", "WarpTerminal", "WARP_CLIENT_VERSION", "v0.2026.03.25.08.24.stable_05",
 		"WARP_CLI_AGENT_PROTOCOL_VERSION", "1")); old.Warp != 0 || old.Form != NoteOSC9 {
-		t.Errorf("a Warp that renders no payload is %+v", old)
+		t.Errorf("a Warp release that does not render payloads gives %+v", old)
 	}
 	if asked := (Notifier{Form: NoteOSC777, Warp: 1}).Sequence(Note{Body: "Approve?", Event: "permission_request"}); strings.Contains(asked, "warp") {
 		t.Errorf("Warp's payload went to a terminal of OSC 777: %q", asked)

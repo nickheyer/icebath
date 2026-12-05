@@ -292,7 +292,7 @@ func (g *Gateway) Inject(ctx context.Context, profile, aim, text, by string) (Pl
 		r.mu.Unlock()
 	}
 	if person.ID == "" {
-		return place, fmt.Errorf("Nobody wrote in that chat of %s yet, so no message is put there as theirs.", platform.Title)
+		return place, fmt.Errorf("No one has written in that %s chat yet, so the message can't be sent on a user's behalf.", platform.Title)
 	}
 	link.Log().Info().Str("chat", chat.ID).Str("by", by).Msg("A message was put into a chat's session as if its person had sent it")
 	link.Receive(Message{Chat: chat, From: person, Text: text, Mentioned: true, Time: time.Now()})

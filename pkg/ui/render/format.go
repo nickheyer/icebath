@@ -16,21 +16,6 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
 )
 
-// Cuts a styled string to width, marking the cut with the theme ellipsis
-func Truncate(s string, width int, t theme.Theme) string {
-	if width <= 0 {
-		return ""
-	}
-	if ansi.StringWidth(s) <= width {
-		return s
-	}
-	tail := t.Glyphs.Ellipsis
-	if width <= ansi.StringWidth(tail) {
-		return ansi.Truncate(tail, width, "")
-	}
-	return ansi.Truncate(s, width, tail)
-}
-
 // Wrap wraps a string at width, breaking long words. Styling carries over the breaks, so each line reads in the style the text had there.
 func Wrap(s string, width int) string {
 	if width <= 0 {
@@ -83,48 +68,67 @@ func Paint(st lipgloss.Style, text string) string {
 	return st.Render(strings.ReplaceAll(text, "\x1b[m", "\x1b[m"+probe[:at]))
 }
 
-// Pads or cuts a string to exactly width columns, measuring a string that fits once
-func Fit(s string, width int, t theme.Theme) string {
-	if width <= 0 {
-		return ""
-	}
-	w := ansi.StringWidth(s)
-	if w > width {
-		s = Truncate(s, width, t)
-		w = ansi.StringWidth(s)
-	}
-	if w < width {
-		s += strings.Repeat(" ", width-w)
+// Fit pads a line with blanks to width columns. It never cuts: the caller wraps its text to the width first (Wrap), so a line wider than
+// the width comes back unchanged.
+func Fit(s string, width int) string {
+	if w := ansi.StringWidth(s); w < width {
+		return s + strings.Repeat(" ", width-w)
 	}
 	return s
 }
 
-// Color and weight a line of text is set in
+// wrapKey is a line's text color, ground and weight. A nil ground leaves the ground under the text.
 type wrapKey struct {
-	fg   color.Color
-	bold bool
+	fg, bg color.Color
+	bold   bool
 }
 
-// wraps has the sequences that open and close a line of text in a style for each color and weight, learned once each.
+// wraps has the sequences that open and close a line of text in a style for each color, ground and weight, learned once each.
 var wraps sync.Map
 
-// tinted returns text in the foreground color, bold when asked, exactly the way a style with that color and weight renders it. One line of
-// text, which nearly every caller passes, goes between the sequences that open and close a line in the style, learned once for each color
-// and weight. The style renders text over several lines or with tabs or carriage returns, because it lays such text out itself.
-func tinted(text string, fg color.Color, bold bool) string {
-	if strings.ContainsAny(text, "\n\r\t") {
-		return lipgloss.NewStyle().Foreground(fg).Bold(bold).Render(text)
+// tinted returns text in the foreground color, bold when asked, exactly the way a style with that color and weight renders it.
+func tinted(text string, fg color.Color, bold bool) string { return tintedOn(text, fg, nil, bold) }
+
+// tintedOn returns text in the foreground color on the ground color, bold when asked, exactly the way a style with them renders it. A nil
+// ground leaves the ground under the text. One line of text, which nearly every caller passes, goes between the sequences that open and
+// close a line in the style, learned once for each color, ground and weight. The style renders text over several lines or with tabs or
+// carriage returns, because it lays such text out itself.
+func tintedOn(text string, fg, bg color.Color, bold bool) string {
+	style := func() lipgloss.Style {
+		st := lipgloss.NewStyle().Foreground(fg).Bold(bold)
+		if bg != nil {
+			st = st.Background(bg)
+		}
+		return st
 	}
-	key := wrapKey{fg: fg, bold: bold}
+	if strings.ContainsAny(text, "\n\r\t") {
+		return style().Render(text)
+	}
+	key := wrapKey{fg: fg, bg: bg, bold: bold}
 	if known, ok := wraps.Load(key); ok {
 		w := known.(*[2]string)
 		return w[0] + text + w[1]
 	}
-	probe := lipgloss.NewStyle().Foreground(fg).Bold(bold).Render("x")
+	probe := style().Render("x")
 	at := strings.IndexByte(probe, 'x')
 	w := &[2]string{probe[:at], probe[at+1:]}
 	wraps.Store(key, w)
 	return w[0] + text + w[1]
+}
+
+// Clock returns a running time in whole seconds with every part it has reached: seconds, then minutes and seconds, then hours, minutes and
+// seconds. A part never leaves once it shows, so the text only grows as the time runs, and a time that has run for hours shows to the
+// second as it did in its first minute.
+func Clock(d time.Duration) string {
+	t := int64(max(d, 0) / time.Second)
+	h, m, s := t/3600, t%3600/60, t%60
+	switch {
+	case h > 0:
+		return fmt.Sprintf("%dh %02dm %02ds", h, m, s)
+	case m > 0:
+		return fmt.Sprintf("%dm %02ds", m, s)
+	}
+	return fmt.Sprintf("%ds", s)
 }
 
 // Duration rounded to a readable unit
@@ -247,16 +251,21 @@ func Spinner(tick int, t theme.Theme) string {
 	return frames[tick%len(frames)]
 }
 
-// Dashed rule of width with the theme info mark at its middle, dashes alone when too narrow for one
+// dividerMark is the width of a rule's middle: the info mark with a blank on each side. dividerLeast is the narrowest rule that shows the
+// mark, with two dashes on each side of it.
+const dividerMark, dividerLeast = 3, 7
+
+// Divider returns a dashed rule that is width cells wide, with the theme's info mark in its middle by the same rule that centers text: an
+// odd dash goes to the right of the mark. A rule too narrow for the mark has only dashes.
 func Divider(width int, t theme.Theme) string {
 	if width <= 0 {
 		return ""
 	}
-	if width < 7 {
+	if width < dividerLeast {
 		return tinted(strings.Repeat(t.Glyphs.Dashed, width), t.Steel, false)
 	}
-	left := (width - 3) / 2
-	right := width - 3 - left
+	left := (width - dividerMark) / 2
+	right := width - dividerMark - left
 	return tinted(strings.Repeat(t.Glyphs.Dashed, left)+" ", t.Steel, false) + tinted(t.Glyphs.Info, t.SteelBright, false) +
 		tinted(" "+strings.Repeat(t.Glyphs.Dashed, right), t.Steel, false)
 }

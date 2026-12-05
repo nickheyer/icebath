@@ -151,7 +151,7 @@ func vertexTarget(base string) (string, string, string, error) {
 		}
 	}
 	if project == "" {
-		return "", "", "", errors.New("No Google Cloud project is known for Vertex AI. Set the project in /providers or set VERTEX_PROJECT_ID, or use credentials that name one.")
+		return "", "", "", errors.New("No Google Cloud project is known for Vertex AI. Set the project in /providers or set VERTEX_PROJECT_ID, or use credentials that include a project.")
 	}
 	region = cmp.Or(region, "global")
 	origin := u.Scheme + "://" + u.Host

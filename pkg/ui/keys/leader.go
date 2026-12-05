@@ -24,9 +24,10 @@ const (
 	cancelID  = LeaderID + ".cancel"
 )
 
-// Key after the leader: an action of the Leader context firing the action or command of the target id, listed on the line of its group
-// in the sheet of the keys after the leader, the last line for none. Screens declare the keys after the leader of their own actions with
-// it, as the kit declares those of the window manager
+// Leading returns a key after the leader: an action of the Leader context that fires the action or command with the target id. The leader
+// sheet lists it on its group's rows, after the group's name. The empty group is for icebath's own keys, and the menu group, which the
+// sheet lists last, is for the sheet's own controls: the leader pressed twice and cancel. Screens declare the keys after the leader for
+// their own actions with Leading, as the kit declares the window manager's keys.
 func Leading(group, target, label, doc string, chords ...string) Action {
 	return Action{ID: LeaderID + "." + target, Context: Leader, Label: label, Doc: doc, Default: chords, Group: group, Refuse: refuseAfter}
 }
@@ -49,7 +50,8 @@ func Cancels(id string) bool { return id == cancelID }
 
 // What a key pressed after the leader asks for
 type Second struct {
-	// Actions and commands the keys after the leader bound to it fire, the first that applies to the window in hand winning
+	// Targets has the actions and commands that the press fires. A key after the leader has one action, so there are several only when
+	// one press spells several keys, such as a shifted symbol and its base key, and the first that applies to the focused window wins
 	Targets []string
 	// The leader pressed again, which reaches the window as itself
 	Again bool
@@ -141,6 +143,18 @@ func (m *Map) Reach(id string) string {
 	return m.Sequence(led)
 }
 
+// Pressed returns the key that a window's button shows for the action: the first of enter, esc, y and n among the action's keys that the
+// terminal can send, as a legend spells it. It is empty for an action without one of those keys, and the button then takes a number.
+func (m *Map) Pressed(id string) string {
+	for _, chord := range m.Sendable(id) {
+		switch chord {
+		case "enter", "esc", "y", "n":
+			return Format(chord)
+		}
+	}
+	return ""
+}
+
 // Why a chord can't be the leader key, empty when it can: a key that types text would be lost to every window, and enter, tab, esc and
 // backspace alone are every window's own
 func refuseLeader(_ *Map, chord string) string {
@@ -170,8 +184,8 @@ func refuseLiteral(*Map, string) string {
 	return "the leader key pressed twice is what sends it to the window"
 }
 
-// The leader key, and the keys after it the window manager answers: the windows, the layout, the spaces, the palette, suspending to the
-// shell, the leader pressed twice and the key that closes them
+// leaders returns the leader key and the window manager's keys after it: the windows, the layout, the spaces, the palette, the
+// notifications and suspending to the shell in their groups, then the menu group with the leader pressed twice and cancel.
 func leaders() []Action {
 	leader := overlay(act(LeaderID, Global, "more keys", "Show the keys for windows, spaces and the prompt, then press one", "ctrl+x"))
 	leader.Refuse = refuseLeader
@@ -193,13 +207,13 @@ func leaders() []Action {
 		Leading("window", "window.close", "close window", "Close this window and keep its session running", "q"),
 		Leading("layout", "window.zoom", "fullscreen", "Fill the space with this window, or go back", "z"),
 		Leading("layout", "window.float", "float", "Float this window, or tile it again", "f"),
-		Leading("layout", "window.master", "to main", "Swap this window with the main one", "enter"),
+		Leading("layout", "window.master", "make main", "Swap this window with the main one", "enter"),
 		Leading("layout", "window.grow", "grow", "Give the main windows more room", "=", "+"),
 		Leading("layout", "window.shrink", "shrink", "Give the main windows less room", "-"),
 		Leading("layout", "layout.toggle", "layout", "Switch between the spiral and main column layouts", "w"),
 		Leading("layout", "layout.reset", "reset sizes", "Put the window sizes back", "r"),
-		Leading("layout", "layout.main.more", "more main", "Add a window to the main column", ">"),
-		Leading("layout", "layout.main.fewer", "fewer main", "Remove a window from the main column", "<"),
+		Leading("layout", "layout.main.more", "more main windows", "Add a window to the main column", ">"),
+		Leading("layout", "layout.main.fewer", "fewer main windows", "Remove a window from the main column", "<"),
 		Leading("layout", "layout.split", "flip split", "Flip this window's split direction", "S"),
 		Leading("layout", "tabs.cycle", "next tab", "Show this window's next tab", "tab"),
 		Leading("layout", "tabs.cycle.back", "previous tab", "Show this window's previous tab", "shift+tab"),
@@ -216,7 +230,7 @@ func leaders() []Action {
 		Leading("session", "session.scroll.end", "to bottom", "Scroll to the end and follow new output", "end"),
 		Leading("terminal", "terminal.prompt.prev", "previous prompt", "Scroll to the previous shell prompt", "{"),
 		Leading("terminal", "terminal.prompt.next", "next prompt", "Scroll to the next shell prompt", "}"),
-		Leading("window", "select.all", "select all", "Select all the text of this window", "A"),
+		Leading("window", "select.all", "select all", "Select all text in this window", "A"),
 		Leading("terminal", "terminal.clear", "clear scrollback", "Clear the scrollback", "ctrl+l"),
 		// Restart takes no ctrl chord, since Emacs saves with C-x C-s and quits with C-x C-c.
 		Leading("terminal", "terminal.restart", "restart shell", "Restart the shell in the same folder", "Z"),
@@ -226,11 +240,16 @@ func leaders() []Action {
 		n := strconv.Itoa(i)
 		out = append(out, quiet(Leading("space", "workspace."+n, "space "+n, "Show space "+n, n)))
 	}
-	literal := Leading("", "literal", "pass on", "Send the leader key itself to the window, for programs that use it")
+	literal := Leading("menu", "literal", "send to window", "Send the leader key itself to the window, for programs that use it")
 	literal.Refuse = refuseLiteral
-	cancel := quiet(Leading("", "cancel", "cancel", "Close the shortcut menu", "esc", "ctrl+g"))
+	cancel := quiet(Leading("menu", "cancel", "cancel", "Close the shortcut menu", "esc", "ctrl+g"))
+	// Silencing has no default key after the leader, because no free key that bash, zsh and Emacs leave alone after ctrl+x reads as
+	// silence. It is in the palette and on the notification tray, and the keymap can bind a key after the leader to it
 	return append(out,
 		Leading("", "palette", "palette", "Open the command palette", "space", ":"),
+		Leading("", "notify.tray", "notifications", "Show or hide the notifications", "N"),
+		Leading("", "notify.clear", "clear notifications", "Remove every notification", "D"),
+		Leading("", "notify.silence", "silence notifications", "Turn pop-up notifications off or on"),
 		Leading("", SuspendID, "suspend", "Suspend icebath to the shell, where fg brings it back", suspendKeys()...),
 		literal,
 		cancel,

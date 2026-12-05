@@ -16,60 +16,91 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/nickheyer/icebath/v2/pkg/ui/gfx"
+	"github.com/nickheyer/icebath/v2/pkg/ui/keys"
 	"github.com/nickheyer/icebath/v2/pkg/ui/lang"
+	"github.com/nickheyer/icebath/v2/pkg/ui/render"
 	"github.com/nickheyer/icebath/v2/pkg/ui/space"
 	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
 )
 
 const (
+	// minContentW and minContentH are the minimum content size of a frame. A frame with room for its border, its full inset and that much
+	// content shows its content inside the inset. A smaller frame shows only its glyph chip.
 	minContentW = 4
 	minContentH = 3
-	minTitleW   = 8
+	// mainContentW and stackContentW are the minimum content widths for the main area and the stack side by side.
+	mainContentW  = 20
+	stackContentW = 14
+	// minLabelW is the minimum width the empty stage gives a label beside its key.
+	minLabelW = 8
+	// minTitleW is the narrowest title piece that the top edge of a frame showing content keeps room for.
+	minTitleW = 8
+	// frameTitleW is the narrowest top edge with room for a title piece of minTitleW columns: the corner and a line cell at each end, and
+	// the piece. No frame that shows content is narrower.
+	frameTitleW = 2*edgeLead + minTitleW
 )
 
 // Each piece painted on a frame's edge, such as the title, the close mark and the buttons, has one blank cell at each end. edgeLead is
 // the number of cells an edge keeps before its first piece and after its last piece: the corner and one line cell. edgeGap is the least
-// number of line cells between two pieces.
+// number of line cells between two pieces. A piece shows whole with its blanks or not at all.
 const (
 	edgeLead = 2
 	edgeGap  = 1
 )
 
-// inset returns the blank columns and rows between a frame's border and its content. An axis drops its inset only where the frame is too
-// small to show its least content otherwise: minContentW by minContentH, or the content a dialog, a floating window or the palette's
-// sheet was sized for when that is smaller.
-func (m *Model) inset(e *entry, w, h int) (px, py int) {
-	leastW, leastH := minContentW, minContentH
+// minContent returns the entry's minimum content size: minContentW by minContentH, or the content a dialog, a floating window or the
+// palette's sheet was sized for where that is smaller.
+func minContent(e *entry) (w, h int) {
+	w, h = minContentW, minContentH
 	if e != nil && e.fit.W > 0 {
-		leastW = min(leastW, e.fit.W)
+		w = min(w, e.fit.W)
 	}
 	if e != nil && e.fit.H > 0 {
-		leastH = min(leastH, e.fit.H)
+		h = min(h, e.fit.H)
 	}
-	return m.pads(w, h, leastW, leastH)
+	return w, h
 }
 
-// pads returns the inset for a frame w by h with content that needs at least leastW by leastH: the standard inset on each axis with
-// enough room, and no inset on an axis without it.
-func (m *Model) pads(w, h, leastW, leastH int) (px, py int) {
-	px, py = m.insetX(), space.InsetY
-	if w-2-2*px < leastW {
-		px = 0
-	}
-	if h-2-2*py < leastH {
-		py = 0
-	}
-	return px, py
+// roomy reports whether a frame w by h shows content: it holds its border, the full inset on both axes and at least minW by minH of
+// content, and its top edge has room for a title piece of minTitleW columns.
+func (m *Model) roomy(w, h, minW, minH int) bool {
+	return w >= frameTitleW && w-2-2*m.insetX() >= max(minW, 1) && h-2-2*space.InsetY >= max(minH, 1)
 }
 
-// contentRect returns the box inside the entry's frame f, its border and its inset, in the coordinates f is given in.
-func (m *Model) contentRect(e *entry, f Box) Box {
-	px, py := m.inset(e, f.W, f.H)
+// shows reports whether the entry's frame f shows its content. A frame has two states: it has its full inset on both axes, its content
+// inside it and room for a title piece on its top edge, or it is too small for that and shows only its glyph chip, with no text at all.
+func (m *Model) shows(e *entry, f Box) bool {
+	w, h := minContent(e)
+	return m.roomy(f.W, f.H, w, h)
+}
+
+// contentRect returns the box inside a frame's border and its full inset, in the coordinates f is given in. Painting, the cursor and every
+// hit test convert through it, and only for a frame that shows its content.
+func (m *Model) contentRect(f Box) Box {
+	px, py := m.insetX(), space.InsetY
 	return Box{f.X + 1 + px, f.Y + 1 + py, f.W - 2 - 2*px, f.H - 2 - 2*py}
 }
 
-// Composites the bar, the stage, the veil, the overlay and the toasts into a full screen view with mouse tracking. Handed the screen as
-// last drawn while the message before it changed nothing that shows
+// paintChip writes a glyph, a frame's chip, in the middle of a frame w by h that is too small for its content. Inside a ring the chip keeps
+// the inset from the border on every side, and it is left out where the inside lacks room for that. A frame too small for a ring has no
+// line, so its chip may take any of its cells. An odd leftover column goes to the right and an odd leftover row goes below.
+func (m *Model) paintChip(face screen, glyph string, w, h int, lit float64) {
+	x, y, cw, ch := 0, 0, w, h
+	if w >= 3 && h >= 3 {
+		px, py := m.insetX(), space.InsetY
+		x, y, cw, ch = 1+px, 1+py, w-2-2*px, h-2-2*py
+	}
+	gw := ansi.StringWidth(glyph)
+	if gw == 0 || cw < gw || ch < 1 {
+		return
+	}
+	fg := theme.Mix(m.theme.TextDim, m.theme.Accent, math.Max(lit, 0.35))
+	m.put(face, x+(cw-gw)/2, y+(ch-1)/2, glyph, uv.Style{Fg: fg, Bg: m.theme.Surface})
+}
+
+// View composites the bar, the stage, the veil, the overlay, the toasts, the notification tray and the leader sheet into a full screen view
+// with mouse tracking.
+// It returns the screen as last drawn while the messages since then changed nothing on screen.
 func (m *Model) View() tea.View {
 	if !m.owed && m.viewed {
 		return m.view
@@ -85,21 +116,26 @@ func (m *Model) View() tea.View {
 	if ws := m.Active(); ws != nil {
 		m.paintWorkspace(ws, int(math.Round(ws.shift.Pos)), true)
 	}
+	// The overlay is placed before the sweep is painted, because the sweep stays out of the overlay's frame
+	if m.overlay != nil {
+		m.placeOverlay()
+	}
+	// The sweep lights the text of its window under whatever lies over that window: the veil, a dialog, the toasts and the leader sheet
+	m.paintSelection(buf)
 	if veil := stepped(m.veil.Pos, fadeSteps); veil > 0 {
 		m.paintBackdrop(veil)
 		m.veiled = veil
 	}
 	if m.parting != nil {
-		m.paintBody(m.parting, 0, false, 0)
+		m.paintBody(m.parting, false, 0)
 	}
 	if m.overlay != nil {
-		m.placeOverlay()
-		m.paintBody(m.overlay, 0, true, 0)
+		m.paintBody(m.overlay, true, 0)
 	}
 	m.paintToasts()
+	m.paintTray()
 	m.paintLeader()
-	m.paintSelection(buf)
-	// A window whose language is written right to left shows the frame laid out from the right edge
+	// A window in a right to left language shows the frame laid out from the right edge
 	if m.mirrored() {
 		m.layRightToLeft(buf)
 	}
@@ -108,7 +144,7 @@ func (m *Model) View() tea.View {
 	v.MouseMode = m.mouse
 	v.BackgroundColor = m.theme.Bg
 	v.WindowTitle = m.title
-	// The cursor stays out of sight while the keys after the leader wait, as no key reaches what it stands in
+	// The cursor stays hidden while the keys after the leader wait, because no key reaches the card with the cursor
 	if !m.leader.on {
 		v.Cursor = m.cursor()
 	}
@@ -202,7 +238,8 @@ func (s *strip[K]) of(m *Model, key K, build func() string) *strip[K] {
 // Reports whether the strip was made for another key than this one, or not yet
 func (s *strip[K]) stale(key K) bool { return !s.ok || s.key != key }
 
-// Draws the text into the strip for the key over width columns, the text cut where it runs past them
+// set draws the text into the strip for the key over width columns. Every caller passes the text's own width, so the strip holds the full
+// text, and the drawing area only guards the strip's edge.
 func (s *strip[K]) set(m *Model, key K, text string, width int) {
 	s.key, s.ok, s.width = key, true, max(width, 0)
 	if m.row.Buffer == nil || m.row.Width() < s.width {
@@ -394,12 +431,13 @@ func bandOf(row, rows int) int {
 // rows in the same order from frame to frame
 func (m *Model) band(row int) int { return bandOf(row, m.height) }
 
-// Draws the tiles, the zoomed and carried tiles over them, then the floats, all shifted by dx
+// paintWorkspace draws the tiles, the zoomed and carried tiles over them, then the floats, or the empty stage's block when there is no
+// window. Dx is the workspace's slide: every window's frame has it already, and the empty block and a carried tile's ghost move by it.
 func (m *Model) paintWorkspace(ws *Workspace, dx int, shown bool) {
 	if dx <= -m.width || dx >= m.width {
 		return
 	}
-	// The slide fades by the whole cells it has left to go, so a frame of its tail that moves it by no cell draws nothing new
+	// The slide fades by the whole cells it has left, so a frame near its end that moves it by less than a cell draws nothing new
 	veil := 0.0
 	if m.width > 0 {
 		veil = min(math.Abs(float64(dx))/float64(m.width), 1) * slideFade
@@ -416,66 +454,95 @@ func (m *Model) paintWorkspace(ws *Workspace, dx int, shown bool) {
 		case e == ws.zoom:
 			top = e
 		default:
-			m.paintBody(e, dx, shown, veil)
+			m.paintBody(e, shown, veil)
 		}
 	}
 	if top != nil {
-		m.paintBody(top, dx, shown, veil)
+		m.paintBody(top, shown, veil)
 	}
 	if held != nil {
 		m.paintGhost(held, dx)
-		m.paintBody(held, dx, shown, veil)
+		m.paintBody(held, shown, veil)
 	}
 	for _, e := range ws.floats {
-		m.paintBody(e, dx, shown, veil)
+		m.paintBody(e, shown, veil)
 	}
 }
 
-// Block in the middle of a stage holding no cards: a dim line saying so, then a row for every bound hint action, its key and what it does
+// paintEmpty paints the block in the middle of a stage with no window: a dim line saying so, then space.Gap blank rows, then a row for
+// every bound action the empty stage offers. Text too wide for the block wraps, a wrapped label hanging under the label column. The block
+// keeps a frame's inset from the screen's sides and is centered on the stage, an odd leftover column going to the right and an odd leftover
+// row going below. Offers the stage is too short for are left out whole from the last, and a stage too short for the line stays empty.
 func (m *Model) paintEmpty(dx int, veil float64) {
+	st := m.stage()
+	room := st.W - 2*m.insetX()
+	if room < 1 || st.H < 1 {
+		return
+	}
 	c := &m.emptied
-	key := emptyKey{look: m.look, keys: m.keys.Version(), lang: lang.Version(), veil: veil}
-	if c.head.stale(key) || !slices.Equal(c.ids, m.empty) {
+	key := emptyKey{look: m.look, keys: m.keys.Version(), lang: lang.Version(), veil: veil, room: room}
+	if len(c.head) == 0 || c.head[0].stale(key) || !slices.Equal(c.ids, m.empty) {
 		m.layEmpty(c, key)
 		c.ids = append(c.ids[:0], m.empty...)
 	}
-	h := 1
-	if len(c.offers) > 0 {
-		h += 1 + len(c.offers)
-	}
-	st := m.stage()
-	if st.W < c.w+2 || st.H < h {
+	if len(c.head) > st.H {
 		return
 	}
+	h, offers := len(c.head), 0
+	for _, rows := range c.offers {
+		gap := 0
+		if offers == 0 {
+			gap = space.Gap
+		}
+		if h+gap+len(rows) > st.H {
+			break
+		}
+		h += gap + len(rows)
+		offers++
+	}
 	x, y := st.X+(st.W-c.w)/2+dx, st.Y+(st.H-h)/2+barHeight
-	c.head.draw(m.buf, x, y)
-	for i := range c.offers {
-		c.offers[i].draw(m.buf, x, y+2+i)
+	for i := range c.head {
+		c.head[i].draw(m.buf, x, y)
+		y++
+	}
+	y += space.Gap
+	for _, rows := range c.offers[:offers] {
+		for i := range rows {
+			rows[i].draw(m.buf, x, y)
+			y++
+		}
 	}
 }
 
-// What the block of an empty stage is drawn from besides the actions it offers: the theme, the keys and the language its words come from,
-// and how far a slide fades it
+// emptyKey lists what the empty stage's block is drawn from besides the actions it offers: the theme, the keys and the language its words
+// come from, how far a slide fades it, and the columns it may take.
 type emptyKey struct {
 	look, keys, lang uint64
 	veil             float64
+	room             int
 }
 
-// Block of an empty stage as last laid out: the actions it was laid out for, its widest row, the line saying nothing is open and a row for
-// every offer
+// laidEmpty is the empty stage's block as last laid out: the actions it offers, its widest row, the rows that say there is no window, and
+// every offer's rows.
 type laidEmpty struct {
 	ids    []string
 	w      int
-	head   strip[emptyKey]
-	offers []strip[emptyKey]
+	head   []strip[emptyKey]
+	offers [][]strip[emptyKey]
 }
 
-// Lays the block of an empty stage out for the key: a row for every bound action, its key and what it does in two columns
+// layEmpty lays the empty stage's block out for the key within key.room columns: the line saying there is no window, and a row for every
+// bound action with its key and its label in two columns render.ColumnGap apart. Text too wide for its column wraps at its spaces, a word
+// longer than the column breaking where the column ends, so no text is cut. The offers are left out when the room is too narrow for the key
+// column, the gap and a label of minLabelW columns.
 func (m *Model) layEmpty(c *laidEmpty, key emptyKey) {
 	t := m.theme
-	type offer struct{ key, label string }
+	type offer struct {
+		key   string
+		lines []string
+	}
 	var offers []offer
-	keyW, labelW := 0, 0
+	keyW := 0
 	for _, id := range m.empty {
 		a, ok := m.keys.Action(id)
 		k := m.keys.Reach(id)
@@ -486,23 +553,48 @@ func (m *Model) layEmpty(c *laidEmpty, key emptyKey) {
 		if first, size := utf8.DecodeRuneInString(label); size > 0 {
 			label = lang.Upper(string(first)) + label[size:]
 		}
-		offers = append(offers, offer{key: k, label: label})
-		keyW, labelW = max(keyW, ansi.StringWidth(k)), max(labelW, ansi.StringWidth(label))
+		offers = append(offers, offer{key: k, lines: []string{label}})
+		keyW = max(keyW, ansi.StringWidth(k))
 	}
-	head := lang.T("Nothing is open.")
-	c.w = ansi.StringWidth(head)
+	labelRoom := key.room - keyW - render.ColumnGap
+	if labelRoom < minLabelW {
+		offers = nil
+	}
+	labelW := 0
+	for i := range offers {
+		offers[i].lines = wrapNote(offers[i].lines[0], labelRoom)
+		for _, line := range offers[i].lines {
+			labelW = max(labelW, ansi.StringWidth(line))
+		}
+	}
+	head := wrapNote(lang.T("No windows yet."), key.room)
+	c.w = 0
+	for _, line := range head {
+		c.w = max(c.w, ansi.StringWidth(line))
+	}
 	if len(offers) > 0 {
-		c.w = max(c.w, keyW+2+labelW)
+		c.w = max(c.w, keyW+render.ColumnGap+labelW)
 	}
 	fade := func(fg color.Color) lipgloss.Style {
 		return lipgloss.NewStyle().Background(t.Bg).Foreground(theme.Mix(fg, t.Bg, key.veil))
 	}
-	text := fade(t.TextDim).Render(head)
-	c.head.set(m, key, text, ansi.StringWidth(text))
+	c.head = slices.Grow(c.head[:0], len(head))[:len(head)]
+	for i, line := range head {
+		text := fade(t.TextDim).Render(line)
+		c.head[i].set(m, key, text, ansi.StringWidth(text))
+	}
 	c.offers = slices.Grow(c.offers[:0], len(offers))[:len(offers)]
 	for i, o := range offers {
-		text := fade(t.Accent).Render(o.key+strings.Repeat(" ", keyW-ansi.StringWidth(o.key)+2)) + fade(t.Text).Render(o.label)
-		c.offers[i].set(m, key, text, ansi.StringWidth(text))
+		rows := slices.Grow(c.offers[i][:0], len(o.lines))[:len(o.lines)]
+		for j, line := range o.lines {
+			lead := strings.Repeat(" ", keyW+render.ColumnGap)
+			if j == 0 {
+				lead = o.key + strings.Repeat(" ", keyW-ansi.StringWidth(o.key)+render.ColumnGap)
+			}
+			text := fade(t.Accent).Render(lead) + fade(t.Text).Render(line)
+			rows[j].set(m, key, text, ansi.StringWidth(text))
+		}
+		c.offers[i] = rows
 	}
 }
 
@@ -544,11 +636,11 @@ type placed struct {
 	fade, veil float64
 }
 
-// Places a card on screen for this frame, false when nothing of it would show
-func (m *Model) place(e *entry, dx int, shown bool, veil float64) (placed, bool) {
-	x, y, w, h := e.rect.Cells()
-	x += dx + int(math.Round(e.shake.Pos))
-	y += barHeight
+// place returns the card's screen frame for this frame, its frame on the stage moved under the bar, and false when no part of the card
+// would show.
+func (m *Model) place(e *entry, shown bool, veil float64) (placed, bool) {
+	f := e.frame()
+	x, y, w, h := f.X, f.Y+barHeight, f.W, f.H
 	if w < 1 || h < 1 || x >= m.width || x+w <= 0 || y >= m.height {
 		return placed{}, false
 	}
@@ -567,49 +659,70 @@ func (m *Model) place(e *entry, dx int, shown bool, veil float64) (placed, bool)
 	return placed{x: x, y: y, w: w, h: h, lit: lit, hover: hover, alpha: alpha, fade: fade, veil: veil}, true
 }
 
-// Composes a card as a surface with ring, content and edge text, a glyph chip when too small
-func (m *Model) paintBody(e *entry, dx int, shown bool, veil float64) {
-	p, ok := m.place(e, dx, shown, veil)
+// paintBody composes a card as a surface with its ring, its content and the pieces on its edges, or with only its glyph chip when the
+// frame is too small for its content with the full inset.
+func (m *Model) paintBody(e *entry, shown bool, veil float64) {
+	p, ok := m.place(e, shown, veil)
 	if !ok {
 		return
 	}
 	w, h := p.w, p.h
 	face := m.face(w, h)
-	if w < 3 || h < 3 {
-		m.paintGlyph(face, e, 0, 0, w, h, p.lit)
+	f := Box{0, 0, w, h}
+	if !m.shows(e, f) {
+		// No piece shows on the edges of a chip, so none answers a click either
+		e.lineX0, e.lineX1, e.lineAction = 0, 0, ""
+		e.hints, e.buttons = e.hints[:0], e.buttons[:0]
+		if w >= 3 && h >= 3 {
+			m.paintRing(face, e, p)
+		}
+		m.paintChip(face, glyphOf(e.card, m.theme), w, h, p.lit)
 		m.stamp(face, p)
 		return
 	}
 	m.paintRing(face, e, p)
-	f := Box{0, 0, w, h}
-	c := m.contentRect(e, f)
-	if c.W < minContentW {
-		m.paintGlyph(face, e, 1, 1, w-2, h-2, p.lit)
-		m.stamp(face, p)
-		return
-	}
+	c := m.contentRect(f)
 	if o, ok := e.card.(Positioned); ok {
-		o.Origin(p.x+c.X, p.y+c.Y)
+		o.Origin(p.x+c.X, p.y+c.Y-e.over.shift())
 	}
 	m.keepOrder(e, p.x+c.X, p.y+c.Y, c.W, c.H)
-	m.content(e, c.W, c.H, (1-p.lit)*contentDim, p.y+c.Y).Draw(face, uv.Rect(c.X, c.Y, c.W, c.H))
-	// The pieces of the top edge: the title from the left, then the line or the status ending at end, then the close mark
+	// The pieces of the top edge: the title from the left, then the line or the status ending at end, then the close mark. A dialog keeps
+	// its close mark while it shrinks away, so its title does not move as it goes
 	end := w - edgeLead
-	_, palette := e.card.(*Palette)
-	if closable(e.card) && closeFits(w) && (e.ws != nil || e == m.overlay && !palette) {
+	forms := titleForms(e.card)
+	closing := m.closes(e) && closeShows(w, len(forms) > 0)
+	if closing {
 		end -= closeW + 2 + edgeGap
+	}
+	avail := end - edgeLead
+	// The card learns whether its line's facts fit the edge before its content is drawn, so the facts it moves into its content show in the
+	// same frame as they leave the edge
+	l, lined := lineOf(e.card)
+	if lined {
+		if holder, ok := holderOf(e.card); ok {
+			inside, changed := holder.FactsInside(c.W, m.lineFits(e, l, forms, avail))
+			if changed {
+				e.dirty = true
+			}
+			if inside {
+				l.Facts = nil
+			}
+		}
+	}
+	m.content(e, c.W, c.H, (1-p.lit)*contentDim, p.y+c.Y).Draw(face, uv.Rect(c.X, c.Y, c.W, c.H))
+	if closing {
 		m.paintClose(face, f, m.hover == e && m.hoverEdge == rClose, p.lit)
 	}
-	title := e.card.Title()
-	avail := end - edgeLead
-	if l, ok := lineOf(e.card); ok {
-		avail = m.paintLine(face, e, l, title, avail, end, p.x, p.lit)
+	title := ""
+	if lined {
+		title, avail = m.paintLine(face, e, l, forms, avail, end, p.x, p.lit)
 	} else {
 		e.lineX0, e.lineX1, e.lineAction = 0, 0, ""
-		// The status leaves the title its room and the line kept between them, a frame with no title leaving none
-		kept := 0
-		if title != "" {
-			kept = max(e.chrome.named(m, title), minTitleW) + edgeGap
+		// The title outranks the status: it takes the longest form that fits the edge, and the status takes the room left with the gap kept
+		// between them. A frame with no title form that fits keeps no room for one
+		kept, tw := 0, 0
+		if title, tw = m.titleFit(e, forms, avail); tw > 0 {
+			kept = tw + edgeGap
 		}
 		if sw := m.paintStatus(face, e, end, avail-kept, p.lit); sw > 0 {
 			avail -= sw + edgeGap
@@ -617,10 +730,14 @@ func (m *Model) paintBody(e *entry, dx int, shown bool, veil float64) {
 	}
 	m.paintTitle(face, e, title, avail, p.lit)
 	focused := e.ws == nil || (shown && e.ws.focus == e && m.overlay == nil)
-	if line, own := footerLine(e.card, footerRoom(w)); own && !e.closing {
+	switch line, own := footerLine(e.card, footerRoom(w)); {
+	case own && !e.closing:
 		m.paintFooter(face, e, line, p.x, w, h)
-	} else if focused && !e.closing {
+	case focused && !e.closing:
 		m.paintHints(face, e, 0, h-1, p.x, w)
+	default:
+		// The buttons show only on the focused window, so they answer clicks only there
+		e.hints = e.hints[:0]
 	}
 	if !e.closing {
 		m.paintSheet(face, e, c, p.x, p.y, p.lit, focused)
@@ -711,7 +828,7 @@ func (m *Model) content(e *entry, w, h int, dim float64, top int) *uv.Buffer {
 			e.dirty = false
 			break
 		}
-		view := e.card.View(w, h)
+		view := m.viewOf(e, w, h)
 		if fresh || resized || view != e.view {
 			if fresh || resized || !m.redraw(e, view, w, h) {
 				e.raw.Clear()
@@ -742,6 +859,127 @@ func (m *Model) content(e *entry, w, h int, dim float64, top int) *uv.Buffer {
 	}
 	e.redrawn = e.redrawn[:0]
 	return e.tinted.Buffer
+}
+
+// overflow is the scrolling that the manager gives a card when the card's view draws more rows than its content box, such as a dialog
+// taller than a small terminal. on is true once the view drew more rows at the box's size, and from then on the card draws without the
+// rail's columns at the box's right edge, where the manager's scrollbar shows. The rail stays reserved for as long as the box keeps its
+// size, so nothing moves when the bar comes and goes. top is the first visible row, total is the view's row count at the last drawing,
+// grip is the scrollbar's pointer state, and side has the rows laid beside the bar at the last drawing.
+type overflow struct {
+	on         bool
+	w, h       int
+	top, total int
+	grip       render.Grip
+	side       render.Scrolled
+}
+
+// bar returns the scrollbar beside an overflowing view, lit where the pointer is on it.
+func (o *overflow) bar() render.Scrollbar {
+	return o.grip.On(render.Scrollbar{Height: o.h, Total: o.total, Offset: o.top, Visible: o.h})
+}
+
+// onRail reports whether a content cell lies on an overflowing view's scrollbar rail.
+func (o *overflow) onRail(x, y int) bool {
+	return o.on && o.total > o.h && x >= o.w-space.Rail && x < o.w && y >= 0 && y < o.h
+}
+
+// shift returns the rows scrolled out of view above the box, which a content row adds to become the card's own row.
+func (o *overflow) shift() int {
+	if !o.on {
+		return 0
+	}
+	return o.top
+}
+
+// scrollTo shows the view's rows from row top on and reports whether the visible rows moved.
+func (o *overflow) scrollTo(top int) bool {
+	top = min(max(top, 0), max(o.total-o.h, 0))
+	moved := top != o.top
+	o.top = top
+	return moved
+}
+
+// viewOf returns the card's view for a content box w by h. A view that draws more rows than the box is drawn again without the rail's
+// columns, and its visible rows show beside the manager's scrollbar, so every row can be reached at any terminal size.
+func (m *Model) viewOf(e *entry, w, h int) string {
+	o := &e.over
+	if o.w != w || o.h != h {
+		o.on, o.w, o.h = false, w, h
+		o.grip.Drop()
+	}
+	if !o.on {
+		view := e.card.View(w, h)
+		if w <= space.Rail || strings.Count(view, "\n") < h {
+			o.total = 0
+			return view
+		}
+		o.on = true
+	}
+	lines := strings.Split(e.card.View(w-space.Rail, h), "\n")
+	o.total = len(lines)
+	o.scrollTo(o.top)
+	return strings.Join(o.side.Lay(o.bar(), lines[o.top:], w, m.theme), "\n")
+}
+
+// overMouse takes the mouse on an overflowing view's scrollbar, given in content cells, and reports whether it took it: a press on the rail
+// pages or grabs the thumb, a move while the thumb is held drags it wherever the pointer is, and the release releases it. A wheel turn
+// scrolls the view's rows, unless the card scrolls one of its own panes under the pointer (Wheeler). Anything else passes to the card,
+// and its rows move down by the rows scrolled out of sight.
+func (m *Model) overMouse(e *entry, msg tea.MouseMsg, x, y int) (tea.Cmd, bool) {
+	o := &e.over
+	if !o.on {
+		return nil, false
+	}
+	moved := false
+	switch msg := msg.(type) {
+	case tea.MouseClickMsg:
+		if !o.onRail(x, y) {
+			return nil, false
+		}
+		if msg.Button == tea.MouseLeft {
+			switch hit, top := o.grip.Press(o.bar(), y); hit {
+			case render.ScrollPageUp:
+				o.scrollTo(o.top - max(o.h-1, 1))
+			case render.ScrollPageDown:
+				o.scrollTo(o.top + max(o.h-1, 1))
+			case render.ScrollJump:
+				o.scrollTo(top)
+			}
+			moved = true
+		}
+	case tea.MouseMotionMsg:
+		top, held := o.grip.Drag(o.bar(), y, msg.Button == tea.MouseLeft)
+		if !held {
+			return nil, false
+		}
+		moved = o.scrollTo(top) || true
+	case tea.MouseReleaseMsg:
+		if !o.grip.Release() {
+			return nil, false
+		}
+		moved = true
+	case tea.MouseWheelMsg:
+		if o.total <= o.h || !o.onRail(x, y) && wheels(e.card, x, y+o.top) {
+			return nil, false
+		}
+		switch msg.Button {
+		case tea.MouseWheelUp:
+			moved = o.scrollTo(o.top - 1)
+		case tea.MouseWheelDown:
+			moved = o.scrollTo(o.top + 1)
+		}
+		if !moved {
+			m.unmoved = true
+		}
+	default:
+		return nil, false
+	}
+	if moved {
+		e.dirty = true
+		return m.wake(), true
+	}
+	return nil, true
 }
 
 // Whether a line drawn into a row draws the same cells on its own as within its view, found out the first time it is asked
@@ -1018,31 +1256,45 @@ func (m *Model) tint(s screen, dim float64, from, to, top int) {
 	}
 }
 
-// Writes the card's glyph in the middle of a box of the face too small for content
-func (m *Model) paintGlyph(face screen, e *entry, x, y, w, h int, lit float64) {
-	if w < 1 || h < 1 {
-		return
-	}
-	fg := theme.Mix(m.theme.TextDim, m.theme.Accent, math.Max(lit, 0.35))
-	m.put(face, x+w/2, y+h/2, glyphOf(e.card, m.theme), uv.Style{Fg: fg, Bg: m.theme.Surface})
-}
-
-// What the title of a card is drawn from
+// titleKey is the drawing key for a card's title piece.
 type titleKey struct {
 	look         uint64
 	title        string
-	avail        int
 	lit, decode  float64
 	notch, grips bool
 }
 
-// Columns the title takes in the top edge with the notch and a blank either side, measured once for each title and theme
-func (c *chrome) named(m *Model, title string) int {
-	if !c.measured || c.measuredTitle != title || c.measuredLook != m.look {
-		c.measured, c.measuredTitle, c.measuredLook = true, title, m.look
-		c.titleWidth = ansi.StringWidth(" " + m.theme.Glyphs.Notch + " " + title + " ")
+// titleWidth returns the columns that a title piece takes in the top edge with the notch and a blank either side. An empty title takes 0
+// columns.
+func (m *Model) titleWidth(title string) int {
+	if title == "" {
+		return 0
 	}
-	return c.titleWidth
+	return ansi.StringWidth(" " + m.theme.Glyphs.Notch + " " + title + " ")
+}
+
+// named returns the columns that each title form takes in the top edge with the notch and a blank either side, measured once for each set
+// of forms and theme.
+func (c *chrome) named(m *Model, forms []string) []int {
+	if !c.measured || c.measuredLook != m.look || !slices.Equal(c.measuredForms, forms) {
+		c.measured, c.measuredForms, c.measuredLook = true, slices.Clone(forms), m.look
+		c.formWidths = c.formWidths[:0]
+		for _, form := range forms {
+			c.formWidths = append(c.formWidths, m.titleWidth(form))
+		}
+	}
+	return c.formWidths
+}
+
+// titleFit returns the longest title form that fully fits within avail columns with its notch and blanks, and the columns it takes. It
+// returns an empty title when no form fits.
+func (m *Model) titleFit(e *entry, forms []string, avail int) (string, int) {
+	for i, tw := range e.chrome.named(m, forms) {
+		if tw > 0 && tw <= avail {
+			return forms[i], tw
+		}
+	}
+	return "", 0
 }
 
 // Drawings of the edges of a card kept between frames: its ring, its title and the width it takes, its status trailer, its buttons, its
@@ -1051,9 +1303,9 @@ type chrome struct {
 	ring          ringCells
 	title         strip[titleKey]
 	measured      bool
-	measuredTitle string
+	measuredForms []string
 	measuredLook  uint64
-	titleWidth    int
+	formWidths    []int
 	status        strip[statusKey]
 	line          laidLine
 	hints         laidHints
@@ -1062,13 +1314,18 @@ type chrome struct {
 	arming        strip[armingKey]
 }
 
-// Writes the notch and the title into the top edge of the face within avail columns, the title brightening calmly as the card comes into view
+// paintTitle writes the title piece, the notch and the chosen title form with a blank at each end, into the top edge of the face when it
+// fits whole within avail columns, and leaves it out otherwise. The title brightens calmly while the card comes into view.
 func (m *Model) paintTitle(face screen, e *entry, title string, avail int, lit float64) {
-	if avail < minTitleW || title == "" {
+	tw := m.titleWidth(title)
+	if i := slices.Index(e.chrome.measuredForms, title); i >= 0 && e.chrome.measuredLook == m.look {
+		tw = e.chrome.formWidths[i]
+	}
+	if tw == 0 || tw > avail {
 		return
 	}
 	// The notch marks the card that takes the keys, so focus shows even where colors do not
-	key := titleKey{look: m.look, title: title, avail: avail, lit: lit, decode: e.decode, notch: lit > 0.5,
+	key := titleKey{look: m.look, title: title, lit: lit, decode: e.decode, notch: lit > 0.5,
 		grips: m.hover == e && m.hoverGrip && e.ws != nil && (m.hoverEdge == rTitle || m.hoverEdge == rClose)}
 	e.chrome.title.of(m, key, func() string {
 		t := m.theme
@@ -1084,41 +1341,30 @@ func (m *Model) paintTitle(face screen, e *entry, title string, avail int, lit f
 			base.Foreground(theme.Mix(t.TextDim, t.Accent, lit)).Render(notch+" ") +
 			base.Foreground(theme.Mix(t.TextDim, theme.Mix(t.TextDim, t.Text, lit), e.decode)).Bold(lit > 0.5).Render(title) +
 			base.Render(" ")
-		if ansi.StringWidth(label) > avail {
-			label = ansi.Truncate(label, avail-1, ellipsis) + base.Render(" ")
-		}
 		return label
 	}).draw(face, edgeLead, 0)
 }
 
-// What the status trailer of a card is drawn from
+// statusKey is the drawing key for a card's status trailer.
 type statusKey struct {
-	look  uint64
-	text  string
-	limit int
-	lit   float64
+	look uint64
+	text string
+	lit  float64
 }
 
-// paintStatus writes the status trailer into the top edge, ending at column end, if it fits within limit, and returns its width
-// including its blanks.
+// paintStatus writes the status trailer, its text with a blank at each end, into the top edge ending at column end when it fits whole within
+// limit, and returns its width. A trailer too wide for the limit is left out and takes zero columns.
 func (m *Model) paintStatus(face screen, e *entry, end, limit int, lit float64) int {
 	s, ok := e.card.(Statuser)
 	if !ok {
 		return 0
 	}
 	text := strings.TrimSpace(s.Status())
-	if text == "" {
+	if text == "" || ansi.StringWidth(text)+2 > limit {
 		return 0
 	}
-	// A trailer too wide for a limit too narrow to cut it into is left out, drawn as nothing
-	st := e.chrome.status.of(m, statusKey{look: m.look, text: text, limit: limit, lit: lit}, func() string {
+	st := e.chrome.status.of(m, statusKey{look: m.look, text: text, lit: lit}, func() string {
 		t := m.theme
-		if tw := ansi.StringWidth(text); tw+2 > limit {
-			if limit < minTitleW {
-				return ""
-			}
-			text = ellipsis + ansi.TruncateLeft(text, tw-(limit-2-len(ellipsis)), "")
-		}
 		return lipgloss.NewStyle().Background(t.Surface).Foreground(theme.Mix(t.TextDim, t.Ice, lit)).Render(" " + text + " ")
 	})
 	if st.width == 0 {
@@ -1128,24 +1374,70 @@ func (m *Model) paintStatus(face screen, e *entry, end, limit int, lit float64) 
 	return st.width
 }
 
-// Inverts the cells under the current text sweep
+// paintSelection inverts the window's content cells under the current text sweep, leaving the cells that something lies over. A picture
+// cell under the sweep becomes a blank in the sweep's colors, so the picture shows only around the sweep: kitty would read the cells'
+// inverted colors as another image, and the mark on a cell placed by position would keep the picture drawn over the sweep.
 func (m *Model) paintSelection(buf screen) {
 	s := m.sel
 	if s == nil || !s.moved {
 		return
 	}
-	r := m.contentRect(s.e, s.e.frame())
-	// The card's sheet and its margin cover part of the content under the sweep
+	f := s.e.frame()
+	if !m.shows(s.e, f) {
+		return
+	}
+	r := m.contentRect(f)
+	// The card's sheet covers part of the content under the sweep. Windows painted over the card cover parts too with their frames: a
+	// zoomed or carried tile over a tile, and the floats over a tile or above a float in the pile
 	sheet, covered := m.sheetAt(s.e)
+	m.over = m.over[:0]
+	if ws := s.e.ws; ws != nil {
+		for _, o := range ws.tiles {
+			if o != s.e && !s.e.floating && (o == ws.zoom || o.held) {
+				m.over = append(m.over, o.frame())
+			}
+		}
+		later := !s.e.floating
+		for _, o := range ws.floats {
+			if o == s.e {
+				later = true
+			} else if later {
+				m.over = append(m.over, o.frame())
+			}
+		}
+	}
+	// The layers painted after the sweep cover parts with their frames as well: a dialog, the toasts and the tray. A layer that fades
+	// blends with the cells under it, so a sweep lit there would tint it.
+	if o := m.overlay; o != nil && o != s.e {
+		m.over = append(m.over, o.frame())
+	}
+	if o := m.parting; o != nil && o != s.e {
+		m.over = append(m.over, o.frame())
+	}
+	for _, tt := range m.toasts {
+		if b, _, ok := m.toastBox(tt); ok {
+			b.Y -= barHeight
+			m.over = append(m.over, b)
+		}
+	}
+	if stepped(m.tray.fade.Pos, fadeSteps) > 0 {
+		if b := m.trayFit().frame; b.W >= 3 && b.H >= 3 {
+			b.Y -= barHeight
+			m.over = append(m.over, b)
+		}
+	}
 	t := m.theme
 	for y := 0; y < r.H; y++ {
 		for x := 0; x < r.W; x++ {
-			if !s.covers(x, y) || covered && sheet.cover.contains(r.X+x, r.Y+y) {
+			if !s.covers(x, y) || covered && sheet.frame.contains(r.X+x, r.Y+y) || within(m.over, r.X+x, r.Y+y) {
 				continue
 			}
 			c := buf.CellAt(r.X+x, r.Y+y+barHeight)
 			if c == nil {
 				continue
+			}
+			if gfx.Pictured(c) {
+				*c = uv.Cell{Content: " ", Width: 1}
 			}
 			c.Style.Bg = t.Ice
 			c.Style.Fg = t.Bg
@@ -1153,9 +1445,9 @@ func (m *Model) paintSelection(buf screen) {
 	}
 }
 
-// Darkens every cell but the field a palette types into by the veil share so the overlay stands out. A picture drawn in cells goes under
-// the veil a band of its rows at a time, each cell of it as dark as the whole veil makes it once its band is under and as it is until
-// then, so the veil coming or going writes each cell of the picture once
+// paintBackdrop darkens every cell but the field a palette types into and the bell by the veil share, so the overlay stands out. A cell
+// picture goes under the veil one band of rows at a time: each cell is fully darkened once its band is under, and unchanged until then, so
+// the veil writes each picture cell once while it comes or leaves.
 func (m *Model) paintBackdrop(amount float64) {
 	if m.theme.Plain {
 		return
@@ -1190,6 +1482,8 @@ func (m *Model) paintBackdrop(amount float64) {
 	}
 	fx, fw := m.fieldBox()
 	open := m.docked() != nil
+	// The bell answers a click under the veil too, so the veil leaves it bright
+	bx, bw := m.bellBox()
 	for y := 0; y < m.height; y++ {
 		var picture []bool
 		if whole != nil && y < len(m.buf.Lines) {
@@ -1197,7 +1491,7 @@ func (m *Model) paintBackdrop(amount float64) {
 		}
 		for x := 0; x < m.width; x++ {
 			field := open && y < barHeight && x >= fx-1 && x <= fx+fw
-			if field && x >= fx && x < fx+fw {
+			if field && x >= fx && x < fx+fw || y < barHeight && x >= bx && x < bx+bw && !m.underField(bx, bx+bw) {
 				continue
 			}
 			c := m.buf.CellAt(x, y)
@@ -1224,76 +1518,179 @@ func (m *Model) paintBackdrop(amount float64) {
 	}
 }
 
-// Draws toasts stacked under the bar at the right, sliding and fading in and out at the edge. A toast says its whole sentence: one wider
-// than half the screen goes on in the rows under its first
-func (m *Model) paintToasts() {
-	if len(m.toasts) == 0 || m.width < 12 {
-		return
+// A notification's text wraps to a third of the screen's width, within toastTextMin and toastTextMax columns, and to no fewer than
+// toastTextLeast columns where the screen is too narrow for toastTextMin.
+const (
+	toastTextLeast = 6
+	toastTextMin   = 32
+	toastTextMax   = 56
+)
+
+// widestMark returns the level marks' maximum width in columns.
+func (m *Model) widestMark() int {
+	g := m.theme.Glyphs
+	return max(ansi.StringWidth(g.Info), ansi.StringWidth(g.Success), ansi.StringWidth(g.Warn), ansi.StringWidth(g.Fail))
+}
+
+// markLead returns the column a notification's text starts at after its level mark: space.Lead, or the widest level mark and a blank
+// where a style's marks are wider.
+func (m *Model) markLead() int { return max(space.Lead, m.widestMark()+1) }
+
+// toastFits reports whether a toast frame w by h fits on the screen, keeping edgeX columns from each side, from the stage's top row down.
+func (m *Model) toastFits(w, h int) bool {
+	return w <= m.width-2*m.edgeX() && h <= m.height-m.toastTop()
+}
+
+// toastRoom reports whether the screen has room for a toast at all: a level mark's chip, which is the marks' maximum width with the full
+// inset and a border around it.
+func (m *Model) toastRoom() bool {
+	return m.toastFits(2+2*m.insetX()+m.widestMark(), 2+2*space.InsetY+1)
+}
+
+// noteWidth returns a notification's text wrap width in a frame that takes extra columns besides its border, its inset and its mark lead:
+// a third of the screen within toastTextMin and toastTextMax, no wider than the screen allows with edgeX columns kept at each side, and
+// never under toastTextLeast.
+func (m *Model) noteWidth(extra int) int {
+	w := min(max(m.width/3, toastTextMin), toastTextMax)
+	room := m.width - 2*m.edgeX() - 2 - 2*m.insetX() - m.markLead() - extra
+	return max(min(w, room), toastTextLeast)
+}
+
+// wrapNote returns a notification's text in rows of width columns: each of its lines wrapped at its spaces, and a word longer than a row
+// broken where the row ends, so no text is cut.
+func wrapNote(text string, width int) []string {
+	lines := strings.Split(ansi.Wrap(text, max(width, 1), ""), "\n")
+	for i, line := range lines {
+		lines[i] = strings.TrimRight(line, " ")
 	}
-	y := barHeight
+	return lines
+}
+
+// toastBox returns a toast's screen box this frame and its opacity, and false while it is out of sight or the screen has no room for it.
+// At rest a toast keeps edgeX columns from the screen's right side. While it slides, it moves toward that side and fades by its slid share.
+// The mouse finds a toast in the same box.
+func (m *Model) toastBox(tt *toast) (Box, float64, bool) {
+	d := m.toastRows(tt)
+	slide := min(max(tt.x.Pos, 0), 1)
+	x := m.width - m.edgeX() - d.w + int(math.Round(slide*float64(d.w+m.edgeX())))
+	y := int(math.Round(tt.y.Pos))
+	if slide >= 1 || x >= m.width || y >= m.height || d.w <= 0 {
+		return Box{}, 0, false
+	}
+	return Box{X: x, Y: y, W: d.w, H: d.h}, 1 - slide, true
+}
+
+// toastAt returns the toast painted over the screen cell, the toast painted last where two overlap, and nil when no toast is there. A
+// toast on its way out is still found, so a click on it stops there.
+func (m *Model) toastAt(x, y int) *toast {
+	for i := len(m.toasts) - 1; i >= 0; i-- {
+		if b, _, ok := m.toastBox(m.toasts[i]); ok && b.contains(x, y) {
+			return m.toasts[i]
+		}
+	}
+	return nil
+}
+
+// paintToasts draws the toasts stacked in the stage's top right corner, each sliding and fading in and out at the screen's right side. A
+// toast is a frame with a border in its level's color, insetX blank columns and space.InsetY blank rows inside the border, and the level
+// mark in its own column with the text beside it in the full text color. Wrapped lines hang under the text. Its close mark sits
+// in its top edge, lit while the pointer is over the toast. Every toast is as wide as the others, and two toasts are space.Gap rows apart.
+// A screen too small for a toast's text with that frame shows the toast as a chip: its level mark alone in the frame.
+func (m *Model) paintToasts() {
 	for _, tt := range m.toasts {
-		if y >= m.height {
-			break
+		b, alpha, ok := m.toastBox(tt)
+		if !ok {
+			continue
 		}
 		d := m.toastRows(tt)
-		lw, n := d.lw, len(d.lines)
-		slide := min(max(tt.x.Pos, 0), 1)
-		x := m.width - m.edgeX() - lw + int(math.Round(tt.x.Pos*float64(lw+m.edgeX())))
-		alpha := 1 - slide
-		face := m.face(lw, n)
-		for row := range d.rows {
-			m.pad(x-1, y+row, lw+2, alpha)
-			d.rows[row].draw(face, 0, row)
+		hot := tt == m.toastHot
+		face := m.face(b.W, b.H)
+		ring := uv.Style{Fg: m.toastRing(tt.note.level, hot), Bg: m.theme.Surface}
+		m.perimeter(0, 0, b.W, b.H, func(px, py int, ch string) { m.put(face, px, py, ch, ring) })
+		if closeShows(b.W, false) {
+			m.paintClose(face, Box{W: b.W, H: b.H}, hot, flag(hot))
 		}
-		m.stamp(face, placed{x: x, y: y, w: lw, h: n, alpha: alpha})
-		y += n + toastGap - 1
+		for row := range d.rows {
+			d.rows[row].draw(face, 1+d.px, 1+d.py+row)
+		}
+		m.stamp(face, placed{x: b.X, y: b.Y, w: b.W, h: b.H, alpha: alpha})
 	}
 }
 
-// What the rows of a toast are drawn from besides its own text and level: the theme and the width of the screen it wraps to
+// toastRing returns a toast's border color: the frame line tinted by the level's color, brighter while the pointer is over the toast.
+func (m *Model) toastRing(level Level, hot bool) color.Color {
+	t := m.theme
+	_, fg := levelLook(level, t)
+	if t.Plain {
+		if hot {
+			return fg
+		}
+		return t.Steel
+	}
+	edge := t.Steel
+	if hot {
+		edge = t.SteelBright
+	}
+	return theme.Mix(edge, fg, 0.45)
+}
+
+// toastKey is a toast's drawing key besides its text and level: the theme and the screen's size, which set its text width, its inset and
+// whether its text fits.
 type toastKey struct {
-	look  uint64
-	width int
+	look          uint64
+	width, height int
 }
 
-// Rows of a toast as last drawn: its text wrapped, the columns it takes with its mark and edges, and the row each line draws
+// toastLook caches a toast's drawing: the key it was made for, its frame size, the inset inside its border, and one row per text line with
+// the mark and the text, as wide as every toast's text, or its chip's single row. A toast with no room on the screen has no size.
 type toastLook struct {
-	lines []string
-	lw    int
-	rows  []strip[toastKey]
+	key          toastKey
+	ok, chip     bool
+	w, h, px, py int
+	rows         []strip[toastKey]
 }
 
-// Rows of the toast at the width of the screen, wrapped and styled once for each theme and width: its mark leading the first, the rest
-// set in under it
+// toastRows returns the toast's rows at the screen's size, wrapped and styled once for each theme and size: its mark in its own column on
+// the first row, and the text beside it on every row. A screen too small for that frame gets the toast's chip, its mark alone in a frame
+// with the full inset, and the toast is not shown on a screen too small even for that.
 func (m *Model) toastRows(tt *toast) *toastLook {
-	key := toastKey{look: m.look, width: m.width}
+	key := toastKey{look: m.look, width: m.width, height: m.height}
 	d := &tt.drawn
-	if len(d.rows) > 0 && !d.rows[0].stale(key) {
+	if d.ok && d.key == key {
 		return d
 	}
+	d.ok, d.key = true, key
 	t := m.theme
 	base := lipgloss.NewStyle().Background(t.Surface)
-	glyph, fg := levelLook(tt.level, t)
-	d.lines = m.toastLines(tt.text)
-	width := 0
-	for _, line := range d.lines {
-		width = max(width, ansi.StringWidth(line))
-	}
-	mark := ansi.StringWidth(glyph) + 1
-	d.lw = 1 + mark + width + 1
-	d.rows = slices.Grow(d.rows[:0], len(d.lines))[:len(d.lines)]
-	for row, line := range d.lines {
-		lead := base.Render(strings.Repeat(" ", mark))
-		if row == 0 {
-			lead = base.Foreground(fg).Bold(true).Render(glyph) + base.Render(" ")
+	glyph, fg := levelLook(tt.note.level, t)
+	lead, textW := m.markLead(), m.noteWidth(0)
+	lines := m.noteLines(tt.note, textW)
+	d.px, d.py = m.insetX(), space.InsetY
+	d.w, d.h, d.chip = 2+2*d.px+lead+textW, 2+2*d.py+len(lines), false
+	if !m.toastFits(d.w, d.h) {
+		gw := ansi.StringWidth(glyph)
+		d.w, d.h, d.chip = 2+2*d.px+gw, 2+2*d.py+1, true
+		if !m.toastFits(d.w, d.h) {
+			d.w, d.h, d.rows = 0, 0, d.rows[:0]
+			return d
 		}
-		label := base.Render(" ") + lead + base.Foreground(t.Text).Render(line) + base.Render(strings.Repeat(" ", width-ansi.StringWidth(line)+1))
-		d.rows[row].set(m, key, label, d.lw)
+		d.rows = slices.Grow(d.rows[:0], 1)[:1]
+		d.rows[0].set(m, key, base.Foreground(fg).Bold(true).Render(glyph), gw)
+		return d
+	}
+	d.rows = slices.Grow(d.rows[:0], len(lines))[:len(lines)]
+	for row, line := range lines {
+		head := base.Render(strings.Repeat(" ", lead))
+		if row == 0 {
+			head = base.Foreground(fg).Bold(true).Render(glyph) + base.Render(strings.Repeat(" ", lead-ansi.StringWidth(glyph)))
+		}
+		label := head + base.Foreground(t.Text).Render(line) + base.Render(strings.Repeat(" ", max(textW-ansi.StringWidth(line), 0)))
+		d.rows[row].set(m, key, label, lead+textW)
 	}
 	return d
 }
 
-// Mark and color of a level, as the toasts and the readout show it
+// levelLook returns a level's mark and color, which the toasts, the tray, the bell and the readout show.
 func levelLook(level Level, t theme.Theme) (string, color.Color) {
 	switch level {
 	case Success:
@@ -1304,21 +1701,6 @@ func levelLook(level Level, t theme.Theme) (string, color.Color) {
 		return t.Glyphs.Fail, t.Alarm
 	}
 	return t.Glyphs.Info, t.Ice
-}
-
-// Text of a toast in the rows it takes, none wider than half the screen less its mark and edges
-func (m *Model) toastLines(text string) []string {
-	return strings.Split(ansi.Wordwrap(text, max(10, m.width/2)-4, ""), "\n")
-}
-
-// Pads a one row surface with a blank surface cell at each end
-func (m *Model) pad(x, y, w int, alpha float64) {
-	for _, cx := range []int{x, x + w - 1} {
-		if cx < 0 || cx >= m.width || y < barHeight || y >= m.height {
-			continue
-		}
-		m.ink(cx, y, uv.Cell{Content: " ", Width: 1, Style: uv.Style{Bg: m.theme.Surface}}, alpha)
-	}
 }
 
 // Visits every border cell clockwise from the top left corner with its box drawing character
@@ -1535,16 +1917,17 @@ func (m *Model) cursor() *tea.Cursor {
 	if c == nil {
 		return nil
 	}
-	r := m.contentRect(e, e.frame())
-	if r.W < minContentW || r.H < 1 {
+	f := e.frame()
+	if !m.shows(e, f) {
 		return nil
 	}
+	r := m.contentRect(f)
 	out := *c
-	out.X, out.Y = r.X+c.X, r.Y+barHeight+c.Y
+	out.X, out.Y = r.X+c.X, r.Y+barHeight+c.Y-e.over.shift()
 	if !r.contains(out.X, out.Y-barHeight) {
 		return nil
 	}
-	if s, on := m.sheetAt(e); on && e != m.overlay && s.cover.contains(out.X, out.Y-barHeight) {
+	if s, on := m.sheetAt(e); on && e != m.overlay && s.frame.contains(out.X, out.Y-barHeight) {
 		return nil
 	}
 	return &out
@@ -1613,19 +1996,26 @@ func (m *Model) frame() screen {
 
 func (screen) WidthMethod() uv.WidthMethod { return uv.WidthMethod(ansi.GraphemeWidth) }
 
-// Paints the buttons of the card into its bottom edge and records the columns each covers. The one enter presses is lit, and each names its
-// key after its label. In an edge too narrow for every button the first, which enter presses, and the last, the way out, stay while the
-// buttons between them go from the right. A button never shows without its key. When even one label is too wide the row slides to keep
-// the lit one in view, an arrow on each side that has more
+// paintHints paints the card's buttons into its bottom edge and records the columns each covers. The one enter presses is lit, and each
+// shows the key that presses it after its label (buttonKeys). In an edge too narrow for every button the first, which enter presses, and
+// the last, the way out, stay while the buttons between them go from the right. A button is never cut. When the remaining buttons are
+// still too wide, the row slides to keep the lit button visible, with an arrow on each side that has more, and a button too wide for the
+// row with no other button leaves the row empty.
 func (m *Model) paintHints(face screen, e *entry, x0, y, sx, w int) {
 	hints := hintsOf(e.card)
-	key := hintsKey{look: m.look, keys: m.keys.Version(), lang: lang.Version(), w: w, button: e.button, first: e.first, hovered: m.hover == e}
+	keyed := m.buttonKeys(e, hints)
+	var said strings.Builder
+	for _, k := range keyed {
+		said.WriteString(k.chord + "\x00")
+	}
+	key := hintsKey{look: m.look, keys: m.keys.Version(), lang: lang.Version(), w: w, button: e.button, first: e.first, hovered: m.hover == e,
+		keyed: said.String()}
 	if key.hovered {
 		key.hot = m.hintHot
 	}
 	c := &e.chrome.hints
 	if c.row.stale(key) || !slices.Equal(c.from, hints) {
-		m.layHints(c, hints, key)
+		m.layHints(c, hints, keyed, key)
 		c.from = append(c.from[:0], hints...)
 	}
 	e.buttons = append(e.buttons[:0], c.buttons...)
@@ -1639,13 +2029,146 @@ func (m *Model) paintHints(face screen, e *entry, x0, y, sx, w int) {
 	}
 }
 
+// buttonKey is the key that presses one of a card's buttons: the chord as a legend spells it, empty for a button without a key, and
+// whether the manager presses the button on that key itself, which it does for a number and for a key the card gave the button. The
+// keymap presses every other button through the action bound to the key.
+type buttonKey struct {
+	chord string
+	own   bool
+}
+
+// buttonDigits lists the number keys that buttons take, in the order they are given out.
+const buttonDigits = "1234567890"
+
+// buttonKeys returns the key that presses each of the card's buttons, in the hints' order. A button takes one key, and no two buttons of
+// a card take the same key. The key is the one its card gave it (Hint.Key), otherwise the first of enter, esc, y and n that its action is
+// bound to, otherwise that key of the second action that presses it (Hint.By). The first button takes enter when no action of the card's
+// own contexts does. A button still without a key on a window of the stage shows its action's own key, and every button left takes the
+// next free number. A dialog's and a sheet's buttons take only enter, esc, y, n and numbers. A button takes a key from the keymap only
+// while that key pressed now fires the button's action: the card binds the key to that action, or binds it to no action and does not
+// type it. A list's row button bound to enter shows no key while the list's open search bar has enter. While the card takes text
+// (TakesText), a number or a letter types, so no button takes one, and none takes a number under the open notification tray, because the
+// tray's buttons take the numbers.
+func (m *Model) buttonKeys(e *entry, hints []Hint) []buttonKey {
+	out := make([]buttonKey, len(hints))
+	texted := TakesText(e.card)
+	// The open tray's buttons take the numbers, so the window under it gives them up
+	typing := texted || m.tray.on
+	prompt := e.ws == nil || e.host != nil
+	used := map[string]bool{}
+	take := func(i int, chord string, own bool) bool {
+		if chord == "" || used[chord] {
+			return false
+		}
+		used[chord], out[i] = true, buttonKey{chord: chord, own: own}
+		return true
+	}
+	// The action that the card binds each key to now (bound), looked up once per key
+	binds := map[string]string{}
+	bound := func(chord string) string {
+		id, known := binds[chord]
+		if !known {
+			id = m.bound(e, keys.Press(chord))
+			binds[chord] = id
+		}
+		return id
+	}
+	// fires reports whether the key pressed now fires the action. The card binds the key to that action, or it binds the key to no action
+	// and does not type it, which leaves the key to the manager and the global keys
+	fires := func(chord, action string) bool {
+		if chord == "" {
+			return false
+		}
+		if id := bound(chord); id != "" {
+			return id == action
+		}
+		return !texted || keys.Press(chord).Text == ""
+	}
+	pressable := func(i int) bool { return hints[i].Action != "" && m.buttonLabel(hints[i]) != "" }
+	first := -1
+	for i := range hints {
+		if !pressable(i) {
+			continue
+		}
+		if first < 0 {
+			first = i
+		}
+		if given, ok := givenKey(hints[i].Key); ok && !typing && take(i, given, true) {
+			continue
+		}
+		if key := m.keys.Pressed(hints[i].Action); fires(key, hints[i].Action) && take(i, key, false) {
+			continue
+		}
+		// The card runs the button on a second action, so the key that the card binds to that action presses the button
+		if by := hints[i].By; by != "" {
+			if key := m.keys.Pressed(by); key != "" && bound(key) == by {
+				take(i, key, false)
+			}
+		}
+	}
+	if enter := keys.Format("enter"); first >= 0 && out[first].chord == "" && !raw(e.card) && bound(enter) == "" {
+		take(first, enter, false)
+	}
+	for i := range hints {
+		if !pressable(i) || out[i].chord != "" {
+			continue
+		}
+		if !prompt {
+			if key := m.keys.Display(hints[i].Action); fires(key, hints[i].Action) && take(i, key, false) {
+				continue
+			}
+		}
+		if typing {
+			continue
+		}
+		for _, digit := range buttonDigits {
+			if take(i, string(digit), true) {
+				break
+			}
+		}
+	}
+	return out
+}
+
+// givenKey returns the key a card gave its button as a legend spells it, and false for a key that a button can't take: any key other than
+// y, n and the numbers.
+func givenKey(key string) (string, bool) {
+	chord, err := keys.Parse(key)
+	if err != nil || chord != "y" && chord != "n" && !keys.Button(chord) {
+		return "", false
+	}
+	return keys.Format(chord), true
+}
+
+// pressed returns the action of the button that the key press presses through the manager: the button with the pressed number, or with
+// the pressed key that its card gave it. It reports false for any other key, and while the card's bottom edge shows no button.
+func (m *Model) pressed(target *entry, msg tea.KeyPressMsg) (string, bool) {
+	if len(target.buttons) == 0 {
+		return "", false
+	}
+	hints := hintsOf(target.card)
+	chords := keys.Chords(msg)
+	for i, k := range m.buttonKeys(target, hints) {
+		if !k.own {
+			continue
+		}
+		for _, chord := range chords {
+			if keys.Format(chord) == k.chord {
+				return hints[i].Action, true
+			}
+		}
+	}
+	return "", false
+}
+
 // What the buttons along the bottom edge of a card are drawn from besides the hints themselves: the theme, the keys and the language their
-// words come from, the width, the button in hand and the first in view, and the one under the pointer
+// words come from, the width, the button in hand and the first in view, the one under the pointer, and the key of each button
 type hintsKey struct {
 	look, keys, lang uint64
 	w, button, first int
 	hovered          bool
 	hot              string
+	keyed            string
 }
 
 // Buttons of a card as last laid out: the hints they were laid out for, the row they draw, the actions in order, the button in hand and
@@ -1658,20 +2181,21 @@ type laidHints struct {
 	spans         []hintSpan
 }
 
-// Lays the buttons of the hints out for the key: which show at the width, the one in hand and the row they draw
-func (m *Model) layHints(c *laidHints, hints []Hint, key hintsKey) {
+// layHints lays the hints' buttons out for the key: the buttons that show at the width, the selected button and the row they draw, each
+// button with its key from keyed. The row has a blank cell at each end and fits the edge between its corners and line cells.
+func (m *Model) layHints(c *laidHints, hints []Hint, keyed []buttonKey, key hintsKey) {
 	c.buttons, c.spans, c.button, c.first = c.buttons[:0], c.spans[:0], key.button, key.first
 	var labels, chords []string
-	for _, h := range hints {
+	for i, h := range hints {
 		if label := m.buttonLabel(h); label != "" {
 			labels = append(labels, label)
-			chords = append(chords, m.keys.Reach(h.Action))
+			chords = append(chords, keyed[i].chord)
 			c.buttons = append(c.buttons, h.Action)
 		}
 	}
 	// The buttons share the edge less its corners and the blank at either end of the row
 	room := key.w - 2*edgeLead - 2
-	if len(labels) == 0 || room < minTitleW {
+	if len(labels) == 0 || room <= 0 {
 		c.buttons = c.buttons[:0]
 		c.row.set(m, key, "", 0)
 		return
@@ -1679,7 +2203,7 @@ func (m *Model) layHints(c *laidHints, hints []Hint, key hintsKey) {
 	if c.button >= len(labels) {
 		c.button = 0
 	}
-	// Cells a button takes: its label and its key, if it has one, with a space at either end
+	// span returns a button's width: its label and its key, if the button has a key, with a blank at each end
 	span := func(i int) int {
 		width := ansi.StringWidth(labels[i]) + 2
 		if chords[i] != "" {
@@ -1687,16 +2211,16 @@ func (m *Model) layHints(c *laidHints, hints []Hint, key hintsKey) {
 		}
 		return width
 	}
-	keyed := 0
+	total := 0
 	for i := range labels {
-		keyed += span(i)
+		total += span(i)
 	}
-	// Too narrow for every button: the buttons between the first and the last go from the right until the row fits, the one in hand
-	// moving with what stays
-	if n := len(labels); keyed > room {
+	// When the row is too narrow for every button, the buttons between the first and the last are dropped from the right until the row
+	// fits, and the selected button moves with the rest
+	if n := len(labels); total > room {
 		at := c.button
-		for i := n - 2; i >= 1 && keyed > room; i-- {
-			keyed -= span(i)
+		for i := n - 2; i >= 1 && total > room; i-- {
+			total -= span(i)
 			labels, chords, c.buttons = slices.Delete(labels, i, i+1), slices.Delete(chords, i, i+1), slices.Delete(c.buttons, i, i+1)
 			switch {
 			case at == i:
@@ -1709,22 +2233,25 @@ func (m *Model) layHints(c *laidHints, hints []Hint, key hintsKey) {
 	}
 	n := len(labels)
 	first, last := min(c.first, c.button), 0
+	backW, forwardW := ansi.StringWidth(m.theme.Glyphs.Back)+1, ansi.StringWidth(m.theme.Glyphs.Forward)+1
 	for {
 		used := 0
 		if first > 0 {
-			used = 2
+			used = backW
 		}
 		for last = first; last < n; last++ {
 			more := 0
 			if last+1 < n {
-				more = 2
+				more = forwardW
 			}
 			if width := span(last); used+width+more <= room {
 				used += width
 			} else if last == first {
-				labels[last] = ansi.Truncate(labels[last], max(room-used-more-2, 1), ellipsis)
-				last++
-				break
+				// A button shows whole with its key and its blanks or not at all, so a button too wide for the row on its own leaves the row
+				// without any buttons
+				c.buttons, c.spans = c.buttons[:0], c.spans[:0]
+				c.row.set(m, key, "", 0)
+				return
 			} else {
 				break
 			}
@@ -1745,8 +2272,9 @@ func (m *Model) layHints(c *laidHints, hints []Hint, key hintsKey) {
 	sb.WriteString(base.Render(" "))
 	arrow := func(glyph string, to int) {
 		sb.WriteString(dim.Render(glyph))
-		c.spans = append(c.spans, hintSpan{x0: col, x1: col + 2, id: buttonAt + strconv.Itoa(to)})
-		col += 2
+		w := ansi.StringWidth(glyph)
+		c.spans = append(c.spans, hintSpan{x0: col, x1: col + w, id: buttonAt + strconv.Itoa(to)})
+		col += w
 	}
 	if first > 0 {
 		arrow(t.Glyphs.Back+" ", first-1)
@@ -1798,7 +2326,7 @@ func (m *Model) buttonLabel(h Hint) string {
 // right corner with the border between them, and records the spans a click fires. A card with a footer names the keys that matter in it
 // itself, so no legend is painted over it
 func (m *Model) paintFooter(face screen, e *entry, line FooterLine, sx, w, h int) {
-	e.hints = e.hints[:0]
+	e.hints, e.buttons = e.hints[:0], e.buttons[:0]
 	room := footerRoom(w)
 	c := &e.chrome.footer
 	key := footerKey{look: m.look, left: line.Left, right: line.Right, room: room}
@@ -1842,7 +2370,7 @@ func footerOf(c Card) (Footer, bool) {
 // keeps the buttons
 func footerLine(c Card, room int) (FooterLine, bool) {
 	f, ok := footerOf(c)
-	if !ok || room < minTitleW {
+	if !ok || room <= 0 {
 		return FooterLine{}, false
 	}
 	line := f.Footer(room)
@@ -1860,57 +2388,77 @@ func lineOf(c Card) (Line, bool) {
 	return Line{}, false
 }
 
+// holderOf returns the card that shows its line's facts in its content, the shown tab for a tab group. It returns false when the card
+// shows its facts only on the edge.
+func holderOf(c Card) (FactsHolder, bool) {
+	if g, grouped := c.(*Tabs); grouped {
+		return holderOf(g.current())
+	}
+	h, ok := c.(FactsHolder)
+	return h, ok
+}
+
+// lineFits reports whether the line's doing text, all the line's facts and the title's longest form fit whole together within room columns
+// on the entry's top edge, each piece with its blanks and edgeGap line cells between the title and the line. A line without facts fits.
+func (m *Model) lineFits(e *entry, l Line, forms []string, room int) bool {
+	if len(l.Facts) == 0 {
+		return true
+	}
+	lw := lineWidth(l, len(l.Facts))
+	if widths := e.chrome.named(m, forms); len(widths) > 0 && widths[0] > 0 {
+		return widths[0]+edgeGap+lw <= room
+	}
+	return lw <= room
+}
+
 // What the line of a card's top edge is drawn from
 type lineKey struct {
-	look         uint64
-	doing, facts string
-	keep, room   int
-	title        int
-	lit          float64
+	look                 uint64
+	doing, facts, titles string
+	room                 int
+	lit                  float64
 }
 
-// Line of a top edge as last fitted: the facts it shows, the columns it leaves the title, whether its doing text was cut, and its drawing
+// laidLine is a top edge line as last fitted: the facts it shows, the title form that shows beside it, and its drawn row. The form is -1
+// when no form shows.
 type laidLine struct {
-	shown, title int
-	cut          bool
-	row          strip[lineKey]
+	shown, form int
+	row         strip[lineKey]
 }
 
-// paintLine fits the line into room columns beside the title and draws it ending at column end of the face: doing first, then the facts
-// that fit whole, the least important left out first and the title giving way before the first Keep do, "..." after the line when any is
-// left out. It records where a click fires the line's action, and returns the columns the title keeps.
-func (m *Model) paintLine(face screen, e *entry, l Line, title string, room, end, sx int, lit float64) int {
-	full := e.chrome.named(m, title)
-	key := lineKey{look: m.look, doing: l.Doing, facts: strings.Join(l.Facts, "\x00"), keep: l.Keep, room: room, title: full, lit: lit}
+// paintLine fits the line into room columns beside the title and draws it ending at column end of the face (fitLine): doing with every fact
+// beside the title's longest form when they all fit, otherwise doing beside the longest title form that fits and no fact. A click on the
+// line's facts opens every fact. A line with a doing text too wide for the room, with its blanks, is left out and leaves the room to the
+// title. It records where a click fires the line's action, and returns the title form that shows and the columns it keeps.
+func (m *Model) paintLine(face screen, e *entry, l Line, forms []string, room, end, sx int, lit float64) (string, int) {
+	widths := e.chrome.named(m, forms)
+	key := lineKey{look: m.look, doing: l.Doing, facts: strings.Join(l.Facts, "\x00"), room: room, titles: strings.Join(forms, "\x00"), lit: lit}
 	c := &e.chrome.line
 	if c.row.stale(key) {
-		c.shown, c.title = fitLine(l, full, room)
-		var text string
-		text, c.cut = m.lineText(l, c.shown, room)
+		c.shown, c.form = fitLine(l, widths, room)
+		text := m.lineText(l, c.shown, room)
 		c.row.set(m, key, text, ansi.StringWidth(text))
+	}
+	title, kept := "", room
+	if c.form >= 0 && c.form < len(forms) {
+		title, kept = forms[c.form], widths[c.form]
 	}
 	e.lineX0, e.lineX1, e.lineAction = 0, 0, ""
 	if c.row.width == 0 {
-		return room
+		return title, room
 	}
 	at := end - c.row.width
 	c.row.draw(face, at, 0)
-	if l.Action != "" && (len(l.Facts) > 0 || c.cut) {
+	if l.Action != "" && c.shown > 0 {
 		e.lineX0, e.lineX1, e.lineAction = sx+at, sx+at+c.row.width, l.Action
 	}
-	return c.title
+	return title, kept
 }
 
-// Separator of the parts of a top edge line, and its mark of facts left out
-const (
-	lineSep  = " · "
-	lineMore = " ..."
-)
+// lineSep separates the parts of a top edge line.
+const lineSep = " · "
 
-// ellipsis ends any text the window manager cuts short.
-const ellipsis = "..."
-
-// Columns the line takes with n facts shown, a blank either side
+// lineWidth returns the columns that the line takes with n facts shown, a blank at each end. A line without text takes 0 columns.
 func lineWidth(l Line, n int) int {
 	w, parts := 2, 0
 	if l.Doing != "" {
@@ -1924,39 +2472,57 @@ func lineWidth(l Line, n int) int {
 		w += ansi.StringWidth(f)
 		parts++
 	}
-	if n < len(l.Facts) {
-		w += len(lineMore)
+	if parts == 0 {
+		return 0
 	}
 	return w
 }
 
-// How many facts show whole and the columns the title keeps, 0 for none: the least important facts go first while more than Keep show,
-// then the title shrinks and goes, then the rest of the facts
-func fitLine(l Line, title, room int) (shown, keep int) {
+// fitLine returns how many facts show, all of them or none, and which title form shows beside the line, with the title forms' widths given
+// longest first. The form is -1 when no form shows. The facts show only beside the title's longest form, or on an edge without a title,
+// when doing and all the facts fit whole there with it (Model.lineFits). Otherwise no fact shows, and doing takes the room beside the
+// longest form that fits with it. A doing text too wide for the room leaves the line out, and the title takes the widest form that fits
+// the room alone. No single fact is ever left out, so the facts never show some and hide others.
+func fitLine(l Line, titles []int, room int) (shown, form int) {
 	fits := func(n, tw int) bool {
-		if tw == 0 {
-			return lineWidth(l, n) <= room
+		lw := lineWidth(l, n)
+		switch {
+		case tw == 0:
+			return lw <= room
+		case lw == 0:
+			return tw <= room
 		}
-		return tw+edgeGap+lineWidth(l, n) <= room
+		return tw+edgeGap+lw <= room
 	}
-	n := len(l.Facts)
-	for n > l.Keep && !fits(n, title) {
-		n--
+	if !fits(0, 0) {
+		for i, tw := range titles {
+			if tw > 0 && tw <= room {
+				return 0, i
+			}
+		}
+		return 0, -1
 	}
-	tw := title
-	if !fits(n, tw) {
-		if tw = room - edgeGap - lineWidth(l, n); tw < minTitleW {
-			tw = 0
+	if all := len(l.Facts); all > 0 {
+		switch {
+		case len(titles) == 0 || titles[0] == 0:
+			if fits(all, 0) {
+				return all, -1
+			}
+		case fits(all, titles[0]):
+			return all, 0
 		}
 	}
-	for n > 0 && !fits(n, tw) {
-		n--
+	for i, tw := range titles {
+		if tw > 0 && fits(0, tw) {
+			return 0, i
+		}
 	}
-	return n, tw
+	return 0, -1
 }
 
-// Text of the line with n facts, and whether the doing text was cut, which happens only when it alone runs past the room
-func (m *Model) lineText(l Line, n, room int) (string, bool) {
+// lineText returns the line's text with n facts and a blank at each end, and an empty text when the line has nothing to say or does not
+// fit whole within room, which happens only when the doing text on its own is wider than the room.
+func (m *Model) lineText(l Line, n, room int) string {
 	t := m.theme
 	base := lipgloss.NewStyle().Background(t.Surface)
 	var parts []string
@@ -1964,19 +2530,11 @@ func (m *Model) lineText(l Line, n, room int) (string, bool) {
 		parts = append(parts, l.Doing)
 	}
 	parts = append(parts, l.Facts[:n]...)
-	if len(parts) == 0 {
-		return "", false
+	if len(parts) == 0 || lineWidth(l, n) > room {
+		return ""
 	}
 	sep := base.Foreground(t.Steel).Render(strings.TrimSpace(lineSep))
-	text := strings.Join(parts, base.Render(" ")+sep+base.Render(" "))
-	if n < len(l.Facts) {
-		text += base.Foreground(t.TextDim).Render(lineMore)
-	}
-	cut := ansi.StringWidth(text)+2 > room
-	if cut {
-		text = ansi.Truncate(text, max(room-2, 0), ellipsis)
-	}
-	return base.Render(" ") + text + base.Render(" "), cut
+	return base.Render(" ") + strings.Join(parts, base.Render(" ")+sep+base.Render(" ")) + base.Render(" ")
 }
 
 // What the footer of a card is drawn from
@@ -1992,14 +2550,18 @@ type laidFooter struct {
 	left, right strip[footerKey]
 }
 
-// Cuts the two parts of a footer to the room and draws each with a blank of the surface at either end, every cell its text leaves without
-// a background given the surface, so the part reads as one with the frame. The column a wide character covers past its first keeps
-// nothing of its own, so the character stays whole
+// layFooter fits the two parts of a footer into the room, each whole or left out, the left part first, and draws each with a surface
+// blank at either end. Every cell its text leaves without a background is given the surface, so the part blends with the frame.
 func (m *Model) layFooter(c *laidFooter, key footerKey) {
 	t := m.theme
-	left := ansi.Truncate(key.left, key.room, "")
+	left, right := key.left, key.right
+	if ansi.StringWidth(left) > key.room {
+		left = ""
+	}
 	c.lw = ansi.StringWidth(left)
-	right := ansi.Truncate(key.right, max(key.room-c.lw, 0), "")
+	if ansi.StringWidth(right) > key.room-c.lw {
+		right = ""
+	}
 	c.rw = ansi.StringWidth(right)
 	pad := lipgloss.NewStyle().Background(t.Surface).Render(" ")
 	surfaced := func(s *strip[footerKey], text string) {

@@ -1,5 +1,5 @@
-// The words of the switches of the terminal app: what each word typed after the slash word of a switch makes of the value it holds, the
-// values each takes, and the spinner each busy indicator turns
+// Package toggle has the words for the terminal app's switches: the value that each word typed after a switch's slash command sets, the
+// values each switch accepts, and the spinner frames for each busy indicator.
 package toggle
 
 import (
@@ -9,8 +9,8 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// Turns a switch on or off by the word typed after its slash word: nothing and toggle turn it over, on and off say which, as alpha's
-// switches take them. false for any other word
+// Flag turns a switch on or off by the word typed after its slash command, the way alpha's switches read it: no word and toggle flip it,
+// and on and off set it. Any other word returns false.
 func Flag(word string, now bool) (bool, bool) {
 	switch strings.ToLower(strings.TrimSpace(word)) {
 	case "", "toggle":
@@ -23,17 +23,17 @@ func Flag(word string, now bool) (bool, bool) {
 	return now, false
 }
 
-// Words alpha's /mouse takes for each tracking of the mouse: on and its kin for every move, the clicks and the wheel alone for the others,
-// which a terminal reports as one mode
+// mouseWords maps the words that alpha's /mouse accepts to mouse tracking modes: on and its synonyms track every move, and the other words
+// track only the clicks and the wheel, which a terminal reports as one mode.
 var mouseWords = map[string]string{"all": wm.MouseAll, "any": wm.MouseAll, "full": wm.MouseAll, "on": wm.MouseAll, "button": wm.MouseClicks,
 	"buttons": wm.MouseClicks, "click": wm.MouseClicks, "clicks": wm.MouseClicks, "scroll": wm.MouseClicks, "wheel": wm.MouseClicks,
 	"off": wm.MouseOff}
 
-// Words /mouse offers, in the order its usage names them
+// MouseWords has the words that /mouse offers, in its usage order.
 var MouseWords = []string{"on", "off", "toggle", "wheel", "buttons", "all"}
 
-// Tracking of the mouse the word asks for: nothing and toggle turn it off, or to every move when it is off. false for a word /mouse does
-// not take
+// Mouse returns the mouse tracking that the word requests: no word and toggle turn tracking off, or on for every move when it is off. It
+// returns false when /mouse does not accept the word.
 func Mouse(word, now string) (string, bool) {
 	word = strings.ToLower(strings.TrimSpace(word))
 	if word == "" || word == "toggle" {
@@ -49,19 +49,18 @@ func Mouse(word, now string) (string, bool) {
 	return next, true
 }
 
-// Where the status line of a window sits: as dials on the bar at the top of the terminal, on the bottom edge of the window's own frame, or
-// nowhere
+// A window's status line shows as dials on the bar at the top of the terminal, on the bottom edge of the window's frame, or nowhere.
 const (
 	StatusTop    = "top"
 	StatusBottom = "bottom"
 	StatusOff    = "off"
 )
 
-// Words /statusbar offers
+// StatusWords has the words that /statusbar offers.
 var StatusWords = []string{"on", "off", "top", "bottom", "toggle"}
 
-// Place of the status line the word asks for, as alpha's /statusbar takes it: nothing and toggle turn it off, or on at the top when it is
-// off. On is the top. false for a word it does not take
+// StatusBar returns the status line's position that the word requests, the way alpha's /statusbar reads it: no word and toggle turn the
+// status line off, or on at the top when it is off, and on means the top. It returns false when /statusbar does not accept the word.
 func StatusBar(word, now string) (string, bool) {
 	switch strings.ToLower(strings.TrimSpace(word)) {
 	case "", "toggle":
@@ -79,18 +78,19 @@ func StatusBar(word, now string) (string, bool) {
 	return now, false
 }
 
-// How close the transcript of a window is set: a blank row between its parts and inside them, between its parts alone, or none at all
+// A window's transcript density sets a blank row between its parts and inside them, only between its parts, or nowhere.
 const (
 	DensityComfortable = "comfortable"
 	DensityCompact     = "compact"
 	DensityDense       = "dense"
 )
 
-// Densities from the most room to the least
+// Densities has the densities from the roomiest to the tightest.
 var Densities = []string{DensityComfortable, DensityCompact, DensityDense}
 
-// Density the word asks for, as alpha's /density takes it: nothing and toggle go from comfortable to compact and from any other back,
-// on is compact, off comfortable, and a density by its name. false for a word it does not take
+// Density returns the density that the word requests, the way alpha's /density reads it: no word and toggle go from comfortable to
+// compact and from any other density back to comfortable, on means compact, off means comfortable, and a density's name selects it. It
+// returns false when /density does not accept the word.
 func Density(word, now string) (string, bool) {
 	switch word = strings.ToLower(strings.TrimSpace(word)); word {
 	case "", "toggle":
@@ -109,8 +109,8 @@ func Density(word, now string) (string, bool) {
 	return now, false
 }
 
-// Which tool calls get a line in a transcript: none, one when the tool changes, every call, or every call open with all it was given and
-// all it answered
+// A transcript hides tool calls, shows a line when the tool changes, shows a line per call, or opens every call with its full input and
+// output.
 const (
 	ProgressOff     = "off"
 	ProgressNew     = "new"
@@ -118,11 +118,11 @@ const (
 	ProgressVerbose = "verbose"
 )
 
-// Tool lines in the order /verbose goes through them
+// Progresses has the tool line settings in the order that /verbose cycles through them.
 var Progresses = []string{ProgressOff, ProgressNew, ProgressAll, ProgressVerbose}
 
-// Tool lines the word asks for: nothing goes on to the next of them, after verbose back to off, as alpha's /verbose does, and one by its
-// name. false for a word it does not take
+// Progress returns the tool line setting that the word requests: no word moves to the next setting, and after verbose back to off, like
+// alpha's /verbose, and a setting's name selects it. It returns false when /verbose does not accept the word.
 func Progress(word, now string) (string, bool) {
 	word = strings.ToLower(strings.TrimSpace(word))
 	if word == "" {
@@ -134,8 +134,8 @@ func Progress(word, now string) (string, bool) {
 	return now, false
 }
 
-// How much of the agent's work a transcript shows, alpha's detail levels: replies alone, each call a folded line, calls and reasoning
-// open, every call with its whole input and output. Custom once its parts were set one by one
+// A transcript's detail level, from alpha's levels, sets how much of the agent's work it shows: only replies, each call as a folded line,
+// calls and reasoning open, or every call with its full input and output. The level is custom after its parts were set one by one.
 const (
 	DetailMinimal    = "minimal"
 	DetailNormal     = "normal"
@@ -144,10 +144,10 @@ const (
 	DetailCustom     = "custom"
 )
 
-// Detail levels /detail takes, the least shown first
+// Details has the levels that /detail accepts, from the least shown to the most.
 var Details = []string{DetailMinimal, DetailNormal, DetailDetailed, DetailEverything}
 
-// How the reasoning of a transcript shows: not at all, folded to a line, or open
+// A transcript's reasoning shows hidden, folded to a line, or open.
 const (
 	FoldHidden = "hidden"
 	FoldFolded = "folded"
@@ -156,16 +156,16 @@ const (
 	FoldDetail = "detail"
 )
 
-// Word after /detail that keeps the level to the session it was typed in rather than the profile's settings
+// SessionScope is the word after /detail that applies the level to the current session instead of the profile's settings.
 const SessionScope = "--session"
 
-// What a detail level sets: the tool lines, how reasoning shows, and whether calls and their results open
+// Preset is the set of parts that a detail level sets: the tool lines, the reasoning's display, and whether calls and their results open.
 type Preset struct {
 	Progress, Reasoning string
 	Open                bool
 }
 
-// Parts each detail level sets, alpha's presets
+// presets has the parts that each detail level sets, from alpha's presets.
 var presets = map[string]Preset{
 	DetailMinimal:    {Progress: ProgressOff, Reasoning: FoldHidden},
 	DetailNormal:     {Progress: ProgressAll, Reasoning: FoldFolded},
@@ -173,13 +173,13 @@ var presets = map[string]Preset{
 	DetailEverything: {Progress: ProgressVerbose, Reasoning: FoldOpen, Open: true},
 }
 
-// Parts the detail level sets, false for custom and any other word
+// The Of function returns the parts that the detail level sets, and false when the level is custom or any other word.
 func Of(level string) (Preset, bool) {
 	preset, ok := presets[level]
 	return preset, ok
 }
 
-// Detail level the parts spell, custom when they spell none
+// Level returns the detail level that the parts match, and custom when they do not match any level.
 func Level(parts Preset) string {
 	for _, level := range Details {
 		if presets[level] == parts {
@@ -189,8 +189,8 @@ func Level(parts Preset) string {
 	return DetailCustom
 }
 
-// Level and scope the words after /detail ask for: a level by its name, or none to say the one in force, and --session for this session alone,
-// in either order. false for any other word or a second level
+// Detail returns the level and the scope that the words after /detail request: a level's name, or no level to show the current level, and
+// --session to apply it only to this session, in either order. Any other word, or a second level, returns false.
 func Detail(words string) (level string, session, ok bool) {
 	for _, word := range strings.Fields(strings.ToLower(words)) {
 		switch {
@@ -205,17 +205,18 @@ func Detail(words string) (level string, session, ok bool) {
 	return level, session, true
 }
 
-// Busy indicators: the braille wheel of the style worn, the phases of the moon, or plain strokes
+// A busy indicator is the current style's braille wheel, the moon's phases, or plain strokes.
 const (
 	IndicatorUnicode = "unicode"
 	IndicatorEmoji   = "emoji"
 	IndicatorASCII   = "ascii"
 )
 
-// Busy indicators /indicator takes
+// Indicators has the busy indicators that /indicator accepts.
 var Indicators = []string{IndicatorUnicode, IndicatorEmoji, IndicatorASCII}
 
-// Busy indicator the word asks for: nothing goes on to the next, and one by its name. false for any other word
+// Indicator returns the busy indicator that the word requests: no word moves to the next indicator, and an indicator's name selects it.
+// Any other word returns false.
 func Indicator(word, now string) (string, bool) {
 	word = strings.ToLower(strings.TrimSpace(word))
 	if word == "" {
@@ -227,8 +228,8 @@ func Indicator(word, now string) (string, bool) {
 	return now, false
 }
 
-// Frames a spinner turns through for the busy indicator, nil for the wheel of the style worn: the moon's phases each held for two
-// frames, as alpha turns them at half the pace, and four strokes
+// Spinner returns the spinner frames for the busy indicator: the moon's phases, each shown for two frames, because alpha turns them at half
+// the pace, or four strokes. It returns nil when the indicator is the current style's wheel.
 func Spinner(indicator string) []string {
 	switch indicator {
 	case IndicatorEmoji:

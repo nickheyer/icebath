@@ -113,7 +113,7 @@ func lobeEntry(a lobeAgent) Meta {
 	if identifier == "" {
 		identifier = strings.ReplaceAll(strings.ToLower(a.title()), " ", "-")
 	}
-	return lobeMetaOf(a, identifier, strs.Head(string(a.about().Description), 200))
+	return lobeMetaOf(a, identifier, string(a.about().Description))
 }
 
 // Agents whose title, description or tags hold the query
@@ -182,7 +182,10 @@ func lobeSkill(a lobeAgent) string {
 	if role == "" {
 		role = "(No system role defined)"
 	}
-	fm := []string{"---", "name: " + identifier, "description: " + strs.Head(description, 500), "metadata:", "  icebath:",
+	// The front matter's description can't be split, so one over the Agent Skills limit of 1,024 characters is cut there. It is written
+	// as a JSON string, which YAML reads as a quoted string. The body has the full description
+	quoted, _ := json.Marshal(strs.Fit(strs.Line(description), 1024, "..."))
+	fm := []string{"---", "name: " + identifier, "description: " + string(quoted), "metadata:", "  icebath:",
 		"    tags: [" + strings.Join(about.Tags, ", ") + "]", "  lobehub:", "    source: lobehub", "---"}
 	body := []string{"# " + title, "", description, "", "## Instructions", "", role}
 	return strings.Join(fm, "\n") + "\n\n" + strings.Join(body, "\n") + "\n"

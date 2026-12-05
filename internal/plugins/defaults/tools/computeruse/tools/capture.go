@@ -40,7 +40,8 @@ import (
 const (
 	// Smallest side of a screenshot providers take
 	minImageSide = 8
-	// Characters of a label the result shows
+	// Characters of a label the result shows the model, its budget for a screen of many elements: a longer label is marked
+	// label_truncated, and the full elements go to a file the result names
 	maxLabel = 120
 	// Files of each cache kept, the oldest pruned
 	maxCacheFiles = 20
@@ -140,7 +141,8 @@ func element(e cua.Element) map[string]any {
 	return out
 }
 
-// A line of the summary for each element up to the most, then how many more there are
+// lines returns a summary line for each element up to the most, then how many more there are and how to narrow the capture. Each line's
+// label keeps 60 characters with "..." for the model's budget, because the elements beside the summary have the full label.
 func lines(elements []cua.Element, most int) []string {
 	var out []string
 	for i, e := range elements {
@@ -148,7 +150,7 @@ func lines(elements []cua.Element, most int) []string {
 			out = append(out, fmt.Sprintf("  ... +%d more (call capture with app= to narrow)", len(elements)-most))
 			break
 		}
-		line := fmt.Sprintf("  #%d %s '%s' ", e.Index, e.Role, strs.Head(strings.ReplaceAll(e.Label, "\n", " "), 60))
+		line := fmt.Sprintf("  #%d %s '%s' ", e.Index, e.Role, strs.Clip(strings.ReplaceAll(e.Label, "\n", " "), 60))
 		if unknownBounds(e.Bounds) {
 			line += "@ bounds-unknown (click by element index)"
 		} else {

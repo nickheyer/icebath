@@ -17,7 +17,7 @@ func Register(srv *server.Server, host *api.API) {
 	srv.Register(&service{api: host})
 }
 
-// Programs reach the agent over routes of the API's own, so it mounts no service
+// Mount does nothing: programs reach the agent through the API's own routes, so the API does not mount any service.
 func (s *service) Mount(*connect.Server) {}
 
 // Serves the routes of the API beside the services, under the key of the profile a request names but for those open to anyone

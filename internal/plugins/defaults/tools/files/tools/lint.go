@@ -318,14 +318,14 @@ func (o *ops) lint(path string, content *string) *lintResult {
 	}
 	if result.code != 0 && unusableLinter(program, result.output) {
 		cleaned := strings.TrimSpace(term.StripANSI(result.output))
-		line := strs.Head(cleaned, 120)
+		line := cleaned
 		for _, l := range diff.Split(cleaned) {
 			if t := strings.TrimSpace(l); t != "" {
 				line = t
 				break
 			}
 		}
-		return &lintResult{ok: true, skipped: true, message: program + " not usable: " + strs.Head(line, 200)}
+		return &lintResult{ok: true, skipped: true, message: program + " not usable: " + line}
 	}
 	return &lintResult{ok: result.code == 0, output: strings.TrimSpace(result.output)}
 }

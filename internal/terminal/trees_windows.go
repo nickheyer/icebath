@@ -146,7 +146,7 @@ func bornOf(process windows.Handle) int64 {
 	return created.Nanoseconds()
 }
 
-// Keeps the tree under its root's pid, closing first the trees no process is left in
+// keepTree saves the tree under its root's pid, after it closes the trees that have no processes left
 func keepTree(pid int, t *tree) {
 	trees.Lock()
 	defer trees.Unlock()
@@ -180,7 +180,7 @@ func adoptLocked(pid int) (*tree, error) {
 	return t, nil
 }
 
-// Closes the trees no process is left in, which nothing can join again. The caller holds the lock of the trees
+// pruneTreesLocked closes the trees that have no processes left, which no process can join again. The caller holds the trees' lock
 func pruneTreesLocked() {
 	for pid, t := range trees.held {
 		if n, err := jobActive(t.job); err == nil && n == 0 {

@@ -49,7 +49,7 @@ func autoprune(kit *tui.Kit, settings configv1connect.ConfigServiceClient, argum
 	case "later":
 		return keep(kit, settings, sessionsconfig.PruneAsk, strconv.Quote(sessions.Later(time.Now())), "icebath asks again in a week if the disk is still low.")
 	}
-	return kit.WM.Toast("/autoprune takes on, off or later.", wm.Warn, wm.DefaultToastTTL)
+	return kit.WM.Toast(strings.TrimSpace(argument)+" is not an option for /autoprune. Give on, off or later.", wm.Warn, wm.DefaultToastTTL)
 }
 
 // Saves a setting as its row in Settings does, saying what that row says, or told when given
@@ -63,7 +63,7 @@ func keep(kit *tui.Kit, settings configv1connect.ConfigServiceClient, key, value
 				now = response.GetSetting()
 				told = now.GetTitle() + " is now " + now.GetShown() + "."
 				if now.GetApply() == configv1.Apply_APPLY_RESTART {
-					told += " Takes effect after icebath restarts."
+					told = now.GetTitle() + " is now " + now.GetShown() + ", effective after icebath restarts."
 				}
 			}
 		}

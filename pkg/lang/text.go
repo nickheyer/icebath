@@ -140,11 +140,11 @@ func said(l *Language, args []any) []any {
 	return out
 }
 
-// Format with the arguments, %w written as %v since what an error wraps is said already, and every percent sign that starts no
-// placeholder written as fmt writes one, so "70% of" says 70% of in English and in every language's own words for it. A format is given
-// only the arguments up to the last its placeholders take, those its widths and precisions are read from among them, so a form that leaves
-// the last ones out, such as the form of a plural that says no count (Arabic's for one and two), says no more than its words rather than
-// fmt's mark of an argument too many
+// formatted formats the arguments. It writes %w as %v because the message already has the wrapped error's text, and writes every percent
+// sign that does not start a placeholder the way fmt writes a literal percent, so "70% of" stays 70% of in English and in every language's
+// translation. The format gets only the arguments up to the last argument that its placeholders use, including those that its widths and
+// precisions read, so a form that leaves out the last arguments, such as a plural form without a count (Arabic's forms for one and two),
+// shows only its words instead of fmt's extra-argument mark
 func formatted(format string, args []any) string {
 	most := 0
 	format = rewritten(format, func(found percent) string {
@@ -173,8 +173,8 @@ type Error struct {
 	wrapped []error
 }
 
-// An error a user reads, a whole sentence that says what happened and what to do, written as fmt.Errorf writes one: each %w wraps the
-// error given for it, which errors.Is and errors.As then find
+// Errorf returns an error for the user: a full sentence that says what happened and what to do, formatted like fmt.Errorf. Each %w wraps
+// its argument, which errors.Is and errors.As then find
 func Errorf(english string, args ...any) error {
 	e := &Error{text: T(english, args...)}
 	for _, verb := range Verbs(english) {

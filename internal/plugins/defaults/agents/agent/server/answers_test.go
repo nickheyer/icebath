@@ -18,7 +18,7 @@ func TestTheAgentAnswersForTheAPI(t *testing.T) {
 	answers := agent.Answers()
 	// The model the agent of the profile answers with while nothing names another
 	if name, model := answers.Main(cfg.In("default")); name != "acme" || model != "a1" {
-		t.Errorf("the profile answers with %q of %q", model, name)
+		t.Errorf("the profile answers with model %q from provider %q", model, name)
 	}
 	kept := func() *sessionsv1.Session {
 		t.Helper()

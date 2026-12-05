@@ -34,7 +34,7 @@ func (u uses) Checks(*config.Config) []doctor.Check {
 		{Name: "extensions.unused", Title: "Grants extensions do not use", Area: doctor.AreaExtensions, Order: 36, Run: u.unused},
 		{Name: "extensions.answers", Title: "Extensions that do not answer", Area: doctor.AreaExtensions, Order: 37, Run: u.answers},
 		{Name: "extensions.settings", Title: "Extension settings", Area: doctor.AreaExtensions, Order: 38, Run: u.settings},
-		{Name: "extensions.declared", Title: "What extensions declare", Area: doctor.AreaExtensions, Order: 39, Run: u.declared},
+		{Name: "extensions.declared", Title: "Extension manifests", Area: doctor.AreaExtensions, Order: 39, Run: u.declared},
 	}
 }
 
@@ -48,9 +48,9 @@ func off(cfg *config.Config, host *extensions.Extensions, name, title string) fu
 	}
 }
 
-// Each extension's pin against the catalog read now: one the catalog pulled, by name or repository. One it no longer lists, which gets no
-// update. One that can't run here any more. One whose tier changed since it was installed. One installed at a commit the catalog did not
-// review
+// pins checks each extension's pin against the current catalog. It reports an extension that the catalog pulled, by name or repository, one
+// that the catalog no longer lists, which then stays without updates, one that can no longer run here, one with a tier that changed since
+// it was installed, and one installed at a commit the catalog did not review.
 func (u uses) pins(ctx context.Context, cfg *config.Config) ([]doctor.Finding, error) {
 	host := u.extensions
 	entries, removed, err := host.Offered(ctx, cfg, true)
@@ -96,15 +96,15 @@ func (u uses) pins(ctx context.Context, cfg *config.Config) ([]doctor.Finding, e
 				Fix: "Update it in /extensions to install the catalog's current entry, or remove it."})
 		case e.Record.Tier == "" && e.Record.Commit != entry.Commit:
 			out = append(out, doctor.Finding{Status: doctor.Note, Text: title + " is installed at a commit the catalog did not review",
-				Detail: extensions.Short(e.Record.Commit) + ", reviewed " + extensions.Short(entry.Commit), Key: "commit:" + name,
+				Detail: e.Record.Commit + ", reviewed " + entry.Commit, Key: "commit:" + name,
 				Fix: "Update it in /extensions to the commit the catalog reviewed."})
 		}
 	}
 	return out, nil
 }
 
-// What each update a check finds now would change: fetched and reviewed as an update is, an update that lets an extension reach more or
-// asks the user's word says what it adds. One that asks nothing new is put in by the repair
+// updates reports the changes in each available update, fetched and reviewed like a real update: an update that gives an extension more
+// access or needs the user's approval lists its additions, and the repair installs an update that does not need new access.
 func (u uses) updates(ctx context.Context, cfg *config.Config) ([]doctor.Finding, error) {
 	host := u.extensions
 	found, err := host.CheckUpdates(ctx, cfg)
@@ -121,13 +121,13 @@ func (u uses) updates(ctx context.Context, cfg *config.Config) ([]doctor.Finding
 		title := e.Title()
 		review, err := host.Update(ctx, cfg, name)
 		if err != nil {
-			out = append(out, doctor.Finding{Status: doctor.Warn, Text: "The update of " + title + " could not be fetched", Detail: doctor.Said(err),
+			out = append(out, doctor.Finding{Status: doctor.Warn, Text: "The update for " + title + " could not be fetched", Detail: doctor.Said(err),
 				Key: "fetch:" + name, Fix: "Update it in /extensions to see why, or remove it."})
 			continue
 		}
 		asks, added := host.Asks(review), news(host, e, review)
 		host.Cancel(cfg, review.Token)
-		span := extensions.Short(found[name].From) + " to " + extensions.Short(found[name].To)
+		span := found[name].From + " to " + found[name].To
 		if review.Widened || len(asks) > 0 {
 			detail := strings.Join(append(added, asks...), " ")
 			out = append(out, doctor.Finding{Status: doctor.Warn, Text: "An update for " + title + " requires additional permissions",
@@ -149,7 +149,7 @@ func (u uses) updates(ctx context.Context, cfg *config.Config) ([]doctor.Finding
 				if _, err := host.Install(ctx, cfg, again.Token, nil, false); err != nil {
 					return "", err
 				}
-				return "Put the update of " + title + " in", nil
+				return "Installed the update for " + title, nil
 			}})
 	}
 	return out, nil
@@ -324,7 +324,7 @@ func (u uses) settings(_ context.Context, cfg *config.Config) ([]doctor.Finding,
 						"value, so its default is used", Detail: doctor.Said(err), Key: "value:" + full,
 						Fix: "Set it again in the extension's settings in /extensions, or let the doctor restore its default.",
 						Repair: func(context.Context) (string, error) {
-							return "Put back the default of " + setting.Title + " of " + e.Title(), cfg.Set(full, nil)
+							return "Restored the setting " + setting.Title + " in " + e.Title() + " to its default", cfg.Set(full, nil)
 						}})
 				}
 			}
@@ -360,7 +360,7 @@ func (u uses) settings(_ context.Context, cfg *config.Config) ([]doctor.Finding,
 						return "", err
 					}
 				}
-				return "Removed the settings of " + strs.And(gone), nil
+				return "Removed the settings for " + strs.And(gone), nil
 			}})
 	}
 	return out, nil

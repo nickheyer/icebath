@@ -337,7 +337,7 @@ func (p *Profiles) stage(ctx context.Context, source, workdir string) (string, s
 		}
 		staged = fsx.Resolved(abs)
 		provenance = staged
-		missingText = fmt.Sprintf("The folder %q has no %s at its top. An install source folder needs one.",
+		missingText = fmt.Sprintf("The folder %q has no %s at its top, so it is not an icebath profile distribution.",
 			filepath.Clean(fsx.ExpandHome(src)), ManifestFile)
 	default:
 		return "", "", distError("%q is neither a git address nor a folder. Give a git address such as github.com/user/repo, or a folder path.", source)
@@ -814,7 +814,7 @@ func (p *Profiles) Install(ctx context.Context, source, name string, force bool)
 	// The folder takes the mode and the owner the settings folder asks, as the folders of every profile do
 	p.secureProfile(target)
 	if _, err := p.Seed(Making{Profile: target, Launch: p.Start()}); err != nil {
-		log.Warn().Str("profile", target).Err(err).Msg("What a new profile gets could not all be put into an installed distribution")
+		log.Warn().Str("profile", target).Err(err).Msg("An installed distribution's profile could not be fully seeded")
 	}
 	return plan, nil
 }

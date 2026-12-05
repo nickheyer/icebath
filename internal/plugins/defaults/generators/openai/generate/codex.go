@@ -28,9 +28,8 @@ import (
 
 const (
 	codexReferences = 16
-	// Largest picture the edits endpoint takes, and the characters of an error body kept
+	// Size limit for a picture sent to the edits endpoint
 	codexMaxImage   = 25 << 20
-	codexMaxError   = 500
 	codexNoAuth     = "No Codex/ChatGPT OAuth credentials available. Sign in to OpenAI Codex in /providers."
 	codexImageModel = "gpt-image-2"
 )
@@ -89,7 +88,7 @@ func (s services) drawCodex(ctx context.Context, job *generation.Job, request ge
 		b64 = generation.Text(data[0], "b64_json")
 	}
 	if b64 == "" {
-		return call.Fail("Codex images API response contained no image data", "empty_response")
+		return call.Fail("The Codex images API response did not contain any image data", "empty_response")
 	}
 	raw, err := generation.Base64(b64)
 	if err != nil {
@@ -207,7 +206,7 @@ func postCodex(ctx context.Context, env httpx.Env, route provider.Route, body ma
 	return reply, strings.Join(response.Header.Values("x-codex-imagegen-request-id"), ", "), 0, nil
 }
 
-// Message of an error body clipped, otherwise the body clipped
+// summary gives an error body's full message, otherwise the full body.
 func summary(raw []byte) string {
 	var reply struct {
 		Error struct {
@@ -215,9 +214,9 @@ func summary(raw []byte) string {
 		} `json:"error"`
 	}
 	if json.Unmarshal(raw, &reply) == nil && strings.TrimSpace(reply.Error.Message) != "" {
-		return strs.Head(strings.TrimSpace(reply.Error.Message), codexMaxError)
+		return strings.TrimSpace(reply.Error.Message)
 	}
-	return strs.Head(string(raw), codexMaxError)
+	return string(raw)
 }
 
 // Width x height of a PNG, null for anything else

@@ -70,7 +70,7 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 			item.Value = version + ", " + state
 		}
 		if available, ok := updates[extension.Name]; ok {
-			item.Rows = append(item.Rows, status.Row{Label: "Update", Value: short(available.From) + " to " + short(available.To), Mark: status.Warn})
+			item.Rows = append(item.Rows, status.Row{Label: "Update", Value: available.From + " to " + available.To, Mark: status.Warn})
 		}
 		var trusted []string
 		for _, kind := range r.extensions.Trusted(extension.Manifest) {
@@ -117,11 +117,6 @@ func source(record extensions.Record) string {
 		return record.URL
 	}
 	return strs.Filled(record.Entry, record.Source)
-}
-
-// A commit or a digest by its first characters
-func short(id string) string {
-	return strs.Head(id, 12)
 }
 
 // Why the code of the extension of the profile stopped, nil while it runs or was never started

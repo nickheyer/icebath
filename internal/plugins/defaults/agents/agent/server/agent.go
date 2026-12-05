@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"connectrpc.com/connect/v2"
+	"github.com/rs/zerolog/log"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
@@ -123,8 +124,10 @@ type Agent struct {
 	pausing atomic.Pointer[func(profile string) string]
 	// Streams of the sessions this process runs, told when that list or a field of it changes (ongoing.go)
 	ongoing ongoing
-	// Starts the following of the titles of the sessions this process runs, once (titles.go)
+	// titling starts followTitles and followOwners once, the first time a session runs here
 	titling sync.Once
+	// Wakes the look at who owns the sessions this process runs (recheckOwners)
+	rechecks chan struct{}
 
 	mu      sync.Mutex
 	runs    map[string]*run
@@ -137,8 +140,10 @@ type run struct {
 	// Session the run serves, which a compression that continued the conversation in a new session moves on
 	session atomic.Pointer[string]
 
-	mu       sync.Mutex
-	watchers map[chan *agentv1.WatchResponse]struct{}
+	mu sync.Mutex
+	// watchers maps each watcher's channel to its backlog. A window's watch has a backlog. Any other watcher has nil and is dropped once it
+	// falls behind
+	watchers map[chan *agentv1.WatchResponse]*backlog
 	// Window that holds the session, empty for the server itself or nobody, the surface that has the session now, and its title as its
 	// windows were last told it; r.mu held
 	holder, surface, title string
@@ -187,8 +192,19 @@ type run struct {
 	provider string
 	model    string
 	effort   string
-	// Notices of the session, kept so a watcher that comes later, the first one of a new session included, still sees them
+	// notices lists every notice the session showed, including those its earlier runs stored, so a watcher that comes later sees each
+	// notice in its place. noting makes the writes that store each notice, in order and outside the run's locks
 	notices []notice
+	noting  ledger
+	// reading marks a run made only to read a session by (detached, newChat), which never stores a notice
+	reading bool
+	// known is the session's record as last read, with its first message as its preview. Its listing and its state fall back on it while
+	// the store can't be read. It is read and written with r.mu held
+	known *sessionsv1.Session
+	// started is when the session's conversation began, read once because it never changes. routed is the provider title and model that
+	// its state last showed, which its listing shows while its record has no model or provider. Both are read and written with r.mu held
+	started *timestamppb.Timestamp
+	routed  routedAs
 	// Size of its context as last worked out, with what it was worked out from (phases.go)
 	sized sizing
 	// System prompt of the session, built on its first turn and kept until what it was made for changes
@@ -300,7 +316,8 @@ func (r *run) touch(doing string) {
 	c.touch(doing)
 }
 
-// Shows the line in place while the request waits on the provider, replaced by the next and cleared by an empty one
+// waiting shows the line while the request waits on the provider, replaced by the next and cleared by an empty one. The windows are shown
+// what the session does now (activityNow), so a line cleared here never hides a compaction that still runs.
 func (r *run) waiting(text string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -308,7 +325,23 @@ func (r *run) waiting(text string) {
 		return
 	}
 	r.wait = text
-	r.publish(&agentv1.WatchResponse{Event: &agentv1.WatchResponse_Activity{Activity: text}})
+	r.publish(activityEvent(r.activityNow()))
+}
+
+// activityNow returns what the session does besides its reply, r.mu held: compacting its context while that runs, otherwise what its
+// model request waits on, and empty for neither.
+func (r *run) activityNow() string {
+	return cmp.Or(r.cx.status, r.wait)
+}
+
+// waitsOnUser reports whether the session waits on its user for answers to its questions or for a choice about an account that ran out,
+// with r.mu held. Pending approval prompts are read from the approvals separately, never under the agent's lock.
+func (r *run) waitsOnUser() bool {
+	return r.questions != nil || r.heldOn != ""
+}
+
+func activityEvent(text string) *agentv1.WatchResponse {
+	return &agentv1.WatchResponse{Event: &agentv1.WatchResponse_Activity{Activity: text}}
 }
 
 // What the session runs as a subagent, nil for a session of its own
@@ -333,13 +366,11 @@ func (r *run) heldBy() string {
 	return r.holder
 }
 
-// Notice and the id of the last message shown when it was given, which places it among them on a replay
+// A notice is a line that the session showed outside its messages. On a replay it follows the message with the id in after.
 type notice struct {
 	after int64
 	text  string
 }
-
-const keptNotices = 200
 
 var named = regexp.MustCompile(`^/[A-Za-z][A-Za-z0-9_-]*$`)
 
@@ -473,11 +504,11 @@ func (a *Agent) surfaced(r *run, surface string) {
 	}
 }
 
-// Message a user sent, with the images it hands the model and what the app it came from knows of it. One with images is never taken
-// as guidance for the reply running, which carries text alone: it waits its turn. One that arrives within its grace of the reply
-// beginning waits for the reply where the settings would have it stop the reply, and one that can wait is queued behind the reply
-// whatever the settings say. Its turn, when it names one, hears of the turn the message starts, and is left as it is by a message that
-// starts none of its own, such as a command or guidance the reply running takes
+// wrote handles a message a user sent, with the images it passes to the model and the source app's details about it. A message with
+// images is never used as guidance for the running reply, which accepts only text, so it waits its turn. A message that arrives within its
+// grace period after the reply began waits for that reply when the settings would stop the reply, and a message that can wait is queued
+// behind the reply regardless of the settings. Its turn ticket, when set, is notified of the turn the message starts, and stays unchanged
+// for a message that does not start a turn, such as a command or guidance for the running reply.
 func (a *Agent) wrote(ctx context.Context, id string, message writing) error {
 	r, err := a.run(id)
 	if err != nil {
@@ -663,8 +694,8 @@ func (a *Agent) elsewhere(id string) error {
 		Host: owner.GetHost()}}
 }
 
-// Watches the session for a caller in this process, such as a code editor's window: the run's stream when this process runs it, the
-// store's otherwise
+// Watch shows the session to a caller in this process, such as a code editor's window, until the caller or icebath stops: the run's
+// stream when this process runs the session, otherwise the session from the store.
 func (a *Agent) Watch(ctx context.Context, id, client string, deliver func(*agentv1.WatchResponse) error) error {
 	store, err := a.store()
 	if err != nil {
@@ -674,13 +705,16 @@ func (a *Agent) Watch(ctx context.Context, id, client string, deliver func(*agen
 	if err != nil {
 		return err
 	}
-	return a.watchSession(ctx, session, client, deliver)
+	return a.watchSession(ctx, session, client, true, deliver)
 }
 
-// Tells the window of the session how it stands, then what it does from then on, until the window or icebath goes. A session this process
-// runs is joined, never taken. Any other is shown as the store keeps it, its committed messages followed as they are written, and joined
-// once this process takes it up
-func (a *Agent) watchSession(ctx context.Context, session *sessionsv1.Session, client string, deliver func(*agentv1.WatchResponse) error) error {
+// watchSession shows the session to the window that watches it, until the window or icebath stops: first the session's current state,
+// then everything it does. A session run by this process is joined. A terminal's session not run by any live process is taken up for the
+// window (shown), so the window shows it complete and the list of running sessions lists it, even long after an earlier run was released.
+// Any other session is shown from the store, and joined once this process takes it up. Scoped says that the session runs on the window's
+// profile, unlike a session that the window follows to another profile.
+func (a *Agent) watchSession(ctx context.Context, session *sessionsv1.Session, client string, scoped bool,
+	deliver func(*agentv1.WatchResponse) error) error {
 	// A window that names a session a compression continued, such as one a saved layout brings back, is moved to the newest session first
 	if session.GetEndReason() == sessions.EndCompression {
 		if store, err := a.store(); err == nil {
@@ -694,20 +728,54 @@ func (a *Agent) watchSession(ctx context.Context, session *sessionsv1.Session, c
 			}
 		}
 	}
-	if r := a.here(session.GetId()); r != nil {
-		if err := a.watch(ctx, r, client, 0, deliver); !errors.Is(err, errUnwatched) {
+	r, made := a.here(session.GetId()), false
+	if r == nil && scoped {
+		r, made = a.shown(session, client)
+	}
+	if r != nil {
+		err := a.watch(ctx, r, client, 0, 0, deliver)
+		switch {
+		case made && connect.CodeOf(err) == connect.CodeResourceExhausted:
+			// A run made for this window and then refused by a limit is released immediately, and the window shows the session from the store
+			a.closeIdle(r)
+		case !errors.Is(err, errUnwatched):
 			return err
 		}
 	}
-	return a.view(ctx, session, client, deliver)
+	return a.view(ctx, session, client, scoped, deliver)
+}
+
+// shown takes the session up for the window that shows it, the same way the window's first message would take it, when it is a terminal's
+// session that no live process runs and nobody ended. A subagent's session belongs to its task, and a chat app, a schedule or an editor
+// owns its own sessions, so those are never taken up for a window. It returns the run, nil when the session was not taken up, and whether
+// the run was made now. A run made now is held again by the window that held the session's earlier run (take).
+func (a *Agent) shown(session *sessionsv1.Session, client string) (*run, bool) {
+	owner := session.GetOwner()
+	switch {
+	case client == "", session.GetEnded() != nil, session.GetRelation() == sessions.RelationSubagent, !leftBehind(surfaceOf(session)),
+		owner != nil && !owner.GetHere():
+		return nil, false
+	}
+	store, err := a.store()
+	if err != nil {
+		return nil, false
+	}
+	r, made, err := a.take(store, session)
+	if err != nil {
+		log.Debug().Str("session", session.GetId()).Err(err).Msg("A shown session could not be taken up for its window")
+		return nil, false
+	}
+	return r, made
 }
 
 // A run was let go of before the window that asked to watch it was taken among its watchers, having been told nothing
 var errUnwatched = errors.New("the session was released before the window could attach to it")
 
-// Tells the window of the session the run is of how it stands, then of what it does from then on, until the window or icebath goes. The
-// messages up to and with the id after were shown already, so they are not told again
-func (a *Agent) watch(ctx context.Context, r *run, client string, after int64, deliver func(*agentv1.WatchResponse) error) error {
+// watch shows the window the run's session: first its current state, then everything it does, until the window or icebath stops. The
+// messages up to the id after, and the first noted notices, were shown already, so they are not shown again. A window that falls behind,
+// such as one with a terminal that stopped reading for a while, is never dropped: what the window has not taken yet waits in its backlog.
+func (a *Agent) watch(ctx context.Context, r *run, client string, after int64, noted int,
+	deliver func(*agentv1.WatchResponse) error) error {
 	// The state each window reads says whether the session runs on the profile that window works on, none for a watcher that names none,
 	// and whether that window may write it
 	window := ""
@@ -735,7 +803,8 @@ func (a *Agent) watch(ctx context.Context, r *run, client string, after int64, d
 	if err != nil {
 		return err
 	}
-	events := make(chan *agentv1.WatchResponse, 1024)
+	// The channel is closed once the run is released. Everything the session does reaches the window through its backlog
+	events, behind := make(chan *agentv1.WatchResponse), newBacklog()
 	state := a.state(r)
 	var pending []*agentv1.WatchResponse
 	// A run let go of before the window was taken among its watchers tells it nothing more, so the window watches the session again
@@ -750,8 +819,8 @@ func (a *Agent) watch(ctx context.Context, r *run, client string, after int64, d
 				shown = append(shown, message)
 			}
 		}
-		pending = a.opening(r, state, shown)
-		r.watchers[events] = struct{}{}
+		pending = a.opening(r, state, shown, noted)
+		r.watchers[events] = behind
 	})
 	if err != nil {
 		return err
@@ -764,10 +833,22 @@ func (a *Agent) watch(ctx context.Context, r *run, client string, after int64, d
 		delete(r.watchers, events)
 		r.mu.Unlock()
 	}()
-	for _, event := range pending {
+	// The subagents working under the session are read after the window joined, so a subagent that starts in the meantime is never missed
+	for _, event := range append(pending, a.atWork(r)...) {
 		if err := send(event); err != nil {
 			return err
 		}
+	}
+	flush := func() error {
+		r.mu.Lock()
+		taken := behind.take()
+		r.mu.Unlock()
+		for _, event := range taken {
+			if err := send(event); err != nil {
+				return err
+			}
+		}
+		return nil
 	}
 	for {
 		select {
@@ -775,15 +856,73 @@ func (a *Agent) watch(ctx context.Context, r *run, client string, after int64, d
 			return ctx.Err()
 		case <-a.ctx.Done():
 			return connect.NewError(connect.CodeUnavailable, "icebath is shutting down.")
-		case event, ok := <-events:
-			if !ok {
-				return connect.NewError(connect.CodeAborted, "This window fell behind the session. Open the session again to see new messages.")
-			}
-			if err := send(event); err != nil {
+		case <-behind.wake:
+			if err := flush(); err != nil {
 				return err
 			}
+		case <-events:
+			// The run was released: the window is shown what the run did before, then opens the session again
+			if err := flush(); err != nil {
+				return err
+			}
+			return connect.NewError(connect.CodeAborted, "This process released the session, so the window opens it again.")
 		}
 	}
+}
+
+// A backlog queues the events published to one window's watch until the window takes them, however far behind the window falls, so a
+// window is never dropped for being slow. Consecutive reply pieces are joined into one, so a reply streamed while the window is behind
+// grows the backlog only by its text. Every field is read and written with r.mu held.
+type backlog struct {
+	events []*agentv1.WatchResponse
+	wake   chan struct{}
+}
+
+func newBacklog() *backlog {
+	return &backlog{wake: make(chan struct{}, 1)}
+}
+
+// add puts the event at the end of the backlog and wakes the window's watch, r.mu held. The events are shared by every watcher, so a joined
+// piece of the reply is a new event.
+func (b *backlog) add(event *agentv1.WatchResponse) {
+	n := len(b.events)
+	last, next := (*agentv1.Delta)(nil), event.GetDelta()
+	if n > 0 {
+		last = b.events[n-1].GetDelta()
+	}
+	if last != nil && next != nil && !last.GetRestart() && !next.GetRestart() {
+		b.events[n-1] = deltaEvent(last.GetText()+next.GetText(), last.GetReasoning()+next.GetReasoning())
+	} else {
+		b.events = append(b.events, event)
+	}
+	select {
+	case b.wake <- struct{}{}:
+	default:
+	}
+}
+
+// take returns the events in the backlog, oldest first, and empties it, r.mu held.
+func (b *backlog) take() []*agentv1.WatchResponse {
+	taken := b.events
+	b.events = nil
+	return taken
+}
+
+// atWork returns a start event for each subagent working under the run's session, with its current progress, so a window that opens the
+// session while subagents work shows them the same way a window that watched them start shows them.
+func (a *Agent) atWork(r *run) []*agentv1.WatchResponse {
+	var out []*agentv1.WatchResponse
+	for _, c := range a.tree.snapshot() {
+		if c.root() != r {
+			continue
+		}
+		event := c.event("start")
+		if event.GetStatus() == "queued" {
+			event.Kind = "spawn_requested"
+		}
+		out = append(out, &agentv1.WatchResponse{Event: &agentv1.WatchResponse_Subagent{Subagent: event}})
+	}
+	return out
 }
 
 // Reads the transcript of the session for a window that starts watching it, and runs take with it under the run's lock, where the window
@@ -802,12 +941,14 @@ func (a *Agent) replayed(ctx context.Context, r *run, store sessions.Store, id f
 	return nil
 }
 
-// What a window that starts watching the session is shown first: the state given, the title, the transcript with the notices among its
-// messages, and how the reply, the queue, the prompts and the questions stand; r.mu held
-func (a *Agent) opening(r *run, state *agentv1.WatchResponse, messages []*sessionsv1.Message) []*agentv1.WatchResponse {
+// opening returns what a window that starts watching the session is shown first, with r.mu held: the state given, the title, the
+// transcript with the notices in their places among its messages, and the current state of the reply, the queue, the prompts, the
+// questions, an account that ran out, and the session's activity besides its reply. The first noted notices were shown already and are
+// left out.
+func (a *Agent) opening(r *run, state *agentv1.WatchResponse, messages []*sessionsv1.Message, noted int) []*agentv1.WatchResponse {
 	// The title is told even while the session has none, as a window takes its title from the Title events alone
 	pending := []*agentv1.WatchResponse{state, {Event: &agentv1.WatchResponse_Title{Title: r.title}}}
-	noted := 0
+	noted = min(max(noted, 0), len(r.notices))
 	for _, message := range messages {
 		for ; noted < len(r.notices) && r.notices[noted].after < message.GetId(); noted++ {
 			pending = append(pending, noticeEvent(r.notices[noted].text))
@@ -835,6 +976,9 @@ func (a *Agent) opening(r *run, state *agentv1.WatchResponse, messages []*sessio
 	// An account the session waits on is asked about in a window opened after it ran out, as in one that watched then
 	if r.heldOn != "" && r.limit != nil {
 		pending = append(pending, &agentv1.WatchResponse{Event: &agentv1.WatchResponse_Exhausted{Exhausted: r.limit}})
+	}
+	if doing := r.activityNow(); doing != "" {
+		pending = append(pending, activityEvent(doing))
 	}
 	return pending
 }
@@ -1031,6 +1175,9 @@ func (a *Agent) work(r *run) {
 				r.mu.Unlock()
 				a.afterTurn(ctx, r, reply, began)
 			}
+		} else if text.owed != "" {
+			// A background result waits in the queue again when its turn could not begin
+			a.holdBack(r, text)
 		}
 		a.unwant(r)
 		// Only a one-shot query answered waits for its background work
@@ -1095,18 +1242,29 @@ func (a *Agent) work(r *run) {
 	}
 }
 
-// The state of the session its windows show, its record read once for its cost, its goal, its folder, its context, its owner and where
-// its conversation began
+// state returns the state of the session that its windows show, with its record read once for its cost, its goal, its folder, its
+// context, its owner and the start of its conversation. A record that can't be read never empties those details (I2, I3): the state then
+// shows the record as last read, so a window that opens the session, or opens it again, shows what a window that never left it shows.
 func (a *Agent) state(r *run) *agentv1.WatchResponse {
-	var session *sessionsv1.Session
-	started := (*timestamppb.Timestamp)(nil)
-	if store, err := a.store(); err == nil {
-		if read, err := store.Get(a.ctx, r.sessionID()); err == nil {
-			session = read
-			started = a.conversationStart(store, read)
-		}
+	var read *sessionsv1.Session
+	store, err := a.store()
+	if err == nil {
+		read, err = store.Get(a.ctx, r.sessionID())
 	}
-	used, window, estimated, compressions := a.dialOf(r, session)
+	if err != nil {
+		store = nil
+	}
+	r.mu.Lock()
+	session := r.known
+	if read != nil {
+		// A record read by id has no preview, so it keeps the preview that the listing read
+		if session.GetId() == read.GetId() && read.GetPreview() == "" {
+			read.Preview = session.GetPreview()
+		}
+		session, r.known = read, read
+	}
+	r.mu.Unlock()
+	started := a.startOf(r, store, session)
 	cost := costOf(session)
 	settings := a.settings(r)
 	busy := settings.GetString(agentconfig.BusyInputMode)
@@ -1132,9 +1290,20 @@ func (a *Agent) state(r *run) *agentv1.WatchResponse {
 			if held := cmp.Or(route.Account, r.seat.AccountOn(instance.ID)); held != "" {
 				account = accountTitle(instance, held)
 			}
+			if !r.reading && route.Model != "" && a.contexts != nil && a.contexts.Engine(r.sessionID()) == nil {
+				a.openEngine(r, settings, instance, route)
+			}
 		}
 		speed, fastUntil = a.speedState(r)
 		routeFrom = r.ownStands()
+	}
+	used, window, estimated, compressions := a.dialOf(r, read)
+	// The context engine counts this run's compressions and the store counts every compression in the conversation, so the count never
+	// starts over when the session runs again, here or in another process
+	if store != nil {
+		if kept, err := store.CompressionCooldown(a.ctx, r.sessionID()); err == nil {
+			compressions = max(compressions, kept.Compressions)
+		}
 	}
 	title := a.providerTitle(settings, route.Provider)
 	goal := shownGoal(session)
@@ -1147,6 +1316,8 @@ func (a *Agent) state(r *run) *agentv1.WatchResponse {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	latency, rate := r.spent.pace()
+	// The session's listing shows this provider and model while the record has neither, such as before the first model call
+	r.routed = routedAs{provider: title, model: route.Model}
 	// Whether it runs on the profile of the window, and whether that window may write it, is told each window as it reads the state
 	return &agentv1.WatchResponse{Event: &agentv1.WatchResponse_State{State: &agentv1.State{
 		Started:          started,
@@ -1215,16 +1386,21 @@ func (r *run) ownStands() string {
 	return ""
 }
 
-// When the conversation the session is part of began: when the first session of its compression chain was made
-func (a *Agent) conversationStart(store sessions.Store, session *sessionsv1.Session) *timestamppb.Timestamp {
-	first := session.GetConversationId()
-	if first == "" || first == session.GetId() {
-		return session.GetCreated()
+// openEngine opens the context engine for a run made again, such as one taken up for a window after an earlier run was released, so its
+// windows show how full its context is before its next turn. The engine is opened only while this process runs the session, under the
+// lock that releasing the session takes (letGo), so a released session never keeps an engine here.
+func (a *Agent) openEngine(r *run, settings *config.Config, instance provider.Instance, route provider.Route) {
+	id := r.sessionID()
+	unlock := a.life.owning.lock(id)
+	defer unlock()
+	if a.here(id) == r {
+		a.engine(r, a.contextEnv(a.ctx, r, settings, instance, route, a.helpers(r, settings, route)))
 	}
-	if read, err := store.Get(a.ctx, first); err == nil {
-		return read.GetCreated()
-	}
-	return session.GetCreated()
+}
+
+// routedAs is the provider, by its title, and the model that a session's state last showed.
+type routedAs struct {
+	provider, model string
 }
 
 // Dollars the model calls of the session the record is of cost so far as the store counts them, the provider's figure over the estimate;
@@ -1348,9 +1524,14 @@ func (r *run) restart() {
 	r.publish(&agentv1.WatchResponse{Event: &agentv1.WatchResponse_Delta{Delta: &agentv1.Delta{Restart: true}}})
 }
 
-// Tells the watchers of the session the event, those too far behind let go of; r.mu held
+// publish shows the event to the session's watchers, with r.mu held. A window's watch queues what it has not taken yet in its backlog,
+// however far behind it falls. Any other watcher that falls too far behind is dropped.
 func (r *run) publish(event *agentv1.WatchResponse) {
-	for events := range r.watchers {
+	for events, behind := range r.watchers {
+		if behind != nil {
+			behind.add(event)
+			continue
+		}
 		select {
 		case events <- event:
 		default:
@@ -1369,14 +1550,36 @@ func (r *run) publish(event *agentv1.WatchResponse) {
 	}
 }
 
-// Keeps the notice for later watchers and shows it to those watching now, r.mu held. It is placed after the last message the windows were
-// shown, as an append stores and shows a message before the notices given after it
+// notify shows the notice to the windows watching the session now and keeps it for every window that opens the session later, with r.mu
+// held. The notice is placed after the last message the windows were shown, because an append stores and shows a message before the
+// notices given after it. It stays in the run for as long as the run lasts, and is stored with the session in the background, so the
+// session's later runs, in this process or another, show it in the same place.
 func (a *Agent) notify(r *run, text string) {
-	r.notices = append(r.notices, notice{after: r.shown, text: text})
-	if len(r.notices) > keptNotices {
-		r.notices = r.notices[len(r.notices)-keptNotices:]
+	after, id := r.shown, r.sessionID()
+	r.notices = append(r.notices, notice{after: after, text: text})
+	if !r.reading && id != "" {
+		a.writeIn(&r.noting, func(ctx context.Context, store sessions.Store) {
+			if err := store.Note(ctx, id, after, text); err != nil {
+				log.Debug().Str("session", id).Err(err).Msg("A session's notice could not be stored")
+			}
+		}, false)
 	}
 	r.publish(noticeEvent(text))
+}
+
+// noticesOf returns the notices stored for the session, in the form a run keeps them in. When the store can't be read it returns nil, and
+// the run then shows only the notices it gives itself.
+func noticesOf(ctx context.Context, store sessions.Store, id string) []notice {
+	stored, err := store.Notes(ctx, id)
+	if err != nil {
+		log.Warn().Str("session", id).Err(err).Msg("A session's stored notices could not be read")
+		return nil
+	}
+	out := make([]notice, len(stored))
+	for i, note := range stored {
+		out[i] = notice{after: note.After, text: note.Text}
+	}
+	return out
 }
 
 // Places the notices given after the message the session was cut back to right after it, for a session cut back to the message of the id
@@ -1424,23 +1627,57 @@ func busyEvent(busy bool) *agentv1.WatchResponse {
 // Adds a message the session gets from outside a turn, such as one a background process sends as it ends: shown to the user by its title
 // and answered in a turn of its own, after the one running
 func (a *Agent) deliver(r *run, notice tools.Notice) error {
-	return a.deliverOwed(r, notice, "")
-}
-
-// Adds the result of the background delegation of the id as deliver adds a notice, refused when this process let the session go, so the
-// ledger keeps it for whichever process runs the session next. Any notice for an empty id
-func (a *Agent) deliverOwed(r *run, notice tools.Notice, owed string) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if owed != "" && !a.holds(r) {
-		return connect.NewError(connect.CodeFailedPrecondition, "This process no longer runs the session.")
-	}
 	if notice.Title != "" {
 		a.notify(r, notice.Title)
 	}
 	if notice.Text == "" {
 		return nil
 	}
-	r.push(queued{text: notice.Text, notice: true, owed: owed})
+	r.push(queued{text: notice.Text, notice: true})
 	return a.kick(r)
+}
+
+// deliverOwed adds the claimed result of a background delegation to the session's queue. The result is refused when this process no
+// longer runs the session, so the ledger keeps it for the process that runs the session next. A result that is not late starts a reply
+// after the running one. A late result waits in the queue for the user, who is shown its title in the queue and, the first time, a notice
+// that says how to send it.
+func (a *Agent) deliverOwed(r *run, c claimed) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if !a.holds(r) {
+		return connect.NewError(connect.CodeFailedPrecondition, "This process no longer runs the session.")
+	}
+	switch {
+	case c.late && c.explain:
+		a.notify(r, c.title+" "+lateResult)
+	case c.announce:
+		a.notify(r, c.title)
+	}
+	r.push(queued{text: c.message, notice: true, owed: c.id, title: c.title, late: c.late})
+	if c.late {
+		r.publishQueue()
+		return nil
+	}
+	return a.kick(r)
+}
+
+// lateResult tells the user that a background result waits in the queue for them, after the result's title.
+const lateResult = "Its result was not sent to the agent automatically. It goes with your next message, or /queue send sends it now."
+
+// holdBack puts a background result back in the session's queue after its reply ended before the session stored the result. The result
+// waits there for the user (late), so a failed reply never loses it and never starts the same failing reply again on its own. When this
+// process no longer runs the session, the result goes back to the ledger for the process that runs the session next.
+func (a *Agent) holdBack(r *run, q queued) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if !a.holds(r) {
+		a.async.giveBack([]string{q.owed})
+		return
+	}
+	q.late = true
+	r.place(q)
+	a.notify(r, "A background result is back in the queue because its reply failed. It goes with your next message, or /queue send sends it now.")
+	r.publishQueue()
 }

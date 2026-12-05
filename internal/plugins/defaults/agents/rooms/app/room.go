@@ -13,6 +13,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 	"google.golang.org/protobuf/proto"
 
+	toolsapp "github.com/nickheyer/icebath/v2/internal/tools/app"
 	roomsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/rooms/v1"
 	"github.com/nickheyer/icebath/v2/pkg/slashmatch"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
@@ -22,6 +23,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/render"
 	"github.com/nickheyer/icebath/v2/pkg/ui/space"
 	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
+	"github.com/nickheyer/icebath/v2/pkg/ui/wheel"
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
@@ -34,11 +36,12 @@ const (
 // Words of a log that is gone with its disbanded room
 const logGone = "That room was disbanded and its log is gone."
 
-// Lines between the log and the message box at most, the last saying how many more there are when they run past it
+// bandRows is the number of rows the band between the log and the message box shows at most, the rest scrolled into view beside the band's
+// scrollbar.
 const bandRows = 8
 
-// Window of one room: its log as read so far drawn above what the members do now and what waits on the user, and a message box that
-// sends to the room with the files attached to it. It reads the room again every second while its space is shown
+// room is a room's window: its log so far over the members' current work and the requests that wait on the user, and a message box that
+// sends to the room with its attached files. It reads the room again every second while its space shows.
 type room struct {
 	d  *desk
 	id string
@@ -77,11 +80,23 @@ type room struct {
 	prompt int
 	follow bool
 	pin    anchor
-	// Scrollbar beside the log as last drawn, its column, 0 while the window is too narrow for one, and one past the row of its thumb held
-	// through a drag, 0 between drags
+	// Scrollbar beside the log as last drawn, its column, 0 while the window is too narrow for one, its grip, which holds its thumb through a
+	// drag and lights the part under the pointer, and the log's rows laid beside it
 	bar  cards.Scrollbar
 	barX int
-	held int
+	grip render.Grip
+	side render.Scrolled
+	// popAt is the window row that shows the suggestions' first visible row, popCut the number of suggestion rows cut off above it, and
+	// popShown the number of suggestion rows shown, 0 while no suggestion shows.
+	popAt, popCut, popShown int
+	// selecting is true while the mouse button pressed on the message box's text stays down, so the drag selects text in the box.
+	selecting bool
+	// turns has the timing for the recent mouse wheel steps over the log, which sets the next step's distance. It is nil before the first
+	// step.
+	turns *wheel.Wheel
+	// banded is the band under the log as last laid out, and bandScroll scrolls it beside its own scrollbar while it runs past its rows.
+	banded     bandShot
+	bandScroll toolsapp.Scroller
 	// A reply came while the window was not in hand
 	unseen bool
 	// What the bar was last told of the window, which it is asked again for only once that changed
@@ -235,7 +250,7 @@ func (r *room) load() tea.Cmd {
 // Takes in what a read of the room found: the room as it stands, the events after those read so far, or why it could not be read. The
 // page of the room shows it as it is now. A reply that came while the window was not in hand is marked unread
 func (r *room) took(found *roomsv1.Room, fresh []*roomsv1.Event, err error) tea.Cmd {
-	was, first := r.found, !r.loaded
+	was, first, failed := r.found, !r.loaded, r.err
 	changed := first || (err == nil) != (r.err == nil)
 	r.loaded, r.err = true, err
 	if found != nil && !proto.Equal(found, was) {
@@ -258,6 +273,10 @@ func (r *room) took(found *roomsv1.Room, fresh []*roomsv1.Event, err error) tea.
 	changed = changed || len(added) > 0
 	focused := r.d.kit.Focused() == wm.Card(r)
 	var cmds []tea.Cmd
+	// The room's page raises the first failure after a good read as a toast, so the reads every second do not repeat it
+	if r.sheet != nil && r.err != nil && failed == nil {
+		cmds = append(cmds, r.sheet.hub.Fail(tui.Reason(r.err)))
+	}
 	if !first && !focused && slices.ContainsFunc(added, func(e *roomsv1.Event) bool { return e.GetKind() == kindReply }) {
 		r.unseen = true
 	}
@@ -365,7 +384,7 @@ func (r *room) prepend(got []*roomsv1.Event, err error) tea.Cmd {
 		}
 	}
 	if err != nil {
-		return wm.Notify("The earlier messages of "+r.Title()+" could not be read. "+strs.Full(tui.Reason(err)), wm.Error)
+		return wm.Notify("Earlier messages in "+r.Title()+" could not be read. "+strs.Full(tui.Reason(err)), wm.Error)
 	}
 	return nil
 }
@@ -438,17 +457,50 @@ func (r *room) Update(msg tea.Msg) (wm.Card, tea.Cmd) {
 			return r, r.submit(msg.Text)
 		}
 	case tea.MouseWheelMsg:
+		step := 0
 		switch msg.Button {
 		case tea.MouseWheelUp:
-			return r, r.scroll(-3)
+			step = -1
 		case tea.MouseWheelDown:
-			return r, r.scroll(3)
+			step = 1
 		}
+		if step == 0 {
+			return r, nil
+		}
+		// A turn over the suggestions moves their highlight
+		if r.onPopup(msg.Y) {
+			if cmd, took := r.composer.PopupWheel(step); took {
+				return r, cmd
+			}
+		}
+		// A turn over the band scrolls the band a row, and one over the message box scrolls its rows while it has more than it shows
+		if r.bandScroll.On(msg.X, msg.Y) {
+			r.bandScroll.Scroll(step)
+			return r, nil
+		}
+		if msg.Y >= r.prompt && r.composer.Wheel(msg.X, msg.Y-r.prompt, step) {
+			return r, nil
+		}
+		// As far as Scroll speed and how fast the wheel turns say, a row a frame with a modifier held, as a session window scrolls
+		if r.turns == nil {
+			r.turns = wheel.New()
+		}
+		return r, r.scroll(r.turns.Step(step, msg.Mod&(tea.ModCtrl|tea.ModShift|tea.ModAlt) != 0, time.Now()))
 	case tea.MouseClickMsg:
 		switch {
 		case msg.Button != tea.MouseLeft:
-		case msg.Y >= 0 && msg.Y < r.rows && r.barX > 0 && msg.X >= r.barX:
+		case r.onPopup(msg.Y):
+			// A click on the suggestions picks the row under it, and never reaches the log they cover
+			before := r.composer.Value()
+			cmd, _ := r.composer.PopupClick(msg.X, msg.Y-r.popAt+r.popCut)
+			if r.composer.Value() != before {
+				r.complete()
+			}
+			return r, cmd
+		case msg.Y >= 0 && msg.Y < r.rows && r.onBar(msg.X):
 			return r, r.press(msg.Y)
+		case r.bandScroll.On(msg.X, msg.Y):
+			r.bandScroll.Press(msg.X, msg.Y)
 		case msg.Y >= r.prompt:
 			if cmd, took := r.composer.Click(msg.X, msg.Y-r.prompt); took {
 				// The send button sends the files attached on their own while nothing is typed, which the box itself would not send
@@ -457,13 +509,32 @@ func (r *room) Update(msg tea.Msg) (wm.Card, tea.Cmd) {
 				}
 				return r, cmd
 			}
+			// A press on the message box's text places the cursor there and starts a selection that the drag extends
+			if r.composer.Holds(msg.X, msg.Y-r.prompt) {
+				r.composer.Press(msg.X, msg.Y-r.prompt)
+				r.selecting = true
+			}
 		}
 	case tea.MouseMotionMsg:
-		if r.held > 0 {
-			return r, r.scrollTo(r.bar.DragTo(msg.Y, r.held-1))
+		pressed := msg.Button != tea.MouseNone
+		switch {
+		case r.composer.PopupHeld():
+			r.composer.PopupDrag(msg.Y-r.popAt+r.popCut, pressed)
+		case r.selecting:
+			r.composer.Drag(msg.X, msg.Y-r.prompt)
+		case r.grip.Holding():
+			if at, held := r.grip.Drag(r.bar, msg.Y, pressed); held {
+				return r, r.scrollTo(at)
+			}
+		default:
+			r.bandScroll.Drag(msg.Y, pressed)
 		}
 	case tea.MouseReleaseMsg:
-		r.held = 0
+		// The message box releases a grabbed thumb beside its rows or beside the suggestions, and ends a selection
+		r.composer.Release()
+		r.grip.Release()
+		r.bandScroll.Release()
+		r.selecting = false
 	case tui.ThemeMsg:
 		r.composer.SetTheme(r.d.kit.Env.Theme)
 	case keys.ChangedMsg:
@@ -511,9 +582,39 @@ func (r *room) Cursor() *tea.Cursor {
 	return cursor
 }
 
-// A press on the track of the scrollbar takes hold of its thumb, the drag then moving it rather than sweeping text
+// Grabs reports whether a press on a cell grabs the cell rather than sweeping text, by the window's last drawing: a press on the
+// suggestions, on the message box's text, which places the cursor and selects text while dragged, or on the scrollbar track beside the log
+// or the band, which moves the thumb with the drag.
 func (r *room) Grabs(x, y int) bool {
-	return y >= 0 && y < r.rows && r.barX > 0 && x >= r.barX && r.bar.OnTrack(y)
+	if r.onPopup(y) || r.composer.Holds(x, y-r.prompt) {
+		return true
+	}
+	if r.bandScroll.On(x, y) {
+		return r.bandScroll.Grabs(x, y)
+	}
+	return y >= 0 && y < r.rows && r.onBar(x) && r.bar.OnTrack(y)
+}
+
+// onBar reports whether the column x lies on the log's rail in the last drawing.
+func (r *room) onBar(x int) bool {
+	return r.barX > 0 && x >= r.barX && x < r.barX+space.Rail
+}
+
+// Hover lights the scrollbar part under the pointer beside the log, the band, the message box or the suggestions, and reports whether a lit
+// part changed, which is the only case in which the window is drawn again.
+func (r *room) Hover(x, y int) bool {
+	changed := r.grip.Hover(r.bar, y, y >= 0 && y < r.rows && r.onBar(x))
+	popRow, boxX, boxY := -1, -1, -1
+	switch {
+	case x < 0:
+	case r.onPopup(y):
+		popRow = y - r.popAt + r.popCut
+	case y >= r.prompt:
+		boxX, boxY = x, y-r.prompt
+	}
+	changed = r.composer.PopupHover(x, popRow) || changed
+	changed = r.composer.Hover(boxX, boxY) || changed
+	return r.bandScroll.Hover(x, y) || changed
 }
 
 // Buttons of the window: send and attach while the room takes messages, its page, named for answering while something waits on the user,
@@ -784,7 +885,7 @@ func (r *room) resume(hub *cards.Hub) tea.Cmd {
 	case !r.live():
 		return say(hub, r.shut(), wm.Warn)
 	case !pause.GetPaused():
-		return say(hub, "No discussion of "+r.Title()+" paused.", wm.Info)
+		return say(hub, "The discussion in "+r.Title()+" is not paused.", wm.Info)
 	case pause.GetGrants() >= pause.GetMost():
 		return say(hub, "The discussion went on "+strs.Count(int(pause.GetGrants()), "time")+" already, which is its limit. "+
 			"A new message starts another.", wm.Warn)
@@ -816,38 +917,41 @@ func (r *room) scrollTo(top int) tea.Cmd {
 	return nil
 }
 
-// Pages for a click on a cap of the scrollbar, and takes hold of its thumb for one on its track, the log moving to where it is
+// press pages for a press on a cap on the log's scrollbar and grabs the thumb for a press on the track. A press beside the thumb moves the
+// thumb under the pointer.
 func (r *room) press(y int) tea.Cmd {
 	page := max(r.rows-2, 1)
-	switch hit, _ := r.bar.Hit(y); hit {
+	switch hit, at := r.grip.Press(r.bar, y); hit {
 	case cards.ScrollPageUp:
 		return r.scroll(-page)
 	case cards.ScrollPageDown:
 		return r.scroll(page)
 	case cards.ScrollJump:
-		r.held = r.bar.Grab(y) + 1
-		return r.scrollTo(r.bar.DragTo(y, r.held-1))
+		return r.scrollTo(at)
 	}
 	return nil
 }
 
+// View lays the window out from the top: the log beside its scrollbar's rail, then the band with the room's activity, then the message box,
+// each block space.Gap rows apart from the next. The band's text ends at the log's last text column, and the band scrolls beside its own
+// scrollbar in the rail while it runs past its rows. The suggestions are painted over the rows above the message box, a gap above it.
 func (r *room) View(w, h int) string {
 	t := r.d.kit.Env.Theme
 	r.composer.Fit(w)
-	prompt := min(r.composer.Height(), max(h-3, 1))
-	band := r.band(w)
-	band = band[:min(len(band), max(h-prompt-3-space.Gap, 0))]
+	prompt := min(r.composer.Height(), max(h-leastRows, 1))
+	// The log keeps its last columns for its scrollbar's rail where it is wide enough for one
+	inner := w
+	if w >= cards.ScrollbarWidth {
+		inner = w - space.Rail
+	}
+	band := r.bandLaid(w, inner, max(h-prompt-leastRows-space.Gap, 0))
 	// The lines under the log are a block apart from it, and the message box is a block apart from them
 	if len(band) > 0 {
 		band = append(make([]string, space.Gap), band...)
 	}
 	r.rows = max(h-prompt-space.Gap-len(band), 1)
 	r.prompt = r.rows + len(band) + space.Gap
-	// The log keeps its last columns for its scrollbar's rail where it is wide enough for one
-	inner := w
-	if w >= cards.ScrollbarWidth {
-		inner = w - space.Rail
-	}
+	r.bandScroll.Place(0, r.rows+space.Gap)
 	lines := r.paint(inner)
 	last := max(len(lines)-r.rows, 0)
 	if r.pin.seq != 0 {
@@ -873,19 +977,30 @@ func (r *room) View(w, h int) string {
 	if inner < w {
 		r.barX = inner
 		km := r.d.kit.Env.Keys
-		r.bar = cards.Scrollbar{Height: r.rows, Total: len(lines), Offset: r.top, Visible: r.rows, Marks: r.drawn.marks,
-			Up: km.First("session.scroll.up"), Down: km.First("session.scroll.down")}
-		column := r.bar.Column(t)
-		for i := range body {
-			cell := ""
-			if i < len(column) {
-				cell = column[i]
-			}
-			body[i] = render.Fit(body[i], inner+space.Rail-1, t) + cell
-		}
+		r.bar = r.grip.On(cards.Scrollbar{Height: r.rows, Total: len(lines), Offset: r.top, Visible: r.rows, Marks: r.drawn.marks,
+			Up: km.First("session.scroll.up"), Down: km.First("session.scroll.down")})
+		// Each row ends before the rail, so no text of the log ever reaches the bar
+		body = r.side.Lay(r.bar, body, w, t)
+	} else {
+		r.grip.Drop()
 	}
-	above := cards.OverlayPopup(append(append(body, band...), make([]string, space.Gap)...), r.composer.Popup(w))
+	above := append(body, band...)
+	r.popShown = 0
+	if popup := r.composer.Popup(w, len(above)); len(popup) > 0 {
+		r.popShown = min(len(popup), len(above))
+		r.popCut, r.popAt = len(popup)-r.popShown, len(above)-r.popShown
+		above = cards.OverlayPopup(above, popup)
+	}
+	above = append(above, make([]string, space.Gap)...)
 	return strings.Join(append(above, r.composer.View(w, prompt)), "\n")
+}
+
+// leastRows is the number of rows the message box leaves at least for the rest of a window.
+const leastRows = 3
+
+// onPopup reports whether a window row showed a suggestion row in the window's last drawing.
+func (r *room) onPopup(y int) bool {
+	return r.popShown > 0 && y >= r.popAt && y < r.popAt+r.popShown
 }
 
 // What the log says while it shows no event
@@ -899,9 +1014,9 @@ func (r *room) empty() string {
 	return "No messages yet."
 }
 
-// Lines of the log read so far at the width, drawn again only once the events, the members, the width, the look or the day changed, and
-// each event drawn again only once the members, the width, the look or the day did: a message says the time it came for today and the day
-// before that. While the log holds earlier events, its first line says they show as the view scrolls up
+// paint returns the lines of the log so far at the width, drawn again only when the events, the members, the width, the look or the day
+// changed, and each event drawn again only when the members, the width, the look or the day changed: a message shows its arrival time for
+// today and its day before that. While the log has earlier events, its first line says that they show when the view scrolls up.
 func (r *room) paint(w int) []string {
 	t := r.d.kit.Env.Theme
 	look, day := t.ID(), time.Now().Format(time.DateOnly)
@@ -927,7 +1042,7 @@ func (r *room) paint(w int) []string {
 		}
 	}
 	// A message is a block apart from the events before and after it, and consecutive room notes follow each other directly
-	apart := false
+	parted := false
 	for _, e := range r.events {
 		seq := e.GetSeq()
 		said, kept := p.each[seq]
@@ -939,12 +1054,12 @@ func (r *room) paint(w int) []string {
 			continue
 		}
 		message := e.GetKind() == kindMessage || e.GetKind() == kindReply
-		if len(lines) > 0 && (message || apart) {
+		if len(lines) > 0 && (message || parted) {
 			for range space.Gap {
 				lines, owners = append(lines, ""), append(owners, seq)
 			}
 		}
-		apart = message
+		parted = message
 		starts[seq] = len(lines)
 		if e.GetKind() == kindMessage {
 			marks = append(marks, len(lines))
@@ -959,18 +1074,84 @@ func (r *room) paint(w int) []string {
 	return lines
 }
 
-// band returns the lines between the log and the message box: why the room can't be read, what waits on the user, the paused discussion,
-// what the members are doing, then the files attached to the next message. Each line has its words at space.Lead, wrapped whole, with a
-// spinner or a mark in the mark column. Past bandRows the lines before the files end in a line that counts the rest, which the room page
-// lists. The files always show.
-func (r *room) band(w int) []string {
+// bandKey is the band's layout input: the width, the look, the room's and members' change counts, the reason the room can't be read and the
+// spinners' frame.
+type bandKey struct {
+	ok             bool
+	w, gen, cast   int
+	look           theme.ID
+	reason, gone   string
+	frame          int
+	loaded, closed bool
+}
+
+// bandLaid returns the band's rows in a window w columns wide, with text up to column inner, in at most room rows and at most bandRows rows:
+// the room's activity, then a gap and the files attached to the next message. When the band does not fit, the activity scrolls beside the
+// band's scrollbar in the rail and the files stay visible under it. When the files take every row, the full band scrolls.
+// It returns nil while the band is empty or has no room.
+func (r *room) bandLaid(w, inner, room int) []string {
+	status, own := r.band(inner)
+	room = min(room, bandRows)
+	if room <= 0 || len(status)+len(own) == 0 {
+		r.bandScroll.Hide()
+		return nil
+	}
+	lay := func(body []string, rows int) []string {
+		if inner < w {
+			return r.bandScroll.Lay(body, 0, 0, w, rows, "", "", nil, r.d.kit.Env.Theme)
+		}
+		return r.bandScroll.Bare(body, 0, 0, w, rows)
+	}
+	gap := 0
+	if len(status) > 0 && len(own) > 0 {
+		gap = space.Gap
+	}
+	switch {
+	case len(status)+gap+len(own) <= room || len(status) == 0:
+		whole := append(append(slices.Clip(status), make([]string, gap)...), own...)
+		return lay(whole, min(len(whole), room))
+	case room-gap-len(own) >= 1:
+		rows := lay(status, room-gap-len(own))
+		return append(append(rows, make([]string, gap)...), own...)
+	}
+	whole := append(append(slices.Clip(status), make([]string, gap)...), own...)
+	return lay(whole, room)
+}
+
+// band returns the band's lines under the log as laid out w columns wide, what the room is doing and the files attached to the next
+// message, laid out again only once what they show changed.
+func (r *room) band(w int) (status, own []string) {
+	t := r.d.kit.Env.Theme
+	key := bandKey{ok: true, w: w, gen: r.gen, cast: r.cast, look: t.ID(), gone: r.gone, loaded: r.loaded, closed: !r.live()}
+	if r.err != nil {
+		key.reason = tui.Reason(r.err)
+	}
+	if r.spinning() {
+		key.frame = cards.SpinFrame(r.since)
+	}
+	if r.banded.key != key {
+		status, own := r.drawBand(w)
+		r.banded = bandShot{key: key, status: status, own: own}
+	}
+	return r.banded.status, r.banded.own
+}
+
+// bandShot is the band's last layout and its key.
+type bandShot struct {
+	key         bandKey
+	status, own []string
+}
+
+// drawBand lays out the lines between the log and the message box: the reason the room can't be read, what waits on the user, the paused
+// discussion and what the members are doing, then the files attached to the next message. Each line has its words at space.Lead, wrapped
+// whole, with a spinner or a mark in the mark column.
+func (r *room) drawBand(w int) (active, own []string) {
 	t := r.d.kit.Env.Theme
 	paint := func(tint func(string, theme.Theme) string) func(string) string {
 		return func(text string) string { return tint(text, t) }
 	}
 	spinner := render.Cool(render.Spinner(cards.SpinFrame(r.since), t), t)
 	var lines [][]string
-	var own []string
 	if len(r.attaching) > 0 {
 		own = append(own, markRows(spinner, "Attaching "+strs.And(r.attaching)+"...", w, paint(render.Dim))...)
 	}
@@ -1038,29 +1219,25 @@ func (r *room) band(w int) []string {
 		}
 		// A deferred reply, or a reply with an unknown outcome, is listed above with its question for the user
 	}
-	var out []string
-	room, shown := max(bandRows-len(own), 1), 0
-	for i, line := range lines {
-		need := len(line)
-		if i < len(lines)-1 {
-			need++
-		}
-		if len(out)+need > room {
-			break
-		}
-		out = append(out, line...)
-		shown++
+	for _, line := range lines {
+		active = append(active, line...)
 	}
-	if more := len(lines) - shown; more > 0 {
-		out = append(out, markRows("", "and "+strconv.Itoa(more)+" more", w, paint(render.Dim))...)
-	}
-	return append(out, own...)
+	return active, own
 }
 
+// apart is the run of blanks between a title and its details on one row, the gap between two cells in a row.
+var apart = strings.Repeat(" ", render.ColumnGap)
+
 // markRows lays out the text at space.Lead wrapped to the width, with the mark in the first row's mark column. Each row is painted
-// separately so its style holds where it wraps, and a nil paint leaves the text unchanged.
+// separately so its style holds where it wraps, and a nil paint leaves the text unchanged. A width too narrow for the mark column and a
+// column of text leaves the mark out whole and wraps the text from the first column. A carriage return in the text is a blank, because a
+// terminal would take it back to the row's first column, over the mark.
 func markRows(mark, text string, w int, paint func(string) string) []string {
 	head := mark + strings.Repeat(" ", max(space.Lead-ansi.StringWidth(mark), 1))
+	if w-ansi.StringWidth(head) < 1 {
+		head = ""
+	}
+	text = strings.ReplaceAll(text, "\r", " ")
 	parts := strings.Split(render.Wrap(text, max(w-ansi.StringWidth(head), 1)), "\n")
 	for i, part := range parts {
 		if paint != nil {

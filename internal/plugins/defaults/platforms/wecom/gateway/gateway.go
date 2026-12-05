@@ -28,8 +28,13 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Most a message holds
-const messageLimit = 4000
+// messageLimit is the most characters the bot puts in one message, and appLimit is the most bytes an app puts in one, under WeCom's
+// documented 2,048 byte limit for an app's text message, past which WeCom truncates it. The host splits a longer reply into several
+// messages.
+const (
+	messageLimit = 4000
+	appLimit     = 2000
+)
 
 // How long the bot's socket waits for an answer, how often it is checked, and how many messages are remembered to answer
 const (
@@ -72,11 +77,11 @@ const (
 	cutAt    = 3900
 )
 
-const hint = "You are in WeCom. Markdown is shown: headings, bold, links, quotes, code and blocks of code; tables are shown as a block " +
+const hint = "You are in WeCom. Markdown is shown: headings, bold, links, quotes, code and blocks of code. Tables are shown as a block " +
 	"of plain text. Keep replies short. To send a file, put MEDIA:/absolute/path on its own line: images and videos up to 10 MB " +
 	"show in the chat, other files up to 20 MB arrive as documents, and only AMR recordings play as voice messages."
 
-const callbackHint = "You are in an app of WeCom, in plain text: no Markdown, because its markup would show literally. Keep replies short. " +
+const callbackHint = "You are in a WeCom app, in plain text: no Markdown, because its markup would show literally. Keep replies short. " +
 	"To send a file, put MEDIA:/absolute/path on its own line: images up to 10 MB and MP4 videos show in the chat, other files up " +
 	"to 20 MB arrive as documents, and only AMR recordings play as voice messages."
 
@@ -98,13 +103,14 @@ func Register(registry *gateway.Registry) {
 	registry.Register(gateway.Platform{
 		Name:         wecomconfig.CallbackName,
 		Title:        "WeCom app",
-		About:        "Apps of your organisation in WeCom",
+		About:        "Your organisation's WeCom apps",
 		VoiceFormat:  "amr",
 		VoiceLongest: time.Minute,
-		Limit:        2000,
+		Limit:        appLimit,
 		Measure:      markup.Bytes,
 		Render:       func(markdown string) string { return markup.Render(markdown, markup.Plain) },
 		Buttons:      true,
+		LongestLabel: labelLimit,
 		Hint:         callbackHint,
 		Access:       wecomconfig.CallbackShape,
 		Ready:        func(cfg *config.Config) bool { return len(declared(cfg)) > 0 },
@@ -293,7 +299,7 @@ func (b *bot) await(ctx context.Context, code string) bool {
 		shown := result.Data.Bot
 		id, secret := strs.Filled(strings.TrimSpace(shown.ID), strings.TrimSpace(shown.Named)), strings.TrimSpace(shown.Secret)
 		if id == "" || secret == "" {
-			b.link.Lost(errors.New("WeCom said the code was scanned and gave no bot. A new code comes with the next try."))
+			b.link.Lost(errors.New("WeCom said the code was scanned but did not return a bot. A new code comes with the next try."))
 			return false
 		}
 		data, _ := json.MarshalIndent(made{ID: id, Secret: secret}, "", "  ")
@@ -403,7 +409,7 @@ func (b *bot) next(conn *websocket.Conn) (frame, bool, error) {
 	if json.Unmarshal(data, &f) == nil || json.Unmarshal(escaped(data), &f) == nil {
 		return f, true, nil
 	}
-	b.link.Log().Warn().Int("size", len(data)).Msg("A frame from WeCom that is no JSON was left out")
+	b.link.Log().Warn().Int("size", len(data)).Msg("A WeCom frame that was not JSON was left out")
 	return frame{}, false, nil
 }
 

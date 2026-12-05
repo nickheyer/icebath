@@ -36,7 +36,7 @@ type Step struct {
 	First bool `protobuf:"varint,6,opt,name=first,proto3" json:"first,omitempty"`
 	// Ways through the first run that show it besides the full one
 	Ways []string `protobuf:"bytes,7,rep,name=ways,proto3" json:"ways,omitempty"`
-	// What opens its page: the key of a setting changed with its own control, else a section of the settings menu, else a slash line
+	// What opens its page: the key of a setting changed with its own control, otherwise a section of the settings menu, otherwise a slash line
 	Setting string `protobuf:"bytes,8,opt,name=setting,proto3" json:"setting,omitempty"`
 	Area    string `protobuf:"bytes,9,opt,name=area,proto3" json:"area,omitempty"`
 	Slash   string `protobuf:"bytes,10,opt,name=slash,proto3" json:"slash,omitempty"`
@@ -179,7 +179,7 @@ type Found struct {
 	Lacks bool `protobuf:"varint,2,opt,name=lacks,proto3" json:"lacks,omitempty"`
 	// It does not apply here
 	Absent bool `protobuf:"varint,3,opt,name=absent,proto3" json:"absent,omitempty"`
-	// What was found, one line a person reads
+	// What was found, one line a user reads
 	Said string `protobuf:"bytes,4,opt,name=said,proto3" json:"said,omitempty"`
 	// What was found that the step can take, each a phrase
 	Offers        []string `protobuf:"bytes,5,rep,name=offers,proto3" json:"offers,omitempty"`
@@ -252,15 +252,15 @@ func (x *Found) GetOffers() []string {
 	return nil
 }
 
-// What the person did of the first run of the profile
+// What the user did of the first run of the profile
 type Progress struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Way chosen: quick, full, blank or import; quick when empty
+	// Way chosen: quick, full, blank or import. Quick when empty
 	Way string `protobuf:"bytes,1,opt,name=way,proto3" json:"way,omitempty"`
-	// Step in view when the person last moved
+	// Step in view when the user last moved
 	At      string   `protobuf:"bytes,2,opt,name=at,proto3" json:"at,omitempty"`
 	Skipped []string `protobuf:"bytes,3,rep,name=skipped,proto3" json:"skipped,omitempty"`
-	// Steps whose page the person went through
+	// Steps whose page the user went through
 	Gone []string `protobuf:"bytes,4,rep,name=gone,proto3" json:"gone,omitempty"`
 	// Steps whose try worked since they were set up
 	Proved []string `protobuf:"bytes,5,rep,name=proved,proto3" json:"proved,omitempty"`
@@ -450,7 +450,7 @@ func (x *PlanResponse) GetProgress() *Progress {
 type MarkRequest struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	// What the person did: view, skip, unskip, gone, way, finish or again
+	// What the user did: view, skip, unskip, gone, way, finish or again
 	Mark string `protobuf:"bytes,2,opt,name=mark,proto3" json:"mark,omitempty"`
 	// Id of the step it is about, or the way chosen
 	About         string `protobuf:"bytes,3,opt,name=about,proto3" json:"about,omitempty"`
@@ -565,7 +565,7 @@ func (x *ProveRequest) GetStep() string {
 type ProveResponse struct {
 	state  protoimpl.MessageState `protogen:"open.v1"`
 	Worked bool                   `protobuf:"varint,1,opt,name=worked,proto3" json:"worked,omitempty"`
-	// What the try found, a sentence or two a person reads
+	// What the try found, a sentence or two a user reads
 	Said          string `protobuf:"bytes,2,opt,name=said,proto3" json:"said,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -618,7 +618,7 @@ func (x *ProveResponse) GetSaid() string {
 type BlankRequest struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	// Turn off what the blank slate turns off; else only say what it would
+	// Turn off what the blank slate turns off. Else only say what it would
 	Apply         bool `protobuf:"varint,2,opt,name=apply,proto3" json:"apply,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

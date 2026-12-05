@@ -150,12 +150,13 @@ type Service struct {
 	Chosen bool `protobuf:"varint,6,opt,name=chosen,proto3" json:"chosen,omitempty"`
 	// Section of its settings for the kind, whose page is its page
 	Section string `protobuf:"bytes,7,opt,name=section,proto3" json:"section,omitempty"`
-	// Setting of its own model for the kind
+	// model_setting is the setting for the service's own model for the kind.
 	ModelSetting string `protobuf:"bytes,8,opt,name=model_setting,json=modelSetting,proto3" json:"model_setting,omitempty"`
-	// Setting of the API key of its own and where to get one; empty for a service that uses an account at a provider
+	// key is the setting for the service's own API key, and link is where to get a key. Both are empty for a service that uses a provider
+	// account.
 	Key  string `protobuf:"bytes,9,opt,name=key,proto3" json:"key,omitempty"`
 	Link string `protobuf:"bytes,10,opt,name=link,proto3" json:"link,omitempty"`
-	// Provider of the profile whose account it uses and its name, empty while the profile has none; the kind of provider a person adds
+	// Provider of the profile whose account it uses and its name, empty while the profile has none. The kind of provider a user adds
 	// otherwise
 	Provider      string `protobuf:"bytes,11,opt,name=provider,proto3" json:"provider,omitempty"`
 	ProviderTitle string `protobuf:"bytes,12,opt,name=provider_title,json=providerTitle,proto3" json:"provider_title,omitempty"`
@@ -363,7 +364,7 @@ type ListResponse struct {
 	Chosen string `protobuf:"bytes,2,opt,name=chosen,proto3" json:"chosen,omitempty"`
 	// Whether the agent makes things of the kind: images always, videos while Make videos is on
 	On bool `protobuf:"varint,3,opt,name=on,proto3" json:"on,omitempty"`
-	// What keeps the agent from making them, a sentence; empty when nothing does
+	// What keeps the agent from making them, a sentence. Empty when nothing does
 	Hindrance string `protobuf:"bytes,4,opt,name=hindrance,proto3" json:"hindrance,omitempty"`
 	// Title of the service that makes them now, empty while none does
 	Serving       string `protobuf:"bytes,5,opt,name=serving,proto3" json:"serving,omitempty"`

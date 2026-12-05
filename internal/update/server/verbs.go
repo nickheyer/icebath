@@ -29,15 +29,13 @@ type From struct {
 	By string
 	// A person a chat app limits to some of its commands, who runs only the words that read
 	Limited bool
-	// Typed in a session or a chat app, where a long answer is cut to what one message of a chat app takes
-	Chat bool
 }
 
 // What /update takes
 const usage = "[check|plan|channel [<name>]|channels|history|show <id>|settle|id] [--yes] [--channel <name>] [--branch <name>] " +
 	"[--backup|--no-backup] [--no-restart] [--switch-branch] [--keep-stash]"
 
-// The words of /update a user uses, each with what it does
+// guide lists the /update arguments, each with its effect.
 const guide = "**/update** — install the latest build from your update channel.\n" +
 	"\n" +
 	"  `/update`                 Update now. Asks before downgrading or closing windows (--yes confirms)\n" +
@@ -52,19 +50,8 @@ const guide = "**/update** — install the latest build from your update channel
 	"\n" +
 	"Options: --channel <name> or --branch <name> applies to this update only. Use --backup for a full backup first or --no-backup to skip it. --no-restart leaves service-managed servers running. Source checkouts also support --switch-branch and --keep-stash."
 
-// Longest answer one message of a chat app takes
-const chatLimit = 3500
-
-// Runs the line. What it answered, or an error the user reads
+// Run runs the line and returns its full answer, or an error the user reads. A chat app splits a long answer into several messages.
 func (v *Verbs) Run(ctx context.Context, from From, line string) (string, error) {
-	said, err := v.answered(ctx, from, line)
-	if !from.Chat || err != nil {
-		return said, err
-	}
-	return strs.Clip(cmp.Or(strings.TrimSpace(said), "(no output)"), chatLimit), nil
-}
-
-func (v *Verbs) answered(ctx context.Context, from From, line string) (string, error) {
 	words, err := strs.Chat(line)
 	if err != nil {
 		return "", err
@@ -139,8 +126,7 @@ func (v *Verbs) answered(ctx context.Context, from From, line string) (string, e
 	case "id":
 		return install.ID(), nil
 	}
-	return "", slash.Wrong("update", usage, fmt.Sprintf("/update checks, plans, sets the channel, lists channels or updates, shows one, "+
-		"settles or gives the id, and %s is none of those.", strs.Typed(verb)))
+	return "", slash.Wrong("update", usage, strs.Typed(verb)+" is not an /update option.")
 }
 
 // Why the install follows its channel, in words after its name
@@ -225,7 +211,7 @@ func (v *Verbs) channels(ctx context.Context) (string, error) {
 	return "Channels:\n" + strings.Join(lines, "\n"), nil
 }
 
-// The updates of this install, newest first, one a line
+// history returns this install's updates, newest first, one per line.
 func (v *Verbs) history() string {
 	receipts := v.updater.History()
 	if len(receipts) == 0 {
@@ -238,7 +224,7 @@ func (v *Verbs) history() string {
 		case r.To != nil:
 			line += "  " + r.From.Shown() + " → " + r.To.Shown()
 		case r.Reason != "":
-			line += "  " + strs.Clip(strs.Line(r.Reason), 80)
+			line += "  " + strs.Line(r.Reason)
 		}
 		lines = append(lines, line)
 	}

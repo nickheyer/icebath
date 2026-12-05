@@ -90,12 +90,12 @@ func (m manager) Unlock(ctx context.Context, master string) (string, error) {
 	}
 	token := strings.TrimSpace(out.Stdout)
 	if out.Code != 0 || token == "" {
-		detail := strs.Head(strings.TrimSpace(term.StripANSI(out.Stderr)), 200)
+		detail := strings.TrimSpace(term.StripANSI(out.Stderr))
 		if strings.Contains(strings.ToLower(detail), "not logged in") {
 			detail = "bw is not signed in. Run bw login in a terminal once, then unlock again."
 		}
 		if detail == "" {
-			detail = "bw gave no session key."
+			detail = "bw did not return a session key."
 		}
 		return "", fmt.Errorf("Bitwarden did not unlock: %s", strs.Sentence(detail))
 	}
@@ -121,7 +121,7 @@ func (m manager) run(ctx context.Context, session string, args ...string) (strin
 		if lowered := strings.ToLower(detail); strings.Contains(lowered, "locked") || strings.Contains(lowered, "session") {
 			return "", vault.ErrLocked
 		}
-		return "", fmt.Errorf("bw stopped with an error: %s", strs.Sentence(strs.Head(strings.TrimSpace(detail), 200)))
+		return "", fmt.Errorf("bw stopped with an error: %s", strs.Sentence(strings.TrimSpace(detail)))
 	}
 	return out.Stdout, nil
 }

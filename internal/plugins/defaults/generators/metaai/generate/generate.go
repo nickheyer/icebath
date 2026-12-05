@@ -78,7 +78,7 @@ func (s services) draw(ctx context.Context, job *generation.Job, request generat
 	}
 	data := generation.List(reply, "data")
 	if len(data) == 0 {
-		return call.Fail("Meta response contained no image data", "empty_response")
+		return call.Fail("Meta response has no image data", "empty_response")
 	}
 	first := data[0]
 	var path string

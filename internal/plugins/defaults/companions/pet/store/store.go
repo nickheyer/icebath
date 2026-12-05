@@ -25,8 +25,8 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/pet"
 )
 
-// Folders and files of the pets below the settings folder: the user's own pets, the downloaded ones, where each downloaded one came
-// from, and the hatches under way
+// Folder is the pets' folder below the settings folder, with Mine for the user's own pets, Downloaded for the downloaded pets, Record for
+// where each downloaded pet came from, and Hatching for the running hatches.
 const (
 	Folder     = "pets"
 	Mine       = "mine"
@@ -35,8 +35,9 @@ const (
 	Hatching   = "hatching"
 )
 
-// How a download of the pets reads: the user agent petdex knows icebath by, the longest a download takes and the most bytes of each kind;
-// the index of petdex is near 2 MB, for over five thousand pets
+// userAgent is the user agent that identifies icebath to petdex. indexTime and fetchTime are the time limits for downloading the index and a
+// pet, and indexMost, sheetMost and recordMost the size limits for each kind of download. The petdex index is near 2 MB, for over five
+// thousand pets.
 const (
 	userAgent  = "icebath-agent-petdex"
 	indexTime  = 30 * time.Second
@@ -44,38 +45,37 @@ const (
 	indexMost  = 8 << 20
 	sheetMost  = 32 << 20
 	recordMost = 1 << 20
-	// The index read last is used again for this long
+	// indexKept is how long the index read last is used again.
 	indexKept = 5 * time.Minute
 )
 
-// No pet of the name is installed
-var ErrNoPet = errors.New("No pet of that name is installed.")
+// ErrNoPet is the refusal for a pet name that no installed pet has.
+var ErrNoPet = errors.New("No pet with that name is installed.")
 
-// One installed pet, where it came from and whether it can be had again
+// Installed is one installed pet and its source. Downloaded is set for a pet from an index or an address, which a backup leaves out and a
+// restore downloads again. The user's own pets, hatched or added from their files, are not marked downloaded. From is the address it was downloaded
+// from: its sheet, zip or pet.json. Entry and Index are its name in its index and the index's address.
 type Installed struct {
 	pet.Pet
-	// Downloaded from an index or an address, so a backup leaves it out and it is fetched again. false for the user's own, hatched or
-	// taken from a file they gave
-	Downloaded bool
-	// Address it was downloaded from, its sheet, zip or pet.json, and for a pet of an index its name there and the address of the index
+	Downloaded         bool
 	From, Entry, Index string
 }
 
-// Where a downloaded pet came from, as the record of downloads keeps it
+// Source is a downloaded pet's source in the downloads record. Title is the title the user gave it since, which a new
+// download restores, and is empty while it keeps its original title.
 type Source struct {
 	From  string    `json:"from"`
 	Entry string    `json:"entry,omitempty"`
 	Index string    `json:"index,omitempty"`
 	At    time.Time `json:"at"`
-	// Title the user gave it since it came, which a download again puts back. Empty for the one it came with
-	Title string `json:"title,omitempty"`
+	Title string    `json:"title,omitempty"`
 }
 
-// The pets every profile shares, kept below the settings folder
+// Store has the pets that every profile shares, below the settings folder. index is the index as last read, with its address and the
+// time it was read.
 type Store struct {
-	dir string
-	mu  sync.Mutex
-	// The index as last read, from the address it was read from and when
+	dir   string
+	mu    sync.Mutex
 	index struct {
 		address string
 		at      time.Time
@@ -87,16 +87,16 @@ func New(cfg *config.Config) *Store {
 	return &Store{dir: filepath.Join(cfg.Dir(), Folder)}
 }
 
-// Folder the pets are kept in
+// Dir returns the pets' folder.
 func (s *Store) Dir() string { return s.dir }
 
 func (s *Store) mine() pet.Folder       { return pet.Folder(filepath.Join(s.dir, Mine)) }
 func (s *Store) downloaded() pet.Folder { return pet.Folder(filepath.Join(s.dir, Downloaded)) }
 
-// Folder of the hatches under way
+// Hatching returns the running hatches' folder.
 func (s *Store) Hatching() string { return filepath.Join(s.dir, Hatching) }
 
-// Every installed pet by name, the user's own first where a name is in both, and the pet folders that hold no pet that can be used
+// List returns every installed pet by name, the user's own first when a name is on both shelves, and the pet folders without a usable pet.
 func (s *Store) List() ([]Installed, []pet.Broken, error) {
 	mine, brokenMine, err := s.mine().List()
 	if err != nil {
@@ -122,7 +122,7 @@ func (s *Store) List() ([]Installed, []pet.Broken, error) {
 	return out, append(brokenMine, brokenFetched...), nil
 }
 
-// The installed pet of the name, ErrNoPet when none is
+// Find returns the installed pet with the name, and ErrNoPet when no such pet is installed.
 func (s *Store) Find(name string) (Installed, error) {
 	if p, err := s.mine().Load(name); err == nil {
 		return Installed{Pet: p}, nil
@@ -140,7 +140,8 @@ func (s *Store) Find(name string) (Installed, error) {
 	return Installed{Pet: p, Downloaded: true, From: source.From, Entry: source.Entry, Index: source.Index}, nil
 }
 
-// The pet the settings show: the one they choose when it is installed, otherwise the first installed. false for none
+// Chosen returns the pet that the settings show: the chosen pet when it is installed, otherwise the first installed pet. It reports false
+// when no pet is installed.
 func (s *Store) Chosen(cfg *config.Config) (Installed, bool) {
 	if name := strings.TrimSpace(cfg.GetString(petconfig.Chosen)); name != "" {
 		if found, err := s.Find(name); err == nil {
@@ -154,12 +155,12 @@ func (s *Store) Chosen(cfg *config.Config) (Installed, bool) {
 	return pets[0], true
 }
 
-// Whether a pet folder of the name is in either shelf, whatever it holds
+// Taken reports whether either shelf has a pet folder with the name, regardless of its contents.
 func (s *Store) Taken(name string) bool {
 	return fsx.Lexists(filepath.Join(string(s.mine()), name)) || fsx.Lexists(filepath.Join(string(s.downloaded()), name))
 }
 
-// The sheet of the pet of the name, and the pet
+// Sheet returns the named pet's sheet, and the pet.
 func (s *Store) Sheet(name string) ([]byte, Installed, error) {
 	found, err := s.Find(name)
 	if err != nil {
@@ -169,9 +170,9 @@ func (s *Store) Sheet(name string) ([]byte, Installed, error) {
 	return data, found, err
 }
 
-// Mark that changes whenever the sheet of the pet changes, as fsx.Version stamps it: when it was written, its size and what tells a sheet
-// put in its place apart. A sheet that changed too lately for its version to tell a later write in place (fsx.Settled) is marked apart
-// until it settles, so what was read of it meanwhile is read again then
+// Revision returns a mark that changes whenever the pet's sheet changes, using fsx.Version: the sheet's write time, its size and what
+// tells a replaced sheet apart. A sheet changed too recently for its version to show a later write in place (fsx.Settled) gets a separate
+// mark until it settles, so a window reads it again then.
 func Revision(p pet.Pet) string {
 	version, settled := fsx.Settled(p.Sheet)
 	if !settled {
@@ -180,7 +181,7 @@ func Revision(p pet.Pet) string {
 	return version
 }
 
-// Removes the pet of the name and what the record keeps of it, false when none was installed
+// Remove removes the named pet and its downloads record entry. It reports false when no such pet was installed.
 func (s *Store) Remove(name string) (bool, error) {
 	mine, err := s.mine().Remove(name)
 	if err != nil {
@@ -198,12 +199,12 @@ func (s *Store) Remove(name string) (bool, error) {
 	return mine || fetched, nil
 }
 
-// Gives the pet of the name the title, and the name the title makes when no other pet has it, as alpha's rename does: the new name, the
-// same as before when it kept its own
+// Rename gives the named pet the title, and the name made from the title when no other pet has that name, like alpha's rename. It returns
+// the pet's name after the rename, the old one when the pet kept it.
 func (s *Store) Rename(name, title string) (string, error) {
 	title = strings.TrimSpace(title)
 	if title == "" {
-		return "", errors.New("A pet needs a title.")
+		return "", errors.New("Give the pet's new title to rename it.")
 	}
 	found, err := s.Find(name)
 	if err != nil {
@@ -222,7 +223,7 @@ func (s *Store) Rename(name, title string) (string, error) {
 	} else if err := shelf.Move(name, shelf, want); err != nil {
 		return "", err
 	}
-	// A downloaded pet keeps its new name and title in the record too, so a download again after a restore brings it back as it is now
+	// A downloaded pet keeps its new name and title in the record too, so a new download after a restore keeps them
 	if found.Downloaded {
 		s.mu.Lock()
 		defer s.mu.Unlock()
@@ -239,7 +240,7 @@ func (s *Store) Rename(name, title string) (string, error) {
 	return want, nil
 }
 
-// The pet of the name as a zip of its folder
+// Export returns the named pet's folder as a zip.
 func (s *Store) Export(name string) ([]byte, error) {
 	found, err := s.Find(name)
 	if err != nil {
@@ -251,8 +252,7 @@ func (s *Store) Export(name string) ([]byte, error) {
 	return s.mine().Export(name)
 }
 
-// Puts a pet that is the user's own into the store under a name no pet has, the title's when it is free: a hatched one, or one of a
-// file they gave
+// Keep adds one of the user's own pets to the store, hatched or from a file they gave, under a free name, the title's when it is free.
 func (s *Store) Keep(manifest pet.Manifest, sheet []byte, ext, title string) (Installed, error) {
 	decoded, err := pet.Decode(sheet)
 	if err != nil {
@@ -270,7 +270,7 @@ func (s *Store) Keep(manifest pet.Manifest, sheet []byte, ext, title string) (In
 	return Installed{Pet: p}, nil
 }
 
-// Takes a pet from a file the user gave, by its bytes and its name: a zip of a pet's folder, or a sheet of frames
+// Take adds a pet from a file the user gave, by its bytes and its name: a zipped pet folder, or a sheet.
 func (s *Store) Take(data []byte, file string) (Installed, error) {
 	if pet.Zipped(data) {
 		manifest, sheet, ext, err := pet.Unpack(data)
@@ -283,7 +283,7 @@ func (s *Store) Take(data []byte, file string) (Installed, error) {
 	return s.Keep(pet.NewManifest("", title, "", ""), data, filepath.Ext(file), title)
 }
 
-// The index of pets at the address the settings name, read again past five minutes or when fresh is asked for
+// Index returns the pet index at the settings' address, read again after indexKept or when fresh is set.
 func (s *Store) Index(ctx context.Context, cfg *config.Config, fresh bool) ([]pet.Entry, error) {
 	address := IndexOf(cfg)
 	s.mu.Lock()
@@ -295,11 +295,11 @@ func (s *Store) Index(ctx context.Context, cfg *config.Config, fresh bool) ([]pe
 	s.mu.Unlock()
 	data, _, err := fetch(ctx, cfg, address, indexTime, indexMost)
 	if err != nil {
-		return nil, fmt.Errorf("The index of pets could not be read. %w", err)
+		return nil, fmt.Errorf("The pet index could not be read. %w", err)
 	}
 	entries, err := pet.ParseIndex(data)
 	if err != nil {
-		return nil, fmt.Errorf("The index of pets at %s can't be used: %w.", address, err)
+		return nil, fmt.Errorf("The pet index at %s can't be used: %w.", address, err)
 	}
 	s.mu.Lock()
 	s.index.address, s.index.at, s.index.entries = address, time.Now(), entries
@@ -307,12 +307,13 @@ func (s *Store) Index(ctx context.Context, cfg *config.Config, fresh bool) ([]pe
 	return entries, nil
 }
 
-// Address of the index the settings name, petdex's when they name none
+// IndexOf returns the settings' pet index address, and the petdex address when the setting is empty.
 func IndexOf(cfg *config.Config) string {
 	return cmp.Or(strings.TrimRight(strings.TrimSpace(cfg.GetString(petconfig.Index)), "/"), pet.Index)
 }
 
-// The pet of the index of the name, found without regard to case, installed unless it is already and force is not asked for
+// Install installs the index's pet with the name, matched regardless of case. A pet already installed is returned as it is unless force is
+// set.
 func (s *Store) Install(ctx context.Context, cfg *config.Config, name string, force bool) (Installed, error) {
 	name = strings.TrimSpace(name)
 	if !force {
@@ -326,22 +327,22 @@ func (s *Store) Install(ctx context.Context, cfg *config.Config, name string, fo
 	}
 	at := slices.IndexFunc(entries, func(e pet.Entry) bool { return strings.EqualFold(e.Name, name) })
 	if at < 0 {
-		return Installed{}, fmt.Errorf("No pet named %s is in the index of pets.", name)
+		return Installed{}, fmt.Errorf("There is no pet %s in the index. /pet list shows its pets.", name)
 	}
 	return s.download(ctx, cfg, entries[at], IndexOf(cfg), entries[at].Name)
 }
 
-// Downloads a pet of the index under the name: its sheet and, when the index names one, its pet.json, each from the host of the index alone
+// download downloads an index pet under the name: its sheet and, when the index lists one, its pet.json, each only from the index's host.
 func (s *Store) download(ctx context.Context, cfg *config.Config, entry pet.Entry, index, name string) (Installed, error) {
 	if !pet.Hosted(entry.Sheet, index) {
-		return Installed{}, fmt.Errorf("The index names a sheet for %s on another site than its own, so it was not fetched.", entry.Name)
+		return Installed{}, fmt.Errorf("The index lists a sheet for %s on another site, so it was not downloaded.", entry.Name)
 	}
 	sheet, _, err := fetch(ctx, cfg, entry.Sheet, fetchTime, sheetMost)
 	if err != nil {
-		return Installed{}, fmt.Errorf("The sheet of %s could not be downloaded. %w", entry.Name, err)
+		return Installed{}, fmt.Errorf("The sheet for %s could not be downloaded. %w", entry.Name, err)
 	}
 	if _, err := pet.Decode(sheet); err != nil {
-		return Installed{}, fmt.Errorf("The sheet of %s that the index names can't be used: %w.", entry.Name, err)
+		return Installed{}, fmt.Errorf("The index's sheet for %s can't be used: %w.", entry.Name, err)
 	}
 	manifest := pet.NewManifest(entry.Name, entry.Title, "", "")
 	if entry.Manifest != "" && pet.Hosted(entry.Manifest, index) {
@@ -354,12 +355,12 @@ func (s *Store) download(ctx context.Context, cfg *config.Config, entry pet.Entr
 	return s.put(name, manifest, sheet, pet.SheetExt(entry.Sheet), Source{From: entry.Sheet, Entry: entry.Name, Index: index, At: time.Now()})
 }
 
-// Downloads a pet from an address a user gave: a zip of a pet's folder, a pet.json whose sheet sits beside it, or a sheet of frames
+// Fetch downloads a pet from an address the user gave: a zipped pet folder, a pet.json with its sheet beside it, or a sheet.
 func (s *Store) Fetch(ctx context.Context, cfg *config.Config, address string) (Installed, error) {
 	return s.fetched(ctx, cfg, address, "")
 }
 
-// Downloads a pet from the address under the name, or under the name the pet or the address gives when it is empty
+// fetched downloads a pet from the address under the name, or under the name from the pet or the address when the name is empty.
 func (s *Store) fetched(ctx context.Context, cfg *config.Config, address, name string) (Installed, error) {
 	address = strings.TrimSpace(address)
 	data, kind, err := fetch(ctx, cfg, address, fetchTime, sheetMost)
@@ -384,11 +385,11 @@ func (s *Store) fetched(ctx context.Context, cfg *config.Config, address, name s
 		file := cmp.Or(strings.TrimSpace(manifest.Sheet()), "spritesheet.webp")
 		next, err := at.Parse(file)
 		if err != nil || !pet.Hosted(next.String(), address) {
-			return Installed{}, fmt.Errorf("The pet.json at %s names a sheet that is not beside it.", address)
+			return Installed{}, fmt.Errorf("The pet.json at %s lists a sheet that is not beside it.", address)
 		}
 		sheet, _, err := fetch(ctx, cfg, next.String(), fetchTime, sheetMost)
 		if err != nil {
-			return Installed{}, fmt.Errorf("The sheet of the pet at %s could not be downloaded. %w", address, err)
+			return Installed{}, fmt.Errorf("The pet's sheet at %s could not be downloaded. %w", address, err)
 		}
 		// The record keeps the pet.json, which a download again reads its sheet beside
 		name = cmp.Or(name, pet.Slug(cmp.Or(manifest.ID(), manifest.DisplayName(), path.Base(path.Dir(at.Path)))))
@@ -398,7 +399,7 @@ func (s *Store) fetched(ctx context.Context, cfg *config.Config, address, name s
 	return s.put(cmp.Or(name, pet.Slug(base)), pet.NewManifest("", title, "", ""), data, pet.SheetExt(address), source)
 }
 
-// Puts a downloaded pet into the store under the name, in place of a downloaded one of that name, and records where it came from
+// put adds a downloaded pet to the store under the name, replacing a downloaded pet with that name, and records its source.
 func (s *Store) put(name string, manifest pet.Manifest, sheet []byte, ext string, source Source) (Installed, error) {
 	if _, err := pet.Decode(sheet); err != nil {
 		return Installed{}, err
@@ -423,13 +424,13 @@ func (s *Store) put(name string, manifest pet.Manifest, sheet []byte, ext string
 	return Installed{Pet: p, Downloaded: true, From: source.From, Entry: source.Entry, Index: source.Index}, nil
 }
 
-// Where a downloaded pet came from, false for a pet no download put there
+// Source returns a downloaded pet's source, and reports whether the pet was downloaded.
 func (s *Store) Source(name string) (Source, bool) {
 	source, ok := s.sources()[name]
 	return source, ok
 }
 
-// Downloaded pets the record names whose folder is gone, such as after a restore, which a backup leaves out, by name
+// Missing returns the downloaded pets in the record with a missing folder, by name, such as after a restore, which leaves them out.
 func (s *Store) Missing() map[string]Source {
 	missing := map[string]Source{}
 	for name, source := range s.sources() {
@@ -440,9 +441,9 @@ func (s *Store) Missing() map[string]Source {
 	return missing
 }
 
-// Downloads again a pet the record names, under that name, a pet renamed since it came among them: from its index when it came from one,
-// otherwise from the address it came from. Where a pet of the user's own took the name meanwhile it comes back under another, which the
-// record keeps in its place, so the record names no folder that is not there
+// Refetch downloads a pet in the downloads record again under its recorded name, a renamed pet included: from its index when it came
+// from one, otherwise from its address. When one of the user's own pets took the name in the meantime, the pet comes back under another
+// name, which replaces the old one in the record, so the record never lists a missing folder.
 func (s *Store) Refetch(ctx context.Context, cfg *config.Config, name string) (Installed, error) {
 	source, ok := s.sources()[name]
 	if !ok {
@@ -457,7 +458,7 @@ func (s *Store) Refetch(ctx context.Context, cfg *config.Config, name string) (I
 		}
 		at := slices.IndexFunc(entries, func(e pet.Entry) bool { return e.Name == source.Entry })
 		if at < 0 {
-			return Installed{}, fmt.Errorf("%s is no longer in the index of pets.", source.Entry)
+			return Installed{}, fmt.Errorf("%s is no longer in the pet index.", source.Entry)
 		}
 		installed, err = s.download(ctx, cfg, entries[at], cmp.Or(source.Index, IndexOf(cfg)), name)
 	} else {
@@ -474,7 +475,7 @@ func (s *Store) Refetch(ctx context.Context, cfg *config.Config, name string) (I
 	if source.Title == "" {
 		return installed, nil
 	}
-	// The title the user gave it, which the download brought as the one it came with
+	// The download brought the original title, so the user's title is put back
 	if err := s.downloaded().Retitle(installed.Name, source.Title); err != nil {
 		return installed, err
 	}
@@ -488,7 +489,7 @@ func (s *Store) Refetch(ctx context.Context, cfg *config.Config, name string) (I
 	return installed, s.keepSources(sources)
 }
 
-// The record of where each downloaded pet came from, by name. Empty when there is none or it does not read
+// sources returns each downloaded pet's source, by name. It returns an empty map when the record is missing or invalid.
 func (s *Store) sources() map[string]Source {
 	record := struct {
 		Pets map[string]Source `json:"pets"`
@@ -503,7 +504,7 @@ func (s *Store) sources() map[string]Source {
 	return record.Pets
 }
 
-// Writes the record of where each downloaded pet came from, whole
+// keepSources writes the full downloads record.
 func (s *Store) keepSources(sources map[string]Source) error {
 	data, err := json.MarshalIndent(map[string]any{"pets": sources}, "", "  ")
 	if err != nil {
@@ -512,7 +513,7 @@ func (s *Store) keepSources(sources map[string]Source) error {
 	return fsx.Write(filepath.Join(s.dir, Record), append(data, '\n'), 0o644)
 }
 
-// Drops a pet from the record
+// forget removes a pet from the downloads record.
 func (s *Store) forget(name string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -524,17 +525,17 @@ func (s *Store) forget(name string) error {
 	return s.keepSources(sources)
 }
 
-// Reads the address through the checked client of the profile's settings: an address that is http or https of a public host, every
-// redirect checked the same way, at most limit bytes, within the time. The body and the type the server gave it
+// fetch reads the address through the profile's checked web client: an http or https address on a public host, every redirect checked the
+// same way, up to limit bytes within the timeout. It returns the body and its content type.
 func fetch(ctx context.Context, cfg *config.Config, address string, timeout time.Duration, limit int64) ([]byte, string, error) {
 	if !web.SafeURL(cfg, address) {
-		return nil, "", fmt.Errorf("%s is no public web address, so icebath does not fetch it.", address)
+		return nil, "", fmt.Errorf("%s is not a public web address, so icebath does not download it.", address)
 	}
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, address, nil)
 	if err != nil {
-		return nil, "", fmt.Errorf("%s is no address that can be fetched.", address)
+		return nil, "", fmt.Errorf("%s is not a valid address.", address)
 	}
 	request.Header.Set("User-Agent", userAgent)
 	response, err := web.Client(cfg, timeout, true).Do(request)
@@ -547,15 +548,15 @@ func fetch(ctx context.Context, cfg *config.Config, address string, timeout time
 	}
 	data, err := io.ReadAll(io.LimitReader(response.Body, limit+1))
 	if err != nil {
-		return nil, "", fmt.Errorf("The answer broke off: %v.", err)
+		return nil, "", fmt.Errorf("The download was cut off: %v.", err)
 	}
 	if int64(len(data)) > limit {
-		return nil, "", fmt.Errorf("The answer is larger than %d MB, more than icebath reads for it.", limit>>20)
+		return nil, "", fmt.Errorf("The download is over the %d MB limit.", limit>>20)
 	}
 	return data, response.Header.Get("Content-Type"), nil
 }
 
-// Whether the folder of the pets can be read, so a check says why when it can't
+// Readable returns why the pets' folder can't be read, and nil when it can.
 func (s *Store) Readable() error {
 	if _, err := os.ReadDir(s.dir); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err

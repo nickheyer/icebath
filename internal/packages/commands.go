@@ -44,7 +44,7 @@ func (h *Packages) install(ctx context.Context, cfg *config.Config, a InstallArg
 	}
 	names, sets, unknown := h.split(asked)
 	if len(unknown) > 0 {
-		r.Line(fmt.Sprintf("No icebath feature needs a program called %s. Pick one in /programs.", strs.Or(unknown)), ToneBad)
+		r.Line(fmt.Sprintf("No icebath feature needs a program called %s. Pick a program in /programs.", strs.Or(unknown)), ToneBad)
 		return false, nil
 	}
 	bare := len(a.Names) == 0
@@ -183,7 +183,7 @@ func (h *Packages) installDefaults(ctx context.Context, cfg *config.Config, name
 			return err
 		}
 		if failures != 0 {
-			message := fmt.Sprintf("%s is optional and was not installed. What needs it stays unavailable until it is installed in /programs.", name)
+			message := fmt.Sprintf("%s is optional and was not installed. Features that need it stay unavailable until it is installed in /programs.", name)
 			r.Line(message, ToneWarn)
 			receiptOf(ctx).warn(message)
 		}
@@ -1038,7 +1038,7 @@ func (h *Packages) applyPins(ctx context.Context, cfg *config.Config, changed []
 		if d.locked != nil && *d.locked != "" && *d.locked != *d.version {
 			r.Line(fmt.Sprintf("%s moves from %s to %s.", d.name, *d.locked, *d.version), ToneStep)
 		} else {
-			r.Line(fmt.Sprintf("%s takes the newest downloads of %s.", d.name, *d.version), ToneStep)
+			r.Line(fmt.Sprintf("%s %s gets its newest downloads.", d.name, *d.version), ToneStep)
 		}
 	}
 	r.Status("")
@@ -1063,7 +1063,7 @@ func (h *Packages) updateSets(ctx context.Context, cfg *config.Config, names []s
 		e, _ := h.extra(name)
 		titles = append(titles, e.Title)
 	}
-	r.Line("Looking for newer Python packages of "+strs.And(titles)+"...", ToneStep)
+	r.Line("Looking for newer Python packages for "+strs.And(titles)+"...", ToneStep)
 	moved, err := h.relock(ctx, cfg, names, r)
 	if err != nil {
 		if _, known := errors.AsType[*InstallError](err); !known {

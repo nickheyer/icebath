@@ -23,7 +23,7 @@ service SessionService {
   // Sessions with their messages, for writing them out
   rpc Export(ExportRequest) returns (ExportResponse);
   rpc Import(ImportRequest) returns (ImportResponse);
-  // Writes sessions of a profile to files in a format, or sends one to Hugging Face, telling what it does line by line
+  // Save writes a profile's sessions to files in a format, or sends a session trace to Hugging Face, reporting each step line by line.
   rpc Save(SaveRequest) returns (stream SaveResponse);
   // Brings back into a profile the sessions of a JSONL export that the store does not hold yet, telling how far it got
   rpc Restore(RestoreRequest) returns (stream RestoreResponse);

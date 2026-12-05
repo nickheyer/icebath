@@ -146,7 +146,7 @@ type Folder struct {
 	Timeout int32 `protobuf:"varint,8,opt,name=timeout,proto3" json:"timeout,omitempty"`
 	// The profile turned it off, so it does not run
 	Off bool `protobuf:"varint,9,opt,name=off,proto3" json:"off,omitempty"`
-	// Allowed for what it holds now; allowed for what it held before and changed since, so it does not run until allowed again; running
+	// Allowed for what it holds now. Allowed for what it held before and changed since, so it does not run until allowed again; running
 	// though nobody allowed it, because Run without asking lets every hook run
 	Allowed bool `protobuf:"varint,10,opt,name=allowed,proto3" json:"allowed,omitempty"`
 	Changed bool `protobuf:"varint,11,opt,name=changed,proto3" json:"changed,omitempty"`
@@ -323,7 +323,7 @@ func (x *Folder) GetUnfired() []string {
 	return nil
 }
 
-// One place a hook point is fired from: the feature whose moment it is, and that moment, as a person reads them
+// One place a hook point is fired from: the feature whose moment it is, and that moment, as a user reads them
 type Site struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	By            string                 `protobuf:"bytes,1,opt,name=by,proto3" json:"by,omitempty"`
@@ -376,15 +376,15 @@ func (x *Site) GetWhen() string {
 	return ""
 }
 
-// One hook point as a person is told of it: what a hook set on it receives, what its answer may do and what fires it
+// One hook point as a user is told of it: what a hook set on it receives, what its answer may do and what fires it
 type Point struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Name  string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
 	// The event a hook receives, as JSON: an example of every field it holds
 	Example string `protobuf:"bytes,2,opt,name=example,proto3" json:"example,omitempty"`
-	// What a hook's answer may do there, each a line with the JSON a command prints for it; none for a point that only tells
+	// What a hook's answer may do there, each a line with the JSON a command prints for it. None for a point that only tells
 	Answers []string `protobuf:"bytes,3,rep,name=answers,proto3" json:"answers,omitempty"`
-	// Where this icebath fires it; none for a point nothing here fires, whose hooks never run
+	// Where this icebath fires it. None for a point nothing here fires, whose hooks never run
 	Sites         []*Site `protobuf:"bytes,4,rep,name=sites,proto3" json:"sites,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1125,11 +1125,11 @@ type AddRequest struct {
 	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	Event   string `protobuf:"bytes,2,opt,name=event,proto3" json:"event,omitempty"`
 	Command string `protobuf:"bytes,3,opt,name=command,proto3" json:"command,omitempty"`
-	// The tools it runs for, the seconds it may take, and whether its failure blocks; left to their defaults when empty
+	// The tools it runs for, the seconds it may take, and whether its failure blocks. Left to their defaults when empty
 	Matcher    string `protobuf:"bytes,4,opt,name=matcher,proto3" json:"matcher,omitempty"`
 	Timeout    int32  `protobuf:"varint,5,opt,name=timeout,proto3" json:"timeout,omitempty"`
 	FailClosed bool   `protobuf:"varint,6,opt,name=fail_closed,json=failClosed,proto3" json:"fail_closed,omitempty"`
-	// Allow it too, as the person who adds it agrees to it
+	// Allow it too, as the user who adds it agrees to it
 	Allow         bool `protobuf:"varint,7,opt,name=allow,proto3" json:"allow,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1221,7 +1221,7 @@ type EditRequest struct {
 	// The hook, by its event and the command it runs now
 	Event   string `protobuf:"bytes,2,opt,name=event,proto3" json:"event,omitempty"`
 	Command string `protobuf:"bytes,3,opt,name=command,proto3" json:"command,omitempty"`
-	// The fields it changes, by their names in the settings: command, matcher, timeout and fail_closed; each put back to its default when the
+	// The fields it changes, by their names in the settings: command, matcher, timeout and fail_closed. Each put back to its default when the
 	// value given for it is empty
 	Fields []string `protobuf:"bytes,4,rep,name=fields,proto3" json:"fields,omitempty"`
 	// The command it runs from now on
@@ -1445,7 +1445,7 @@ type RevokeRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Profile whose allowlist, the one in use when empty
 	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	// Event the command is set on, which names it as the settings keep it; any event when empty
+	// Event the command is set on, which names it as the settings keep it. Any event when empty
 	Event         string `protobuf:"bytes,2,opt,name=event,proto3" json:"event,omitempty"`
 	Command       string `protobuf:"bytes,3,opt,name=command,proto3" json:"command,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -1685,7 +1685,7 @@ type TestRequest struct {
 	Event   string                 `protobuf:"bytes,2,opt,name=event,proto3" json:"event,omitempty"`
 	// Hook to run, every hook of the event when empty
 	Command string `protobuf:"bytes,3,opt,name=command,proto3" json:"command,omitempty"`
-	// Tool the sample event names; with no command, only the hooks of tool calls whose matcher names it run
+	// Tool the sample event names. With no command, only the hooks of tool calls whose matcher names it run
 	Tool string `protobuf:"bytes,4,opt,name=tool,proto3" json:"tool,omitempty"`
 	// JSON object of fields laid over the sample event, none when empty
 	Payload       string `protobuf:"bytes,5,opt,name=payload,proto3" json:"payload,omitempty"`
@@ -1936,7 +1936,7 @@ type Checked struct {
 	// What a finished run printed: empty, json or invalid
 	Output   string `protobuf:"bytes,12,opt,name=output,proto3" json:"output,omitempty"`
 	Problems int32  `protobuf:"varint,13,opt,name=problems,proto3" json:"problems,omitempty"`
-	// It is on the allowlist, a person having allowed it; false for one that runs with no approval of its own, which the launch accepted or
+	// It is on the allowlist, a person having allowed it. false for one that runs with no approval of its own, which the launch accepted or
 	// Run without asking lets run
 	Listed        bool `protobuf:"varint,14,opt,name=listed,proto3" json:"listed,omitempty"`
 	unknownFields protoimpl.UnknownFields

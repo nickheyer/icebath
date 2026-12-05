@@ -511,8 +511,8 @@ func (s *spec) unreached() error {
 	return nil
 }
 
-// filled returns a copy of the group's values with each field the entry leaves out at its declared Default.
-// A length of time goes in as seconds, the way an entry writes one.
+// filled returns a copy of the group's values with each field that the entry omits set to its declared Default.
+// A duration is stored as seconds, the same format that entries use for durations.
 func filled(values map[string]any, group string) map[string]any {
 	out := maps.Clone(values)
 	if out == nil {

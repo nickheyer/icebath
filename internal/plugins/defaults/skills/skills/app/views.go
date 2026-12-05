@@ -15,10 +15,6 @@ import (
 const (
 	// Rows of a list of skills that show without being unfolded
 	listOpen = 12
-	// Lines of a skill's instructions or of one of its files shown before the rest is counted
-	readRows = 60
-	// Widest the name of a skill is laid out in a list
-	nameWidth = 40
 	// Rows of a batch of changes that show without being unfolded
 	changesOpen = 8
 )
@@ -85,7 +81,7 @@ func skillsListed(call toolsapp.Call, width int, look theme.Theme) *toolsapp.Sho
 	grouped := len(r.Categories) > 1 || len(r.Categories) == 1 && slices.ContainsFunc(r.Skills, func(s listedSkill) bool {
 		return strs.Deref(s.Category) == ""
 	})
-	cols := []render.Column{{Title: "Skill", Max: nameWidth}, {Title: "About", Flex: 1}}
+	cols := []render.Column{{Title: "Skill"}, {Title: "About", Flex: 1}}
 	if grouped {
 		head += " · " + strs.Count(len(r.Categories), "category")
 		cols = append([]render.Column{{Title: "Category"}}, cols...)
@@ -125,7 +121,7 @@ func readLine(call toolsapp.Call) string {
 
 // A skill read as what it is for, what it still needs and the files it has over its instructions, folded. One of its files as its lines,
 // folded. One read already as unchanged. One that could not be read as why
-func skillRead(call toolsapp.Call, _ int, look theme.Theme) *toolsapp.Shown {
+func skillRead(call toolsapp.Call, width int, look theme.Theme) *toolsapp.Shown {
 	if call.Failed {
 		return refused(call, look)
 	}
@@ -151,7 +147,7 @@ func skillRead(call toolsapp.Call, _ int, look theme.Theme) *toolsapp.Shown {
 		if len(lines) == 0 {
 			return &toolsapp.Shown{Head: render.Dim("The file is empty", look)}
 		}
-		return &toolsapp.Shown{Head: render.Dim(strs.Count(len(lines), "line"), look), Rows: toolsapp.Clip(lines, readRows, look)}
+		return &toolsapp.Shown{Head: render.Dim(strs.Count(len(lines), "line"), look), Rows: lines}
 	}
 	lines := toolsapp.Text(instructions(r.Content))
 	var files []string
@@ -188,13 +184,8 @@ func skillRead(call toolsapp.Call, _ int, look theme.Theme) *toolsapp.Shown {
 	if needs && r.Help != "" {
 		rows = append(rows, render.Dim(strs.Line(r.Help), look))
 	}
-	if len(files) > 0 {
-		rows = append(rows, render.Dim("Files  ", look)+strings.Join(files, ", "))
-	}
-	if len(rows) > 0 && len(lines) > 0 {
-		rows = append(rows, "")
-	}
-	rows = append(rows, toolsapp.Clip(lines, readRows, look)...)
+	rows = render.Blocks(append(rows, render.Facts([]render.Fact{{Label: "Files", Value: strings.Join(files, ", ")}}, width, look)...),
+		lines)
 	return &toolsapp.Shown{Head: head, Rows: rows, Open: needs}
 }
 
@@ -238,7 +229,7 @@ func changeLine(call toolsapp.Call) string {
 			names = append(names, op.Name)
 		}
 	}
-	return strs.AndMore(names, 3) + " · " + strs.Count(len(ops), "change")
+	return strs.And(names) + " · " + strs.Count(len(ops), "change")
 }
 
 // One change a call of skill_manage asks for
@@ -306,7 +297,7 @@ func unsaved(call toolsapp.Call, look theme.Theme) *toolsapp.Shown {
 		return toolsapp.Failure(call, look)
 	}
 	if r.Failed == nil {
-		return &toolsapp.Shown{Head: render.Bad(strs.Full(strs.Opening(r.Error)), look)}
+		return &toolsapp.Shown{Head: render.Bad(strs.Full(r.Error), look)}
 	}
 	reason, note := r.Error, rolledBack
 	if _, after, ok := strings.Cut(reason, batchFailed); ok {
@@ -319,10 +310,10 @@ func unsaved(call toolsapp.Call, look theme.Theme) *toolsapp.Shown {
 	if note != rolledBack {
 		row = render.Warm("Some changes could not be undone", look)
 	}
-	return &toolsapp.Shown{Head: render.Bad(strs.Full(strs.Opening(reason)), look), Rows: []string{row}, Open: true}
+	return &toolsapp.Shown{Head: render.Bad(strs.Full(reason), look), Rows: []string{row}, Open: true}
 }
 
-// Why a skill could not be read, in the first sentence of the refusal, the rest of it being what the agent is told to do
+// refused shows the full refusal for a skill that could not be read.
 func refused(call toolsapp.Call, look theme.Theme) *toolsapp.Shown {
 	var r struct {
 		Error string `json:"error"`
@@ -330,5 +321,5 @@ func refused(call toolsapp.Call, look theme.Theme) *toolsapp.Shown {
 	if !call.Decode(&r) || strings.TrimSpace(r.Error) == "" {
 		return toolsapp.Failure(call, look)
 	}
-	return &toolsapp.Shown{Head: render.Bad(strs.Full(strs.Opening(r.Error)), look)}
+	return &toolsapp.Shown{Head: render.Bad(strs.Full(r.Error), look)}
 }

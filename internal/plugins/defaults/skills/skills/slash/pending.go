@@ -19,7 +19,7 @@ const waitingUsage = "[pending|approve <id|all>|reject <id|all>|diff <id>|approv
 // What /skills says when asked what it takes
 const waitingGuide = "/skills lists the changes to skills that wait for your approval: where nobody could approve a change as it was made, " +
 	"such as in a scheduled job or a review, it waits rather than being lost or made unasked.\n" +
-	"/skills approve <id> makes one (and those to the same skill made before it), /skills reject <id> drops one, all for every one, " +
+	"/skills approve <id> applies a change (and earlier changes to the same skill), /skills reject <id> drops it, all for every change, " +
 	"/skills diff <id> shows what one would change, and /skills approval on or off asks before the agent changes skills, or not."
 
 // /skills in a chat app: the writes of skills held for approval, and their answers
@@ -36,7 +36,7 @@ func (c *commands) answer(ctx context.Context, call *slash.Call) (string, error)
 		return waitingGuide, nil
 	}
 	if call.Config == nil {
-		return "", errors.New("/skills runs in a session, and this one has none.")
+		return "", errors.New("/skills needs a session, and there isn't one here.")
 	}
 	scope := c.skills.Scope(call.Config, call.Cwd)
 	verb := ""
@@ -51,19 +51,19 @@ func (c *commands) answer(ctx context.Context, call *slash.Call) (string, error)
 	case "", "pending":
 		return listed(ctx, scope)
 	case "approve", "apply":
-		id, err := given.One("Name the write by its id, or all.")
+		id, err := given.One("Give the change's id, or all.")
 		if err != nil {
 			return "", err
 		}
 		return approved(ctx, scope, id)
 	case "reject", "deny", "drop":
-		id, err := given.One("Name the write by its id, or all.")
+		id, err := given.One("Give the change's id, or all.")
 		if err != nil {
 			return "", err
 		}
 		return refused(ctx, scope, id)
 	case "diff":
-		id, err := given.One("Name the write by its id.")
+		id, err := given.One("Give the change's id.")
 		if err != nil {
 			return "", err
 		}
@@ -140,7 +140,11 @@ func approved(ctx context.Context, scope *skills.Scope, id string) (string, erro
 			said = append(said, text)
 		}
 	}
-	return strings.Join(said, "\n"), nil
+	// Several results are a Markdown list, so the chat shows each on its own line
+	if len(said) < 2 {
+		return strings.Join(said, ""), nil
+	}
+	return "- " + strings.Join(said, "\n- "), nil
 }
 
 // Refuses the write of the id, or every write held
@@ -192,7 +196,7 @@ func approval(scope *skills.Scope, given slash.Given) (string, error) {
 		return "", given.Wrong("Say on or off.")
 	}
 	if err := scope.Config.Change(skillsconfig.WriteApproval, on); err != nil {
-		return "", fmt.Errorf("Approval of skill changes was not changed. The error was: %s", strs.Sentence(err.Error()))
+		return "", fmt.Errorf("Couldn't change whether skill changes need approval. %s", strs.Sentence(err.Error()))
 	}
 	return state(scope), nil
 }

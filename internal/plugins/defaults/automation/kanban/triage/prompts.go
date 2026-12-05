@@ -4,10 +4,8 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
-	"unicode/utf8"
 
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/kanban/board"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // What the helper model that writes up a triage task is told on top of what every session is told
@@ -108,26 +106,18 @@ var specifyFence = regexp.MustCompile("(?i)^\\s*```(?:json)?\\s*|\\s*```\\s*$")
 // Fences a model may wrap the JSON of a split in, at the start or the end of any line
 var decomposeFence = regexp.MustCompile("(?m)^```(?:json)?\\s*|\\s*```$")
 
-// What a helper model is sent of a task: its id, and its title and body each cut to what a prompt holds
+// fields is the task information a helper model receives: the task's id, title and body, in full.
 type fields struct {
 	id, title, body string
 }
 
-// Fields of the task for a prompt: the title at most 400 characters, the body at most 4000 and (no body) for none
+// fieldsOf gives the task's fields for a prompt, with "(no body)" for an empty body.
 func fieldsOf(task board.Task) fields {
 	body := task.Body
 	if body == "" {
 		body = "(no body)"
 	}
-	return fields{id: task.ID, title: clamp(task.Title, 400), body: clamp(body, 4000)}
-}
-
-// Text in at most limit characters, a longer one cut with an ellipsis ending it
-func clamp(text string, limit int) string {
-	if utf8.RuneCountInString(text) <= limit {
-		return text
-	}
-	return strs.Head(text, limit-3) + "..."
+	return fields{id: task.ID, title: task.Title, body: body}
 }
 
 // What the helper model that writes up the task is sent

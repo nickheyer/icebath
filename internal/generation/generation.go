@@ -378,9 +378,9 @@ func (r *Registry) Active(cfg *config.Config, kind Kind) (Service, error) {
 		return Service{}, &Unregistered{Kind: kind, Name: chosen}
 	}
 	if kind == Video {
-		return Service{}, fmt.Errorf("No video generation backend is configured. The user picks one with /videos (%s).", names(making))
+		return Service{}, fmt.Errorf("No video generation backend is configured. The user picks a backend with /videos (%s).", names(making))
 	}
-	return Service{}, fmt.Errorf("Image generation is unavailable: no image service is set up. The user picks one with /images (%s).",
+	return Service{}, fmt.Errorf("Image generation is unavailable: no image service is set up. The user picks a service with /images (%s).",
 		names(making))
 }
 

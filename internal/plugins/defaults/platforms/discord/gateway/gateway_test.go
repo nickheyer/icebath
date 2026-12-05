@@ -65,7 +65,8 @@ func TestArrived(t *testing.T) {
 		t.Errorf("the attachments came as %+v", got.Files)
 	}
 
-	// A role only the bot holds calls it, a message of its own and a note of Discord's never arrive, and a direct chat needs no name
+	// Pinging a role that only the bot has mentions the bot, the bot's own messages and Discord's system notes never arrive, and a direct
+	// chat does not need a name
 	b.arrived(&discordgo.Message{ID: "m2", ChannelID: "c", GuildID: "g", Author: ada, Content: "<@&botrole> ping", MentionRoles: []string{"botrole"}}, false)
 	if got := heard.Next(t); !got.Mentioned || got.Chat.Thread != "" || got.Chat.ID != "c" {
 		t.Errorf("a role mention came as %+v", got)

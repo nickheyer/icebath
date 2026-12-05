@@ -14,6 +14,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
 	"github.com/nickheyer/icebath/v2/pkg/ui/lang"
 	"github.com/nickheyer/icebath/v2/pkg/ui/render"
+	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
 type screens struct{}
@@ -30,23 +31,23 @@ func (screens) Screens(conn *connect.Client) []tui.Screen {
 		Short: "Show the example plugin's greeting",
 		Slash: []string{"apluginexample"},
 		Open: func(kit *tui.Kit, _ string) tea.Cmd {
-			// The greeting, or why it did not come, and when it was asked for, the spinner beside the question turning until it is answered
+			// The page shows a spinner beside the question until the greeting arrives. A failed greeting raises its reason as a toast, and the
+			// page shows the kit's static failed text.
 			var text string
 			var failure error
 			asked, answered := time.Now(), false
 			page := cards.NewPage(kit.Env, cards.PageSpec{
 				Title: lang.T("Example plugin"),
 				Key:   "apluginexample",
-				Lines: func(w int) []string {
+				Lines: func(int) []string {
 					t := kit.Env.Theme
 					switch {
 					case !answered:
 						return []string{cards.Spinning(lang.T("Asking the example plugin for its greeting..."), asked, t)}
 					case failure != nil:
-						said := lang.T("The example plugin did not answer. %s", lang.Error(failure))
-						return strings.Split(render.Wrap(render.Bad(said, t), max(w, 1)), "\n")
+						return []string{render.Dim(tui.Waiting(true, failure, ""), t)}
 					}
-					return strings.Split(render.Wrap(text, max(w, 1)), "\n")
+					return strings.Split(text, "\n")
 				},
 				Frame: func() (int, bool) {
 					if answered {
@@ -59,6 +60,9 @@ func (screens) Screens(conn *connect.Client) []tui.Screen {
 				response, err := service.Greet(kit.Env.Ctx, &apluginexamplev1.GreetRequest{})
 				return func() tea.Cmd {
 					text, failure, answered = response.GetGreeting(), err, true
+					if err != nil {
+						return kit.WM.Toast(lang.T("The example plugin did not answer. %s", lang.Error(err)), wm.Warn, wm.DefaultToastTTL)
+					}
 					return nil
 				}
 			}))

@@ -95,7 +95,7 @@ func words(name string) string {
 	return out.String()
 }
 
-// Words a procedure's method begins with that only read: a call of one changes nothing, so asking it again does no harm
+// reads lists the method name prefixes for read-only procedures: a call to such a method changes nothing, so repeating it is safe
 var reads = []string{"List", "Get", "Show", "Status", "Read", "Search", "Overview", "Catalog", "Info", "Describe", "Resolve", "Files",
 	"Measures", "Events", "Preview", "Diff", "Health", "Stats", "Specs", "Models", "Usage", "Limits", "History", "Receipt", "Contents",
 	"Archives", "Snapshots", "Checks", "Lost", "Notices", "Importers", "Importable", "Index", "Sheet", "Roster", "Messages", "Outputs",

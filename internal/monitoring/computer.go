@@ -10,8 +10,8 @@ import (
 // Makers of graphics processors, as a label of their measures
 var makers = []string{proc.NVIDIA, proc.AMD, proc.Intel, proc.Apple, proc.Qualcomm}
 
-// Measures of this computer the host takes beside those of the process, as the one reading of them in pkg/proc has them: its battery,
-// where it has one, and each graphics processor by its place among them and its maker
+// computerMetrics returns this computer's metrics from pkg/proc, recorded beside the process metrics: the battery if present, and each
+// graphics processor by index and maker
 func computerMetrics() []Metric {
 	battery := func(read func(proc.Battery) (float64, bool)) func(ctx context.Context) []Point {
 		return func(ctx context.Context) []Point {

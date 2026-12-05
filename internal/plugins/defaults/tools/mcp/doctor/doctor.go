@@ -51,13 +51,13 @@ func (c checks) servers(_ context.Context, cfg *config.Config) ([]doctor.Finding
 		switch {
 		case len(server.Missing) > 0:
 			out = append(out, doctor.Finding{Status: doctor.Fail, Text: "MCP server " + name + " reads values that are not set",
-				Detail: strings.Join(server.Missing, ", "), Fix: "Set them on the page of " + name + " in /mcp.", Key: "missing:" + name})
+				Detail: strings.Join(server.Missing, ", "), Fix: "Set them on " + name + "'s page in /mcp.", Key: "missing:" + name})
 		case server.OAuth && !server.SignedIn:
 			out = append(out, doctor.Finding{Status: doctor.Warn, Text: "MCP server " + name + " waits for a sign-in",
 				Fix: "Sign it in on its page in /mcp.", Key: "sign-in:" + name})
 		case server.State == "failed":
 			out = append(out, doctor.Finding{Status: doctor.Fail, Text: "MCP server " + name + " failed to connect", Detail: strs.Line(server.Error),
-				Fix: "Check the settings of " + name + " in /mcp, or connect it again with /reload-mcp.", Key: "failed:" + name,
+				Fix: "Check " + name + "'s settings in /mcp, or reconnect it with /reload-mcp.", Key: "failed:" + name,
 				Repair: func(ctx context.Context) (string, error) {
 					reload := c.manager.Reload(ctx, cfg)
 					if len(reload.Failed) > 0 {

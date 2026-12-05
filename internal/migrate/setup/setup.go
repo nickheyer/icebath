@@ -27,8 +27,8 @@ func (s steps) Steps(*config.Config) []setup.Step {
 		Look: s.look}}
 }
 
-// The setups of other agent programs on this computer the profile never brought in, each with where it is kept. One brought in already
-// is done
+// look lists other agent programs' setups on this computer that the profile has not brought in, each with its location. A setup that
+// was brought in already counts as done.
 func (s steps) look(_ context.Context, cfg *config.Config) firstrun.Found {
 	var left, brought []string
 	for _, found := range s.migrate.Found(cfg) {
@@ -44,9 +44,9 @@ func (s steps) look(_ context.Context, cfg *config.Config) firstrun.Found {
 	}
 	switch {
 	case len(left) > 0:
-		return firstrun.Found{Done: len(brought) > 0, Offers: left, Said: "The setup of " + strs.And(left) + " can come in."}
+		return firstrun.Found{Done: len(brought) > 0, Offers: left, Said: "Ready to bring in: " + strs.And(left) + "."}
 	case len(brought) > 0:
-		return firstrun.Found{Done: true, Said: "The setup of " + strs.And(brought) + " was brought in."}
+		return firstrun.Found{Done: true, Said: "Already brought in: " + strs.And(brought) + "."}
 	}
-	return firstrun.Found{Done: true, Said: "No other agent's setup is on this computer. /migrate brings one in from what it exported."}
+	return firstrun.Found{Done: true, Said: "No other agent's setup is on this computer. /migrate can bring in a setup from an agent's export."}
 }

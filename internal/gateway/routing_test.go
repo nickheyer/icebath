@@ -483,11 +483,11 @@ func TestChatsAnotherProfileAnswers(t *testing.T) {
 	office := wrote(Chat{ID: "office", Kind: Group}, "u1", "hello work")
 	through := g.routed(link, office)
 	if through == link || through.Profile() != "work" || g.routed(link, office) != through {
-		t.Fatalf("the chat is handled through the connection of %s", through.Profile())
+		t.Fatalf("the chat is handled through %s's connection", through.Profile())
 	}
 	id := talk(t, g, through, office)
 	if session, err := store.Get(g.ctx, id); err != nil || session.GetProfile() != "work" {
-		t.Fatalf("the session is of %s, %v", session.GetProfile(), err)
+		t.Fatalf("the session belongs to %s, %v", session.GetProfile(), err)
 	}
 	if sent := agent.sent[len(agent.sent)-1]; !strings.HasPrefix(sent, id+" ") || !strings.HasSuffix(sent, "hello work") {
 		t.Fatalf("sent %q", sent)

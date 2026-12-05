@@ -174,7 +174,8 @@ func databaseName(name string) bool {
 // Journals SQLite keeps beside a database of a name, never copied with a copy of it
 var journals = []string{"-wal", "-shm", "-journal"}
 
-// Stores of credentials no feature names that a backup takes as such wherever they lie, as an export of a profile leaves them out
+// credentialNames lists credential stores that features do not register. A backup treats them as credentials at any depth, and a profile
+// export leaves them out.
 var credentialNames = [][]string{{"auth.json"}, {".env"}, {".envrc"}, {".ssh"}, {".aws"}, {".gnupg"}, {".kube"}, {".docker"}, {".azure"},
 	{".config", "gh"}, {".config", "gcloud"}}
 

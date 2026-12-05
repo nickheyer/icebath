@@ -1,6 +1,7 @@
 package app
 
 import (
+	"path/filepath"
 	"strconv"
 	"strings"
 
@@ -11,7 +12,6 @@ import (
 	memoryconfig "github.com/nickheyer/icebath/v2/internal/memory/config"
 	packagesapp "github.com/nickheyer/icebath/v2/internal/packages/app"
 	"github.com/nickheyer/icebath/v2/internal/profile"
-	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	configv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/config/v1"
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/config/v1/configv1connect"
 	memoryv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/memory/v1"
@@ -24,7 +24,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// The page of Memory for one profile, and what every view inside it reads
+// memoryPage is one profile's Memory page, with the state every view inside it reads.
 type memoryPage struct {
 	kit      *tui.Kit
 	service  memoryv1connect.MemoryServiceClient
@@ -39,6 +39,8 @@ type memoryPage struct {
 	err      error
 	// Count of the reads of the state asked for, the one whose answer was taken last, and the one the hub says it waits for, zero for none
 	asked, heard, told uint64
+	// note is the number of the busy note that a reread shows until told answers
+	note int
 	// Whether the next read of the state is for a user who opened the writes waiting, which marks them looked at
 	looking bool
 }
@@ -64,7 +66,6 @@ func (p *memoryPage) open(target string) tea.Cmd {
 		Key:     Memory,
 		Context: cards.HubContext,
 		Primary: "hub.use",
-		Intro:   p.intro,
 		Columns: configapp.Columns,
 		Rows: func() [][]string {
 			shown = p.rows()
@@ -89,9 +90,15 @@ func (p *memoryPage) open(target string) tea.Cmd {
 			}
 			return ""
 		},
-		Detail: func(i int) []string { return p.detail(shown[i], p.root.Cut(i, 2)) },
-		Empty:  func() string { return tui.Waiting(p.loaded, p.err, "") },
-		Free:   map[string]bool{"hub.refresh": true},
+		Detail: func(i int) []string { return p.detail(shown[i]) },
+		Facts: func(i int) []render.Fact {
+			if s := shown[i].service; s != nil && len(s.GetTools()) > 0 {
+				return []render.Fact{{Label: "Tools", Value: strs.Number(float64(len(s.GetTools())))}}
+			}
+			return p.options.Facts(shown[i].setting)
+		},
+		Empty: func() string { return tui.Waiting(p.loaded, p.err, "") },
+		Free:  map[string]bool{"hub.refresh": true},
 		Hints: func(_ *cards.List, i int) []wm.Hint {
 			if i < 0 || i >= len(shown) {
 				return nil
@@ -145,15 +152,6 @@ func (p *memoryPage) open(target string) tea.Cmd {
 	p.watch(p.root)
 	// The option rows join the rows of the state once they are read, and the page goes where it was opened at after both
 	return tea.Batch(cmd, p.load(func() tea.Cmd { return p.options.Load(func() tea.Cmd { return p.reach(target) }) }))
-}
-
-func (p *memoryPage) intro() []string {
-	t := p.kit.Env.Theme
-	lines := []string{"What the agent remembers between sessions. Every new session starts with its notes and what it knows about you."}
-	if n := len(p.state.GetPending()); n > 0 {
-		lines = append(lines, render.Warm(strs.Count(n, "change")+" to memory wait for you below.", t))
-	}
-	return lines
 }
 
 func (p *memoryPage) rows() []memoryRow {
@@ -221,7 +219,7 @@ func (p *memoryPage) cells(r memoryRow) []string {
 	return r.cells
 }
 
-func (p *memoryPage) detail(r memoryRow, cut bool) []string {
+func (p *memoryPage) detail(r memoryRow) []string {
 	t := p.kit.Env.Theme
 	switch {
 	case r.file != nil:
@@ -239,12 +237,9 @@ func (p *memoryPage) detail(r memoryRow, cut bool) []string {
 		if lacks := r.service.GetLacks(); lacks != "" {
 			lines = append(lines, render.Warm(lacks, t))
 		}
-		if n := len(r.service.GetTools()); n > 0 {
-			lines = append(lines, render.Dim("Gives the agent "+strs.Count(n, "tool")+" while it is in use.", t))
-		}
 		return lines
 	case r.setting != nil:
-		return p.options.Detail(r.setting, cut)
+		return p.options.Detail(r.setting)
 	}
 	return nil
 }
@@ -313,12 +308,10 @@ func (p *memoryPage) load(then func() tea.Cmd) tea.Cmd {
 	return tui.Async(func() func() tea.Cmd {
 		response, err := p.service.State(p.kit.Env.Ctx, request)
 		return func() tea.Cmd {
-			// The note that says memory is read again goes once it answers, a note saying what came of other work meanwhile kept
+			// A reread's busy note ends when it answers, and a note for other work started in the meantime stays
 			if p.told > 0 && at >= p.told {
 				p.told = 0
-				if p.hub.Waiting() {
-					p.hub.Quiet()
-				}
+				p.hub.Over(p.note)
 			}
 			if at <= p.heard {
 				if then == nil || err != nil || !p.loaded || p.err != nil {
@@ -333,8 +326,8 @@ func (p *memoryPage) load(then func() tea.Cmd) tea.Cmd {
 			}
 			p.views.Refresh()
 			switch {
-			case err != nil && p.hub.Top() != p.root:
-				// The first view says why in place of its rows. A view over it has the reason under it
+			case err != nil && p.options.Err() == nil:
+				// One toast says why the read failed, and failed option rows already raised it when they failed too
 				return p.hub.Fail(tui.Reason(err))
 			case then == nil || err != nil:
 				return nil
@@ -344,9 +337,9 @@ func (p *memoryPage) load(then func() tea.Cmd) tea.Cmd {
 	})
 }
 
-// Reads the state and the option rows again at the user's asking, the hub saying so until the state answers
+// again reads the state and the option rows again when the user asks, with a busy note on the hub until the state answers.
 func (p *memoryPage) again() tea.Cmd {
-	p.hub.Busy("Reading memory again...")
+	p.note = p.hub.Busy("Reading memory again...")
 	cmd := p.load(nil)
 	p.told = p.asked
 	return tea.Batch(cmd, p.options.Load(nil))
@@ -366,7 +359,8 @@ func (p *memoryPage) file(name string) *memoryv1.Target {
 	return nil
 }
 
-// The entries of a file of the notes: each one as a row, changed on enter, removed with ctrl+d, and one added from the last row
+// entries shows a notes file's entries: each one whole as a row, changed with enter, removed with ctrl+d, and a new one added from the
+// last row.
 func (p *memoryPage) entries(name string) tea.Cmd {
 	t := p.kit.Env.Theme
 	title := memory.Title(name)
@@ -379,9 +373,8 @@ func (p *memoryPage) entries(name string) tea.Cmd {
 			})
 		})
 	}
-	// Lines over the entries and their rows, made once for each read of the notes and each style and handed back as the very ones while
-	// neither changes, so long entries are neither cut to their first line nor painted again as the list is drawn
-	var said []string
+	// rows has the entry rows, each a whole entry on one line, made once for each notes read and each style and returned unchanged while
+	// neither changes, so long entries are not painted again while the list is drawn
 	var rows [][]string
 	var made uint64
 	var look theme.ID
@@ -390,25 +383,11 @@ func (p *memoryPage) entries(name string) tea.Cmd {
 			return
 		}
 		t := p.kit.Env.Theme
-		made, look, said = p.heard, t.ID(), nil
-		file := p.file(name)
-		if file != nil {
-			said = []string{file.GetAbout() + ". " + strs.Number(float64(file.GetUsed())) + " of " + strs.Number(float64(file.GetLimit())) +
-				" characters are used."}
-			if path := file.GetPath(); path != "" {
-				said = append(said, render.Dim("File: "+fsx.Tilde(path), t))
-			}
-			if !file.GetEnabled() {
-				said = append(said, render.Warm("Off. The agent neither reads nor writes these until you turn it on.", t))
-			}
-			if len(file.GetEntries()) == 0 {
-				said = append(said, render.Dim("No entries yet.", t))
-			}
-		}
-		entries := file.GetEntries()
+		made, look = p.heard, t.ID()
+		entries := p.file(name).GetEntries()
 		rows = make([][]string, 0, len(entries)+1)
 		for _, entry := range entries {
-			rows = append(rows, []string{memory.FirstLine(entry)})
+			rows = append(rows, []string{strs.Line(entry)})
 		}
 		rows = append(rows, []string{"Add " + render.Dim(t.Glyphs.Forward, t)})
 	}
@@ -418,9 +397,15 @@ func (p *memoryPage) entries(name string) tea.Cmd {
 		Key:     Memory + ":" + name,
 		Context: cards.HubContext,
 		Primary: "hub.use",
-		Intro: func() []string {
-			fresh()
-			return said
+		// The intro is the file's static description and the space used sits in the frame's trailer, so no row moves when the notes are
+		// read again
+		Intro: func() []string { return []string{memory.About(name) + "."} },
+		Status: func() string {
+			file := p.file(name)
+			if file == nil {
+				return ""
+			}
+			return strs.Number(float64(file.GetUsed())) + " of " + strs.Number(float64(file.GetLimit())) + " characters"
 		},
 		Columns: []render.Column{{Flex: 1}},
 		Rows: func() [][]string {
@@ -433,14 +418,16 @@ func (p *memoryPage) entries(name string) tea.Cmd {
 			if i >= len(entries) {
 				return []string{"Write a fact the agent keeps for every session."}
 			}
-			lines := strings.Split(entries[i], "\n")
-			// When the entry was written, where a record of it is kept
-			if written := file.GetWritten(); i < len(written) {
-				if on := render.On(written[i].AsTime()); on != "" {
-					lines = append(lines, render.Dim("Written "+on+".", p.kit.Env.Theme))
-				}
+			return strings.Split(render.Untab(entries[i]), "\n")
+		},
+		Facts: func(i int) []render.Fact {
+			file := p.file(name)
+			path := render.Fact{Label: "File", Value: filepath.Clean(file.GetPath())}
+			// An entry has a write time only when its write record is kept
+			if written := file.GetWritten(); i >= 0 && i < len(written) {
+				return []render.Fact{{Label: "Written", Value: render.When(written[i].AsTime())}, path}
 			}
-			return lines
+			return []render.Fact{path}
 		},
 		Free: map[string]bool{"hub.add": true},
 		Hints: func(_ *cards.List, i int) []wm.Hint {
@@ -470,7 +457,7 @@ func (p *memoryPage) entries(name string) tea.Cmd {
 					return nil
 				}
 				entry := entries[i]
-				l.Confirm(cards.Question{Text: "Remove “" + strs.Clip(memory.FirstLine(entry), 60) + "”?", Verb: "Remove", Deletes: true}, func() tea.Cmd {
+				l.Confirm(cards.Question{Text: "Remove “" + strs.Line(entry) + "”?", Verb: "Remove", Deletes: true}, func() tea.Cmd {
 					return p.change("Removing...", func() (*memoryv1.ChangeResponse, error) {
 						return p.service.Remove(p.kit.Env.Ctx, &memoryv1.RemoveRequest{Profile: p.profile, Target: name, Entry: entry})
 					})
@@ -502,39 +489,34 @@ func (p *memoryPage) waiting() tea.Cmd {
 		Context: cards.HubContext,
 		Primary: "hub.use",
 		Intro: func() []string {
-			lines := []string{"Changes to memory that wait for your yes. Approve one to save it, or drop it."}
-			if len(p.state.GetPending()) == 0 {
-				lines = []string{"No changes wait for you."}
-			}
-			// What waits here follows Approval: every change nobody was there to answer while it is on, while it is off only those of a
-			// review nobody asked for that would change or remove an entry
+			// Approval decides the waiting changes: every unanswered change while it is on, and otherwise only an unrequested review's change
+			// or removal of an entry
 			if p.state.GetApproval() {
-				return append(lines, render.Dim("The agent asks before it saves to memory. A change nobody was there to answer waits here.", t))
+				return []string{"The agent asks before it saves to memory, and unanswered changes wait here."}
 			}
-			return append(lines, render.Dim("The agent saves to memory without asking. Only a review you did not ask for leaves changes here, "+
-				"when it would change or remove an entry.", t))
+			return []string{"The agent saves to memory without asking. Only unrequested reviews that change or remove an entry wait here."}
 		},
-		Columns: []render.Column{{}, {}, {Flex: 1}},
+		Columns: []render.Column{{}, {}, {}, {Flex: 1}},
 		Rows: func() [][]string {
 			var rows [][]string
 			for _, write := range p.state.GetPending() {
-				rows = append(rows, []string{render.Relative(write.GetCreated().AsTime()), origin(write.GetOrigin()), memory.Title(write.GetTarget()) + ": " +
+				rows = append(rows, []string{render.Relative(write.GetCreated().AsTime()), origin(write.GetOrigin()), memory.Title(write.GetTarget()),
 					headline(write.GetChanges())})
 			}
 			return rows
 		},
-		Detail: func(i int) []string {
+		Facts: func(i int) []render.Fact {
 			pending := p.state.GetPending()
 			if i >= len(pending) {
 				return nil
 			}
-			write := pending[i]
-			lines := []string{memory.Title(write.GetTarget()) + ", asked by " + strs.Lower(origin(write.GetOrigin())) + "."}
-			for _, change := range write.GetChanges() {
-				lines = append(append(lines, ""), changeLines(change, t)...)
+			var facts []render.Fact
+			for _, change := range pending[i].GetChanges() {
+				facts = append(facts, changeFacts(change)...)
 			}
-			return lines
+			return facts
 		},
+		Empty: func() string { return "No waiting changes yet." },
 		Hints: func(_ *cards.List, i int) []wm.Hint {
 			if i < 0 || i >= len(p.state.GetPending()) {
 				return []wm.Hint{}
@@ -600,13 +582,13 @@ func (p *memoryPage) approval(on bool) tea.Cmd {
 	})
 }
 
-// Uses the service, none for the notes alone, and says so
+// choose switches to the service, or to the notes only when name is empty, and reports the change.
 func (p *memoryPage) choose(name string) tea.Cmd {
 	p.hub.Busy("Saving...")
 	return tui.Call(p.hub, func() (*configv1.SetResponse, error) {
 		return p.settings.Set(p.kit.Env.Ctx, &configv1.SetRequest{Profile: p.profile, Key: memoryconfig.Service, Value: strconv.Quote(name)})
 	}, func(*configv1.SetResponse) tea.Cmd {
-		note := "The agent keeps only its notes. New sessions start this way."
+		note := "The agent keeps only its notes, starting with the next session."
 		if s := p.find(name); s != nil {
 			note = s.GetTitle() + " is the agent's memory service starting with the next session."
 		}
@@ -632,7 +614,7 @@ type serviceRow struct {
 	cells    []string
 }
 
-// The page of a service: how it stands, using it, and its options
+// servicePage shows a service's page: its status, using it, and its options.
 func (p *memoryPage) servicePage(name string) tea.Cmd {
 	s := p.find(name)
 	if s == nil {
@@ -647,24 +629,21 @@ func (p *memoryPage) servicePage(name string) tea.Cmd {
 		Key:     Memory + ":" + name,
 		Context: cards.HubContext,
 		Primary: "hub.use",
-		Intro: func() []string {
+		// The service's state sits in the frame's trailer, so no row moves when it changes
+		Intro: func() []string { return []string{strs.Full(s.GetAbout())} },
+		Status: func() string {
 			now := p.find(name)
-			if now == nil {
-				return nil
-			}
-			lines := []string{strs.Full(now.GetAbout())}
 			switch {
+			case now == nil:
+				return ""
 			case now.GetName() == p.state.GetService() && now.GetLacks() != "":
-				lines = append(lines, render.Warm("Chosen, but it can't run. "+now.GetLacks(), t))
+				return "Chosen, but it can't run"
 			case now.GetName() == p.state.GetService():
-				lines = append(lines, render.Good("In use. It remembers for the agent in every new session.", t))
+				return "In use"
 			case now.GetLacks() != "":
-				lines = append(lines, render.Warm(now.GetLacks(), t))
+				return "Needs setting up"
 			}
-			if site := now.GetSite(); site != "" {
-				lines = append(lines, render.Dim("More at "+site+".", t))
-			}
-			return lines
+			return "Ready"
 		},
 		Columns: configapp.Columns,
 		Rows: func() [][]string {
@@ -697,11 +676,17 @@ func (p *memoryPage) servicePage(name string) tea.Cmd {
 			case r.use:
 				return []string{"Use " + s.GetTitle() + " alongside the agent's notes, starting with the next session."}
 			case r.setting != nil:
-				return p.options.Detail(r.setting, view.Cut(i, 2))
+				return p.options.Detail(r.setting)
 			}
 			return []string{"Advanced " + s.GetTitle() + " settings."}
 		},
-		Empty: func() string { return tui.Waiting(p.loaded, p.err, s.GetTitle()+" is no longer there.") },
+		Facts: func(i int) []render.Fact {
+			if r := shown[i]; r.install || r.use {
+				return []render.Fact{{Label: "Site", Value: p.find(name).GetSite()}}
+			}
+			return p.options.Facts(shown[i].setting)
+		},
+		Empty: func() string { return tui.Waiting(p.loaded, p.err, "There is no memory service "+s.GetTitle()+".") },
 		Hints: func(_ *cards.List, i int) []wm.Hint {
 			if i < 0 || i >= len(shown) {
 				return nil
@@ -789,7 +774,7 @@ func (p *memoryPage) use(name string) tea.Cmd {
 	}
 	help := "Your " + s.GetTitle() + " API key."
 	if site := s.GetSite(); site != "" {
-		help += " Get one at " + site + "."
+		help += " Get a key at " + site + "."
 	}
 	f := p.kit.Flow(p.hub, "Use "+s.GetTitle())
 	return f.Ask("", []cards.Field{{ID: "key", Label: "API key", Kind: cards.FieldSecret, Required: true, Help: help}}, "Use",
@@ -837,7 +822,7 @@ func memoryPages(kit *tui.Kit, service memoryv1connect.MemoryServiceClient, name
 	return pages
 }
 
-// Who asked for a staged write, as the user reads it
+// origin returns who asked for a staged write, in words.
 func origin(name string) string {
 	if name == memory.OriginReview {
 		return "Review"
@@ -845,39 +830,29 @@ func origin(name string) string {
 	return "Agent"
 }
 
-// One line of what a write waiting does, its first change and how many more
+// headline returns what a waiting write does, in a few words: whether its one change adds, removes or changes an entry, or how many
+// changes it has. The detail pane shows every change whole.
 func headline(changes []*memoryv1.Change) string {
-	if len(changes) == 0 {
+	switch {
+	case len(changes) == 0:
 		return ""
+	case len(changes) > 1:
+		return strs.Count(len(changes), "change")
+	case changes[0].GetBefore() == "":
+		return "Adds an entry"
+	case changes[0].GetAfter() == "":
+		return "Removes an entry"
 	}
-	line := ""
-	switch first := changes[0]; {
-	case first.GetBefore() == "":
-		line = "add “" + strs.Clip(memory.FirstLine(first.GetAfter()), 80) + "”"
-	case first.GetAfter() == "":
-		line = "remove “" + strs.Clip(memory.FirstLine(first.GetBefore()), 80) + "”"
-	default:
-		line = "change “" + strs.Clip(memory.FirstLine(first.GetBefore()), 60) + "”"
-	}
-	if more := len(changes) - 1; more > 0 {
-		line += " and " + strs.Count(more, "more change")
-	}
-	return line
+	return "Changes an entry"
 }
 
-// Lines of one change a write waiting makes, the entry as it is and as it would be
-func changeLines(change *memoryv1.Change, t theme.Theme) []string {
-	quoted := func(label, text string) []string {
-		lines := strings.Split(text, "\n")
-		lines[0] = render.Dim(label, t) + lines[0]
-		return lines
-	}
+// changeFacts returns a waiting change's labeled values: the entry it adds or removes, or the entry now and then.
+func changeFacts(change *memoryv1.Change) []render.Fact {
 	switch {
 	case change.GetBefore() == "":
-		return quoted("Adds  ", change.GetAfter())
+		return []render.Fact{{Label: "Adds", Value: render.Untab(change.GetAfter())}}
 	case change.GetAfter() == "":
-		return quoted("Removes  ", change.GetBefore())
+		return []render.Fact{{Label: "Removes", Value: render.Untab(change.GetBefore())}}
 	}
-	// Both labels take the width of the wider one, so the two texts start on one column
-	return append(quoted("Now   ", change.GetBefore()), quoted("Then  ", change.GetAfter())...)
+	return []render.Fact{{Label: "Now", Value: render.Untab(change.GetBefore())}, {Label: "Then", Value: render.Untab(change.GetAfter())}}
 }

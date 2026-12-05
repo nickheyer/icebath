@@ -673,12 +673,12 @@ func (b *bot) said(r *room, chat gateway.Chat, said voice.Utterance) {
 	wav := speech.WAV(sound, 16000, 1, 2)
 	dir := filepath.Join(b.link.Folder(), "heard")
 	if err := os.MkdirAll(dir, 0o700); err != nil {
-		b.link.Log().Warn().Err(err).Msg("What was said in a voice channel could not be kept")
+		b.link.Log().Warn().Err(err).Msg("A voice channel recording could not be saved")
 		return
 	}
 	file, err := os.CreateTemp(dir, "said-*.wav")
 	if err != nil {
-		b.link.Log().Warn().Err(err).Msg("What was said in a voice channel could not be kept")
+		b.link.Log().Warn().Err(err).Msg("A voice channel recording could not be saved")
 		return
 	}
 	_, err = file.Write(wav)
@@ -687,7 +687,7 @@ func (b *bot) said(r *room, chat gateway.Chat, said voice.Utterance) {
 	}
 	if err != nil {
 		os.Remove(file.Name())
-		b.link.Log().Warn().Err(err).Msg("What was said in a voice channel could not be kept")
+		b.link.Log().Warn().Err(err).Msg("A voice channel recording could not be saved")
 		return
 	}
 	r.mu.Lock()
@@ -776,7 +776,7 @@ func (b *bot) decode(ctx context.Context, data []byte, kind string) ([]byte, err
 	}
 	argv := []string{ffmpeg, "-v", "error", "-y", "-i", in, "-f", "s16le", "-ar", "48000", "-ac", "2", out}
 	if captured, err := speech.Run(ctx, argv, 30*time.Second, job.Environ(nil)); err != nil {
-		return nil, fmt.Errorf("ffmpeg could not read the sound: %s", strs.Head(speech.Detail(captured, err), 300))
+		return nil, fmt.Errorf("ffmpeg could not read the sound: %s", speech.Detail(captured, err))
 	}
 	return os.ReadFile(out)
 }

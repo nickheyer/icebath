@@ -69,8 +69,8 @@ type Facts struct {
 	Imaged bool
 	// Effective user id of the process, -1 where the system has none
 	UID int
-	// Owner of the folder as it stands, -1 when it is not there or can't be told: a process running as root gives what it makes to that
-	// owner when no variable names one, so it never takes a user's folder away from them
+	// OwnerUID and OwnerGID are the folder's current owner, or -1 when the folder is missing or its owner is unknown. A process running as
+	// root gives the files it creates to that owner when no variable sets an owner, so it never takes a user's folder away from them
 	OwnerUID, OwnerGID int
 }
 
@@ -214,9 +214,9 @@ func Octal(mode fs.FileMode) string {
 	return fmt.Sprintf("%04o", bits)
 }
 
-// Works out the mode of the folders, as alpha decided it: a package manager keeps the install's modes whatever is asked; else
-// ICEBATH_HOME_MODE names one. Otherwise a container, ICEBATH_CONTAINER or ICEBATH_SKIP_CHMOD leave them to the deployment. Otherwise the
-// owner's alone. Windows decides who opens a folder by its access lists, which icebath makes its owner's alone there
+// mode decides the folder mode, matching alpha: a package manager keeps the install's modes regardless of the request. Otherwise
+// ICEBATH_HOME_MODE sets the mode. Otherwise a container, ICEBATH_CONTAINER or ICEBATH_SKIP_CHMOD leave the modes to the deployment.
+// Otherwise only the owner can open the folders. On Windows, access lists decide who opens a folder, and icebath limits them to the owner
 func (h *Home) mode(f Facts, getenv func(string) string) {
 	asked := strings.TrimSpace(getenv(ModeVariable))
 	var mode fs.FileMode

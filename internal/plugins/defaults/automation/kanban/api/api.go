@@ -12,8 +12,8 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Programs reach the shared task board over the HTTP API: they list the boards and the tasks of one, read a task and add one, each
-// answered as the JSON /kanban gives with --json, and run any words of /kanban, answered as the text /kanban answers
+// Register exposes the shared task board over the HTTP API. Programs list the boards and a board's tasks, read a task and add a task,
+// each answered with the JSON from /kanban --json, and run any /kanban command, answered with the /kanban text output
 func Register(registry *api.Registry, verbs *server.Verbs) {
 	registry.Register(board{verbs: verbs})
 }

@@ -45,8 +45,8 @@ func (c checks) Checks(cfg *config.Config) []doctor.Check {
 func (c checks) place(_ context.Context, cfg *config.Config) ([]doctor.Finding, error) {
 	cloud, err := c.browser.Cloud(cfg)
 	if unknown, ok := errors.AsType[*browser.UnknownError](err); ok {
-		return []doctor.Finding{{Status: doctor.Fail, Text: "The browser setting names " + unknown.Name + ", which no plugin brings", Key: "unknown",
-			Fix: "Pick a browser in /browser, or install the plugin of " + unknown.Name + ".",
+		return []doctor.Finding{{Status: doctor.Fail, Text: "The browser setting is " + unknown.Name + ", and no installed plugin provides it",
+			Key: "unknown", Fix: "Pick a browser in /browser, or install the " + unknown.Name + " plugin.",
 			Repair: func(context.Context) (string, error) {
 				return "Pages open in this computer's Chromium", cfg.Set(browserconfig.CloudProvider, browserconfig.Local)
 			}}}, nil

@@ -43,7 +43,8 @@ func delegateLine(call toolsapp.Call) string {
 	return strs.Line(args.Goal)
 }
 
-// Results of the call, one row a task with how it ended. A call sent to the background says what it started
+// delegateResult returns the call's results, one row for each task with its outcome. A call sent to the background lists the subagents it
+// started.
 func delegateResult(call toolsapp.Call, _ int, t theme.Theme) *toolsapp.Shown {
 	var result struct {
 		Status  string  `json:"status"`
@@ -76,7 +77,7 @@ func delegateResult(call toolsapp.Call, _ int, t theme.Theme) *toolsapp.Shown {
 		}
 		shown := &toolsapp.Shown{Head: render.Cool(started, t)}
 		for i, goal := range result.Goals {
-			shown.Rows = append(shown.Rows, fmt.Sprintf("%s %d. %s", render.Dim(t.Glyphs.Hollow, t), i+1, strs.Line(goal)))
+			shown.Rows = append(shown.Rows, markCell(render.Dim(t.Glyphs.Hollow, t))+fmt.Sprintf("%d. %s", i+1, strs.Line(goal)))
 		}
 		for _, unit := range result.Units {
 			tasks := make([]string, len(unit.Indexes))
@@ -116,7 +117,7 @@ func delegateResult(call toolsapp.Call, _ int, t theme.Theme) *toolsapp.Shown {
 			meta = append(meta, r.Model)
 		}
 		text := cmp.Or(firstLine(r.Summary), firstLine(r.Error))
-		rows = append(rows, fmt.Sprintf("%s %d. %s  %s", statusGlyph(status, t), r.Index+1, render.Dim(strings.Join(meta, " · "), t), text))
+		rows = append(rows, markCell(statusGlyph(status, t))+fmt.Sprintf("%d. %s", r.Index+1, render.Dim(strings.Join(meta, " · "), t))+apart+text)
 	}
 	head := fmt.Sprintf("%s · %d done", strs.Count(len(result.Results), "subagent"), done)
 	if failed > 0 {

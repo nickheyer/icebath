@@ -131,8 +131,8 @@ type Packages struct {
 	lookups map[programKey]*programLookup
 	// Environment of a program run for a profile, nil until Spawning names it
 	spawning atomic.Pointer[func(cfg *config.Config, extra map[string]string) map[string]string]
-	// What runs a program with sudo as it can run here, asking the sudo password at the windows where sudo needs one. nil until Sudoing
-	// names it, when sudo asks for none
+	// sudoing runs a program with sudo in the way available here, asking for the sudo password at the windows where sudo needs a password.
+	// It is nil until Sudoing sets it, and until then sudo runs with -n and never asks for a password.
 	sudoing atomic.Pointer[func(ctx context.Context, cfg *config.Config, argv []string) ([]string, string, error)]
 	// What the last look at the links of the commands found wrong
 	linked linking
@@ -145,9 +145,9 @@ func New(cfg *config.Config) *Packages {
 	return h
 }
 
-// Names how the environment of a program the package manager runs for a profile is made, such as uv installing the profile's Python
-// packages or npm updating the Node packages of its features: as the terminal makes its commands', the profile's own variables with the
-// credentials no command sees left out
+// Spawning sets how the package manager builds the environment for a program it runs for a profile, such as uv installing the profile's
+// Python packages or npm updating its features' Node packages. The environment matches the terminal's command environment: the profile's
+// own variables, without the credentials that are hidden from every command.
 func (h *Packages) Spawning(env func(cfg *config.Config, extra map[string]string) map[string]string) {
 	h.spawning.Store(&env)
 }

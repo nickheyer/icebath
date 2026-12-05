@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
@@ -22,11 +23,8 @@ func ours(data string) bool {
 	return kind == pressApproval || kind == pressQuestion
 }
 
-// Most of a command an approval prompt shows in a chat
-const commandLimit = 1500
-
-// Posts the approval prompts that wait in the chat, each once: what would run, why it was flagged and the answers it takes, as buttons
-// where the app has them and as the commands that answer it where it has none
+// prompt posts each waiting approval prompt in the chat once: what would run, why it was flagged, and the accepted answers, as buttons
+// where the app has buttons and as answer commands otherwise.
 func (g *Gateway) prompt(ctx context.Context, f *follow, approvals []Approval) {
 	r := f.route
 	r.mu.Lock()
@@ -53,7 +51,7 @@ func (g *Gateway) prompt(ctx context.Context, f *follow, approvals []Approval) {
 	}
 	for _, approval := range fresh {
 		heading := strs.Filled(approval.Title, "The agent asks before it runs this")
-		text := "⚠️ **" + heading + "**\n\n```\n" + strs.Clip(approval.Command, commandLimit) + "\n```"
+		text := "⚠️ **" + heading + "**\n\n```\n" + approval.Command + "\n```"
 		if reason := strings.TrimSpace(approval.Reason); reason != "" {
 			text += "\n\n" + strs.Full(reason)
 		}
@@ -78,8 +76,9 @@ func (g *Gateway) prompt(ctx context.Context, f *follow, approvals []Approval) {
 				paired = append(paired, emoji+" for "+strs.Filled(word, choice.Label))
 			}
 		}
-		// An app with no buttons takes a word, and where its messages can be marked, the emoji of an answer set under the prompt, of those
-		// the app takes: each named in the order of the words where every answer has one, otherwise beside the word it stands for
+		// An app with no buttons accepts a typed word, and where its messages accept reactions, also an answer's emoji set under the prompt,
+		// chosen from the emojis the app accepts. The emojis are listed in word order when every answer has an emoji, otherwise beside each
+		// word.
 		reacts := len(emojis) > 0
 		if !buttons {
 			switch {
@@ -201,16 +200,19 @@ func (g *Gateway) question(ctx context.Context, link *Link, r *route) {
 	}
 	var choices []Button
 	for i, choice := range question.Choices {
-		choices = append(choices, Button{Label: strs.Clip(choice, 60), Data: strings.Join([]string{pressQuestion, asking.ID, question.ID,
+		choices = append(choices, Button{Label: choice, Data: strings.Join([]string{pressQuestion, asking.ID, question.ID,
 			strconv.Itoa(i)}, ":")})
 	}
-	// Choices past the most buttons the app carries are a list to pick from where the app has lists, otherwise each is numbered in the
-	// text. A question that takes one choice, numbered on an app whose messages can be marked, has the keycap of each set under it too, as
-	// many choices as there are keycaps the app takes in a row, which a user answers with. The others go by their number alone
+	// When a question has more choices than the app's button limit, the app shows them in a pick list where it has lists, and the text
+	// numbers each choice where it has no lists. Every choice is also numbered in the text when one is longer than the app's label limit,
+	// so no choice is cut. A single-choice question numbered on an app with message reactions also gets a keycap reaction for each choice,
+	// up to the app's limit in a row, and the user can answer by reacting. The other choices are answered by number.
 	buttons, most, lists := link.Platform.choices(link.Config)
 	many := most > 0 && len(question.Choices) > most
-	listed := many && lists && !question.Multi
-	inText := len(question.Choices) > 0 && (!buttons || question.Multi || many && !listed)
+	longest := link.Platform.LongestLabel
+	long := longest > 0 && slices.ContainsFunc(question.Choices, func(choice string) bool { return utf8.RuneCountInString(choice) > longest })
+	listed := many && lists && !question.Multi && !long
+	inText := len(question.Choices) > 0 && (!buttons || question.Multi || long || many && !listed)
 	conn, err := link.connection()
 	_, marks := conn.(Reactor)
 	var keys []string
@@ -222,7 +224,7 @@ func (g *Gateway) question(ctx context.Context, link *Link, r *route) {
 			keys = append(keys, keycap)
 		}
 	}
-	// A question only one of its choices answers invites no answer of the user's own
+	// A closed question accepts only its listed choices, so it does not invite the user's own answer
 	own := ", or write your own answer."
 	if question.Closed {
 		own = "."

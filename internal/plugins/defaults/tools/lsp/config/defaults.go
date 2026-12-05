@@ -12,7 +12,7 @@ func Register(cfg *config.Config) {
 		Key:    Key,
 		Parent: toolsconfig.Key,
 		Title:  "Language servers",
-		About:  "Check edited code with language servers",
+		About:  "Check edited code",
 		Area:   true,
 		Group:  config.GroupAbilities,
 		Order:  14,

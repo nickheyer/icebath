@@ -34,6 +34,7 @@ func (specs) Specs() []provider.Spec {
 		VisionToolMessages: true,
 		ModelsDevID:        "openai",
 		StaticModels:       codexmodels.Curated(),
+		StartShare:         codexmodels.StartShare,
 		ModelMetadata:      map[string]map[string]any{"gpt-6-astra": {"limit": map[string]any{"context": float64(1_050_000), "output": float64(128_000)}, "modalities": map[string]any{"input": []any{"text", "image"}, "output": []any{"text"}}, "tool_call": true, "reasoning": true, "family": "gpt-6"}},
 		Included:           true,
 		ProbeAlways:        true,
@@ -49,7 +50,7 @@ func (specs) Specs() []provider.Spec {
 					config.Option{Value: openaicodexconfig.Browser, Title: "Browser", About: "Sign in through a browser window on this computer"})},
 			{Key: openaicodexconfig.Daybreak, Title: "Security research access", About: "Ask Codex for security research access in your own sessions.",
 				Help: "Only sessions in your own terminal ask, and only on a Codex plan that offers this access.", Default: false},
-			{Key: openaicodexconfig.RefreshTimeout, Title: "Renewal time limit", About: "How long a renewal of the sign-in may take.", Default: 20 * time.Second,
+			{Key: openaicodexconfig.RefreshTimeout, Title: "Renewal time limit", About: "Time limit for a sign-in renewal.", Default: 20 * time.Second,
 				Min: config.Bound(5 * time.Second), Env: []string{openaicodexconfig.RefreshTimeoutEnv}, Advanced: true},
 		},
 		Account: []config.Setting{

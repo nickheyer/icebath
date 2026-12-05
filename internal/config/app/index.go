@@ -7,6 +7,7 @@ import (
 
 	configv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/config/v1"
 	"github.com/nickheyer/icebath/v2/pkg/tui"
+	"github.com/nickheyer/icebath/v2/pkg/ui/render"
 	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
 )
 
@@ -203,9 +204,11 @@ type drawnRow struct {
 	words   string
 	worded  bool
 	pagesAt uint64
-	// Detail of the row where the list showed its value whole and where it cut it
-	detail   [2][]string
-	detailed [2]bool
+	// detail has the row's detail lines, and facts has its facts
+	detail   []string
+	detailed bool
+	facts    []render.Fact
+	factsOK  bool
 }
 
 // What one list drew of its rows. A row's cells, words and detail are made once for the settings as last read, the keys as bound and the
@@ -263,7 +266,7 @@ func (d *drawn) cells(s *settings, r row) []string {
 	if e.cells != nil && slices.Equal(cells, e.cells) {
 		return e.cells
 	}
-	e.cells, e.detailed = cells, [2]bool{}
+	e.cells, e.detailed, e.factsOK = cells, false, false
 	return cells
 }
 
@@ -277,20 +280,29 @@ func (d *drawn) words(s *settings, r row) string {
 	return e.words
 }
 
-// Lines under the list about the row, cut saying its row could not show its value whole
-func (d *drawn) detail(s *settings, r row, cut bool) []string {
+// detail returns the lines under the list about the row.
+func (d *drawn) detail(s *settings, r row) []string {
+	e := d.current(s, r)
+	if !e.detailed {
+		e.detail, e.detailed = s.detail(r), true
+	}
+	return e.detail
+}
+
+// facts returns the row's facts under the list.
+func (d *drawn) facts(s *settings, r row) []render.Fact {
+	e := d.current(s, r)
+	if !e.factsOK {
+		e.facts, e.factsOK = s.facts(r), true
+	}
+	return e.facts
+}
+
+// current returns the row's entry with its cells made first, because a picker that words a value differently now changes the detail too.
+func (d *drawn) current(s *settings, r row) *drawnRow {
 	d.fresh(s)
-	// The cells are asked first, as a value its picker words otherwise since is said otherwise under the list too
 	d.cells(s, r)
-	e := d.entry(r)
-	at := 0
-	if cut {
-		at = 1
-	}
-	if !e.detailed[at] {
-		e.detail[at], e.detailed[at] = s.detail(r, cut), true
-	}
-	return e.detail[at]
+	return d.entry(r)
 }
 
 // Rows of the list for the rows given, in their order: the very rows handed back before while each of them is the very row it was

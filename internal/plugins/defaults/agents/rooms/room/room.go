@@ -20,7 +20,8 @@ const (
 	MaxMembers = 128
 	// Most bytes the members of a room take as the file keeps them
 	maxMembersBytes = 128 << 10
-	// Most characters of the name of a room, and of what a member or the author of a message is called
+	// MaxName is the character limit for a room's name, a member's or a message author's name, and a takeover's reason. Every icebath that
+	// keeps a copy of the room refuses a longer one in its log, so text written there is cut to it with "..."
 	MaxName = 200
 	// Most rooms, and most events of a log, one read gives
 	PageLimit = 500

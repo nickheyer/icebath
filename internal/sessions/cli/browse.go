@@ -41,7 +41,7 @@ func addBrowse(parent *cobra.Command, at func(*cobra.Command) *run) {
 			}
 			rows := response.GetSessions()
 			if len(rows) == 0 {
-				r.print("You have no sessions yet. Run icebath to start one.")
+				r.print("No sessions yet.")
 				return nil
 			}
 			var chosen string
@@ -83,7 +83,7 @@ func messageCount(s *sessionsv1.Session) string {
 
 // Numbered list read from the prompt, for a terminal that can't show the picker
 func (r *run) fallback(rows []*sessionsv1.Session) string {
-	r.print("\n  Your sessions. Type a number to open one, or q to cancel.\n")
+	r.print("\n  Your sessions. Type a session number to open it, or q to cancel.\n")
 	var table [][]string
 	for i, s := range rows {
 		table = append(table, []string{strs.Number(float64(i + 1)), strs.Clip(label(s), 50), statusTags[s.GetStatus()], messageCount(s), ago(updated(s)),

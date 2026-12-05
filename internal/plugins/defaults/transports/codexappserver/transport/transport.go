@@ -41,7 +41,7 @@ type Codex struct {
 	terminal   *terminal.Registry
 
 	mu sync.Mutex
-	// The Codex app of each session that used one, by its profile and session
+	// threads has the Codex app thread for each session that used Codex, keyed by profile and session
 	threads map[string]*thread
 	// Whether icebath is on its way out, so no app server starts from now on
 	closed bool

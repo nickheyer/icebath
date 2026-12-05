@@ -211,7 +211,7 @@ func (j *Job) TextToSpeech(ctx context.Context, call Call) Outcome {
 	}
 	text := call.Text
 	if !call.Speech {
-		text = Spoken(text, 0)
+		text = Spoken(text)
 	}
 	if strings.TrimSpace(text) == "" {
 		return failed("Text is empty after TTS cleanup")
@@ -416,7 +416,7 @@ func (j *Job) synthesizeAll(ctx context.Context, voice Voice, chunks []string, b
 			return nil, nil, &failure
 		}
 		if info, err := os.Stat(result.FilePath); err != nil || !info.Mode().IsRegular() || info.Size() <= 0 {
-			failure := failed(fmt.Sprintf("TTS long-form generation failed (%s): TTS chunk %d produced no final audio: %s", voice.Name, i+1, result.FilePath))
+			failure := failed(fmt.Sprintf("TTS long-form generation failed (%s): TTS chunk %d did not produce final audio: %s", voice.Name, i+1, result.FilePath))
 			return nil, nil, &failure
 		}
 		made[result.FilePath] = true
@@ -635,7 +635,7 @@ func (j *Job) join(ctx context.Context, paths []string, output string, bubble bo
 		return "", nil
 	}
 	if info, err := os.Stat(work); err != nil || info.Size() == 0 {
-		log.Warn().Msg("ffmpeg audio combine produced no audio")
+		log.Warn().Msg("An ffmpeg audio combine did not produce any audio")
 		return "", nil
 	}
 	if err := os.Rename(work, output); err != nil {

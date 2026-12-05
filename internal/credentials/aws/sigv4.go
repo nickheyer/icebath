@@ -152,7 +152,7 @@ func host(req *http.Request) string {
 // Signs the request in place: its date, the session token and the Authorization header over the exact body given
 func Sign(req *http.Request, body []byte, keys Keys, service, region string, now time.Time) error {
 	if !keys.Valid() {
-		return errors.New("AWS requests need an access key ID and a secret access key, and these credentials lack one.")
+		return errors.New("AWS requests need both an access key ID and a secret access key.")
 	}
 	ts := now.UTC()
 	req.Header.Del("Authorization")

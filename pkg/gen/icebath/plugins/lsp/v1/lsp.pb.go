@@ -206,7 +206,7 @@ type Server struct {
 	State string `protobuf:"bytes,4,opt,name=state,proto3" json:"state,omitempty"`
 	// Where its program is, empty when it is not there
 	Path string `protobuf:"bytes,5,opt,name=path,proto3" json:"path,omitempty"`
-	// What a person reads about installing it: that icebath installs it the first time a file needs it, or how to install it yourself; empty
+	// What a user reads about installing it: that icebath installs it the first time a file needs it, or how to install it yourself; empty
 	// once it is there
 	Install string `protobuf:"bytes,6,opt,name=install,proto3" json:"install,omitempty"`
 	// Not there, and icebath can install it
@@ -220,7 +220,7 @@ type Server struct {
 	Running []string `protobuf:"bytes,11,rep,name=running,proto3" json:"running,omitempty"`
 	Failed  []string `protobuf:"bytes,12,rep,name=failed,proto3" json:"failed,omitempty"`
 	Skipped []string `protobuf:"bytes,13,rep,name=skipped,proto3" json:"skipped,omitempty"`
-	// When a failed server is tried again, in words; empty for not until icebath restarts
+	// When a failed server is tried again, in words. Empty for not until icebath restarts
 	Retry         string `protobuf:"bytes,14,opt,name=retry,proto3" json:"retry,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -738,7 +738,7 @@ type Outcome struct {
 	state     protoimpl.MessageState `protogen:"open.v1"`
 	Installed []*Installed           `protobuf:"bytes,1,rep,name=installed,proto3" json:"installed,omitempty"`
 	Needs     []*Need                `protobuf:"bytes,2,rep,name=needs,proto3" json:"needs,omitempty"`
-	// The servers installed by name, those that were there already, or that every server is; empty when none was
+	// The servers installed by name, those that were there already, or that every server is. Empty when none was
 	Done          string `protobuf:"bytes,3,opt,name=done,proto3" json:"done,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

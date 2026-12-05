@@ -407,7 +407,7 @@ func (r *Registry) Serving(cfg *config.Config, capability Capability) (Backend, 
 	case ok && backend.serves(capability):
 		return backend, nil
 	case ok && capability == Reading:
-		return Backend{}, fmt.Errorf("%s is a search-only backend and cannot extract URL content. Ask the user to choose Use on the page of %s "+
+		return Backend{}, fmt.Errorf("%s is a search-only backend and cannot extract URL content. Ask the user to choose Use for %s "+
 			"in /web, set to Pages or Both.", backend.Title, r.readers(cfg))
 	case !ok && name != "" && selected(cfg):
 		return Backend{}, fmt.Errorf("web is configured to use '%s', but no registered web %s provider has that name. Pick another one with /web.", name, capability)
@@ -416,9 +416,9 @@ func (r *Registry) Serving(cfg *config.Config, capability Capability) (Backend, 
 		return backend, nil
 	}
 	if capability == Searching {
-		return Backend{}, errors.New("No web search provider configured. Pick one with /web.")
+		return Backend{}, errors.New("No web search provider configured. Pick a provider with /web.")
 	}
-	return Backend{}, fmt.Errorf("No web extract provider configured. Ask the user to choose Use on the page of %s in /web, set to Pages or "+
+	return Backend{}, fmt.Errorf("No web extract provider configured. Ask the user to choose Use for %s in /web, set to Pages or "+
 		"Both.", r.readers(cfg))
 }
 

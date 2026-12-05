@@ -69,15 +69,15 @@ type Hook struct {
 	Details []string `protobuf:"bytes,25,rep,name=details,proto3" json:"details,omitempty"`
 	// Scheme of signature it takes, a name of pkg/hooksig, auto for any
 	Scheme string `protobuf:"bytes,26,opt,name=scheme,proto3" json:"scheme,omitempty"`
-	// While a rotation overlaps, until when the secret before it is taken too; unset otherwise
+	// While a rotation overlaps, until when the secret before it is taken too. Unset otherwise
 	PreviousUntil *timestamppb.Timestamp `protobuf:"bytes,27,opt,name=previous_until,json=previousUntil,proto3" json:"previous_until,omitempty"`
-	// The lines a sender follows to post to it signed as it takes, for a webhook a person hands its secret to
+	// The lines a sender follows to post to it signed as it takes, for a webhook a user hands its secret to
 	Sender []string `protobuf:"bytes,28,rep,name=sender,proto3" json:"sender,omitempty"`
 	// It is declared in the settings, at the key setting names, rather than made here: it changes there and is never removed here
 	Declared bool `protobuf:"varint,29,opt,name=declared,proto3" json:"declared,omitempty"`
-	// Why it can't be changed here when an administrator declares it, in words; empty when it can
+	// Why it can't be changed here when an administrator declares it, in words. Empty when it can
 	Managed string `protobuf:"bytes,30,opt,name=managed,proto3" json:"managed,omitempty"`
-	// Why a declared route does not read, in words naming its key; it takes no event until it does
+	// Why a declared route does not read, in words naming its key. It takes no event until it does
 	Problem string `protobuf:"bytes,31,opt,name=problem,proto3" json:"problem,omitempty"`
 	Setting string `protobuf:"bytes,32,opt,name=setting,proto3" json:"setting,omitempty"`
 	// Folders its runs change without asking, besides the session's folder
@@ -353,7 +353,7 @@ type Scheme struct {
 	Name  string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
 	Title string                 `protobuf:"bytes,2,opt,name=title,proto3" json:"title,omitempty"`
 	About string                 `protobuf:"bytes,3,opt,name=about,proto3" json:"about,omitempty"`
-	// A person writes the senders of it, who are shown the lines to follow
+	// A user writes the senders of it, who are shown the lines to follow
 	Written bool `protobuf:"varint,4,opt,name=written,proto3" json:"written,omitempty"`
 	// It signs the body alone, so whoever saw an event can send it again
 	Replayable    bool `protobuf:"varint,5,opt,name=replayable,proto3" json:"replayable,omitempty"`
@@ -432,7 +432,7 @@ type Kind struct {
 	Name  string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
 	Title string                 `protobuf:"bytes,2,opt,name=title,proto3" json:"title,omitempty"`
 	About string                 `protobuf:"bytes,3,opt,name=about,proto3" json:"about,omitempty"`
-	// A person hands the webhook's secret to the service that posts to its address
+	// A user hands the webhook's secret to the service that posts to its address
 	Posted        bool `protobuf:"varint,4,opt,name=posted,proto3" json:"posted,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -783,7 +783,7 @@ type SaveRequest struct {
 	// Name the webhook had, empty for a new one
 	Original string `protobuf:"bytes,2,opt,name=original,proto3" json:"original,omitempty"`
 	Hook     *Hook  `protobuf:"bytes,3,opt,name=hook,proto3" json:"hook,omitempty"`
-	// Secret of a new webhook as the service has it, one made for it when empty; never changed by a change of a webhook
+	// Secret of a new webhook as the service has it, one made for it when empty. Never changed by a change of a webhook
 	Secret        string `protobuf:"bytes,4,opt,name=secret,proto3" json:"secret,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -850,7 +850,7 @@ func (x *SaveRequest) GetSecret() string {
 type SaveResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Hook  *Hook                  `protobuf:"bytes,1,opt,name=hook,proto3" json:"hook,omitempty"`
-	// Secret of a webhook made or rotated, given this once; empty for a change
+	// Secret of a webhook made or rotated, given this once. Empty for a change
 	Secret        string `protobuf:"bytes,2,opt,name=secret,proto3" json:"secret,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

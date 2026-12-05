@@ -36,10 +36,10 @@ func (widgets) Kinds() []extensions.Kind       { return nil }
 
 func (w widgets) Builtins(*config.Config) []extensions.Builtin {
 	return []extensions.Builtin{
-		{Spec: &protocolv1.Widget{Id: service.WeatherID, Help: "The weather of a place now, from Open-Meteo", Usage: "[place]",
+		{Spec: &protocolv1.Widget{Id: service.WeatherID, Help: "Current weather for a place, from Open-Meteo", Usage: "[place]",
 			Mode: protocolv1.Mode_MODE_AMBIENT, Zone: protocolv1.Zone_ZONE_TOP_RIGHT, Width: 44, Refresh: durationpb.New(tick), Tick: true},
 			Serve: w.serve(service.WeatherID)},
-		{Spec: &protocolv1.Widget{Id: service.TickerID, Help: "Prices of symbols over the day, from the sources of Widgets settings", Usage: "[symbol...]",
+		{Spec: &protocolv1.Widget{Id: service.TickerID, Help: "Symbol prices over the day, from the sources set in Widgets settings", Usage: "[symbol...]",
 			Mode: protocolv1.Mode_MODE_AMBIENT, Zone: protocolv1.Zone_ZONE_TOP_RIGHT, Width: 36, Refresh: durationpb.New(tick), Tick: true},
 			Serve: w.serve(service.TickerID)},
 	}
@@ -94,7 +94,7 @@ func (w widgets) serve(id string) func(ctx context.Context, cfg *config.Config, 
 			}
 			return view(paint(s, int(asked.GetCols()), int(asked.GetRows()))), nil
 		}
-		return nil, fmt.Errorf("The %s widget of icebath does not answer %s.", id, extensions.KindOf(request))
+		return nil, fmt.Errorf("The built-in %s widget does not answer %s.", id, extensions.KindOf(request))
 	}
 }
 
@@ -129,47 +129,49 @@ func (w widgets) fetch(ctx context.Context, cfg *config.Config, id string, s *st
 	}
 }
 
-// Lines of what the state holds for a widget the columns wide and the rows high: the weather, or a row for each symbol in turn, its quote
-// with the sparkline where every quote has room for one, or in its place why it has none, such as the key stocks need, and the sources
-// the quotes came from. The reason of a failure under what was shown before, the failure alone where nothing was
+// paint returns a widget's lines for the state, at most cols columns wide and rows rows tall: the weather, or a block for each symbol in
+// turn, then the quote sources' names, each block space.Gap lines apart. A symbol's block is its quote, with the sparkline when every quote
+// has room for one, or else the reason for the missing quote, such as a missing key for stocks. A failure's reason goes under the earlier
+// lines, or alone when there are no earlier lines.
 func paint(s state, cols, rows int) []feeds.Line {
-	var lines, notes []feeds.Line
+	var notes []feeds.Line
 	if s.Failure != "" {
 		notes = feeds.Stale(s.Failure)
 	}
-	var quotes []feeds.Quote
-	needed := len(notes)
-	for _, row := range s.Symbols {
-		if row.Quote != nil {
-			quotes = append(quotes, *row.Quote)
-			needed += 2
-		}
-		if row.Why != "" {
-			needed++
-		}
-	}
 	switch {
 	case s.Weather != nil:
-		lines = append(s.Weather.Lines(cols), feeds.Credit()...)
+		return feeds.Apart(s.Weather.Lines(cols), feeds.Credit(), notes)
 	case len(s.Symbols) > 0:
-		from := feeds.From(quotes)
-		spark := needed+len(from) <= rows
+		var quotes []feeds.Quote
 		for _, row := range s.Symbols {
-			switch {
-			case row.Quote != nil:
-				lines = append(lines, row.Quote.Lines(cols, spark)...)
-				if row.Why != "" {
-					lines = append(lines, feeds.Stale(row.Why)...)
-				}
-			default:
-				lines = append(lines, feeds.Missing(row.Symbol, row.Why)...)
+			if row.Quote != nil {
+				quotes = append(quotes, *row.Quote)
 			}
 		}
-		lines = append(lines, from...)
+		from := feeds.From(quotes)
+		symbols := func(spark bool) []feeds.Line {
+			blocks := make([][]feeds.Line, 0, len(s.Symbols)+2)
+			for _, row := range s.Symbols {
+				switch {
+				case row.Quote != nil && row.Why != "":
+					blocks = append(blocks, feeds.Apart(row.Quote.Lines(cols, spark), feeds.Stale(row.Why)))
+				case row.Quote != nil:
+					blocks = append(blocks, row.Quote.Lines(cols, spark))
+				default:
+					blocks = append(blocks, feeds.Missing(row.Symbol, row.Why))
+				}
+			}
+			return feeds.Apart(append(blocks, from, notes)...)
+		}
+		// The sparklines show where every quote has room for one
+		if lines := symbols(true); len(lines) <= rows {
+			return lines
+		}
+		return symbols(false)
 	case s.Failure != "":
 		return feeds.Failed(s.Failure)
 	}
-	return append(lines, notes...)
+	return notes
 }
 
 func encode(s state) (*protocolv1.WidgetState, error) {

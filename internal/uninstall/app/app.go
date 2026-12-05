@@ -2,8 +2,8 @@ package app
 
 import (
 	"cmp"
+	"context"
 	"errors"
-	"fmt"
 	"os"
 	"slices"
 	"strings"
@@ -13,6 +13,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/nickheyer/icebath/v2/internal/app"
+	"github.com/nickheyer/icebath/v2/internal/profile"
 	"github.com/nickheyer/icebath/v2/internal/terminal"
 	"github.com/nickheyer/icebath/v2/internal/uninstall"
 	uninstallv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/uninstall/v1"
@@ -22,10 +23,11 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
 	"github.com/nickheyer/icebath/v2/pkg/ui/keys"
 	"github.com/nickheyer/icebath/v2/pkg/ui/render"
+	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// Screen of the uninstall
+// Screen is the uninstall screen's id.
 const Screen = "uninstall"
 
 type screens struct{}
@@ -40,420 +42,529 @@ func (screens) Screens(conn *connect.Client) []tui.Screen {
 		ID:    Screen,
 		Group: tui.GroupMore,
 		Order: 90,
-		Title: "Uninstall",
-		Short: "Uninstall icebath or remove its data",
+		Title: title,
+		Short: "Uninstall icebath or delete profile data",
 		Slash: []string{"uninstall"},
-		Usage: "[program|everything|data]",
+		Usage: "[program|everything|data] [@profile ...]",
 		Open: func(kit *tui.Kit, argument string) tea.Cmd {
-			mode, ok := uninstall.ModeOf(argument)
-			if !ok {
-				mode = uninstall.Keep
-			}
-			scope := &uninstallv1.Scope{Mode: string(mode), EveryProfile: mode != uninstall.Keep}
-			return (&page{kit: kit, service: service, scope: scope}).open()
+			return (&page{kit: kit, service: service, given: parse(argument)}).open()
 		},
 	}}
 }
 
-// What a row of the page is
-type kind int
-
 const (
-	// The way to uninstall, which enter changes
-	way kind = iota
-	// Every profile's data, or one profile's, which enter marks
-	every
-	named
-	// Something the uninstall stops, removes or leaves
-	thing
+	// title is the uninstall's title through every step
+	title = "Uninstall"
+	// finding is the hub's busy text while a plan is read
+	finding = "Finding icebath's files and data..."
+	// every is the Every profile choice's ID, which is never a valid profile name
+	every = "*"
 )
 
-type row struct {
-	kind  kind
-	group string
-	// Profile of a row of one profile
-	name string
-	item *uninstallv1.Item
+// given has the answers in the /uninstall argument: the mode, the profiles written as @name, and the words that answer nothing.
+type given struct {
+	mode     uninstall.Mode
+	profiles []string
+	wrong    []string
 }
 
-// The page of the uninstall: the way, the profiles whose data goes, and what the uninstall stops, removes and leaves, read again as the
-// way or the profiles change
+// parse reads the /uninstall argument: a mode word, which uninstall.ModeOf reads, and profiles written as @name.
+func parse(argument string) given {
+	var g given
+	for _, word := range strings.Fields(argument) {
+		if mode, ok := uninstall.ModeOf(word); ok {
+			g.mode = mode
+			continue
+		}
+		if name, ok := strings.CutPrefix(word, "@"); ok && name != "" {
+			if canon, err := profile.Normalize(name); err == nil && !slices.Contains(g.profiles, canon) {
+				g.profiles = append(g.profiles, canon)
+			}
+			continue
+		}
+		g.wrong = append(g.wrong, word)
+	}
+	return g
+}
+
+// removesData reports whether the mode deletes profile data, so the profiles to delete are asked.
+func removesData(mode uninstall.Mode) bool {
+	return mode == uninstall.Everything || mode == uninstall.Wipe
+}
+
+// verb returns the word on the button that starts the uninstall in the mode.
+func verb(mode uninstall.Mode) string {
+	if mode == uninstall.Wipe {
+		return "Delete data"
+	}
+	return "Uninstall"
+}
+
+// page is the uninstall in steps on its own hub: what to remove, the profiles to delete when data goes, the review, the computer's name,
+// then the run.
 type page struct {
 	kit     *tui.Kit
 	service uninstallv1connect.UninstallServiceClient
-	scope   *uninstallv1.Scope
+	given   given
 	hub     *cards.Hub
-	list    *cards.List
-	plan    *uninstallv1.PlanResponse
-	rows    []row
-	cells   [][]string
-	loaded  bool
+	flow    *tui.Flow
+	// while returns the plan reads' context, which ends when the hub leaves the screen
+	while func() context.Context
+	// opening is the hub's first view while the first plan is read, and err is that read's failure
+	opening *cards.List
 	err     error
-	// Count of the reads asked, and the newest one shown, so a read that answers after a later one is dropped
-	asked, heard int
-	// The uninstall ran, after which the page reads nothing again
-	ran bool
+	// place is the computer's name in the steps' lines, and profiles has its profiles with the default first, both from the first plan
+	place    string
+	profiles []string
+	// mode and marks are the answers so far: marks has the marked profiles' names, or every
+	mode  uninstall.Mode
+	marks []string
+	// plan is the last plan read, and scope is that plan's requested scope
+	plan  *uninstallv1.PlanResponse
+	scope *uninstallv1.Scope
+	// asked counts the reads asked, so a read that a later read overtook does nothing
+	asked int
 }
 
-// This process and its start time, which a server on this computer spares as the window that asked
+// reading is a plan as read, and whether the plan's computer differs from this window's computer.
+type reading struct {
+	plan      *uninstallv1.PlanResponse
+	elsewhere bool
+}
+
+// self returns this process and its start time, which a server on this computer spares as the window that asked. It reads the process
+// table, so it runs off the UI loop.
 func self() (int64, int64) {
 	pid := os.Getpid()
 	start, _ := terminal.StartTime(pid)
 	return int64(pid), start
 }
 
+// hostname returns this computer's name, and empty text when the name is unknown.
+func hostname() string {
+	name, err := os.Hostname()
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(name)
+}
+
+// place returns the words that name the plan's computer in the steps' lines: its name, after "the server" when it is not this window's
+// computer.
+func place(read reading) string {
+	name := read.plan.GetComputer()
+	switch {
+	case name == "" && read.elsewhere:
+		return "the server's computer"
+	case name == "":
+		return "this computer"
+	case read.elsewhere:
+		return "the server " + name
+	}
+	return name
+}
+
+// open shows the hub with an empty first view and reads the first plan, with the spinner in the hub's foot. The steps take the first
+// view's place once the plan arrives.
 func (p *page) open() tea.Cmd {
-	t := p.kit.Env.Theme
-	p.list = cards.NewList(p.kit.Env, cards.ListSpec{
-		Title:   "Uninstall",
-		Glyph:   t.Glyphs.Kill,
+	p.mode, p.marks = p.given.mode, []string{every}
+	p.opening = cards.NewList(p.kit.Env, cards.ListSpec{
+		Title:   title,
 		Key:     Screen,
 		Context: cards.HubContext,
-		Primary: "hub.use",
-		Columns: []render.Column{{}, {}, {}},
-		Rows:    func() [][]string { return p.cells },
-		Group: func(i int) string {
-			if i < 0 || i >= len(p.rows) {
-				return ""
-			}
-			return p.rows[i].group
-		},
-		Detail: p.detail,
-		Intro:  p.intro,
+		Columns: []render.Column{{Flex: 1}},
+		Rows:    func() [][]string { return nil },
+		// The first view is blank while the plan is read, because the spinner is in the hub's foot, and shows the kit's failed text after a
+		// failed read
 		Empty: func() string {
-			if !p.loaded {
+			if p.err == nil {
 				return ""
 			}
-			return tui.Waiting(p.loaded, p.err, "No icebath installation or data found.")
+			return tui.Waiting(true, p.err, "")
 		},
-		Free: map[string]bool{"hub.remove": true, "hub.refresh": true},
-		Hints: func(_ *cards.List, i int) []wm.Hint {
-			var out []wm.Hint
-			if i >= 0 && i < len(p.rows) {
-				switch p.rows[i].kind {
-				case way:
-					out = append(out, wm.Hint{Action: "hub.use", Label: "choose"})
-				case every, named:
-					out = append(out, wm.Hint{Action: "hub.use", Label: "mark"})
-				}
+		Free: map[string]bool{"hub.refresh": true},
+		Hints: func(*cards.List, int) []wm.Hint {
+			if p.err == nil {
+				return nil
 			}
-			if p.plan != nil && !p.ran {
-				out = append(out, wm.Hint{Action: "hub.remove", Label: "uninstall"})
-			}
-			return out
+			return []wm.Hint{{Action: "hub.refresh"}}
 		},
 		Actions: map[string]func(*cards.List, int) tea.Cmd{
-			"hub.use": func(_ *cards.List, i int) tea.Cmd {
-				if i < 0 || i >= len(p.rows) || p.ran {
-					return nil
-				}
-				switch r := p.rows[i]; r.kind {
-				case way:
-					return p.choose()
-				case every:
-					return p.mark("")
-				case named:
-					return p.mark(r.name)
-				}
-				return nil
-			},
-			"hub.remove": func(*cards.List, int) tea.Cmd { return p.confirm() },
 			"hub.refresh": func(*cards.List, int) tea.Cmd {
-				if p.ran {
+				if p.err == nil {
 					return nil
 				}
-				p.hub.Busy("Finding installed files and data...")
-				return p.load()
+				p.err = nil
+				p.opening.Refresh()
+				return p.first()
 			},
 		},
 	})
-	p.list.ToggleDetail()
-	hub, cmd := p.kit.Show(Screen, p.list)
-	p.hub = hub
-	p.hub.Busy("Finding installed files and data...")
-	return tea.Batch(cmd, p.load())
+	hub, cmd := p.kit.Show(Screen, p.opening)
+	p.hub, p.flow, p.while = hub, p.kit.FlowIn(hub, title), p.kit.While(hub)
+	return tea.Batch(cmd, p.first())
 }
 
-// Lines above the rows: which computer the uninstall is of
-func (p *page) intro() []string {
-	if p.plan == nil {
-		return nil
-	}
-	computer := cmp.Or(p.plan.GetComputer(), "the computer")
-	if p.plan.GetHere() {
-		return []string{"Removes from " + computer + ", the computer this window runs on. Nothing goes until you type its name."}
-	}
-	return []string{"Removes from " + computer + ", the server's computer, not from this window's " +
-		"computer. Nothing is removed until you type its name."}
+// first reads the first plan: for the argument's mode with every profile's data, or for only the program without a mode. A scope with
+// every profile is never refused for its profiles, so an argument's unknown profile is refused by the steps instead.
+func (p *page) first() tea.Cmd {
+	mode := cmp.Or(p.given.mode, uninstall.Keep)
+	return p.read(&uninstallv1.Scope{Mode: string(mode), EveryProfile: removesData(mode)}, p.opened)
 }
 
-// Reads the plan of the scope again. A read that answers after one asked later is dropped. One refused keeps the rows read before and
-// says why along the bottom
-func (p *page) load() tea.Cmd {
+// read reads the plan for the scope off the UI loop, with the spinner in the hub's foot, then passes it to then on the UI loop while the
+// step that asked for it is still the visible step. A failed read raises its reason as one toast, and the first plan's failed read also
+// leaves the first view's failed text. A read that a later read overtook, or that the hub's closing cut short, does nothing.
+func (p *page) read(scope *uninstallv1.Scope, then func(read reading) tea.Cmd) tea.Cmd {
 	p.asked++
-	at := p.asked
-	scope := proto.Clone(p.scope).(*uninstallv1.Scope)
-	pid, start := self()
+	at, from, ctx := p.asked, p.flow.Step(), p.while()
+	scope = proto.Clone(scope).(*uninstallv1.Scope)
+	p.hub.Busy(finding)
 	return tui.AsyncTo(p.hub, func() func() tea.Cmd {
-		plan, err := p.service.Plan(p.kit.Env.Ctx, &uninstallv1.PlanRequest{Scope: scope, Pid: pid, Start: start})
+		pid, start := self()
+		plan, err := p.service.Plan(ctx, &uninstallv1.PlanRequest{Scope: scope, Pid: pid, Start: start})
+		elsewhere := err == nil && !plan.GetHere() && (plan.GetComputer() == "" || plan.GetComputer() != hostname())
 		return func() tea.Cmd {
-			if at <= p.heard {
+			if at != p.asked || ctx.Err() != nil {
 				return nil
 			}
-			p.heard = at
 			p.hub.Quiet()
-			p.loaded = true
+			if p.flow.Step() != from {
+				return nil
+			}
 			if err != nil {
-				p.err = err
-				p.list.Refresh()
+				if from == nil {
+					p.err = err
+					p.opening.Refresh()
+				}
 				return p.hub.Fail(tui.Reason(err))
 			}
-			p.err, p.plan, p.scope = nil, plan, plan.GetScope()
-			p.build()
-			p.list.Refresh()
-			return nil
+			p.plan, p.scope = plan, scope
+			return then(reading{plan: plan, elsewhere: elsewhere})
 		}
 	})
 }
 
-// Rows of the plan: the way, the profiles when data goes, then what stops, what goes and what stays
-func (p *page) build() {
-	t := p.kit.Env.Theme
-	mode, _ := uninstall.ModeOf(p.scope.GetMode())
-	rows := []row{{kind: way, group: "Way"}}
-	cells := [][]string{{mode.Title(), "", render.Dim(mode.About(), t)}}
-	if mode != uninstall.Keep {
-		group := "Profiles to delete"
-		rows = append(rows, row{kind: every, group: group})
-		cells = append(cells, []string{p.kit.Mark(true, p.scope.GetEveryProfile()) + " Every profile", "",
-			render.Dim("Shared settings will also be deleted", t)})
-		for _, name := range p.plan.GetProfiles() {
-			on := p.scope.GetEveryProfile() || slices.Contains(p.scope.GetProfiles(), name)
-			rows = append(rows, row{kind: named, group: group, name: name})
-			cells = append(cells, []string{p.kit.Mark(true, on) + " " + name, "", ""})
+// opened takes the first plan: it shows the first step, then the steps that the argument answers, and raises one toast for the
+// argument's words that answer nothing and its profiles that do not exist.
+func (p *page) opened(read reading) tea.Cmd {
+	p.place, p.profiles = place(read), read.plan.GetProfiles()
+	var refused, unknown, known []string
+	if len(p.given.wrong) > 0 {
+		refused = append(refused, p.given.wrong[0]+" is not a valid option. Use program, everything, data or @profile.")
+	}
+	for _, name := range p.given.profiles {
+		if slices.Contains(p.profiles, name) {
+			known = append(known, name)
+		} else {
+			unknown = append(unknown, name)
 		}
 	}
-	for _, part := range []struct {
-		group string
-		take  func(*uninstallv1.Item) bool
-		state func(*uninstallv1.Item) string
-	}{
-		{"Stops", func(it *uninstallv1.Item) bool { return it.GetGoes() && it.GetRuns() }, func(*uninstallv1.Item) string {
-			return render.Warm("Stops", t)
-		}},
-		{"Removes", func(it *uninstallv1.Item) bool { return it.GetGoes() && !it.GetRuns() }, func(*uninstallv1.Item) string {
-			return render.Bad("Goes", t)
-		}},
-		{"Stays", func(it *uninstallv1.Item) bool { return !it.GetGoes() }, func(it *uninstallv1.Item) string {
-			return render.Dim(strs.Line(it.GetKept()), t)
-		}},
-	} {
-		for _, it := range p.plan.GetItems() {
-			if !part.take(it) {
-				continue
-			}
-			rows = append(rows, row{kind: thing, group: part.group, item: it})
-			cells = append(cells, []string{it.GetTitle(), strs.Clip(it.GetWhere(), 80), part.state(it)})
-		}
+	if len(unknown) > 0 {
+		refused = append(refused, "There is no profile named "+strs.Or(unknown)+".")
 	}
-	p.rows, p.cells = rows, cells
+	if len(known) > 0 {
+		p.marks = known
+	}
+	// The toast comes first, because raising it ends the work in flight, and the steps below may start a read
+	var cmds []tea.Cmd
+	if len(refused) > 0 {
+		cmds = append(cmds, p.hub.Fail(strings.Join(refused, " ")))
+	}
+	cmds = append(cmds, p.chooseMode())
+	switch {
+	case p.given.mode == "":
+	case removesData(p.given.mode) && len(known) > 0:
+		cmds = append(cmds, p.chooseProfiles(), p.marked(p.marks))
+	default:
+		cmds = append(cmds, p.chose())
+	}
+	return tea.Batch(cmds...)
 }
 
-// Lines under the list about a row
-func (p *page) detail(i int) []string {
-	if i < 0 || i >= len(p.rows) {
-		return nil
+// chooseMode asks what to remove, the first step.
+func (p *page) chooseMode() tea.Cmd {
+	choices := make([]tui.Choice, len(uninstall.Modes))
+	for i, mode := range uninstall.Modes {
+		choices[i] = tui.Choice{ID: string(mode), Title: mode.Title(), Detail: strs.Full(mode.About())}
 	}
-	t := p.kit.Env.Theme
-	switch r := p.rows[i]; r.kind {
-	case way:
-		mode, _ := uninstall.ModeOf(p.scope.GetMode())
-		return []string{mode.About() + ".", render.Dim("Choose what to remove. Confirm by typing the computer's name.", t)}
-	case every:
-		return []string{"Deletes all profile data, shared data and the settings folder."}
-	case named:
-		return []string{"Removes the " + r.name + " folder and its data stored elsewhere. Other profiles stay."}
+	return p.flow.Pick("Choose what to remove from "+p.place+".", choices, string(p.given.mode), func(choice tui.Choice) tea.Cmd {
+		p.mode, _ = uninstall.ModeOf(choice.ID)
+		return p.chose()
+	})
+}
+
+// chose continues after the mode: the profiles to delete for a mode that deletes data, otherwise the review.
+func (p *page) chose() tea.Cmd {
+	if removesData(p.mode) {
+		return p.chooseProfiles()
 	}
-	it := p.rows[i].item
-	lines := []string{it.GetWhere()}
-	var of []string
-	if it.GetProgram() {
-		of = append(of, "the program")
+	return p.review(&uninstallv1.Scope{Mode: string(p.mode)})
+}
+
+// chooseProfiles asks which profiles' data to delete: every profile, which also deletes what they share, or each profile by name.
+func (p *page) chooseProfiles() tea.Cmd {
+	choices := []tui.Choice{{ID: every, Title: "Every profile", Detail: "Deletes all profiles and the settings they share.", Every: true}}
+	for _, name := range p.profiles {
+		detail := "Deletes " + name + "'s folder and all its data."
+		if name == profile.Default {
+			detail = "Deletes " + name + "'s data and leaves it empty."
+		}
+		choices = append(choices, tui.Choice{ID: name, Title: name, Detail: detail})
 	}
-	if it.GetData() {
-		if it.GetProfile() != "" {
-			of = append(of, "the data of "+it.GetProfile())
-		} else {
-			of = append(of, "data for every profile")
+	return p.flow.Mark("Mark the profiles to delete.", choices, p.marks, "", p.marked)
+}
+
+// marked takes the marked profiles: it refuses to continue without one, and otherwise reviews the plan for the mode and those profiles.
+func (p *page) marked(marked []string) tea.Cmd {
+	if len(marked) == 0 {
+		return p.hub.Fail("The uninstall did not continue because no profile is marked. Mark at least one profile.")
+	}
+	p.marks = marked
+	scope := &uninstallv1.Scope{Mode: string(p.mode)}
+	if slices.Contains(marked, every) {
+		scope.EveryProfile = true
+	} else {
+		scope.Profiles = slices.Clone(marked)
+	}
+	return p.review(scope)
+}
+
+// review shows the plan for the scope as the review step, and reads the plan again first when the plan last read was for another scope.
+func (p *page) review(scope *uninstallv1.Scope) tea.Cmd {
+	if p.plan != nil && proto.Equal(scope, p.scope) {
+		return p.flow.Show(p.reviewed(scope, p.plan))
+	}
+	return p.read(scope, func(read reading) tea.Cmd { return p.flow.Show(p.reviewed(scope, read.plan)) })
+}
+
+// reviewed returns the review step's list: the plan's items in three groups, each with its title and its state, and its location and the
+// reason it stays in the detail pane. Its first button continues to the computer's name, and its refresh button reads the plan again,
+// which the server keeps as the reviewed plan that the run must match.
+func (p *page) reviewed(scope *uninstallv1.Scope, plan *uninstallv1.PlanResponse) *cards.List {
+	r := &review{scope: proto.Clone(scope).(*uninstallv1.Scope), plan: plan}
+	mode, _ := uninstall.ModeOf(scope.GetMode())
+	buttons := []wm.Hint{{Action: "hub.use", Label: verb(mode)}, {Action: "hub.refresh"}}
+	intro := []string{"Review the changes to " + p.place + "."}
+	r.list = cards.NewList(p.kit.Env, cards.ListSpec{
+		Title:   title,
+		Key:     Screen + ":review",
+		Context: cards.HubContext,
+		Primary: "hub.use",
+		Columns: []render.Column{{Flex: 1}, {}},
+		Rows:    func() [][]string { return r.rows(p.kit.Env.Theme) },
+		Group:   func(i int) string { return r.groups[i] },
+		Detail:  func(i int) []string { return r.detail(i) },
+		Intro:   func() []string { return intro },
+		Empty:   func() string { return "No icebath files or data yet." },
+		Free:    map[string]bool{"hub.use": true, "hub.refresh": true},
+		Hints:   func(*cards.List, int) []wm.Hint { return buttons },
+		Actions: map[string]func(*cards.List, int) tea.Cmd{
+			"hub.use": func(*cards.List, int) tea.Cmd { return p.confirm(r) },
+			"hub.refresh": func(*cards.List, int) tea.Cmd {
+				return p.read(r.scope, func(read reading) tea.Cmd {
+					r.plan, r.look = read.plan, nil
+					r.list.Refresh()
+					return nil
+				})
+			},
+		},
+	})
+	r.list.ToggleDetail()
+	return r.list
+}
+
+// review is the review step: the plan for its scope, and the rows made from it.
+type review struct {
+	scope *uninstallv1.Scope
+	plan  *uninstallv1.PlanResponse
+	list  *cards.List
+	// items, groups and cells have each row's item, heading and cells, made for the style in look and made again for another style or plan
+	items  []*uninstallv1.Item
+	groups []string
+	cells  [][]string
+	look   *theme.ID
+}
+
+// rows returns the review's cells: what stops, then what is removed, then what is kept, each row the item's title and its state.
+func (r *review) rows(t theme.Theme) [][]string {
+	if id := t.ID(); r.look == nil || *r.look != id {
+		r.look = &id
+		r.items, r.groups, r.cells = nil, nil, nil
+		for _, part := range []struct {
+			state string
+			paint func(string, theme.Theme) string
+			takes func(*uninstallv1.Item) bool
+		}{
+			{"Stopped", render.Warm, func(it *uninstallv1.Item) bool { return it.GetGoes() && it.GetRuns() }},
+			{"Removed", render.Bad, func(it *uninstallv1.Item) bool { return it.GetGoes() && !it.GetRuns() }},
+			{"Kept", render.Dim, func(it *uninstallv1.Item) bool { return !it.GetGoes() }},
+		} {
+			for _, it := range r.plan.GetItems() {
+				if part.takes(it) {
+					r.items, r.groups = append(r.items, it), append(r.groups, part.state)
+					r.cells = append(r.cells, []string{it.GetTitle(), part.paint(part.state, t)})
+				}
+			}
 		}
 	}
-	lines = append(lines, render.Dim("Part: "+strs.Or(of)+".", t))
-	if !it.GetGoes() {
-		lines = append(lines, strs.Full(it.GetKept()))
+	return r.cells
+}
+
+// detail returns a row's lines in the detail pane: the item's full location, then the reason a kept item stays.
+func (r *review) detail(i int) []string {
+	it := r.items[i]
+	var lines []string
+	if where := it.GetWhere(); where != "" {
+		lines = append(lines, where)
+	}
+	if kept := strings.TrimSpace(it.GetKept()); !it.GetGoes() && kept != "" {
+		lines = append(lines, strs.Full(kept))
 	}
 	return lines
 }
 
-// Picks the way to uninstall, the plan read again for it
-func (p *page) choose() tea.Cmd {
-	var choices []tui.Choice
-	for _, mode := range uninstall.Modes {
-		choices = append(choices, tui.Choice{ID: string(mode), Title: mode.Title(), Detail: mode.About()})
+// confirm asks for the computer's name before the run, and the field refuses any other name. It first refuses a plan that removes
+// nothing. A name typed for one scope does not come back for another scope.
+func (p *page) confirm(r *review) tea.Cmd {
+	if !slices.ContainsFunc(r.plan.GetItems(), (*uninstallv1.Item).GetGoes) {
+		return p.hub.Fail("The uninstall did not start because nothing would be removed. Choose more to remove.")
 	}
-	return p.kit.Pick(p.hub, "Uninstall options", "Choose", choices, p.scope.GetMode(), func(choice tui.Choice) tea.Cmd {
-		mode, _ := uninstall.ModeOf(choice.ID)
-		p.scope = &uninstallv1.Scope{Mode: string(mode), EveryProfile: mode != uninstall.Keep}
-		p.hub.Busy("Preparing the uninstall plan...")
-		return p.load()
-	})
-}
-
-// Marks every profile, or turns one profile's mark: marking a profile off while every one is marked leaves the others marked
-func (p *page) mark(name string) tea.Cmd {
-	scope := proto.Clone(p.scope).(*uninstallv1.Scope)
-	switch {
-	case name == "":
-		scope.EveryProfile, scope.Profiles = !scope.EveryProfile, nil
-	case scope.EveryProfile:
-		scope.EveryProfile = false
-		scope.Profiles = slices.DeleteFunc(slices.Clone(p.plan.GetProfiles()), func(n string) bool { return n == name })
-	case slices.Contains(scope.Profiles, name):
-		scope.Profiles = slices.DeleteFunc(slices.Clone(scope.Profiles), func(n string) bool { return n == name })
-	default:
-		scope.Profiles = append(slices.Clone(scope.Profiles), name)
+	mode, _ := uninstall.ModeOf(r.scope.GetMode())
+	word := r.plan.GetConfirm()
+	field := cards.Field{ID: "name " + scopeKey(r.scope), Label: "Computer name", Required: true, Help: "Type " + word + " to uninstall icebath.",
+		Check: func(typed string) string {
+			if !strings.EqualFold(strings.TrimSpace(typed), word) {
+				return "That is not " + word + "."
+			}
+			return ""
+		}}
+	if r.plan.GetComputer() == "" {
+		field.Label = "Confirmation word"
 	}
-	if !scope.EveryProfile && len(scope.Profiles) == 0 {
-		return p.hub.Fail("Select at least one profile to delete, or choose Keep my data.")
-	}
-	p.scope = scope
-	p.hub.Busy("Preparing the uninstall plan...")
-	return p.load()
-}
-
-// What the uninstall of the plan removes, in words for the question
-func (p *page) what() string {
-	computer := cmp.Or(p.plan.GetComputer(), "this computer")
-	switch mode, _ := uninstall.ModeOf(p.scope.GetMode()); mode {
+	switch mode {
 	case uninstall.Everything:
-		return "remove icebath and the data marked from " + computer
+		field.Help = "Type " + word + " to uninstall and delete data permanently."
 	case uninstall.Wipe:
-		return "remove the data marked from " + computer
+		field.Help = "Type " + word + " to delete this data permanently."
 	}
-	return "remove icebath from " + computer + ", keeping your data"
-}
-
-// Asks the user to type the name of the computer, then runs the uninstall
-func (p *page) confirm() tea.Cmd {
-	if p.plan == nil || p.ran {
-		return nil
-	}
-	if !slices.ContainsFunc(p.plan.GetItems(), func(it *uninstallv1.Item) bool { return it.GetGoes() }) {
-		return p.hub.Fail("Nothing to uninstall on this computer.")
-	}
-	word := p.plan.GetConfirm()
-	field := cards.Field{Label: "Computer", Help: "Type " + word + " to " + p.what() + ". Deleted data cannot be recovered."}
-	return p.kit.Ask(p.hub, "Uninstall", field, "Uninstall", func(typed string) tea.Cmd {
-		if !strings.EqualFold(strings.TrimSpace(typed), word) {
-			return p.hub.Fail("That is not " + word + ", so nothing changed.")
-		}
-		return p.run(typed)
+	return p.flow.Ask("", []cards.Field{field}, verb(mode), func(values map[string]string) tea.Cmd {
+		return p.run(r.scope, strings.TrimSpace(values[field.ID]))
 	})
 }
 
-// Runs the uninstall on a job page that tells each step and what became of each thing, then the account, carried on to its end when the
-// page is closed
-func (p *page) run(typed string) tea.Cmd {
-	p.ran = true
-	scope := proto.Clone(p.scope).(*uninstallv1.Scope)
-	pid, start := self()
-	var account *uninstallv1.Account
-	return p.kit.Job(p.hub, "Uninstall", func(out tui.Output) tui.Outcome {
-		out.Status("Starting the uninstall")
+// scopeKey returns text that differs for each scope: the mode, then every or the profiles.
+func scopeKey(scope *uninstallv1.Scope) string {
+	if scope.GetEveryProfile() {
+		return scope.GetMode() + " " + every
+	}
+	return scope.GetMode() + " " + strings.Join(scope.GetProfiles(), " ")
+}
+
+// run runs the uninstall on the job page: each step that the server reports, each item's outcome and the server's notes, then the end. The
+// uninstall runs to its end on the server when the page closes.
+func (p *page) run(scope *uninstallv1.Scope, typed string) tea.Cmd {
+	scope = proto.Clone(scope).(*uninstallv1.Scope)
+	quit := func() tea.Cmd { return p.kit.WM.Run(keys.QuitID) }
+	return p.flow.Job(title, func(out tui.Output) tui.Outcome {
+		pid, start := self()
 		stream, err := p.service.Run(p.kit.Env.Ctx, &uninstallv1.RunRequest{Scope: scope, Confirm: typed, Pid: pid, Start: start})
 		if err != nil {
 			return tui.Outcome{Err: err}
 		}
 		defer stream.Close()
+		var account *uninstallv1.Account
 		outcome := tui.Stream(stream.Receive, func(event *uninstallv1.Event, outcome *tui.Outcome) {
 			switch kind := event.GetKind().(type) {
 			case *uninstallv1.Event_Step:
-				out.Status(kind.Step)
 				out.Line(kind.Step, tui.ToneStep)
 			case *uninstallv1.Event_Done:
 				said(out, kind.Done)
 			case *uninstallv1.Event_Account:
 				account = kind.Account
-				ended(out, account, outcome, func() tea.Cmd { return p.kit.WM.Run(keys.QuitID) })
+				ended(out, account, outcome, quit)
 			}
 		})
 		if outcome.Err == nil && account == nil {
-			outcome.Err = errors.New("The uninstall ended without a result.")
-		}
-		if outcome.Err != nil && account == nil {
-			// An uninstall refused before it began leaves everything as it was, so the page can be used again
-			p.kit.Apply(func() tea.Cmd {
-				p.ran = false
-				return nil
-			})
+			outcome.Err = errors.New("The server stopped answering before the uninstall finished.")
 		}
 		return outcome
-	}, func() tea.Cmd {
-		p.list.Refresh()
-		return nil
-	})
+	}, nil)
 }
 
-// What became of one thing, as a line of the job page
+// said writes one item's outcome on the job page as one sentence, with the item's title and its location, and the server's reason on the
+// line under it when the server gave a reason.
 func said(out tui.Output, done *uninstallv1.Done) {
-	what := done.GetTitle() + ": " + done.GetWhere()
-	why := strs.Full(done.GetWhy())
+	what := "“" + done.GetTitle() + "”"
+	if where := strings.TrimSpace(done.GetWhere()); where != "" {
+		what += " (" + where + ")"
+	}
 	switch uninstall.Outcome(done.GetOutcome()) {
 	case uninstall.Stopped:
-		out.Line("Stopped "+strs.Lower(what), tui.ToneGood)
+		out.Line("Stopped "+what+".", tui.ToneGood)
 	case uninstall.Removed:
-		out.Line(strings.TrimSpace("Removed "+strs.Lower(what)+". "+why), tui.ToneGood)
+		out.Line("Removed "+what+".", tui.ToneGood)
 	case uninstall.Later:
-		out.Line(strings.TrimSpace("Removed once icebath closes: "+strs.Lower(what)+". "+why), tui.ToneNote)
+		out.Line("A helper removes "+what+" after icebath closes.", tui.ToneNote)
 	case uninstall.Kept:
-		out.Line(strings.TrimSpace("Left "+strs.Lower(what)+". "+why), tui.ToneDim)
+		out.Line("Did not remove "+what+".", tui.ToneDim)
 	default:
-		out.Line(strings.TrimSpace("Could not remove "+strs.Lower(what)+". "+why), tui.ToneBad)
+		out.Line("Could not remove "+what+".", tui.ToneBad)
+	}
+	if why := strings.TrimSpace(done.GetWhy()); why != "" {
+		out.Line(strs.Full(why), tui.ToneDim)
 	}
 }
 
-// How the uninstall ended: what it did counted, where what waits for icebath to close is written, the words the features have, and the
-// closing of icebath once the program or every profile's data went, through quit, the window's own Quit
+// ended writes the server's notes on the job page and fills in the job's end: the toast's sentences, the log for items removed after
+// icebath closes, and Quit, which quits icebath through quit, once the program or every profile's data was removed. The button says Quit
+// rather than Close, because the dialog's own way out says Close.
 func ended(out tui.Output, account *uninstallv1.Account, outcome *tui.Outcome, quit func() tea.Cmd) {
+	for _, note := range account.GetNotes() {
+		out.Line(note, tui.ToneNote)
+	}
 	counts := map[uninstall.Outcome]int{}
 	for _, done := range account.GetDone() {
 		counts[uninstall.Outcome(done.GetOutcome())]++
 	}
-	var parts []string
-	for _, part := range []struct {
-		outcome uninstall.Outcome
-		words   string
-	}{{uninstall.Stopped, "stopped"}, {uninstall.Removed, "removed"}, {uninstall.Later, "removed once icebath closes"},
-		{uninstall.Failed, "could not be removed"}, {uninstall.Kept, "kept"}} {
-		if n := counts[part.outcome]; n > 0 {
-			parts = append(parts, fmt.Sprintf("%s %s", strs.Count(n, "thing"), part.words))
-		}
-	}
-	outcome.Note = strs.Full("Uninstall complete: " + strings.Join(parts, ", "))
-	outcome.Problems = counts[uninstall.Failed] > 0
-	if later := account.GetLater(); later != "" {
-		outcome.Note += " What waits for icebath to close is written to " + later + " once it is done."
-		outcome.Made, outcome.MadeWhat = later, "log"
-	}
-	for _, note := range account.GetNotes() {
-		out.Line(note, tui.ToneNote)
-	}
 	scope := account.GetScope()
+	var note []string
+	if failed := counts[uninstall.Failed]; failed > 0 {
+		outcome.Problems = true
+		note = append(note, strs.Count(failed, "item")+" could not be removed.")
+	} else {
+		note = append(note, finished(scope))
+	}
+	if log := account.GetLater(); log != "" {
+		if n := counts[uninstall.Later]; n > 0 {
+			note = append(note, "A helper removes "+strs.Count(n, "item")+" after icebath closes and logs to "+log+".")
+		} else {
+			note = append(note, "A helper finishes after icebath closes and logs to "+log+".")
+		}
+		outcome.Made, outcome.MadeWhat = log, "log"
+	}
+	if account.GetEnds() {
+		note = append(note, "The server is shutting down.")
+	}
+	outcome.Note = strings.Join(note, " ")
 	if mode, _ := uninstall.ModeOf(scope.GetMode()); mode == uninstall.Wipe && !scope.GetEveryProfile() {
 		return
 	}
-	if account.GetEnds() {
-		outcome.Note += " The connected server has stopped."
-	}
 	outcome.Info = !outcome.Problems
-	outcome.Next = &tui.Next{Label: "close", Run: quit}
+	outcome.Next = &tui.Next{Label: "quit", Run: quit}
+}
+
+// finished returns the sentence that ends an uninstall that removed everything it planned to remove.
+func finished(scope *uninstallv1.Scope) string {
+	data := "every profile's data"
+	if !scope.GetEveryProfile() {
+		data = "the data for " + strs.And(scope.GetProfiles())
+	}
+	switch mode, _ := uninstall.ModeOf(scope.GetMode()); mode {
+	case uninstall.Everything:
+		return "icebath and " + data + " were removed."
+	case uninstall.Wipe:
+		return strs.Capital(data) + " was deleted."
+	}
+	return "icebath was uninstalled."
 }

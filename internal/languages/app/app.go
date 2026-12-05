@@ -240,21 +240,14 @@ func (w *window) list(kit *tui.Kit) tea.Cmd {
 			}
 			return rows
 		},
-		Intro: func() []string {
+		// The profile's chosen language sits in the frame's trailer, so no row moves when it is read
+		Status: func() string {
 			if chosen == "" {
-				return []string{lang.T("The profile speaks this computer's language, or the language a chat app reports for the user.")}
+				return ""
 			}
-			return []string{lang.T("The profile speaks %s.", endonym(listed, chosen))}
+			return lang.T("The profile speaks %s.", endonym(listed, chosen))
 		},
-		Empty: func() string {
-			switch {
-			case failure != nil:
-				return lang.Error(failure)
-			case !loaded:
-				return cards.Loading
-			}
-			return ""
-		},
+		Empty: func() string { return tui.Waiting(loaded, failure, "") },
 		Actions: map[string]func(*cards.List, int) tea.Cmd{
 			"language.use": func(_ *cards.List, i int) tea.Cmd {
 				if i < 0 || i >= len(listed) {
@@ -281,6 +274,9 @@ func (w *window) list(kit *tui.Kit) tea.Cmd {
 		response, err := w.service.List(kit.Env.Ctx, &languagesv1.ListRequest{})
 		return func() tea.Cmd {
 			listed, chosen, failure, loaded = response.GetLanguages(), response.GetChosen(), err, true
+			if err != nil {
+				return kit.WM.Toast(tui.Reason(err), wm.Error, wm.DefaultToastTTL)
+			}
 			return nil
 		}
 	}))
@@ -322,6 +318,8 @@ func (w *window) export(kit *tui.Kit, language *languagesv1.Language) tea.Cmd {
 // pick lists the profile's languages for the language setting.
 func (w *window) pick(kit *tui.Kit, hub *cards.Hub, ask tui.Ask) tea.Cmd {
 	var listed []*languagesv1.Language
+	var failure error
+	loaded := false
 	var list *cards.List
 	choose := func(id string) tea.Cmd {
 		return tea.Batch(hub.Close(list), ask.Done(map[string]string{ask.Key: strconv.Quote(id)}))
@@ -342,6 +340,7 @@ func (w *window) pick(kit *tui.Kit, hub *cards.Hub, ask tui.Ask) tea.Cmd {
 			}
 			return rows
 		},
+		Empty: func() string { return tui.Waiting(loaded, failure, "") },
 		Actions: map[string]func(*cards.List, int) tea.Cmd{
 			"hub.use": func(_ *cards.List, i int) tea.Cmd {
 				if i < 0 || i >= len(listed) {
@@ -357,11 +356,11 @@ func (w *window) pick(kit *tui.Kit, hub *cards.Hub, ask tui.Ask) tea.Cmd {
 	kit.Emptying(hub, list, ask, held)
 	return tea.Batch(pushed, tui.AsyncTo(list, func() func() tea.Cmd {
 		response, err := w.service.List(context.WithoutCancel(kit.Env.Ctx), &languagesv1.ListRequest{Profile: ask.Profile})
-		if err != nil {
-			return nil
-		}
 		return func() tea.Cmd {
-			listed = response.GetLanguages()
+			listed, failure, loaded = response.GetLanguages(), err, true
+			if err != nil {
+				return hub.Fail(tui.Reason(err))
+			}
 			return nil
 		}
 	}))

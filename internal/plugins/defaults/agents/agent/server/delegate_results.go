@@ -232,8 +232,9 @@ func spillSummary(cfg *config.Config, index int, summary string) string {
 	return path
 }
 
-// Three quarters of the room for the start of a summary and the rest for its end, each cut at a line where one is near, and a footer
-// saying where the whole of it is
+// headTail fits a subagent summary into the parent's context budget: three quarters of the room for its start and the rest for its end, each
+// cut at a line where one is near, the "[... middle omitted, see footer ...]" marker between them, and a footer saying where the full
+// summary is saved and how read_file pages through it.
 func headTail(summary string, limit int, path string) string {
 	runes := []rune(summary)
 	headRoom := limit * 3 / 4
@@ -250,7 +251,7 @@ func headTail(summary string, limit int, path string) string {
 		tail = tail[nl+1:]
 	}
 	rule := strings.Repeat("─", 8)
-	footer := []string{"", rule + " [SUMMARY TRUNCATED] " + rule,
+	footer := []string{"", rule + " [SUMMARY TRUNCATED] " + rule, "",
 		fmt.Sprintf("Showing %s chars (head) + %s chars (tail) of %s total, trimmed to protect the parent's context window.",
 			strs.Thousands(int64(len(head))), strs.Thousands(int64(len(tail))), strs.Thousands(int64(len(runes))))}
 	if path != "" {
@@ -260,7 +261,7 @@ func headTail(summary string, limit int, path string) string {
 	} else {
 		footer = append(footer, "Full output could not be stored to disk, so only the head+tail above was preserved.")
 	}
-	footer = append(footer, strings.Repeat("─", 37))
+	footer = append(footer, "", strings.Repeat("─", 37))
 	return string(head) + "\n\n[... middle omitted, see footer ...]\n\n" + string(tail) + strings.Join(footer, "\n")
 }
 
@@ -279,12 +280,12 @@ func processLines(e *entry) []string {
 	var lines []string
 	for _, h := range e.HandedOff {
 		lines = append(lines, fmt.Sprintf("Handed off to you: %s (%s). Note: %s. You own it now, and its completion notice will arrive here.", h.Process,
-			strs.Head(h.Command, 120), h.Note))
+			h.Command, h.Note))
 	}
 	if len(e.Orphaned) > 0 {
 		var parts []string
 		for _, o := range e.Orphaned {
-			parts = append(parts, fmt.Sprintf("%s `%s` (%ds)", o.Process, strs.Head(o.Command, 100), o.Runtime))
+			parts = append(parts, fmt.Sprintf("%s `%s` (%ds)", o.Process, o.Command, o.Runtime))
 		}
 		lines = append(lines, fmt.Sprintf("Child left %d background process(es) running that were TERMINATED with it (subagent process notices never "+
 			"reach you): %s. Re-launch in this session anything you still need.", len(e.Orphaned), strings.Join(parts, ", ")))
@@ -295,7 +296,7 @@ func processLines(e *entry) []string {
 			finished = fmt.Sprintf("finished (exit code %d)", *u.Code)
 		}
 		lines = append(lines, fmt.Sprintf("Child's process %s `%s` %s but the child never read its result. Output tail:\n%s", u.Process,
-			strs.Head(u.Command, 100), finished, u.Tail))
+			u.Command, finished, u.Tail))
 	}
 	return lines
 }

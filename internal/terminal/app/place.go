@@ -50,6 +50,7 @@ func (p *sandbox) placePage(name string) tea.Cmd {
 		Key:     Screen + ":" + name,
 		Context: cards.HubContext,
 		Primary: "hub.use",
+		// The place's state is one line over the rows, so no row moves
 		Intro:   func() []string { return p.placeState(name) },
 		Columns: configapp.Columns,
 		Rows: func() [][]string {
@@ -69,8 +70,9 @@ func (p *sandbox) placePage(name string) tea.Cmd {
 			}
 			return ""
 		},
-		Detail: func(i int) []string { return p.placeDetail(name, shown[i], view.Cut(i, 2)) },
-		Empty:  func() string { return tui.Waiting(p.loaded, p.err, "This place to run commands is no longer there.") },
+		Detail: func(i int) []string { return p.placeDetail(name, shown[i]) },
+		Facts:  func(i int) []render.Fact { return p.options.Facts(shown[i].setting) },
+		Empty:  func() string { return tui.Waiting(p.loaded, p.err, "There is no place "+name+" to run commands.") },
 		Hints: func(_ *cards.List, i int) []wm.Hint {
 			if i < 0 || i >= len(shown) {
 				return nil
@@ -131,7 +133,7 @@ func (p *sandbox) placePage(name string) tea.Cmd {
 // Whether a failed check names the setting that fixes it, which enter on it opens
 func fixable(check *terminalv1.Check) bool { return !check.GetOk() && check.GetSetting() != "" }
 
-// First lines of the page of a place: how it stands as a sentence, and that the environment wins while it names another place
+// placeState returns the first line of a place's page: its state as a sentence.
 func (p *sandbox) placeState(name string) []string {
 	place := p.find(name)
 	if place == nil {
@@ -148,9 +150,6 @@ func (p *sandbox) placeState(name string) []string {
 		lines = append(lines, render.Bad(place.GetState()+". "+strs.Full(place.GetWhy()), t))
 	default:
 		lines = append(lines, render.Warm(place.GetState()+". "+strs.Full(place.GetWhy()), t))
-	}
-	if p.variable != "" && !place.GetSelected() {
-		lines = append(lines, render.Warm(p.variable+" is set to another place, and it overrides your choice here.", t))
 	}
 	return lines
 }
@@ -218,7 +217,7 @@ func (p *sandbox) placeCells(row placeRow) []string {
 
 // Lines under the rows of the page of a place about the row in hand: what using it and setting it up do, what was found of a check and what
 // to do about a failed one, what an option does
-func (p *sandbox) placeDetail(name string, row placeRow, cut bool) []string {
+func (p *sandbox) placeDetail(name string, row placeRow) []string {
 	place := p.find(name)
 	if place == nil {
 		return nil
@@ -228,7 +227,7 @@ func (p *sandbox) placeDetail(name string, row placeRow, cut bool) []string {
 	case row.use:
 		return []string{"Run the agent's commands on " + place.GetTitle() + ", starting with the next command."}
 	case row.setup:
-		return []string{place.GetReadies(), render.Dim("Progress shows on a separate page.", t)}
+		return []string{place.GetReadies()}
 	case row.check != nil:
 		var lines []string
 		// What the first line of the page says already is not said again
@@ -240,7 +239,7 @@ func (p *sandbox) placeDetail(name string, row placeRow, cut bool) []string {
 		}
 		return lines
 	case row.setting != nil:
-		return p.options.Detail(row.setting, cut)
+		return p.options.Detail(row.setting)
 	}
 	return []string{"Advanced " + place.GetTitle() + " settings."}
 }

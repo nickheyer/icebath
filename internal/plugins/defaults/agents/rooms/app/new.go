@@ -142,7 +142,7 @@ func (n *founding) seat(chosen []pick) tea.Cmd {
 		for _, peer := range n.peers {
 			detail := "Seat a profile from the icebath at " + peer.GetUrl()
 			if !peer.GetKeyed() {
-				detail = "Keeps no key, so it can't seat a profile. Give it one in /peers set " + peer.GetName() + " --key."
+				detail = "Has no key, so it can't seat a profile. Add a key with /peers set " + peer.GetName() + " --key."
 			}
 			choices = append(choices, tui.Choice{ID: peerPrefix + peer.GetName(), Title: peer.GetName(), Detail: detail, Group: "Peers",
 				Verb: "Seat"})
@@ -176,18 +176,19 @@ func (n *founding) seat(chosen []pick) tea.Cmd {
 	})
 }
 
-// Asks which profile of the peer the room seats, the one its server runs on for none
+// there asks which peer profile the room seats. An empty answer seats the peer server's own profile
 func (n *founding) there(chosen []pick, peer string) tea.Cmd {
 	at := slices.IndexFunc(n.peers, func(p *roomsv1.Peer) bool { return p.GetName() == peer })
 	if at >= 0 && !n.peers[at].GetKeyed() {
-		return n.hub.Fail("The peer " + peer + " has no key, so it can't seat a profile. Set one with /peers set " + peer + " --key.")
+		return n.hub.Fail("The peer " + peer + " has no key, so it can't seat a profile. Add a key with /peers set " + peer + " --key.")
 	}
 	own := ""
 	if at >= 0 {
 		own = n.peers[at].GetProfile()
 	}
-	field := cards.Field{ID: "profile", Label: "Profile there", Value: own, Help: "The profile of " + peer + " that answers in the room"}
-	return n.flow.Ask("Which profile of "+peer+" the room seats", []cards.Field{field}, "Seat", func(values map[string]string) tea.Cmd {
+	field := cards.Field{ID: "profile", Label: "Profile there", Value: own,
+		Help: "Profile on " + peer + " that answers in the room. Leave empty for the peer server's own profile."}
+	return n.flow.Ask("Profile on "+peer+" to seat", []cards.Field{field}, "Seat", func(values map[string]string) tea.Cmd {
 		chose := pick{peer: peer, there: strings.TrimSpace(values["profile"])}
 		if slices.Contains(chosen, chose) {
 			return n.hub.Fail(chose.String() + " is seated already.")
@@ -203,7 +204,7 @@ func (n *founding) handles(chosen []pick) tea.Cmd {
 		at := strconv.Itoa(i)
 		fields = append(fields,
 			cards.Field{ID: "handle" + at, Label: each.String() + " handle", Value: each.handle(), Required: true, Check: handled,
-				Help: "What it is addressed by after an @: letters and digits, and . _ : - after the first"},
+				Help: "Name used after @. Letters and digits, plus . _ : - after the first character"},
 			cards.Field{ID: "name" + at, Label: "Name of " + each.String(), Value: each.handle(), Help: "Sources"})
 	}
 	return n.flow.Ask("How each member is addressed and what you read for it", fields, "Create", func(values map[string]string) tea.Cmd {

@@ -97,7 +97,7 @@ func (o own) Metrics() []Metric {
 		{Name: "icebath.process.cpu", About: "Processor time this process took", Unit: "s", Kind: Counter,
 			Read: osOf(func(u osUsage) float64 { return u.cpu })},
 		{Name: "icebath.process.gc", About: "Garbage collections in this process", Unit: "{cycle}", Kind: Counter, Read: runtimeOf(3)},
-		{Name: "icebath.process.kind", About: "What this process is, the server or a window", Unit: "1", Kind: Gauge,
+		{Name: "icebath.process.kind", About: "Process kind: the server or a window", Unit: "1", Kind: Gauge,
 			Labels: []Label{{Name: "kind", Values: []string{string(install.Server), string(install.Window)}}},
 			Read: func(context.Context) []Point {
 				return []Point{{Labels: map[string]string{"kind": string(m.Purpose())}, Value: 1}}

@@ -173,7 +173,8 @@ func (f *Folders) list(card wm.Card, dirs []string) (map[string][]pathEntry, boo
 	}
 }
 
-// Lets go of the folders no completion asked of for folderKept, a folder being read kept until its read ends
+// forget removes the folders that completions have not requested within folderKept, but keeps a folder that is still being read until its
+// read ends
 func (f *Folders) forget(now time.Time) {
 	for dir, held := range f.read {
 		if !held.reading && now.Sub(held.asked) > folderKept {
@@ -182,7 +183,8 @@ func (f *Folders) forget(now time.Time) {
 	}
 }
 
-// Lets go of the folders no completion asked of lately, coming back while any is held and ending once none is
+// sweep removes the folders that completions have not requested recently. It repeats while any folder is kept and stops when the list is
+// empty
 func (f *Folders) sweep() {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -194,7 +196,7 @@ func (f *Folders) sweep() {
 	time.AfterFunc(folderKept, f.sweep)
 }
 
-// Entries of a folder sorted by name, at most folderMost of them, none for one that can't be read
+// readFolder returns a folder's entries sorted by name, at most folderMost of them, or nil when the folder can't be read
 func readFolder(dir string) []pathEntry {
 	d, err := os.Open(dir)
 	if err != nil {

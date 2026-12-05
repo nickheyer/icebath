@@ -140,7 +140,9 @@ func (b *budget) handle(ctx context.Context, r request, run dispatch) string {
 		}()
 		return run(ctx, name, args)
 	}()
-	entry := made{tool: name, preview: strs.Head(string(args), 80), seconds: rounded(time.Since(start).Seconds()), err: failure(result)}
+	// The call log in the script's result lists each call: its arguments keep 80 characters and its error 300, each cut ending in "...", a
+	// budget for scripts that make many calls, since their own code has every argument and result
+	entry := made{tool: name, preview: strs.Clip(string(args), 80), seconds: rounded(time.Since(start).Seconds()), err: failure(result)}
 	b.mu.Lock()
 	b.calls++
 	b.log = append(b.log, entry)
@@ -169,10 +171,10 @@ func failure(result string) string {
 		}
 		return ""
 	case string:
-		return strs.Head(e, 300)
+		return strs.Clip(e, 300)
 	default:
 		text, _ := json.Marshal(e)
-		return strs.Head(string(text), 300)
+		return strs.Clip(string(text), 300)
 	}
 }
 

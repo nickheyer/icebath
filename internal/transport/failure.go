@@ -77,9 +77,6 @@ const (
 	CodeEmptyFrame = "provider_stream_empty_frame"
 )
 
-// Longest provider text copied into an error
-const streamTextLimit = 4096
-
 // Error of a stream frame the decoder refused, or one that carried nothing
 func FrameError(raw string, header http.Header) *StreamError {
 	raw = strings.TrimSpace(raw)
@@ -88,9 +85,6 @@ func FrameError(raw string, header http.Header) *StreamError {
 			"message": "The provider's reply held an empty piece with nothing in it."}, 0), Header: header}
 	}
 	safe := redact.Text(strings.ToValidUTF8(raw, "�"), false, redact.Ends)
-	if len(safe) > streamTextLimit {
-		safe = safe[:streamTextLimit]
-	}
 	return &StreamError{Body: ErrorBody(map[string]any{"code": CodeNotJSON, "message": safe}, 0), Text: safe, Header: header}
 }
 
@@ -240,13 +234,13 @@ type Refused struct {
 	Classify func(failure *provider.APIError)
 }
 
-// Error of a request the provider refused with the status and body
+// HTTP returns the error for a request the provider refused, with the status and the whole body.
 func (r Refused) HTTP(status int, body []byte, header http.Header) *provider.APIError {
 	text := strings.ToValidUTF8(string(body), "�")
-	raw := fmt.Sprintf("HTTP %d: %s", status, strs.Head(strings.TrimSpace(text), 500))
+	raw := fmt.Sprintf("HTTP %d: %s", status, strings.TrimSpace(text))
 	if payload := object(text); payload != nil {
 		if message := scalar(errorObject(payload)["message"]); message != "" {
-			raw = fmt.Sprintf("HTTP %d: %s", status, strs.Head(message, 500))
+			raw = fmt.Sprintf("HTTP %d: %s", status, message)
 		}
 	} else if strings.TrimSpace(text) == "" {
 		raw = fmt.Sprintf("HTTP %d: %s", status, http.StatusText(status))
@@ -411,17 +405,19 @@ func messages(body map[string]any) []string {
 	return out
 }
 
-// Message of the error as the user reads it: the body's own, otherwise the raw text
+// extracted returns the whole error message for the user: the body's own message, otherwise the raw text.
 func extracted(raw string, body map[string]any) string {
 	for _, m := range messages(body) {
 		if strings.TrimSpace(m) != "" {
-			return strs.Head(strings.TrimSpace(m), 500)
+			return strings.TrimSpace(m)
 		}
 	}
-	return strs.Head(raw, 500)
+	return raw
 }
 
-// Lower case text a refusal is classified by: the raw error, the body's message, and the message of the upstream error OpenRouter wraps
+// messageOf returns the lower case text that classifies a refusal: the raw error, the body's message, and the upstream error message that
+// OpenRouter wraps. The text is only matched, never shown: a body that is not JSON adds its first 8000 characters, which bounds the
+// matching.
 func messageOf(raw string, body map[string]any, text string) string {
 	parts := []string{raw}
 	if body == nil {
@@ -503,14 +499,14 @@ func watched(err error) bool {
 	return stalled || quiet || capped
 }
 
-// Line naming the phase a request timed out in and the setting to raise, false for another error
+// Summary returns a line with the request's timeout phase and the setting to raise, or false for another error
 func Summary(err error, provider string) (string, bool) {
 	switch Phase(err) {
 	case PhaseConnect:
 		return "The connection to the provider took too long to open. Check the provider's Base URL in /providers and your network", true
 	case PhaseRead:
 		name := cmp.Or(strings.TrimSpace(provider), "the provider")
-		return "The provider took too long to answer. If the model needs longer, raise the Timeout of " + name + " in /providers", true
+		return "The provider took too long to answer. If the model needs longer, raise " + name + "'s Timeout in /providers", true
 	}
 	return "", false
 }

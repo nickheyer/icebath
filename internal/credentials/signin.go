@@ -220,7 +220,7 @@ func (c *Callback) Wait(ctx context.Context, timeout time.Duration, state, provi
 	}
 	code := strings.TrimSpace(query.Get("code"))
 	if code == "" {
-		return "", Failed(provider, "no_code", "The browser's response had no code. Start the sign-in again.", false, nil)
+		return "", Failed(provider, "no_code", "The browser's response did not include a code. Start the sign-in again.", false, nil)
 	}
 	return code, nil
 }
@@ -267,7 +267,7 @@ type Poll struct {
 	Granted func(payload map[string]any) error
 }
 
-// Polls for the token of a device code: pending and slow_down pace it, an edge that throttles is waited out, any other error ends it
+// Run polls for a device code's token: pending and slow_down set its pace, a throttling edge is waited out, and any other error ends it.
 func (p Poll) Run(ctx context.Context) (map[string]any, error) {
 	deadline := time.Now().Add(max(p.Expires, time.Second))
 	interval := max(p.Interval, time.Second)
@@ -333,7 +333,7 @@ func (p Poll) Run(ctx context.Context) (map[string]any, error) {
 			return nil, Failed(p.Provider, "access_denied", "The sign-in was turned down at the provider, so nothing was saved.", false, nil)
 		default:
 			return nil, Failed(p.Provider, "device_token_failed", "The provider ended the sign-in. It said: "+
-				strings.TrimSuffix(strs.Filled(Text(payload["error_description"]), code, reply.Text(300)), ".")+".", false, nil)
+				strings.TrimSuffix(strs.Filled(Text(payload["error_description"]), code, reply.Text()), ".")+".", false, nil)
 		}
 	}
 	message := "The sign-in was not approved in time."

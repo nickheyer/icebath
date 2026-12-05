@@ -20,6 +20,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/gateway"
 	"github.com/nickheyer/icebath/v2/internal/provider"
 	"github.com/nickheyer/icebath/v2/internal/runner"
+	"github.com/nickheyer/icebath/v2/internal/sessions"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
@@ -101,7 +102,7 @@ func (a *API) messages(ctx context.Context, cfg *config.Config, messages []chatM
 	}
 	out.system = strings.Join(system, "\n\n")
 	if last < 0 || !out.last.visible() {
-		return told{}, invalid("The messages contain no user message with content. End them with the message to answer.")
+		return told{}, invalid("The messages do not include a user message with content. End them with the message to answer.")
 	}
 	return out, nil
 }
@@ -185,8 +186,8 @@ func extras(reply runner.Reply, reason string, completed bool) map[string]any {
 		"stopped": reply.Stopped, "waiting": reply.Waiting, "error": reply.Failure, "finish_reason": reason}
 }
 
-// Answers a request of chat completions: the agent answers the last message of the user in the session of the conversation, whole
-// or as it writes
+// chatCompletions answers a chat completions request: the agent answers the user's last message in the conversation's session, in one
+// reply or streamed while it writes.
 func (a *API) chatCompletions(w http.ResponseWriter, r *http.Request, cfg *config.Config) error {
 	var raw json.RawMessage
 	if err := Decode(w, r, &raw); err != nil {
@@ -237,7 +238,7 @@ func (a *API) chatCompletions(w http.ResponseWriter, r *http.Request, cfg *confi
 	}
 	model := strs.Filled(strings.TrimSpace(body.Model), modelName(cfg))
 	id, created := "chatcmpl-"+strs.Random(15)[:29], time.Now().Unix()
-	ask := asking{session: session, title: strs.Clip(asked.first, 60), text: strings.TrimSpace(asked.last.text), media: asked.last.media,
+	ask := asking{session: session, title: sessions.DeriveTitle(asked.first, ""), text: strings.TrimSpace(asked.last.text), media: asked.last.media,
 		system: asked.system, route: a.route(cfg, body.Model, body.Provider), tuning: tuning}
 	if ask.text == "" {
 		ask.text = lookAt
@@ -265,6 +266,8 @@ func (a *API) chatCompletions(w http.ResponseWriter, r *http.Request, cfg *confi
 		if !completed {
 			headers["X-Icebath-Completed"], headers["X-Icebath-Partial"] = "false", map[bool]string{true: "true", false: "false"}[text != ""]
 			if reply.Failure != "" {
+				// HTTP servers and proxies refuse oversized header blocks (commonly 8 KB), so this header is cut to 200 characters, and the
+				// body's icebath.error field has the full error.
 				headers["X-Icebath-Error"] = strs.Clip(strs.Line(reply.Failure), 200)
 			}
 		}

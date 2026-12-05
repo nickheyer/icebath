@@ -40,7 +40,7 @@ func (c checks) speeds(_ context.Context, cfg *config.Config) ([]doctor.Finding,
 		case err != nil || tier != "" && !provider.StaticTier(tier):
 			out = append(out, doctor.Finding{Status: doctor.Warn, Text: strs.Capital(task.Title) + " speed is " + word + ", which is not " +
 				"a known speed, so its calls run at normal speed", Key: "speed:" + task.Name,
-				Fix: "Pick Normal, Slow, Fast or Ultrafast for Speed of " + strs.Lower(task.Title) + " under Helper models in /settings."})
+				Fix: "Set Speed for " + strs.Lower(task.Title) + " to Normal, Slow, Fast or Ultrafast under Helper models in /settings."})
 			continue
 		case tier == "":
 			continue

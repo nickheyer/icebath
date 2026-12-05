@@ -153,7 +153,7 @@ func (t *thread) unanswered(method string) (any, error) {
 	case appserver.AskElicitation:
 		return appserver.ElicitationAnswer{Action: appserver.ElicitDecline}, nil
 	case appserver.AskV1Command, appserver.AskV1Patch:
-		return t.v1Decision(false, "No session of icebath answers now."), nil
+		return t.v1Decision(false, "No icebath session is answering now."), nil
 	}
 	return nil, acp.MethodNotFound(method)
 }
@@ -182,7 +182,7 @@ func (t *thread) toolCall(ctx context.Context, params json.RawMessage) (any, err
 	}
 	t.mu.Unlock()
 	if !turning || inbox == nil {
-		return notRun("No turn of icebath runs, so the tool was not run."), nil
+		return notRun("No icebath turn is running, so the tool was not run."), nil
 	}
 	inbox.put(incoming{call: w})
 	select {
@@ -205,13 +205,13 @@ func notRun(why string) appserver.ToolCallAnswer {
 // token goes to Codex
 func (t *thread) renew(ctx context.Context, route provider.Route) (any, error) {
 	if route.Keeper == nil || route.Keeper.Recover == nil {
-		return nil, acp.InternalError("icebath keeps no way to renew the sign-in of " + route.Provider + ". Sign in again in /providers.")
+		return nil, acp.InternalError("icebath can't renew the " + route.Provider + " sign-in. Sign in again in /providers.")
 	}
 	renewed, ok := route.Keeper.Recover(ctx, &provider.APIError{Provider: route.Provider, Model: route.Model, StatusCode: 401, Kind: provider.ErrAuth,
 		Message: "Codex was refused the ChatGPT token it was given."})
 	account := chatGPTAccount(renewed.APIKey)
 	if !ok || account == "" {
-		return nil, acp.InternalError("icebath could not renew the sign-in of " + route.Provider + ". Sign in again in /providers.")
+		return nil, acp.InternalError("icebath couldn't renew the " + route.Provider + " sign-in. Sign in again in /providers.")
 	}
 	t.mu.Lock()
 	t.route, t.signed = renewed, fingerprint(renewed.APIKey)
@@ -290,7 +290,7 @@ func (t *thread) fileChange(ctx context.Context, host *provider.Session, params 
 		description += ", and to write anywhere under " + ask.GrantRoot + " for the rest of the session"
 	}
 	err := host.Approve(ctx, provider.Action{Key: "Codex changes files", Description: description, Target: cmp.Or(strings.Join(paths, "\n"),
-		"Files the patch names"), Edits: edits})
+		"Files listed in the patch"), Edits: edits})
 	return decided(err), nil
 }
 
@@ -535,7 +535,7 @@ func (t *thread) v1Command(ctx context.Context, host *provider.Session, params j
 		return nil, acp.InvalidParams(err.Error())
 	}
 	answer := commanded(ctx, host, appserver.CommandAsk{Command: strs.Quote(ask.Command...), Cwd: ask.Cwd, Reason: ask.Reason})
-	return t.v1Decision(answer.Decision == appserver.Accept, "The user or a rule of icebath refused it."), nil
+	return t.v1Decision(answer.Decision == appserver.Accept, "The user or an icebath rule refused it."), nil
 }
 
 // Leave to change files, as the program's first protocol asks it
@@ -551,7 +551,7 @@ func (t *thread) v1Patch(ctx context.Context, host *provider.Session, params jso
 	}
 	err := host.Approve(ctx, provider.Action{Key: "Codex changes files", Description: cmp.Or(strings.TrimSpace(ask.Reason),
 		"Codex asks to change files beyond its sandbox"), Target: strings.Join(paths, "\n"), Edits: edits})
-	return t.v1Decision(err == nil, "The user or a rule of icebath refused it."), nil
+	return t.v1Decision(err == nil, "The user or an icebath rule refused it."), nil
 }
 
 // A decision of the program's first protocol, which releases before rust-v0.145.0 take a refusal as a word and later ones with its reason

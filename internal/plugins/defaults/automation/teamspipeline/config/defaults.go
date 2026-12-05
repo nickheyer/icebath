@@ -18,7 +18,7 @@ func Register(cfg *config.Config) {
 	cfg.Register(config.Sections{{
 		Key:   Key,
 		Title: "Teams meetings",
-		About: "Summaries of Microsoft Teams meetings",
+		About: "Automatic summaries from meeting transcripts",
 		Group: config.GroupSessions,
 		Order: 75,
 		Settings: []config.Setting{

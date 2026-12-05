@@ -1,5 +1,5 @@
-// The pet of the terminal app: the companion beside the window in view that reacts to what its session does, the Pets screen that lists,
-// previews, installs, picks and removes pets, /pet, and /hatch with its page
+// Package app is the pet in the terminal app: the companion beside the focused window that reacts to its session's activity, the Pets
+// screen that lists, previews, installs, picks and removes pets, /pet, and /hatch with its page.
 package app
 
 import (
@@ -19,25 +19,25 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/keys"
 )
 
-// Screens of the pets and of /hatch
+// Screen is the Pets screen id, and hatchScreen the Hatch screen id.
 const (
 	Screen      = "pets"
 	hatchScreen = "hatch"
 )
 
-// Keymap context of the Pets screen
+// petsContext is the Pets screen's keymap context.
 const petsContext = "pets"
 
 var petKeys = []keys.Action{
 	{ID: "pets.show", Context: petsContext, Label: "show", Doc: "Show the highlighted pet beside the windows", Default: []string{"s"}},
-	{ID: "pets.preview", Context: petsContext, Label: "preview", Doc: "Watch the highlighted pet go through its moves", Default: []string{"p"}},
-	{ID: "pets.rename", Context: petsContext, Label: "rename", Doc: "Give the highlighted pet another title", Default: []string{"n"}},
+	{ID: "pets.preview", Context: petsContext, Label: "preview", Doc: "Watch the highlighted pet's moves", Default: []string{"p"}},
+	{ID: "pets.rename", Context: petsContext, Label: "rename", Doc: "Rename the highlighted pet"},
 	{ID: "pets.export", Context: petsContext, Label: "export", Doc: "Save the highlighted pet as a zip", Default: []string{"x"}},
-	{ID: "pets.hatch", Context: petsContext, Label: "hatch", Doc: "Make a pet of your own from what you describe", Default: []string{"h"}},
+	{ID: "pets.hatch", Context: petsContext, Label: "hatch", Doc: "Create a pet from a description", Default: []string{"h"}},
 }
 
-// The screens of the pets and the companion of each terminal: one companion for each connection, which the screens and the windows of
-// that terminal share
+// screens has the pet screens and each terminal's companion: one companion per connection, which that terminal's screens and windows
+// share.
 type screens struct {
 	mu   sync.Mutex
 	pets map[*connect.Client]*companion
@@ -49,7 +49,7 @@ func Register(registry *app.Registry, views *toolsapp.Registry) {
 	views.Register(s)
 }
 
-// Companion of the terminal the connection is of, made the first time either the screens or the windows ask for it
+// companion returns the connection's companion, made the first time the screens or the windows ask for it.
 func (s *screens) companion(conn *connect.Client) *companion {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -81,7 +81,7 @@ func (s *screens) Screens(conn *connect.Client) []tui.Screen {
 			Title:   "Pets",
 			Short:   "Choose, install, preview and create pets",
 			Slash:   []string{"pet", "pets"},
-			Usage:   "[show|off|list|install <name or address>|<name>|size <n>|draw <way>|rename [name] <title>|remove [name]|export [name] [file]|info]",
+			Usage:   "[show|off|list|install <name or address>|<name>|size <n>|draw <way>|rename [name] <title>|remove [name]|export [name] [file]|preview [name]|info]",
 			Actions: petKeys,
 			Where:   map[string]string{petsContext: "Pets"},
 			Start:   c.start,
@@ -103,7 +103,7 @@ func (s *screens) Screens(conn *connect.Client) []tui.Screen {
 	}
 }
 
-// Lists the installed pets to pick the one a setting names
+// pick lists the installed pets for choosing the pet in a setting.
 func (c *companion) pick(kit *tui.Kit, hub *cards.Hub, ask tui.Ask) tea.Cmd {
 	return tui.Call(hub, func() (*petv1.ListResponse, error) {
 		return c.service.List(kit.Env.Ctx, &petv1.ListRequest{Profile: ask.Profile})

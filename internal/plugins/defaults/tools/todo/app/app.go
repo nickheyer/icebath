@@ -3,7 +3,6 @@ package app
 import (
 	"encoding/json"
 	"fmt"
-	"strings"
 
 	todotools "github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/todo/tools"
 	toolsapp "github.com/nickheyer/icebath/v2/internal/tools/app"
@@ -13,7 +12,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
 )
 
-// Depth past which subtasks are indented no further
+// indents is the maximum subtask indentation depth
 const indents = 4
 
 type views struct{}
@@ -102,7 +101,7 @@ func checklist(call toolsapp.Call, width int, look theme.Theme) *toolsapp.Shown 
 		}
 	}
 	settled := open == 0
-	head := render.Heading("Tasks", look) + render.Dim(fmt.Sprintf("  %d of %d open", open, len(result.Todos)), look)
+	head := render.Heading("Tasks", look) + render.Dim(fmt.Sprintf(" · %d of %d open", open, len(result.Todos)), look)
 	if call.Ended && open > 0 {
 		head += render.Dim(" · the reply ended with "+strs.Count(open, "task")+" not done", look)
 	}
@@ -121,7 +120,7 @@ func checklist(call toolsapp.Call, width int, look theme.Theme) *toolsapp.Shown 
 		shown.Folded = render.Good(look.Glyphs.Check+" "+said, look)
 	}
 	for _, row := range tree(result.Todos) {
-		indent := strings.Repeat(" ", space.Lead*min(row.depth, indents))
+		depth := min(row.depth, indents)
 		mark, paint := look.Glyphs.Todo, func(text string) string { return text }
 		switch row.item.Status {
 		case "completed":
@@ -131,7 +130,9 @@ func checklist(call toolsapp.Call, width int, look theme.Theme) *toolsapp.Shown 
 		case "cancelled":
 			mark, paint = look.Glyphs.Skip, func(text string) string { return render.Dim(text, look) }
 		}
-		shown.Rows = append(shown.Rows, indent+paint(render.Truncate(mark+" "+row.item.Content, max(width-len(indent), 8), look)))
+		for _, line := range render.Item(mark, []string{row.item.Content}, width-space.Lead*depth) {
+			shown.Rows = append(shown.Rows, render.Nested(depth, paint(line)))
+		}
 	}
 	return shown
 }

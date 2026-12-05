@@ -126,11 +126,14 @@ type row struct {
 	advanced   bool
 }
 
-// Something a row does, its name, what it does, the word on its button, and whether it opens a view of its own
+// act is something a row does: its name, what it does, the word on its button, and whether it opens its own view. state is the row's
+// value cell, and lines are the detail lines above about, such as the hook's state that allowing it changes. Both are empty for most acts.
 type act struct {
 	title, about, verb string
 	opens              bool
 	run                func(l *cards.List) tea.Cmd
+	state              string
+	lines              []string
 }
 
 // Shows the page, then reads the hooks, the tools they may name and the options. An argument opens what it names over the page
@@ -143,7 +146,6 @@ func (p *page) open(argument string) tea.Cmd {
 		Context: cards.HubContext,
 		Shared:  []string{hooksContext},
 		Primary: "hub.use",
-		Intro:   p.intro,
 		Columns: configapp.Columns,
 		Rows: func() [][]string {
 			p.rows = p.order()
@@ -158,7 +160,24 @@ func (p *page) open(argument string) tea.Cmd {
 			if i < 0 || i >= len(p.rows) {
 				return nil
 			}
-			return p.detail(p.rows[i], p.list.Cut(i, 2))
+			return p.detail(p.rows[i])
+		},
+		Facts: func(i int) []render.Fact {
+			if i < 0 || i >= len(p.rows) {
+				return nil
+			}
+			switch r := p.rows[i]; {
+			case r.folder != nil && r.folder.GetProblem() == "":
+				return []render.Fact{{Label: "Command", Value: r.folder.GetCommand()}, {Label: "Events", Value: strs.And(r.folder.GetEvents())},
+					{Label: "Source", Value: fromWords(r.folder)}}
+			case r.webhook != nil && r.webhook.GetUnsigned() == "":
+				address := ""
+				if r.webhook.GetName() != "" {
+					address = r.webhook.GetUrl()
+				}
+				return []render.Fact{{Label: "Address", Value: address}, {Label: "Events", Value: eventWords(r.webhook.GetEvents())}}
+			}
+			return p.options.Facts(p.rows[i].setting)
 		},
 		Empty:   func() string { return tui.Waiting(p.loaded, p.err, "") },
 		OnFocus: func(*cards.List) tea.Cmd { return p.load() },
@@ -235,44 +254,29 @@ func (p *page) reach(argument string) tea.Cmd {
 	return p.hub.Fail("The Hooks page has nothing called " + argument + ".")
 }
 
-// First line of the page, what the area is. In the warm colour the hooks left out under names that are no event. And while there are no
-// hooks that there are none
-func (p *page) intro() []string {
-	lines := []string{"Your own commands that run when the agent acts."}
-	if ignored := p.listing.GetIgnored(); len(ignored) > 0 {
-		lines = append(lines, render.Warm(ignoredWords(ignored), p.kit.Env.Theme))
-	}
-	if p.loaded && p.err == nil && len(p.listing.GetHooks()) == 0 && len(p.listing.GetFolders()) == 0 {
-		lines = append(lines, "No hooks yet.")
-	}
-	return lines
-}
-
-// Hooks left out under names that are no event, in a sentence
-func ignoredWords(names []string) string {
-	if len(names) == 1 {
-		return "The hooks under " + names[0] + " in your settings file are left out, because icebath has no event of that name."
-	}
-	return "The hooks under " + strs.And(names) + " in your settings file are left out, because icebath has no events of those names."
-}
-
 // Reads the hooks again
 func (p *page) load() tea.Cmd { return p.read(nil) }
 
-// Reads the hooks again, then runs then
+// read reads the hooks again, then runs then. A failed read raises its reason as a toast when the read before it went well, and on every
+// read with a then, such as a refresh the user asked for, so the reads on focus do not repeat it.
 func (p *page) read(then func() tea.Cmd) tea.Cmd {
 	return tui.Async(func() func() tea.Cmd {
 		listing, err := p.service.List(p.kit.Env.Ctx, &hooksv1.ListRequest{Profile: p.profile})
 		return func() tea.Cmd {
+			told := err != nil && (p.err == nil || then != nil)
 			p.err, p.loaded = err, true
 			if err == nil {
 				p.listing = listing
 			}
 			p.refresh()
-			if then != nil {
-				return then()
+			var cmds []tea.Cmd
+			if told {
+				cmds = append(cmds, p.hub.Fail(tui.Reason(err)))
 			}
-			return nil
+			if then != nil {
+				cmds = append(cmds, then())
+			}
+			return tea.Batch(cmds...)
 		}
 	})
 }
@@ -332,8 +336,8 @@ func (p *page) sorted() []*hooksv1.Hook {
 	return shell
 }
 
-// Rows of the page once the hooks are read: the hooks by event, the row that adds one, what is done to every hook while there are any, the
-// webhooks and the row that adds one, then the options, the section of long output and the row of the advanced options
+// order returns the page's rows after the hooks are read: the hooks by event, the add-hook row, the bulk actions while any hooks exist, the
+// hook folders, the webhooks and the add-webhook row, then the options, the long output section and the advanced options row
 func (p *page) order() []row {
 	if !p.loaded || p.err != nil {
 		return nil
@@ -394,7 +398,7 @@ func (p *page) acts(shell []*hooksv1.Hook) []*act {
 	return append(out,
 		&act{title: "Check", about: "Checks that each hook can run, is allowed, is unchanged and answers well.", verb: "check",
 			run: func(*cards.List) tea.Cmd { return p.checkAll() }},
-		&act{title: "Test", about: "Runs every hook of an event once, on a sample of what happens then.", verb: "test", opens: true,
+		&act{title: "Test", about: "Runs every hook for an event once, on a sample event.", verb: "test", opens: true,
 			run: func(*cards.List) tea.Cmd { return p.testEvent() }})
 }
 
@@ -479,7 +483,7 @@ func (p *page) inside(key string) string {
 }
 
 // Lines under the list about the row in hand, never what the row or the first line says
-func (p *page) detail(r row, cut bool) []string {
+func (p *page) detail(r row) []string {
 	t := p.kit.Env.Theme
 	switch {
 	case r.hook != nil:
@@ -489,17 +493,17 @@ func (p *page) detail(r row, cut bool) []string {
 	case r.webhook != nil:
 		return p.webhookFacts(r.webhook)
 	case r.addHook:
-		lines := []string{"A command of yours that runs when the agent acts, such as a check before each tool call."}
+		lines := []string{"Your own command that runs when the agent acts, such as a check before each tool call."}
 		if roots := p.listing.GetRoots(); p.listing.GetFoldersOn() && len(roots) > 0 {
 			lines = append(lines, render.Dim("A folder with a HOOK.yaml dropped in "+roots[0]+" adds a hook too, once you allow it.", t))
 		}
 		return lines
 	case r.addWebhook:
-		return []string{"A web address that is told what the agent does, such as a bot of your team."}
+		return []string{"A web address that receives what the agent does, such as your team's bot."}
 	case r.act != nil:
 		return []string{r.act.about}
 	case r.setting != nil:
-		return p.options.Detail(r.setting, cut)
+		return p.options.Detail(r.setting)
 	case r.section != "":
 		return []string{strs.Full(p.options.Info(r.section).GetDescription())}
 	}
@@ -525,16 +529,12 @@ func (p *page) hookFacts(hook *hooksv1.Hook) []string {
 	return append(lines, p.lastLines(hook.GetLast())...)
 }
 
-// What the list says of a webhook under the rows: where it posts and which events, and why its posts are not signed
+// webhookFacts returns the lines under the list about a webhook: why it posts nothing, and the events nothing fires. Its address and events
+// follow as facts.
 func (p *page) webhookFacts(webhook *hooksv1.Webhook) []string {
-	t := p.kit.Env.Theme
-	said := "Posts " + eventWords(webhook.GetEvents())
-	if webhook.GetName() != "" {
-		said += " to " + webhook.GetUrl()
-	}
-	lines := []string{said + "."}
+	var lines []string
 	if why := webhook.GetUnsigned(); why != "" {
-		lines = []string{render.Warm("It posts nothing, because "+why+". Set it in the profile's .env.", t)}
+		lines = []string{render.Warm("It posts nothing, because "+why+". Set it in the profile's .env.", p.kit.Env.Theme)}
 	}
 	return append(lines, p.unfiredLines(webhook.GetUnfired())...)
 }

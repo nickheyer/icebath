@@ -55,7 +55,7 @@ func (r *report) pasteList() *pastes {
 		Context: cards.HubContext,
 		Shared:  []string{pastesContext},
 		Primary: "debug.address",
-		Columns: []render.Column{{Max: 24}, {Flex: 1}, {}},
+		Columns: []render.Column{{}, {Flex: 1, Rank: -1}, {}},
 		Rows: func() [][]string {
 			rows := make([][]string, len(p.links))
 			for i, link := range p.links {
@@ -64,7 +64,7 @@ func (r *report) pasteList() *pastes {
 			return rows
 		},
 		Empty: func() string {
-			return tui.Waiting(p.loaded, p.err, "No shared report is kept online.")
+			return tui.Waiting(p.loaded, p.err, "No shared reports yet.")
 		},
 		Free: map[string]bool{"hub.refresh": true},
 		Hints: func(_ *cards.List, i int) []wm.Hint {

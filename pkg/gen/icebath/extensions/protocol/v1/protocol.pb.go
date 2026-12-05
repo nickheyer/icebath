@@ -456,7 +456,7 @@ type Frame_Log struct {
 }
 
 type Frame_Ask struct {
-	// A request a feature of icebath answers, such as a question to the person of a session
+	// A request a feature of icebath answers, such as a question to the user of a session
 	Ask *Ask `protobuf:"bytes,23,opt,name=ask,proto3,oneof"`
 }
 
@@ -592,7 +592,7 @@ func (x *Load) GetProfile() string {
 	return ""
 }
 
-// The extension is about to end, its unload callbacks run first; answered with nothing
+// The extension is about to end, its unload callbacks run first. Answered with nothing
 type Unload struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	unknownFields protoimpl.UnknownFields
@@ -738,7 +738,7 @@ func (x *Registration) GetSpec() *anypb.Any {
 	return nil
 }
 
-// The registrations of the extension changed after it loaded, the whole set again; a notice
+// The registrations of the extension changed after it loaded, the whole set again. A notice
 type Changed struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Registrations *Registrations         `protobuf:"bytes,1,opt,name=registrations,proto3" json:"registrations,omitempty"`
@@ -996,7 +996,7 @@ func (x *Error) GetCode() Code {
 	return Code_CODE_UNSPECIFIED
 }
 
-// The caller of the request with the id went away; a notice
+// The caller of the request with the id went away. A notice
 type Cancel struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Id            int64                  `protobuf:"varint,1,opt,name=id,proto3" json:"id,omitempty"`
@@ -1139,7 +1139,7 @@ func (x *Setting) GetValue() *structpb.Value {
 	return nil
 }
 
-// Keeps one setting of the extension, a value of none clearing it; answered with nothing
+// Keeps one setting of the extension, a value of none clearing it. Answered with nothing
 type SetSetting struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Key           string                 `protobuf:"bytes,1,opt,name=key,proto3" json:"key,omitempty"`
@@ -1580,7 +1580,7 @@ func (x *FolderEntry) GetSize() int64 {
 	return 0
 }
 
-// A file the grants allow writing, removed; answered with nothing
+// A file the grants allow writing, removed. Answered with nothing
 type RemoveFile struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Path          string                 `protobuf:"bytes,1,opt,name=path,proto3" json:"path,omitempty"`
@@ -1764,7 +1764,7 @@ func (x *Response) GetBody() []byte {
 }
 
 // Runs a tool of the agent for a session, its approvals and rules deciding as for the agent's own call, for a manifest whose requests
-// name tools; asked as an Ask, answered with Text
+// name tools. Asked as an Ask, answered with Text
 type RunTool struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Session string                 `protobuf:"bytes,1,opt,name=session,proto3" json:"session,omitempty"`
@@ -1843,7 +1843,7 @@ func (x *RunTool) GetTimeout() *durationpb.Duration {
 	return nil
 }
 
-// Sends text to a session as the person's next message, for a manifest whose requests name messages; asked as an Ask, answered with
+// Sends text to a session as the user's next message, for a manifest whose requests name messages. Asked as an Ask, answered with
 // nothing
 type Send struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
@@ -1897,10 +1897,10 @@ func (x *Send) GetText() string {
 	return ""
 }
 
-// One question to a helper model of the profile, for a manifest whose requests name models; asked as an Ask, answered with CompleteAnswer.
+// One question to a helper model of the profile, for a manifest whose requests name models. Asked as an Ask, answered with CompleteAnswer.
 // With a schema the answer is one JSON value that follows it: asked of the model by the provider's own structured output where its route
 // takes one and in words where not, read out of what the model said, checked against the schema and sent back once to be mended before it
-// is answered; a refusal of the model, or an answer cut before its JSON ended, is refused in words. With pictures it goes to the helper
+// is answered. A refusal of the model, or an answer cut before its JSON ended, is refused in words. With pictures it goes to the helper
 // task of questions of extensions with pictures, whose settings pick a model that sees them, refused in words when none is set up
 type Complete struct {
 	state     protoimpl.MessageState `protogen:"open.v1"`
@@ -1914,7 +1914,7 @@ type Complete struct {
 	SchemaName string           `protobuf:"bytes,6,opt,name=schema_name,json=schemaName,proto3" json:"schema_name,omitempty"`
 	// Pictures the question is about, at most 16 and 20 MB in all
 	Images []*CompleteImage `protobuf:"bytes,7,rep,name=images,proto3" json:"images,omitempty"`
-	// Session of the profile the call is for, whose usage counts it; none for a call of the extension's own
+	// Session of the profile the call is for, whose usage counts it. None for a call of the extension's own
 	Session       string `protobuf:"bytes,8,opt,name=session,proto3" json:"session,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -2006,7 +2006,7 @@ func (x *Complete) GetSession() string {
 	return ""
 }
 
-// A picture of a question: its bytes and their type, such as image/png, told from the bytes when unset; or the path of a file the grants of
+// A picture of a question: its bytes and their type, such as image/png, told from the bytes when unset. Or the path of a file the grants of
 // the manifest let the extension read, its own data folder among them
 type CompleteImage struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
@@ -2068,9 +2068,9 @@ func (x *CompleteImage) GetPath() string {
 	return ""
 }
 
-// What a helper model answered: its text, the JSON alone for a question with a schema, and that JSON read; why it stopped; the provider
-// and model that answered; the tokens it took, those of them read from or written to the provider's cache, those of the answer and those
-// the model thought with; and the dollars it cost where the price of its model is known
+// What a helper model answered: its text, the JSON alone for a question with a schema, and that JSON read. Why it stopped. The provider
+// and model that answered. The tokens it took, those of them read from or written to the provider's cache, those of the answer and those
+// the model thought with. And the dollars it cost where the price of its model is known
 type CompleteAnswer struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Text          string                 `protobuf:"bytes,1,opt,name=text,proto3" json:"text,omitempty"`
@@ -2426,7 +2426,7 @@ func (x *Found) GetOn() bool {
 	return false
 }
 
-// A line for icebath's log; a notice
+// A line for icebath's log. A notice
 type Log struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Level         Level                  `protobuf:"varint,1,opt,name=level,proto3,enum=icebath.extensions.protocol.v1.Level" json:"level,omitempty"`
@@ -2479,16 +2479,16 @@ func (x *Log) GetMessage() string {
 	return ""
 }
 
-// Questions to the person of a session of the profile, shown as asked by the extension wherever the session is shown: the terminal app, a
-// chat app, an editor or a run of the HTTP API. For a manifest whose requests name questions; asked as an Ask, answered with UserAnswers
-// once every question is answered or skipped, the person dismissed them or the time ran out. Where nobody can answer, such as a run nobody
+// Questions to the user of a session of the profile, shown as asked by the extension wherever the session is shown: the terminal app, a
+// chat app, an editor or a run of the HTTP API. For a manifest whose requests name questions. Asked as an Ask, answered with UserAnswers
+// once every question is answered or skipped, the user dismissed them or the time ran out. Where nobody can answer, such as a run nobody
 // watches, it is refused as unavailable
 type AskUser struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Session string                 `protobuf:"bytes,1,opt,name=session,proto3" json:"session,omitempty"`
 	// One to ten, asked at once
 	Questions []*UserQuestion `protobuf:"bytes,2,rep,name=questions,proto3" json:"questions,omitempty"`
-	// Longest the person is waited for, 5 minutes when unset and an hour at most
+	// Longest the user is waited for, 5 minutes when unset and an hour at most
 	Timeout       *durationpb.Duration `protobuf:"bytes,3,opt,name=timeout,proto3" json:"timeout,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -2545,15 +2545,15 @@ func (x *AskUser) GetTimeout() *durationpb.Duration {
 	return nil
 }
 
-// One question to the person
+// One question to the user
 type UserQuestion struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Stable within the set, the key of its answer; its place in the set, from 1, when empty
+	// Stable within the set, the key of its answer. Its place in the set, from 1, when empty
 	Id string `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
 	// Short heading of the question, and the question itself
 	Header string `protobuf:"bytes,2,opt,name=header,proto3" json:"header,omitempty"`
 	Text   string `protobuf:"bytes,3,opt,name=text,proto3" json:"text,omitempty"`
-	// Choices to pick from as shown, the recommended one first; none for an open question, which takes typed text
+	// Choices to pick from as shown, the recommended one first. None for an open question, which takes typed text
 	Choices []string `protobuf:"bytes,4,rep,name=choices,proto3" json:"choices,omitempty"`
 	// Any number of the choices may be picked
 	Many bool `protobuf:"varint,5,opt,name=many,proto3" json:"many,omitempty"`
@@ -2635,13 +2635,13 @@ func (x *UserQuestion) GetSecret() bool {
 	return false
 }
 
-// The person's answers to a set of questions
+// The user's answers to a set of questions
 type UserAnswers struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Answers by question id: the picked choices or the typed text, no values for a question skipped; a question with no entry was never
+	// Answers by question id: the picked choices or the typed text, no values for a question skipped. A question with no entry was never
 	// answered
 	Answers map[string]*UserAnswer `protobuf:"bytes,1,rep,name=answers,proto3" json:"answers,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
-	// How the set ended: submitted, cancelled when the person dismissed it, or timed_out, the answers locked before kept either way
+	// How the set ended: submitted, cancelled when the user dismissed it, or timed_out, the answers locked before kept either way
 	Outcome       string `protobuf:"bytes,2,opt,name=outcome,proto3" json:"outcome,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -2737,8 +2737,8 @@ func (x *UserAnswer) GetValues() []string {
 
 // A question to the agent of a session of the profile about the session as it stands, answered without touching the session or
 // what waits to be sent to it: over the session's own last request with the question after it, which keeps the provider's prompt cache,
-// tools refused, else by the helper model of side questions over a transcript of it. Its tokens are counted to the session as a side
-// question of the extension. For a manifest whose requests name side_questions; asked as an Ask, answered with SideAnswer
+// tools refused, otherwise by the helper model of side questions over a transcript of it. Its tokens are counted to the session as a side
+// question of the extension. For a manifest whose requests name side_questions. Asked as an Ask, answered with SideAnswer
 type SideQuestion struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Session string                 `protobuf:"bytes,1,opt,name=session,proto3" json:"session,omitempty"`
@@ -2897,8 +2897,8 @@ func (x *SideAnswer) GetCacheWrite() int64 {
 }
 
 // Calls a tool of an MCP server of the profile as the agent calls it, through the servers' own call with its checks: the trust of the
-// server, its spending limit, its circuit breaker, its sign in. Only a server, or a server's tool, the person allows the extension under
-// Allowed in its settings; for a manifest whose requests name mcp. The call goes for the session named, whose approvals ask the person where
+// server, its spending limit, its circuit breaker, its sign in. Only a server, or a server's tool, the user allows the extension under
+// Allowed in its settings. For a manifest whose requests name mcp. The call goes for the session named, whose approvals ask the user where
 // a call needs it, and for none where nobody can be asked, so such a call is refused. Asked as an Ask, answered with McpResult
 type McpCall struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
@@ -3050,7 +3050,7 @@ func (x *McpResult) GetRaw() string {
 	return ""
 }
 
-// The tools of the MCP servers the person allows the extension, as the servers offer them now; asked as an Ask, answered with McpTools
+// The tools of the MCP servers the user allows the extension, as the servers offer them now. Asked as an Ask, answered with McpTools
 type McpList struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	unknownFields protoimpl.UnknownFields
@@ -3134,7 +3134,7 @@ func (x *McpTools) GetTools() []*McpTool {
 type McpTool struct {
 	state  protoimpl.MessageState `protogen:"open.v1"`
 	Server string                 `protobuf:"bytes,1,opt,name=server,proto3" json:"server,omitempty"`
-	// The tool's own name, which McpCall names it by, and what a person calls it
+	// The tool's own name, which McpCall names it by, and what a user calls it
 	Name  string `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
 	Title string `protobuf:"bytes,3,opt,name=title,proto3" json:"title,omitempty"`
 	About string `protobuf:"bytes,4,opt,name=about,proto3" json:"about,omitempty"`
@@ -3211,8 +3211,8 @@ func (x *McpTool) GetReadOnly() bool {
 
 // Starts a subagent for a session of the profile in the background, through the agent's own delegation: its pause, depth and budget, the
 // placement of its model on the profile's providers, the session's approvals and rules, never a tool the session is not offered. For a
-// manifest whose requests name subagents; asked as an Ask, answered with Subagent. The extension follows the subagents it starts by their
-// id; the life of every subagent of the session is heard on the hook points subagent_start, subagent_progress and subagent_stop, which a
+// manifest whose requests name subagents. Asked as an Ask, answered with Subagent. The extension follows the subagents it starts by their
+// id. The life of every subagent of the session is heard on the hook points subagent_start, subagent_progress and subagent_stop, which a
 // Hook of the extension subscribes to
 type SubagentStart struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
@@ -3220,16 +3220,16 @@ type SubagentStart struct {
 	// What it is to do, self-contained, and the background it needs
 	Goal    string `protobuf:"bytes,2,opt,name=goal,proto3" json:"goal,omitempty"`
 	Context string `protobuf:"bytes,3,opt,name=context,proto3" json:"context,omitempty"`
-	// Toolsets it may use, of those the session is offered; every one a subagent may use when empty
+	// Toolsets it may use, of those the session is offered. Every one a subagent may use when empty
 	Toolsets []string `protobuf:"bytes,4,rep,name=toolsets,proto3" json:"toolsets,omitempty"`
 	// Provider of the profile and model it runs on, the delegation's own placement when both are empty
 	Provider string `protobuf:"bytes,5,opt,name=provider,proto3" json:"provider,omitempty"`
 	Model    string `protobuf:"bytes,6,opt,name=model,proto3" json:"model,omitempty"`
-	// leaf, or orchestrator to let it start subagents of its own where the settings allow; leaf when empty
+	// leaf, or orchestrator to let it start subagents of its own where the settings allow. Leaf when empty
 	Role string `protobuf:"bytes,7,opt,name=role,proto3" json:"role,omitempty"`
 	// JSON Schema its final answer must satisfy, unset for free text
 	OutputSchema *structpb.Struct `protobuf:"bytes,8,opt,name=output_schema,json=outputSchema,proto3" json:"output_schema,omitempty"`
-	// Its result goes into the session too, as the agent's own background subagents' results do, so the agent goes on from it; to the
+	// Its result goes into the session too, as the agent's own background subagents' results do, so the agent goes on from it. To the
 	// extension alone when false
 	Report        bool `protobuf:"varint,9,opt,name=report,proto3" json:"report,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -3329,7 +3329,7 @@ func (x *SubagentStart) GetReport() bool {
 	return false
 }
 
-// A subagent the extension started in the session, by its id; answered with Subagent
+// A subagent the extension started in the session, by its id. Answered with Subagent
 type SubagentLook struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Session       string                 `protobuf:"bytes,1,opt,name=session,proto3" json:"session,omitempty"`
@@ -3382,7 +3382,7 @@ func (x *SubagentLook) GetId() string {
 	return ""
 }
 
-// Waits until a subagent the extension started ended; answered with Subagent, done false when the time ran out first
+// Waits until a subagent the extension started ended. Answered with Subagent, done false when the time ran out first
 type SubagentWait struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Session string                 `protobuf:"bytes,1,opt,name=session,proto3" json:"session,omitempty"`
@@ -3444,7 +3444,7 @@ func (x *SubagentWait) GetTimeout() *durationpb.Duration {
 	return nil
 }
 
-// Guidance a subagent the extension started reads at its next step; answered with SubagentSteered
+// Guidance a subagent the extension started reads at its next step. Answered with SubagentSteered
 type SubagentSteer struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Session       string                 `protobuf:"bytes,1,opt,name=session,proto3" json:"session,omitempty"`
@@ -3558,7 +3558,7 @@ func (x *SubagentSteered) GetReason() string {
 	return ""
 }
 
-// Stops a subagent the extension started, what it did so far kept as its result; answered with Subagent
+// Stops a subagent the extension started, what it did so far kept as its result. Answered with Subagent
 type SubagentStop struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Session       string                 `protobuf:"bytes,1,opt,name=session,proto3" json:"session,omitempty"`
@@ -3808,21 +3808,21 @@ func (x *Subagent) GetCost() float64 {
 
 // Acts in a chat of a chat app the profile is connected to, beyond the messages Send puts into sessions, through the connection of the app
 // as the agent's own replies go: what is posted checked as the agent's posts are, files as the profile's guards and what may go to a
-// chat allow. For a manifest whose requests name chats, in the chats the person allows the extension under Allowed in its settings; asked
+// chat allow. For a manifest whose requests name chats, in the chats the user allows the extension under Allowed in its settings; asked
 // as an Ask, answered with PlatformActed. An app with no way to do it is refused as unknown, in words that name the app
 type PlatformAct struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// The chat: an app alone for its home chat, or app:chat by its id or name, with :thread after it; none for places
+	// The chat: an app alone for its home chat, or app:chat by its id or name, with :thread after it. None for places
 	Place string `protobuf:"bytes,1,opt,name=place,proto3" json:"place,omitempty"`
 	// abilities (what the app of the chat can do of the rest), places (the chats the extension may act in), post, edit, delete, react,
 	// unreact, typing, pin, unpin, thread, rename, topic, describe or history
 	Action string `protobuf:"bytes,2,opt,name=action,proto3" json:"action,omitempty"`
 	// Message acted on: the one changed, taken back, marked or pinned, the one a thread starts under, the one history reads before; for
-	// react and unreact the last one a person wrote in the chat when empty
+	// react and unreact the last one a user wrote in the chat when empty
 	Message string `protobuf:"bytes,3,opt,name=message,proto3" json:"message,omitempty"`
 	// Text posted or put in place of a message, the emoji of a mark, the name of a thread or a topic
 	Text string `protobuf:"bytes,4,opt,name=text,proto3" json:"text,omitempty"`
-	// Files posted, paths the grants of the manifest let the extension read; voice posts one audio file as a voice message
+	// Files posted, paths the grants of the manifest let the extension read. Voice posts one audio file as a voice message
 	Files []string `protobuf:"bytes,5,rep,name=files,proto3" json:"files,omitempty"`
 	Voice bool     `protobuf:"varint,6,opt,name=voice,proto3" json:"voice,omitempty"`
 	// Messages history reads at most, 50 when unset and 200 at most
@@ -4003,7 +4003,7 @@ func (x *PlatformActed) GetHistory() []*PlatformMessage {
 // A chat of a chat app
 type PlatformPlace struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// The app, and what a person calls it
+	// The app, and what a user calls it
 	App      string `protobuf:"bytes,1,opt,name=app,proto3" json:"app,omitempty"`
 	AppTitle string `protobuf:"bytes,2,opt,name=app_title,json=appTitle,proto3" json:"app_title,omitempty"`
 	// What names the chat in a request
@@ -4192,9 +4192,9 @@ func (x *PlatformMessage) GetTime() int64 {
 	return 0
 }
 
-// Puts a message into the session of a chat as if the person who last wrote there had sent it, so the agent answers it there as any
+// Puts a message into the session of a chat as if the user who last wrote there had sent it, so the agent answers it there as any
 // message: what the profile lets in, its rules and the routing of the chat decide what comes of it. A strong right, for a manifest whose
-// requests name inject, in the chats the person allows the extension under Allowed in its settings; asked as an Ask, answered with
+// requests name inject, in the chats the user allows the extension under Allowed in its settings. Asked as an Ask, answered with
 // PlatformPlace
 type InjectMessage struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
@@ -4249,8 +4249,8 @@ func (x *InjectMessage) GetText() string {
 }
 
 // Where a session of the profile works: its folder, the git repository and branch there, the worktree it is, and the project the folder
-// lies in. For a manifest whose requests name folders; asked as an Ask, answered with SessionWhere. A move of a session's folder, by a
-// person's /cd, into a project or a worktree or at an extension's request, is heard on the hook point on_session_move, which a Hook of the
+// lies in. For a manifest whose requests name folders. Asked as an Ask, answered with SessionWhere. A move of a session's folder, by a
+// user's /cd, into a project or a worktree or at an extension's request, is heard on the hook point on_session_move, which a Hook of the
 // extension subscribes to
 type SessionFolder struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
@@ -4296,9 +4296,9 @@ func (x *SessionFolder) GetSession() string {
 	return ""
 }
 
-// Moves a session of the profile to work in another folder, under the rules of a person's /cd from a chat app: a folder that is there, that
+// Moves a session of the profile to work in another folder, under the rules of a user's /cd from a chat app: a folder that is there, that
 // the profile's guard of the tools lets be read, inside the one the session works in or of a project, for a session whose folder no one
-// else names, such as one a code editor shows. Its commands follow. For a manifest whose requests name cd; asked as an Ask, answered with
+// else names, such as one a code editor shows. Its commands follow. For a manifest whose requests name cd. Asked as an Ask, answered with
 // SessionWhere
 type SessionCd struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
@@ -4362,11 +4362,11 @@ type SessionWhere struct {
 	// The folder is a worktree of the repository whose main checkout is named, rather than that checkout
 	Worktree   bool   `protobuf:"varint,4,opt,name=worktree,proto3" json:"worktree,omitempty"`
 	Repository string `protobuf:"bytes,5,opt,name=repository,proto3" json:"repository,omitempty"`
-	// Project the folder lies in, by its id and name, and the project's main folder; empty for none
+	// Project the folder lies in, by its id and name, and the project's main folder. Empty for none
 	ProjectId     string `protobuf:"bytes,6,opt,name=project_id,json=projectId,proto3" json:"project_id,omitempty"`
 	Project       string `protobuf:"bytes,7,opt,name=project,proto3" json:"project,omitempty"`
 	ProjectFolder string `protobuf:"bytes,8,opt,name=project_folder,json=projectFolder,proto3" json:"project_folder,omitempty"`
-	// What the person is told of the move, line by line, for SessionCd
+	// What the user is told of the move, line by line, for SessionCd
 	Lines         []string `protobuf:"bytes,9,rep,name=lines,proto3" json:"lines,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

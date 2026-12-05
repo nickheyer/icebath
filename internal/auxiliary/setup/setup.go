@@ -23,11 +23,12 @@ func Register(host *setup.Setup, ax *auxiliary.Auxiliary) {
 
 func (s steps) Steps(*config.Config) []setup.Step {
 	return []setup.Step{{Step: firstrun.Step{ID: "helpers", Title: "Helper models", Order: 30, Area: auxiliaryconfig.Key,
-		About: "Models for side jobs such as reading images, naming sessions and summarizing long ones. Each uses the main model " +
-			"until you pick one for it."}, Look: s.look}}
+		About: "Models for side jobs such as reading images, naming sessions and summarizing long sessions. Each job uses the main " +
+			"model until you pick a model for it."}, Look: s.look}}
 }
 
-// Which helper tasks of the profile run on a model of their own. The rest take the model of new sessions, which is fine as it comes
+// look reports which of the profile's helper tasks run on their own model. The rest use the main model for new sessions, which does not
+// need any setup.
 func (s steps) look(_ context.Context, cfg *config.Config) firstrun.Found {
 	var own []string
 	for _, task := range s.auxiliary.Of(cfg) {
@@ -39,6 +40,6 @@ func (s steps) look(_ context.Context, cfg *config.Config) firstrun.Found {
 	if len(own) == 0 {
 		return firstrun.Found{Done: true, Said: "Every helper task runs on the model of new sessions."}
 	}
-	return firstrun.Found{Done: true, Said: strs.Capital(strs.AndMore(own, 4)) + " have their own models. The rest use the main " +
+	return firstrun.Found{Done: true, Said: strs.Capital(strs.And(own)) + " have their own models. The rest use the main " +
 		"model."}
 }

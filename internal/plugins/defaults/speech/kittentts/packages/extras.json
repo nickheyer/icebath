@@ -1897,11 +1897,11 @@
     }
    },
    "unsupported": {
-    "darwin-x64": "torch>=2.9.0 publishes no wheel for it under Python 3.14",
-    "linux-arm64-bionic": "torch 2.15.0+cpu publishes no wheel for it and no source",
-    "linux-arm64-musl": "torch 2.15.0+cpu publishes no wheel for it and no source",
-    "linux-x64-musl": "torch 2.15.0+cpu publishes no wheel for it and no source",
-    "win32-arm64": "torch>=2.9.0 publishes no wheel for it under Python 3.14"
+    "darwin-x64": "torch>=2.9.0 has no wheel for this platform under Python 3.14",
+    "linux-arm64-bionic": "torch 2.15.0+cpu has no wheel or source for this platform",
+    "linux-arm64-musl": "torch 2.15.0+cpu has no wheel or source for this platform",
+    "linux-x64-musl": "torch 2.15.0+cpu has no wheel or source for this platform",
+    "win32-arm64": "torch>=2.9.0 has no wheel for this platform under Python 3.14"
    }
   }
  },

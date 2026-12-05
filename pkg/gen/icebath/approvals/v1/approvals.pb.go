@@ -513,7 +513,7 @@ type Entry struct {
 	Value string                 `protobuf:"bytes,1,opt,name=value,proto3" json:"value,omitempty"`
 	// kind for a kind of risky action, pattern for a pattern of commands, command for one command exactly
 	Kind string `protobuf:"bytes,2,opt,name=kind,proto3" json:"kind,omitempty"`
-	// How a person reads it
+	// How a user reads it
 	Title string `protobuf:"bytes,3,opt,name=title,proto3" json:"title,omitempty"`
 	// What it lets through, in a few words
 	Through string `protobuf:"bytes,4,opt,name=through,proto3" json:"through,omitempty"`
@@ -1068,7 +1068,7 @@ type SkipRequest struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Session string                 `protobuf:"bytes,1,opt,name=session,proto3" json:"session,omitempty"`
 	On      bool                   `protobuf:"varint,2,opt,name=on,proto3" json:"on,omitempty"`
-	// Profile the session is of, the terminal's when empty, else the one in use
+	// Profile the session is of, the terminal's when empty, otherwise the one in use
 	Profile       string `protobuf:"bytes,3,opt,name=profile,proto3" json:"profile,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

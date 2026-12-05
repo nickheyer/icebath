@@ -2,7 +2,6 @@ package app
 
 import (
 	"cmp"
-	"fmt"
 	"slices"
 
 	tea "charm.land/bubbletea/v2"
@@ -61,7 +60,7 @@ func (p *page) open(argument string) tea.Cmd {
 		Primary: "hub.use",
 		Pick:    true,
 		Intro: func() []string {
-			return []string{"Programs installed and managed by icebath. All profiles share the same pinned versions, separate from your system installations."}
+			return []string{"Every profile shares these pinned programs, separate from the programs on your system."}
 		},
 		Columns: configapp.Columns,
 		Rows: func() [][]string {
@@ -83,9 +82,15 @@ func (p *page) open(argument string) tea.Cmd {
 			}
 			return ""
 		},
-		Detail: func(i int) []string { return p.detail(p.rows[i], p.list.Cut(i, 2)) },
-		Empty:  func() string { return tui.Waiting(p.loaded, p.err, "") },
-		Free:   map[string]bool{"hub.refresh": true},
+		Detail: func(i int) []string { return p.detail(p.rows[i]) },
+		Facts: func(i int) []render.Fact {
+			if program := p.rows[i].program; program != nil {
+				return programFacts(program)
+			}
+			return p.options.Facts(p.rows[i].setting)
+		},
+		Empty: func() string { return tui.Waiting(p.loaded, p.err, "") },
+		Free:  map[string]bool{"hub.refresh": true},
 		Hints: func(_ *cards.List, i int) []wm.Hint {
 			if i < 0 || i >= len(p.rows) {
 				return nil
@@ -134,7 +139,7 @@ func same[R comparable](rows, before []R, cells, was [][]string) [][]string {
 // Opens the page of the program the argument names, saying so when there is none of that name
 func (p *page) opened(name string) tea.Cmd {
 	if p.program(name) == nil {
-		return p.hub.Fail("No icebath feature needs a program called " + name + ".")
+		return p.hub.Fail("There is no program " + name + ".")
 	}
 	return p.programPage(name)
 }
@@ -218,7 +223,7 @@ func state(program *packagesv1.Program, t theme.Theme) string {
 // Lines about a program: what it does, how it stands, what the profile chose of it, and what needs it
 func detail(program *packagesv1.Program, t theme.Theme) []string {
 	lines := []string{program.GetAbout() + "."}
-	version, pinned, build := program.GetVersion(), program.GetPinned(), program.GetBuild()
+	pinned, build := program.GetPinned(), program.GetBuild()
 	switch program.GetState() {
 	case packagesv1.State_STATE_UNSUPPORTED:
 		return append(lines, render.Dim(strs.Full(program.GetUnsupported()), t))
@@ -228,16 +233,11 @@ func detail(program *packagesv1.Program, t theme.Theme) []string {
 		if program.GetPython() {
 			lines = append(lines, "It was installed with older versions than icebath pins now.")
 		} else {
-			lines = append(lines, fmt.Sprintf("Version %s is installed, and %s is pinned.", version, pinned))
+			lines = append(lines, "It is older than the pinned version.")
 		}
 	case packagesv1.State_STATE_CURRENT:
-		switch {
-		case program.GetPython():
-			lines = append(lines, "Installed.")
-		case build != "" && pinned != build:
-			lines = append(lines, fmt.Sprintf("Version %s is installed. You pinned it, and this build of icebath comes with %s.", version, build))
-		default:
-			lines = append(lines, "Version "+version+" is installed.")
+		if !program.GetPython() && build != "" && pinned != build {
+			lines = append(lines, "You pinned this version instead of the version in this icebath build.")
 		}
 	default:
 		switch {
@@ -268,25 +268,33 @@ func detail(program *packagesv1.Program, t theme.Theme) []string {
 			lines = append(lines, render.Dim("Other profiles use it. This profile does not.", t))
 		}
 	}
-	if needed := program.GetNeededBy(); len(needed) > 0 {
-		verb := "needs"
-		if len(needed) > 1 {
-			verb = "need"
-		}
-		lines = append(lines, render.Dim(strs.And(needed)+" "+verb+" it.", t))
-	}
 	return lines
 }
 
+// programFacts returns a program's labeled values: its installed and pinned versions, the version in this icebath build when the pin
+// differs, and what needs it.
+func programFacts(program *packagesv1.Program) []render.Fact {
+	build := ""
+	if program.GetBuild() != program.GetPinned() {
+		build = program.GetBuild()
+	}
+	installedVersion := ""
+	if installed(program) {
+		installedVersion = program.GetVersion()
+	}
+	return []render.Fact{{Label: "Installed", Value: installedVersion}, {Label: "Pinned", Value: program.GetPinned()},
+		{Label: "In this build", Value: build}, {Label: "Needed by", Value: strs.And(program.GetNeededBy())}}
+}
+
 // Lines under the rows about the row in hand
-func (p *page) detail(r row, cut bool) []string {
+func (p *page) detail(r row) []string {
 	switch {
 	case r.program != nil:
 		return detail(r.program, p.kit.Env.Theme)
 	case r.job != nil:
 		return []string{r.job.about + "."}
 	case r.setting != nil:
-		return p.options.Detail(r.setting, cut)
+		return p.options.Detail(r.setting)
 	}
 	return nil
 }

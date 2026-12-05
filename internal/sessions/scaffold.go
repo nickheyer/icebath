@@ -63,8 +63,8 @@ func SkillInstruction(content string) (string, bool) {
 	return "", false
 }
 
-// A turn a skill was expanded into as the user typed it: the skill's command, then what they asked, joined by the separator. False for
-// a turn that invoked no skill
+// DescribeSkill returns a skill-expanded turn as the user typed it: the skill's command, then the user's request, joined by the separator.
+// It returns false for a turn that did not invoke a skill
 func DescribeSkill(content, separator string) (string, bool) {
 	if strings.HasPrefix(content, AutoSkillPrefix) {
 		return describeAutoSkill(content)

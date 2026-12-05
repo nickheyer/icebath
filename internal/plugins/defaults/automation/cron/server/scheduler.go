@@ -71,8 +71,8 @@ func (s *Scheduler) Service() runner.Service {
 		Claims: true}
 }
 
-// Looks for jobs due at once and then every tick of the setting while the service runs (ticker.go), and drives the outside clocks of the
-// profiles that pick one. Returns once every outside clock it started ended
+// Start checks for due jobs immediately, then on every configured tick while the service runs (ticker.go), and drives the external clock
+// for each profile that uses an external clock. It returns after every external clock it started has ended
 func (s *Scheduler) Start(ctx context.Context, _ *runner.Runner) error {
 	s.ticking(ctx)
 	s.halt()

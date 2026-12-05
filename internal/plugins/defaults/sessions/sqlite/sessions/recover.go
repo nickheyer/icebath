@@ -23,9 +23,10 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Tables recovery copies, parents first. Admissions and the changes of the store are runtime state a new database starts without
-var canonical = []string{"system_prompts", "sessions", "messages", "session_model_usage", "gateway_routing", "gateway_hygiene_state",
-	"state_meta"}
+// canonical lists the tables that recovery copies, parents first. Admissions and the store's changes are runtime state, which a new
+// database starts without.
+var canonical = []string{"system_prompts", "sessions", "messages", "session_model_usage", "session_notes", "session_delegations", "gateway_routing",
+	"gateway_hygiene_state", "state_meta"}
 
 // Tables inspection reports on, the runtime ones too
 var inventory = append(slices.Clone(canonical), "session_admissions", "changes")
@@ -91,11 +92,11 @@ func (s *store) recover(ctx context.Context, r *sessionsv1.MaintainRequest, prog
 	inspect := r.GetCheckOnly()
 	switch {
 	case inspect && output != "":
-		return errors.New("Reading what can be rescued writes no new database, so leave Output empty.")
+		return errors.New("Reading what can be rescued does not write a new database, so leave Output empty.")
 	case inspect && r.GetAllowPartial():
 		return errors.New("Reading what can be rescued rescues nothing, so leave Partial off.")
 	case !inspect && output == "":
-		return errors.New("Name the new database the rescue writes in Output.")
+		return errors.New("Enter a file for the new database in Output.")
 	}
 	report := r.GetReport()
 	if !inspect {
@@ -103,14 +104,14 @@ func (s *store) recover(ctx context.Context, r *sessionsv1.MaintainRequest, prog
 			return err
 		}
 		if filepath.Base(output) == "" || filepath.Base(output) == string(filepath.Separator) {
-			return fmt.Errorf("%s is a folder. Name the new database file in Output.", output)
+			return fmt.Errorf("%s is a folder. Enter a file for the new database in Output.", output)
 		}
 		for _, sidecar := range []string{"", "-wal", "-shm", "-journal"} {
 			if output == source+sidecar {
 				return errors.New("Output must be a new file, not the damaged database or one of its journal files.")
 			}
 			if fsx.Exists(output + sidecar) {
-				return fmt.Errorf("%s is there already, and a rescue never writes over a file. Name another file in Output.", output+sidecar)
+				return fmt.Errorf("%s already exists, and a rescue never overwrites a file. Enter another file in Output.", output+sidecar)
 			}
 		}
 		if report == "" {
@@ -119,7 +120,7 @@ func (s *store) recover(ctx context.Context, r *sessionsv1.MaintainRequest, prog
 	}
 	if report != "" {
 		if fsx.Exists(report) {
-			return fmt.Errorf("The report %s is there already, and a rescue never writes over a file. Name another file in Report.", report)
+			return fmt.Errorf("The report %s already exists, and a rescue never overwrites a file. Enter another file in Report.", report)
 		}
 	}
 	chunk := int(r.GetChunkSize())
@@ -131,7 +132,7 @@ func (s *store) recover(ctx context.Context, r *sessionsv1.MaintainRequest, prog
 	}
 	root := cmp.Or(r.GetWorkDir(), filepath.Dir(cmp.Or(output, source)))
 	if !fsx.IsDir(root) {
-		return fmt.Errorf("%s is not a folder, so a rescue can't work in it. Name another folder in Scratch.", root)
+		return fmt.Errorf("%s is not a folder, so a rescue can't work in it. Enter another folder in Scratch.", root)
 	}
 	var bundle int64
 	parts, _ := bundleFingerprint(source)
@@ -231,12 +232,12 @@ func (s *store) recover(ctx context.Context, r *sessionsv1.MaintainRequest, prog
 		verdict = "Rescued the sessions into " + output + ", and the new database checks out.\n  The session database in use was not changed.\n" +
 			"  Read the report before you use the new database."
 	case r.GetAllowPartial() && verified && bestEffort:
-		verdict = fmt.Sprintf("Rescued what could be read into %s, and the new database checks out.\n  The layout of the tables could not be read, so "+
-			"the rows were rebuilt from the raw pages with sqlite3 .recover.\n  It holds %s and %s.\n  The session database in use was not changed.\n"+
+		verdict = fmt.Sprintf("Rescued what could be read into %s, and the new database checks out.\n  The table layout could not be read, so "+
+			"the rows were rebuilt from the raw pages with sqlite3 .recover.\n  It has %s and %s.\n  The session database in use was not changed.\n"+
 			"  The new database is incomplete. Read every skipped range and lost row in the report before you use it.", output,
 			strs.Count(int(sessionCount), "session"), strs.Count(int(messageCount), "message"))
 	case r.GetAllowPartial() && verified:
-		verdict = fmt.Sprintf("Rescued part of the sessions into %s, and the new database checks out.\n  It holds %s and %s.\n  The session "+
+		verdict = fmt.Sprintf("Rescued part of the sessions into %s, and the new database checks out.\n  It has %s and %s.\n  The session "+
 			"database in use was not changed.\n  The new database is incomplete. Read every skipped range and lost row in the report before you use it.",
 			output, strs.Count(int(sessionCount), "session"), strs.Count(int(messageCount), "message"))
 	default:
@@ -284,7 +285,7 @@ func inspected(inspection map[string]any) ([]toned, toned, bool) {
 		lines = append(lines, toned{"  " + strs.Sentence(warning), sessions.ToneWarn})
 	}
 	if inspection["recoverable"] == true {
-		return lines, toned{"The sessions and messages can be read whole, so a rescue into a new file keeps them all.", sessions.ToneGood}, true
+		return lines, toned{"Every session and message can be read, so a rescue into a new file keeps them all.", sessions.ToneGood}, true
 	}
 	return lines, toned{"The sessions and messages can't all be read. Rescue them with Partial on to keep every row that can be read.",
 		sessions.ToneBad}, false
@@ -679,7 +680,7 @@ func verify(ctx context.Context, output string, copies map[string]*copyReport, p
 func lostAndFound(ctx context.Context, snapshot, work string) (string, map[string]any, error) {
 	cli, err := exec.LookPath("sqlite3")
 	if err != nil {
-		return "", nil, errors.New("The layout of the tables of sessions and messages can't be read, so a rescue from the raw pages needs the sqlite3 " +
+		return "", nil, errors.New("The session and message table layout can't be read, so a rescue from the raw pages needs the sqlite3 " +
 			"command, version 3.29 or later, on PATH. Install it, then rescue again.")
 	}
 	salvaged := filepath.Join(work, "lost_and_found.db")

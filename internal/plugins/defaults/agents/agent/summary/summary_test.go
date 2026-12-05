@@ -35,7 +35,7 @@ func TestPluralization(t *testing.T) {
 		tallyOf([3]any{"searched the web", "times", 1}): "⋯ 1.0s · searched the web 1 time",
 	}
 	for tally, want := range cases {
-		if got := Line(time.Second, tally, Spent{}, MaxSegments); got != want {
+		if got := Line(time.Second, tally, Spent{}); got != want {
 			t.Errorf("got %q want %q", got, want)
 		}
 	}
@@ -44,14 +44,14 @@ func TestPluralization(t *testing.T) {
 	}
 }
 
-func TestLongTalliesEndInMore(t *testing.T) {
+func TestLongTalliesNameEveryVerb(t *testing.T) {
 	tally := tallyOf([3]any{"edited", "files", 1}, [3]any{"read", "files", 2}, [3]any{"ran", "commands", 3}, [3]any{"searched", "paths", 4},
 		[3]any{"browsed", "pages", 5}, [3]any{"delegated", "tasks", 6})
-	line := Line(9*time.Second, tally, Spent{}, MaxSegments)
-	if !strings.HasSuffix(line, "· +2 more") || strings.Count(line, "·") != 5 {
+	line := Line(9*time.Second, tally, Spent{})
+	if strings.Contains(line, "more") || strings.Count(line, "·") != 6 || !strings.Contains(line, "delegated 6 tasks") {
 		t.Fatalf("line: %q", line)
 	}
-	ordered := Line(9*time.Second, tallyOf([3]any{"browsed", "pages", 1}, [3]any{"ran", "commands", 2}, [3]any{"edited", "files", 1}), Spent{}, 0)
+	ordered := Line(9*time.Second, tallyOf([3]any{"browsed", "pages", 1}, [3]any{"ran", "commands", 2}, [3]any{"edited", "files", 1}), Spent{})
 	if ordered != "⋯ 9.0s · edited 1 file · ran 2 commands · browsed 1 page" {
 		t.Fatalf("priority order: %q", ordered)
 	}
@@ -59,17 +59,17 @@ func TestLongTalliesEndInMore(t *testing.T) {
 
 func TestRecordSkipsFailuresAndOwnWork(t *testing.T) {
 	tally := &Tally{}
-	if tally.Tools() != 0 || Line(500*time.Millisecond, tally, Spent{}, MaxSegments) != "" {
+	if tally.Tools() != 0 || Line(500*time.Millisecond, tally, Spent{}) != "" {
 		t.Fatal("a quick reply without tools has a line")
 	}
 	tally.Record("_thinking", "", false)
 	tally.Record("write_file", "", true)
 	tally.Record("mcp_custom", "", false)
 	tally.Record("", "", false)
-	if got := Line(500*time.Millisecond, tally, Spent{}, MaxSegments); got != "⋯ 0.5s · called 1 tool" {
+	if got := Line(500*time.Millisecond, tally, Spent{}); got != "⋯ 0.5s · called 1 tool" {
 		t.Fatalf("skips: %q", got)
 	}
-	if got := Line(2500*time.Millisecond, &Tally{}, Spent{}, MaxSegments); got != "⋯ 2.5s" {
+	if got := Line(2500*time.Millisecond, &Tally{}, Spent{}); got != "⋯ 2.5s" {
 		t.Fatalf("slow reply without tools: %q", got)
 	}
 }
@@ -86,22 +86,22 @@ func encoded(t *testing.T, value any) string {
 func TestDiffsCountTheirLines(t *testing.T) {
 	free := &Tally{}
 	free.Record("patch", encoded(t, map[string]any{"success": true, "diff": "@@ -1,3 +1,15 @@"}), false)
-	if line := Line(3*time.Second, free, Spent{}, MaxSegments); !strings.Contains(line, "edited 1 file") || strings.Contains(line, "+0 -0") {
+	if line := Line(3*time.Second, free, Spent{}); !strings.Contains(line, "edited 1 file") || strings.Contains(line, "+0 -0") {
 		t.Fatalf("content free: %q", line)
 	}
 	real := &Tally{}
 	real.Record("patch", encoded(t, map[string]any{"success": true, "diff": "--- a/x\n+++ b/x\n@@ -1 +1,2 @@\n-old\n+new\n+extra\n"}), false)
-	if line := Line(time.Second, real, Spent{}, MaxSegments); !strings.Contains(line, "+2 -1") {
+	if line := Line(time.Second, real, Spent{}); !strings.Contains(line, "+2 -1") {
 		t.Fatalf("real diff: %q", line)
 	}
 	raw := &Tally{}
 	raw.Record("patch", "{\"diff\": \"+a\tb\n-c\"}", false)
-	if line := Line(time.Second, raw, Spent{}, MaxSegments); !strings.Contains(line, "edited 1 file +1 -1") {
+	if line := Line(time.Second, raw, Spent{}); !strings.Contains(line, "edited 1 file +1 -1") {
 		t.Fatalf("a raw control character in the JSON: %q", line)
 	}
 	added := &Tally{}
 	added.Record("patch", encoded(t, map[string]any{"success": true, "diff": "+one\n"})+"\n\n[Security guidance: review this change]", false)
-	if line := Line(time.Second, added, Spent{}, MaxSegments); !strings.Contains(line, "+1 -0") {
+	if line := Line(time.Second, added, Spent{}); !strings.Contains(line, "+1 -0") {
 		t.Fatalf("words added after the result: %q", line)
 	}
 }
@@ -116,11 +116,11 @@ func TestTokensAndCost(t *testing.T) {
 		{Tokens: 1, Cost: 0}:             "⋯ 4.0s · ran 2 commands · 1 token",
 	}
 	for spent, want := range cases {
-		if got := Line(4*time.Second, tally, spent, MaxSegments); got != want {
+		if got := Line(4*time.Second, tally, spent); got != want {
 			t.Errorf("%+v: got %q want %q", spent, got, want)
 		}
 	}
-	if Line(time.Second, &Tally{}, Spent{Tokens: 300}, MaxSegments) != "" {
+	if Line(time.Second, &Tally{}, Spent{Tokens: 300}) != "" {
 		t.Fatal("a quick reply without tools has a line for its tokens alone")
 	}
 }

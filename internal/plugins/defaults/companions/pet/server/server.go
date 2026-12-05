@@ -28,12 +28,12 @@ type service struct {
 	store   *store.Store
 	hatches *hatchery.Hatchery
 	monitor *monitoring.Monitoring
-	// Rows and frames of each sheet read so far, by its file and revision, so a list reads a sheet once
+	// layouts has each sheet's rows and frames, by its file and revision, so a list reads a sheet once.
 	mu      sync.Mutex
 	layouts map[string]layout
 }
 
-// Rows of a sheet in their order and the frames of each, and whether it holds the ways the pet looks
+// layout is a sheet's rows in their order, each row's frames, and whether the sheet has looking poses.
 type layout struct {
 	rows   []string
 	frames map[string]int32
@@ -44,7 +44,7 @@ func Register(registry *server.Registry, cfg *config.Config, pets *store.Store, 
 	registry.Register(&service{config: cfg, store: pets, hatches: hatches, monitor: mo, layouts: map[string]layout{}})
 }
 
-// Tells monitoring a pet was installed from the source
+// installed tells monitoring that a pet was installed from the source.
 func (s *service) installed(source string) {
 	if s.monitor != nil {
 		s.monitor.Tell(monitoring.Event{Name: petmonitoring.Installed, Labels: map[string]string{"source": source}})
@@ -55,7 +55,7 @@ func (s *service) Mount(services *connect.Server) {
 	petv1connect.RegisterPetServiceHandler(services, s)
 }
 
-// The pet as the service tells it, the rows of its sheet read once for each revision of it
+// pet returns the pet in the service's message, its sheet's rows read once per revision.
 func (s *service) pet(p store.Installed) *petv1.Pet {
 	revision := store.Revision(p.Pet)
 	key := p.Sheet + "\x00" + revision
@@ -80,7 +80,7 @@ func (s *service) pet(p store.Installed) *petv1.Pet {
 		Entry: p.Entry, Revision: revision, Frames: known.frames, Rows: known.rows, Looks: known.looks}
 }
 
-// The installed pets, the one the profile shows and whether it shows it
+// List returns the installed pets, the profile's chosen pet and whether the profile shows it.
 func (s *service) List(ctx context.Context, request *petv1.ListRequest) (*petv1.ListResponse, error) {
 	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
 	if err != nil {
@@ -103,7 +103,7 @@ func (s *service) List(ctx context.Context, request *petv1.ListRequest) (*petv1.
 	return response, nil
 }
 
-// Pets of the index the profile names, each marked when it is installed
+// Index returns the pets in the profile's index, each marked when it is installed.
 func (s *service) Index(ctx context.Context, request *petv1.IndexRequest) (*petv1.IndexResponse, error) {
 	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
 	if err != nil {
@@ -122,7 +122,7 @@ func (s *service) Index(ctx context.Context, request *petv1.IndexRequest) (*petv
 	return response, nil
 }
 
-// Installs a pet from the index, an address or a file, and shows it when asked to
+// Install installs a pet from the index, an address or a file, and shows it when asked.
 func (s *service) Install(ctx context.Context, request *petv1.InstallRequest) (*petv1.PetResponse, error) {
 	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
 	if err != nil {
@@ -140,7 +140,7 @@ func (s *service) Install(ctx context.Context, request *petv1.InstallRequest) (*
 		source = "file"
 		installed, err = s.store.Take(request.GetData(), request.GetFile())
 	default:
-		return nil, connect.NewError(connect.CodeInvalidArgument, "Name a pet of the index, an address or a file to install.")
+		return nil, connect.NewError(connect.CodeInvalidArgument, "Give a pet name from the index, an address or a file to install.")
 	}
 	if err != nil {
 		return nil, connect.NewError(connect.CodeFailedPrecondition, said(err))
@@ -154,7 +154,7 @@ func (s *service) Install(ctx context.Context, request *petv1.InstallRequest) (*
 	return &petv1.PetResponse{Pet: s.pet(installed)}, nil
 }
 
-// Shows the pet in the profile, installing it from the index first when no pet of the name is installed
+// Choose shows the pet in the profile, installing it from the index first when no pet with the name is installed.
 func (s *service) Choose(ctx context.Context, request *petv1.NameRequest) (*petv1.PetResponse, error) {
 	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
 	if err != nil {
@@ -176,7 +176,7 @@ func (s *service) Choose(ctx context.Context, request *petv1.NameRequest) (*petv
 	return &petv1.PetResponse{Pet: s.pet(installed)}, nil
 }
 
-// Has the profile show the pet of the name
+// choose makes the profile show the pet with the name.
 func choose(cfg *config.Config, name string) error {
 	if err := cfg.Change(petconfig.Chosen, name); err != nil {
 		return err
@@ -184,7 +184,7 @@ func choose(cfg *config.Config, name string) error {
 	return cfg.Change(petconfig.Enabled, true)
 }
 
-// Shows the pet the profile chose, or puts it away
+// Show shows or hides the profile's chosen pet.
 func (s *service) Show(ctx context.Context, request *petv1.ShowRequest) (*petv1.ShowResponse, error) {
 	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
 	if err != nil {
@@ -192,7 +192,7 @@ func (s *service) Show(ctx context.Context, request *petv1.ShowRequest) (*petv1.
 	}
 	chosen, ok := s.store.Chosen(cfg)
 	if request.GetShown() && !ok {
-		return nil, connect.NewError(connect.CodeFailedPrecondition, "No pet is installed yet. Pick one in /pets, or hatch your own with /hatch.")
+		return nil, connect.NewError(connect.CodeFailedPrecondition, "No pet is installed yet. Pick a pet in /pets, or hatch your own with /hatch.")
 	}
 	if err := cfg.Change(petconfig.Enabled, request.GetShown()); err != nil {
 		return nil, err
@@ -203,7 +203,7 @@ func (s *service) Show(ctx context.Context, request *petv1.ShowRequest) (*petv1.
 	return &petv1.ShowResponse{Name: chosen.Name}, nil
 }
 
-// Removes an installed pet. A profile that showed it shows none of it any more, as alpha's put the pet away
+// Remove removes an installed pet, and hides the pet in every profile that showed it.
 func (s *service) Remove(ctx context.Context, request *petv1.NameRequest) (*petv1.RemoveResponse, error) {
 	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
 	if err != nil {
@@ -222,7 +222,8 @@ func (s *service) Remove(ctx context.Context, request *petv1.NameRequest) (*petv
 	return &petv1.RemoveResponse{Removed: removed}, err
 }
 
-// Gives an installed pet another title, and the name of that title when no other pet has it. Profiles that showed it show it by that name
+// Rename gives an installed pet a new title, and the name made from that title when no other pet has that name. Profiles that showed it
+// follow the new name.
 func (s *service) Rename(ctx context.Context, request *petv1.RenameRequest) (*petv1.PetResponse, error) {
 	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
 	if err != nil {
@@ -244,7 +245,7 @@ func (s *service) Rename(ctx context.Context, request *petv1.RenameRequest) (*pe
 	return &petv1.PetResponse{Pet: s.pet(installed)}, nil
 }
 
-// Runs the change on the settings of every profile that chose the pet of the name
+// everyProfile runs the change on every profile's settings that chose the pet with the name.
 func (s *service) everyProfile(cfg *config.Config, name string, change func(each *config.Config) error) error {
 	names, err := profile.Names(cfg)
 	if err != nil {
@@ -260,7 +261,7 @@ func (s *service) everyProfile(cfg *config.Config, name string, change func(each
 	return errors.Join(errs...)
 }
 
-// An installed pet as a zip of its folder
+// Export returns an installed pet's folder as a zip.
 func (s *service) Export(ctx context.Context, request *petv1.NameRequest) (*petv1.ExportResponse, error) {
 	data, err := s.store.Export(request.GetName())
 	if err != nil {
@@ -269,7 +270,8 @@ func (s *service) Export(ctx context.Context, request *petv1.NameRequest) (*petv
 	return &petv1.ExportResponse{File: request.GetName() + ".zip", Data: data}, nil
 }
 
-// The sheet a pet is drawn from, the one the profile shows when none is named, its bytes left out when the window holds them
+// Sheet returns the named pet's sheet, or the profile's chosen pet's sheet when no name is given. Its bytes are left out when the
+// window already has that revision.
 func (s *service) Sheet(ctx context.Context, request *petv1.SheetRequest) (*petv1.SheetResponse, error) {
 	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
 	if err != nil {
@@ -291,14 +293,14 @@ func (s *service) Sheet(ctx context.Context, request *petv1.SheetRequest) (*petv
 	if response.GetPet().GetRevision() != request.GetKnown() {
 		data, err := readSheet(found)
 		if err != nil {
-			return nil, connect.NewError(connect.CodeInternal, fmt.Sprintf("The sheet of %s could not be read: %v.", found.Title, err))
+			return nil, connect.NewError(connect.CodeInternal, fmt.Sprintf("%s's sheet could not be read: %v.", found.Title, err))
 		}
 		response.Data = data
 	}
 	return response, nil
 }
 
-// How a window draws the pet, kept for the doctor and the report of the installation
+// Drawn saves how a window draws the pet, for the doctor and the status report.
 func (s *service) Drawn(ctx context.Context, request *petv1.DrawnRequest) (*petv1.DrawnResponse, error) {
 	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
 	if err != nil {
@@ -309,7 +311,7 @@ func (s *service) Drawn(ctx context.Context, request *petv1.DrawnRequest) (*petv
 	return &petv1.DrawnResponse{}, err
 }
 
-// Downloads again the pets that were downloaded once and whose files are gone
+// Refetch downloads again the downloaded pets with missing files.
 func (s *service) Refetch(ctx context.Context, request *petv1.RefetchRequest) (*petv1.RefetchResponse, error) {
 	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
 	if err != nil {
@@ -326,12 +328,12 @@ func (s *service) Refetch(ctx context.Context, request *petv1.RefetchRequest) (*
 	return response, nil
 }
 
-// Bytes of the sheet of an installed pet
+// readSheet returns an installed pet's sheet.
 func readSheet(p store.Installed) ([]byte, error) {
 	return os.ReadFile(p.Sheet)
 }
 
-// An error as the sentence a user reads, a period ending it
+// said returns an error as a sentence for the user, ending with a period.
 func said(err error) string {
 	text := strings.TrimSpace(err.Error())
 	if text != "" && !strings.ContainsAny(text[len(text)-1:], ".!?") {

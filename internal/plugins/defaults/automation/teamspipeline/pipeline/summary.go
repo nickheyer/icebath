@@ -19,16 +19,13 @@ const Task = "teams_meeting_summary"
 const summaryPrompt = "You summarize meeting transcripts. Return only valid JSON with keys: " +
 	"summary, key_decisions, action_items, risks, confidence, confidence_notes."
 
-// Most characters of a transcript the model reads, as alpha sent it
-const promptChars = 18000
-
 // The helper task of the summaries
 func Tasks() []auxiliary.Task {
 	return []auxiliary.Task{{Name: Task, Title: "Teams meeting summaries", About: "Summaries of Microsoft Teams meetings from their transcripts",
 		Timeout: 120, MinTimeout: 60}}
 }
 
-// What the model is handed: the meeting's id and title, its artifacts and the start of its transcript
+// prompt gives what the model is handed: the meeting's id and title, its artifacts and its full transcript.
 func prompt(m Meeting, transcript string, found []Artifact) string {
 	head := "Meeting ID: " + m.ID
 	// The title and the artifacts are left out when the meeting has none, so no word stands in for them
@@ -42,8 +39,7 @@ func prompt(m Meeting, transcript string, found []Artifact) string {
 		}
 		head += "\nArtifacts:\n" + strings.Join(listing, "\n")
 	}
-	runes := []rune(transcript)
-	return head + "\n\nTranscript:\n" + string(runes[:min(len(runes), promptChars)])
+	return head + "\n\nTranscript:\n" + transcript
 }
 
 // Text items of a list the model gave, the empty ones left out
@@ -86,8 +82,8 @@ func parseSummary(reply string) (Summary, bool) {
 		Risks: items(fields["risks"]), Confidence: strings.TrimSpace(confidence), Notes: strings.TrimSpace(notes), Model: true}, true
 }
 
-// The summary made of the transcript's lines when no model answered, as alpha made it: its first lines, and the lines that decide, act
-// and warn
+// heuristic makes a summary of the transcript's lines when no model answered: its first three lines as the summary, and every line that
+// decides, acts or warns.
 func heuristic(transcript string) Summary {
 	var lines, lowered []string
 	for line := range strings.SplitSeq(transcript, "\n") {
@@ -95,17 +91,16 @@ func heuristic(transcript string) Summary {
 			lines, lowered = append(lines, stripped), append(lowered, strings.ToLower(stripped))
 		}
 	}
-	pick := func(limit int, match func(low string) bool) []string {
+	pick := func(match func(low string) bool) []string {
 		var out []string
 		for i, low := range lowered {
-			if len(out) < limit && match(low) {
+			if match(low) {
 				out = append(out, lines[i])
 			}
 		}
 		return out
 	}
-	text := []rune(strings.Join(lines[:min(3, len(lines))], " "))
-	summary := string(text[:min(len(text), 1200)])
+	summary := strings.Join(lines[:min(3, len(lines))], " ")
 	if summary == "" {
 		summary = "Transcript unavailable or too sparse for a confident summary."
 	}
@@ -114,8 +109,8 @@ func heuristic(transcript string) Summary {
 		confidence = "low"
 	}
 	return Summary{Text: summary, Confidence: confidence,
-		Decisions: pick(6, func(low string) bool { return strings.Contains(low, "decide") || strings.Contains(low, "decision") }),
-		Actions: pick(8, func(low string) bool {
+		Decisions: pick(func(low string) bool { return strings.Contains(low, "decide") || strings.Contains(low, "decision") }),
+		Actions: pick(func(low string) bool {
 			for _, prefix := range []string{"action:", "todo:", "next step:", "follow up:"} {
 				if strings.HasPrefix(low, prefix) || strings.Contains(low, ": "+prefix) {
 					return true
@@ -123,7 +118,7 @@ func heuristic(transcript string) Summary {
 			}
 			return false
 		}),
-		Risks: pick(6, func(low string) bool { return strings.Contains(low, "risk") || strings.Contains(low, "blocker") }),
+		Risks: pick(func(low string) bool { return strings.Contains(low, "risk") || strings.Contains(low, "blocker") }),
 		Notes: "Generated with heuristic fallback because no LLM summary response was available."}
 }
 

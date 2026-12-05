@@ -1,5 +1,5 @@
-// Package voicetest stands in for Discord's voice servers in tests: a voice gateway and the UDP socket sound travels over, with a codec
-// that needs no library
+// Package voicetest simulates Discord's voice servers in tests: a voice gateway and the UDP socket for sound, with a codec that does not
+// need a library
 package voicetest
 
 import (
@@ -328,7 +328,8 @@ func (s *Server) Say(ssrc uint32, user string, frames ...[]byte) {
 	}
 }
 
-// A codec that needs no library: a frame of sound becomes a mark and its first sample, and comes back as a frame of that sample
+// Codec is a codec that does not need a library: it encodes a sound frame as a marker and the frame's first sample, and decodes it
+// back to a frame filled with that sample
 type Codec struct{}
 
 func (Codec) Encode(pcm []byte) ([]byte, error) {

@@ -19,12 +19,12 @@ func Line(messages []*sessionsv1.Message) string {
 	if first == nil || last == nil {
 		return ""
 	}
-	return summary.Line(last.AsTime().Sub(first.AsTime()), tally, spent, summary.MaxSegments)
+	return summary.Line(last.AsTime().Sub(first.AsTime()), tally, spent)
 }
 
-// What the tool calls of the messages did and what their model calls took, as the line closing a reply counts them: each call that ended
-// by its result, a call through tool search as the tool it ran, and the tokens and the cost the replies carry, the provider's cost where it
-// gave one. The messages of a turn, or of a whole session
+// Tallied counts the tool calls in the messages and the cost of their model calls, as the line closing a reply counts them: each call
+// that ended with a result, a call through tool search as the tool it ran, and the tokens and cost in the replies, using the provider's
+// cost when the provider reported a cost. The messages can be one turn or a full session.
 func Tallied(messages []*sessionsv1.Message) (*summary.Tally, summary.Spent) {
 	results := map[string]*sessionsv1.Message{}
 	for _, message := range messages {

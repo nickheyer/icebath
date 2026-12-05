@@ -58,10 +58,10 @@ func HTML(transcripts []*sessionsv1.Transcript) ([]byte, error) {
 	}
 	for _, t := range transcripts {
 		s := t.GetSession()
-		// A link needs words to click, so a session with no title or message is linked by the start of its id
-		link := strs.Fit(cmp.Or(s.GetTitle(), s.GetPreview(), strs.Head(s.GetId(), 8)), 50, "...")
+		// A link needs words to click, so a session with no title or message is linked by its id
+		link := cmp.Or(s.GetTitle(), s.GetPreview(), s.GetId())
 		view := htmlSession{ID: s.GetId(), Anchor: url.PathEscape(s.GetId()), Title: s.GetTitle(), Link: link,
-			Short: strs.Head(s.GetId(), 8), Model: s.GetModel(), Prompt: t.GetSystemPrompt()}
+			Short: s.GetId(), Model: s.GetModel(), Prompt: t.GetSystemPrompt()}
 		if s.GetCreated() != nil {
 			view.Date, view.Started = s.GetCreated().AsTime().Local().Format("2006-01-02"), s.GetCreated().AsTime().Local().Format("2006-01-02 15:04:05")
 		}

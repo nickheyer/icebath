@@ -79,9 +79,7 @@ func (d *desk) lobby(argument string) tea.Cmd {
 		Context: cards.HubContext,
 		Shared:  []string{roomsContext},
 		Primary: "hub.use",
-		Intro:   l.intro,
-		Columns: []render.Column{{}, {Flex: 1}, {Flex: 1, Max: 40}, {Max: 28}, {Right: true}},
-		Yield:   []int{2},
+		Columns: []render.Column{{}, {Flex: 1, Rank: render.Stays}, {Flex: 1, Rank: -1}, {}, {Right: true}},
 		// The rows are made again only once the rooms or the look changed, and once a second for how long ago each changed
 		Rows:  func() [][]string { return l.table.of(l.gen, d.kit.Env.Theme.ID(), l.made) },
 		Group: func(i int) string { return l.group(l.room(i)) },
@@ -96,13 +94,12 @@ func (d *desk) lobby(argument string) tea.Cmd {
 		},
 		Detail: func(i int) []string { return l.detail(l.room(i)) },
 		Status: l.status,
-		Banner: l.banner,
 		Empty: func() string {
 			if !l.loaded {
-				// The spinner along the bottom tells of the first read
+				// The hub's foot shows the first read's spinner.
 				return ""
 			}
-			return tui.Waiting(l.loaded, l.err, "No rooms yet. "+d.kit.Env.Keys.Reach("hub.add")+" makes one.")
+			return tui.Waiting(l.loaded, l.err, "No rooms yet.")
 		},
 		// The list back on top is read at once when a read passed it by while it was covered
 		OnFocus: func(*cards.List) tea.Cmd {
@@ -238,6 +235,10 @@ func (l *lobby) load(then func() tea.Cmd) tea.Cmd {
 					l.hub.Quiet()
 				}
 				changed := !same || !l.loaded || l.err != nil
+				// The first failure after a good read raises its reason as a toast, so the watch's reads do not repeat it
+				if err != nil && l.err == nil {
+					cmds = append(cmds, l.hub.Fail(tui.Reason(err)))
+				}
 				l.loaded, l.err = true, err
 				switch {
 				case err != nil:
@@ -342,15 +343,15 @@ func (l *lobby) mark(found *roomsv1.Room) string {
 	return render.Dim(g.Hollow, t)
 }
 
-// Lines under the list about a room: its name and id, its members with their handles and profiles, how its work stands, why it stalled,
-// how long its log is, and when it was made, last changed and disbanded
+// detail returns the lines under the list for a room: its name and id, its members with their handles and profiles, its work status, its
+// stall reason, its log length, and when it was created, last changed and disbanded.
 func (l *lobby) detail(found *roomsv1.Room) []string {
 	if found == nil {
 		return nil
 	}
 	t := l.d.kit.Env.Theme
 	field := func(name, value string) string { return render.Dim(name+": ", t) + value }
-	lines := []string{render.Heading(found.GetName(), t) + "  " + render.Dim(found.GetId(), t)}
+	lines := []string{render.Heading(found.GetName(), t) + apart + render.Dim(found.GetId(), t)}
 	for _, member := range found.GetMembers() {
 		answers := " · profile " + member.GetProfile()
 		if peer := member.GetPeer(); peer != "" || member.GetInstallation() != "" {
@@ -415,20 +416,14 @@ func (l *lobby) detail(found *roomsv1.Room) []string {
 	return lines
 }
 
-// Lines above the rows: how long a discussion goes before it pauses, and that a room can't be made while too few profiles may be seated
-func (l *lobby) intro() []string {
+// limits returns the part of the trailer that says when a discussion pauses and how often Continue extends it.
+func (l *lobby) limits() string {
 	caps := l.d.caps
 	if caps == nil {
-		return nil
+		return ""
 	}
-	t := l.d.kit.Env.Theme
-	lines := []string{render.Dim("A discussion pauses after "+strs.Count(int(caps.GetMaxRounds()), "round")+" or "+
-		strs.Count(int(caps.GetMaxMessages()), "reply")+", and Continue extends it by the same amount, up to "+
-		strs.Count(int(caps.GetMaxContinues()), "time")+".", t)}
-	if least, seatable := int(caps.GetLeastMembers()), len(caps.GetProfiles()); seatable < least {
-		lines = append(lines, render.Warm(seats(least, seatable), t))
-	}
-	return lines
+	return "pauses after " + strs.Count(int(caps.GetMaxRounds()), "round") + " or " + strs.Count(int(caps.GetMaxMessages()), "reply") +
+		", continues up to " + strs.Count(int(caps.GetMaxContinues()), "time")
 }
 
 // Why no room can be made while fewer profiles may be seated than a room takes
@@ -438,16 +433,7 @@ func seats(least, seatable int) string {
 		"another icebath."
 }
 
-// Line above the rows while the rooms could not be read again and the rows are those read before
-func (l *lobby) banner() string {
-	if l.err == nil || len(l.rooms) == 0 {
-		return ""
-	}
-	return render.Warm("The rooms could not be refreshed, so the list shows their last known state. "+strs.Full(tui.Reason(l.err)),
-		l.d.kit.Env.Theme)
-}
-
-// Trailer of the list: how many rooms it shows, and whether the disbanded ones are among them
+// status returns the list's trailer: how many rooms it shows, whether disbanded rooms are shown, and when a discussion pauses.
 func (l *lobby) status() string {
 	if !l.loaded {
 		return ""
@@ -455,6 +441,9 @@ func (l *lobby) status() string {
 	text := strs.Count(len(l.rooms), "room")
 	if l.disbanded {
 		text += " · disbanded shown"
+	}
+	if limits := l.limits(); limits != "" {
+		text += " · " + limits
 	}
 	return text
 }
@@ -507,7 +496,8 @@ func (l *lobby) find(words string) tea.Cmd {
 	return l.hub.Fail(strs.Count(len(named), "room") + " are called " + words + ". Open the one you mean from the list.")
 }
 
-// Runs words of /rooms and shows what they answered on a page of their own over the list, which is read again
+// command runs /rooms arguments and reads the list again. Output shows on its own page over the list. A command that fails with a one-line
+// output, or that succeeds without output, reports through a toast instead of a page.
 func (l *lobby) command(words string) tea.Cmd {
 	first, _, _ := strings.Cut(words, " ")
 	title := "/rooms " + first
@@ -516,11 +506,21 @@ func (l *lobby) command(words string) tea.Cmd {
 		return l.d.service.Command(l.d.kit.Env.Ctx, &roomsv1.CommandRequest{Words: words, Session: l.chat})
 	}, func(ran *roomsv1.CommandResponse) tea.Cmd {
 		l.hub.Quiet()
-		lines := strings.Split(cmp.Or(strings.TrimRight(ran.GetOutput(), "\n"), "It answered nothing."), "\n")
-		page := cards.NewPage(l.d.kit.Env, cards.PageSpec{Title: title, Key: "rooms.output", Lines: func(int) []string { return lines }})
-		cmds := []tea.Cmd{l.hub.Push(page), l.load(nil)}
-		if !ran.GetOk() {
-			cmds = append(cmds, l.hub.Fail(cmp.Or(strs.Last(ran.GetOutput()), "That did not work.")))
+		output := strings.TrimSpace(ran.GetOutput())
+		page := func() tea.Cmd {
+			lines := strings.Split(output, "\n")
+			return l.hub.Push(cards.NewPage(l.d.kit.Env, cards.PageSpec{Title: title, Key: "rooms.output", Lines: func(int) []string { return lines }}))
+		}
+		cmds := []tea.Cmd{l.load(nil)}
+		switch {
+		case !ran.GetOk() && !strings.Contains(output, "\n"):
+			cmds = append(cmds, l.hub.Fail(cmp.Or(strs.Full(output), title+" failed.")))
+		case !ran.GetOk():
+			cmds = append(cmds, page(), l.hub.Fail(title+" failed."))
+		case output == "":
+			cmds = append(cmds, l.hub.Done("Ran "+title+"."))
+		default:
+			cmds = append(cmds, page())
 		}
 		return tea.Batch(cmds...)
 	})

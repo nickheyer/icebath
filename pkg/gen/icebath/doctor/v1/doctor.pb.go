@@ -272,7 +272,7 @@ type Finding struct {
 	Repairable bool `protobuf:"varint,5,opt,name=repairable,proto3" json:"repairable,omitempty"`
 	// Name of the finding across icebath, its check and its own name after a slash, which a dismissal or a repair of it alone names
 	Ref string `protobuf:"bytes,6,opt,name=ref,proto3" json:"ref,omitempty"`
-	// The person accepts it as it is, and no report counts it
+	// The user accepts it as it is, and no report counts it
 	Dismissed     bool `protobuf:"varint,7,opt,name=dismissed,proto3" json:"dismissed,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -492,7 +492,7 @@ func (x *Result) GetTook() int64 {
 	return 0
 }
 
-// What a run came to, the findings the person dismissed counted apart
+// What a run came to, the findings the user dismissed counted apart
 type Summary struct {
 	state    protoimpl.MessageState `protogen:"open.v1"`
 	Checks   int32                  `protobuf:"varint,1,opt,name=checks,proto3" json:"checks,omitempty"`
@@ -625,7 +625,7 @@ type ChecksRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Profile whose checks are listed, the one in use when empty
 	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	// Areas, names of checks or the starts of names before a dot, any of them; every check when none
+	// Areas, names of checks or the starts of names before a dot, any of them. Every check when none
 	Only []string `protobuf:"bytes,2,rep,name=only,proto3" json:"only,omitempty"`
 	// Live checks are listed too
 	Live bool `protobuf:"varint,3,opt,name=live,proto3" json:"live,omitempty"`
@@ -751,7 +751,7 @@ type RunRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Profile checked, the one in use when empty
 	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	// Areas, names of checks or the starts of names before a dot, any of them; every check when none
+	// Areas, names of checks or the starts of names before a dot, any of them. Every check when none
 	Only []string `protobuf:"bytes,2,rep,name=only,proto3" json:"only,omitempty"`
 	// Live checks run too
 	Live bool `protobuf:"varint,3,opt,name=live,proto3" json:"live,omitempty"`

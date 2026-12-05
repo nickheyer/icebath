@@ -60,7 +60,7 @@ func TestPackRefusals(t *testing.T) {
 		{"no name", entry, "Line 1: The pack p.yaml has no name"},
 		{"no plugins", "name: p\n", "has no extensions"},
 		{"empty plugins", "name: p\nplugins: []\n", "Line 2: The pack p.yaml has no extensions under plugins"},
-		{"plugins no list", "name: p\nplugins: {repo: o/r}\n", "plugins in the pack p.yaml must be a list"},
+		{"plugins not a list", "name: p\nplugins: {repo: o/r}\n", "plugins in the pack p.yaml must be a list"},
 		{"unknown key", "name: p\ncolour: red\n" + entry, "Line 2: The pack p.yaml has the key colour at its top, which no pack takes there"},
 		{"unknown entry key", "name: p\nplugins:\n  - {repo: o/r, ref: " + pinA + ", branch: main}\n",
 			"has the key branch in the extension o/r, which no pack takes there"},
@@ -76,7 +76,7 @@ func TestPackRefusals(t *testing.T) {
 		{"both repo and source", "name: p\nplugins:\n  - {repo: o/r, source: o/s, ref: " + pinA + "}\n", "has both repo and source"},
 		{"empty subdir", "name: p\nplugins:\n  - {repo: o/r, ref: " + pinA + ", subdir: /}\n", "has an empty subdir"},
 		{"subdir with a name", "name: p\nplugins:\n  - {name: x, ref: " + pinA + ", subdir: a}\n", "has a subdir but no repository"},
-		{"seed no mapping", "name: p\n" + entry + "config:\n  tts: loud\n", "must map keys to values"},
+		{"seed not a mapping", "name: p\n" + entry + "config:\n  tts: loud\n", "must map keys to values"},
 		{"seed key no text", "name: p\n" + entry + "config:\n  tts:\n    1: x\n", "have a key 1 that is not text"},
 		{"reserved grant", "name: p\n" + entry + "config:\n  tts:\n    granted_capabilities: [tools]\n", "sets granted_capabilities of tts, which is reserved"},
 		{"reserved allow", "name: p\n" + entry + "config:\n  tts:\n    profiles: [{allow_tool_override: true}]\n", "sets profiles.allow_tool_override of tts, which is reserved"},
@@ -85,7 +85,7 @@ func TestPackRefusals(t *testing.T) {
 		{"secret key below", "name: p\n" + entry + "config:\n  tts:\n    settings: {MY_TOKEN: x}\n", "sets settings.MY_TOKEN of tts, whose name says it holds a secret"},
 		{"secret value", "name: p\n" + entry + "config:\n  tts:\n    voice: ghp_abcdefghij0123456789\n", "seeds voice for tts with a value that looks like a secret"},
 		{"secret value in an address", "name: p\n" + entry + "config:\n  db:\n    hosts: ['postgres://app:hunter2@db.example.com/app']\n", "seeds hosts for db with a value that looks like a secret"},
-		{"skills no list", "name: p\n" + entry + "skills: docker\n", "skills in the pack p.yaml must be a list"},
+		{"skills not a list", "name: p\n" + entry + "skills: docker\n", "skills in the pack p.yaml must be a list"},
 		{"key given twice", "name: p\nname: q\n" + entry, "Line 2: The pack p.yaml gives name twice at its top."},
 	}
 	for _, c := range cases {

@@ -51,7 +51,7 @@ var (
 type WebServiceClient interface {
 	// Web backends of a profile and how each of them stands
 	List(context.Context, *v1.ListRequest) (*v1.ListResponse, error)
-	// Chooses what a backend is used for and its plan, clearing what the choice replaces, and says what is in use for what now; no backend
+	// Chooses what a backend is used for and its plan, clearing what the choice replaces, and says what is in use for what now. No backend
 	// leaves every choice to Automatic
 	Choose(context.Context, *v1.ChooseRequest) (*v1.ChooseResponse, error)
 }
@@ -66,7 +66,7 @@ func NewWebServiceClient(client *connect.Client) WebServiceClient {
 type WebServiceHandler interface {
 	// Web backends of a profile and how each of them stands
 	List(context.Context, *v1.ListRequest) (*v1.ListResponse, error)
-	// Chooses what a backend is used for and its plan, clearing what the choice replaces, and says what is in use for what now; no backend
+	// Chooses what a backend is used for and its plan, clearing what the choice replaces, and says what is in use for what now. No backend
 	// leaves every choice to Automatic
 	Choose(context.Context, *v1.ChooseRequest) (*v1.ChooseResponse, error)
 }

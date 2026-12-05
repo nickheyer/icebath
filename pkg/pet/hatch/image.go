@@ -16,6 +16,9 @@ import (
 // A box of pixels as its left, top, right and bottom edges, the right and bottom ones past it
 type Box [4]int
 
+// boxArea returns the pixels a box covers.
+func boxArea(b Box) int { return max(b[2]-b[0], 0) * max(b[3]-b[1], 0) }
+
 // Transparent picture of the size
 func blank(w, h int) *image.NRGBA { return image.NewNRGBA(image.Rect(0, 0, w, h)) }
 

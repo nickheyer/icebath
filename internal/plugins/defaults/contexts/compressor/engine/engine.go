@@ -63,7 +63,8 @@ type settings struct {
 	micro           bool
 	microEvery      int
 	microDefrag     int
-	autoraise       bool
+	providerStart   bool
+	startNotice     bool
 	checkpoint      bool
 }
 
@@ -86,7 +87,8 @@ func read(cfg *config.Config) settings {
 		micro:           cfg.GetBool(contextsconfig.MicroCompact),
 		microEvery:      cfg.GetInt(contextsconfig.MicroEveryNTurns),
 		microDefrag:     cfg.GetInt(contextsconfig.MicroDefragTokens),
-		autoraise:       cfg.GetBool(contextsconfig.CodexAutoraise),
+		providerStart:   cfg.GetBool(contextsconfig.ProviderStart),
+		startNotice:     cfg.GetBool(contextsconfig.ProviderStartNotice),
 		checkpoint:      cfg.GetBool(contextsconfig.CheckpointRequired),
 	}
 	if s.tailMode != contextsconfig.TailLegacy {
@@ -126,6 +128,10 @@ type compressor struct {
 	bound   bool
 	window  int
 	reserve int
+	// start is the window share that the model's provider declares, which replaces the Start at setting. announced is the Provider start
+	// change that this engine last checked against the profile's notices.
+	start     provider.StartShare
+	announced startChange
 
 	// Trigger share after the per model table, then after the floor of small windows, and the trigger and budgets in tokens
 	basePercent float64
@@ -193,8 +199,6 @@ type compressor struct {
 	// Whether the summarising model was checked to take what the trigger lets through, and the last thing told of it
 	feasible bool
 	told     string
-	// Trigger share the setting gave and the one a capped Codex model raised it to, zero when none was raised
-	autoraised [2]float64
 
 	env *contexts.Env
 	// The counter of the bound session, a counterHolder
@@ -218,9 +222,10 @@ func (c *compressor) Bind(env *contexts.Env) {
 	if changed {
 		c.auxCeiling, c.feasible = 0, false
 	}
-	if !c.bound || changed || env.Window != c.window || env.Reserve != c.reserve || !sameSettings(s, c.s) {
-		c.s, c.route, c.window, c.reserve = s, env.Route, env.Window, env.Reserve
+	if !c.bound || changed || env.Window != c.window || env.Reserve != c.reserve || env.StartShare != c.start || !sameSettings(s, c.s) {
+		c.s, c.route, c.window, c.reserve, c.start = s, env.Route, env.Window, env.Reserve, env.StartShare
 		c.rebudget()
+		c.announce()
 	}
 	if changed {
 		c.lastPrompt, c.lastCompletion = 0, 0
@@ -267,16 +272,9 @@ func routeKey(route provider.Route) string {
 
 // Derives the trigger and the budgets from the window, the model's share and the caps
 func (c *compressor) rebudget() {
-	c.autoraised = [2]float64{}
-	c.basePercent = c.modelPercent()
+	c.basePercent = c.sharePercent(true)
 	c.percent = effectivePercent(c.window, c.basePercent)
-	c.threshold = thresholdTokens(c.window, c.percent, c.reserve)
-	if limit := c.cap(); limit > 0 && limit < c.threshold {
-		c.threshold = limit
-	}
-	if c.auxCeiling > 0 && c.auxCeiling < c.threshold {
-		c.threshold = c.auxCeiling
-	}
+	c.threshold = c.triggerAt(c.basePercent)
 	c.tailBudget = c.computeTailBudget()
 	c.maxSummary = min(int(float64(c.window)*0.05), summaryTokensCeiling)
 	c.logInit()
@@ -288,22 +286,6 @@ func (c *compressor) cap() int {
 		return 0
 	}
 	return min(c.s.thresholdTokens, c.window)
-}
-
-// Share of the window the session's model triggers at: the per model table, otherwise the model's own when it has one, otherwise the
-// setting
-func (c *compressor) modelPercent() float64 {
-	percent := c.s.threshold
-	if own, ok := modelThreshold(c.route, c.s.autoraise); ok {
-		raising := codexAutoraised(c.route) || codexSpark(c.route)
-		if !raising || own > percent+1e-9 {
-			percent = own
-		}
-		if raising && own > c.s.threshold+1e-9 {
-			c.autoraised = [2]float64{c.s.threshold, own}
-		}
-	}
-	return resolveModelThreshold(c.route.Model, c.s.modelThresholds, percent, c.route.Provider)
 }
 
 func (c *compressor) logInit() {
@@ -515,8 +497,11 @@ func (c *compressor) Status() contexts.Status {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	status := contexts.Status{Prompt: max(c.lastPrompt, 0), Window: c.window, Threshold: c.threshold, Percent: c.percent, Compressions: c.compressions,
-		Savings: c.savings, Measured: c.lastPrompt > 0, Blocked: c.blockReasonQuiet(), Raised: c.autoraised, Awaiting: c.awaitingReal, After: c.roughAfter,
+		Savings: c.savings, Measured: c.lastPrompt > 0, Blocked: c.blockReasonQuiet(), Awaiting: c.awaitingReal, After: c.roughAfter,
 		Target: c.s.targetRatio}
+	if without, ok := c.moved(); ok {
+		status.Lines = append(status.Lines, fmt.Sprintf("Provider start: %s tokens instead of %s", strs.Thousands(c.threshold), strs.Thousands(without)))
+	}
 	if c.s.micro && c.micro.passes > 0 {
 		status.Lines = append(status.Lines, fmt.Sprintf("Running summary: %s, about %s tokens saved", strs.Count(c.micro.passes, "pass"),
 			strs.Thousands(c.micro.saved)))

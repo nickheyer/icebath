@@ -36,7 +36,7 @@ func (specs) Specs() []provider.Spec {
 		RefreshNotice:      refreshNotice,
 		DisplayName:        githubcopilotconfig.CopilotTitle,
 		Rank:               5,
-		Description:        "Models of your GitHub Copilot plan, by GitHub sign-in or token",
+		Description:        "Your Copilot plan's models, with a GitHub sign-in or token",
 		Account: []config.Setting{{Key: providerconfig.APIKeyField, Title: "GitHub token", About: "Your GitHub token for an account with Copilot.",
 			Help: "A GitHub token starts with gho_, github_pat_ or ghu_.", Default: "", Secret: true}},
 		BaseURL:                   base,

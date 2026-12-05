@@ -45,8 +45,8 @@ func (a *Agent) Background(ctx context.Context, id, prompt string) (string, erro
 			return "", err
 		}
 	}
-	shown := steerPreview(prompt)
-	request := runs.Request{Profile: r.profileName(), Source: backgroundSource, Origin: id, Parent: id, Title: "Background: " + steerPreview(prompt),
+	shown := strs.Line(prompt)
+	request := runs.Request{Profile: r.profileName(), Source: backgroundSource, Origin: id, Parent: id, Title: "Background: " + strs.Line(prompt),
 		Directory: session.GetDirectory(), Text: prompt, Model: route.Model, Provider: route.Provider, Effort: effort, Speed: speed, Unattended: true}
 	// The task counts among those the session runs from before it is handed on, as it may end before the hand-over returns
 	a.backgrounding(r, 1)

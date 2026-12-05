@@ -151,8 +151,8 @@ func localFolder(source string) (string, bool) {
 	return filepath.Clean(expanded), filepath.IsAbs(expanded)
 }
 
-// Clones a repository into a folder beside the staging one, then copies its folder of the extension into the staging folder, the commit it
-// is at kept. A commit asked for is checked out and must be the one the clone ends at
+// clone clones a repository into a folder beside the staging folder, then copies the extension's folder into the staging folder and
+// records the clone's commit. A requested commit is checked out and must be the commit the clone ends at.
 func (h *Extensions) clone(ctx context.Context, cfg *config.Config, r *review, address, ref, commit, subdir string) error {
 	limit := cfg.GetDuration(extensionsconfig.DownloadLimit)
 	work := r.staged + ".clone"
@@ -173,7 +173,7 @@ func (h *Extensions) clone(ctx context.Context, cfg *config.Config, r *review, a
 		return fmt.Errorf("Couldn't download %s: %w", address, err)
 	}
 	if result.Code != 0 {
-		return fmt.Errorf("Couldn't download %s: %s", address, firstLine(cmp.Or(result.Stderr, result.Stdout)))
+		return fmt.Errorf("Couldn't download %s: %s", address, strings.TrimSpace(cmp.Or(result.Stderr, result.Stdout)))
 	}
 	env := git.Env(ctx, base)
 	if commit != "" {
@@ -197,11 +197,6 @@ func (h *Extensions) clone(ctx context.Context, cfg *config.Config, r *review, a
 		}
 	}
 	return copyFolder(root, r.staged)
-}
-
-func firstLine(text string) string {
-	line, _, _ := strings.Cut(strings.TrimSpace(text), "\n")
-	return strings.TrimSpace(line)
 }
 
 // Registrant that reads what the folder of an extension brings for it as the extension is inspected to be installed or updated, such as
@@ -258,7 +253,7 @@ func (h *Extensions) examine(ctx context.Context, cfg *config.Config, r *review,
 			_, err = theme.Parse(styleName(file), data)
 		}
 		if err != nil {
-			return fmt.Errorf("The style %s of %s can't be used: %w", file, manifest.Name, err)
+			return fmt.Errorf("The style %s in %s can't be used: %w", file, manifest.Name, err)
 		}
 	}
 	notes, err := h.Examine(cfg, manifest, r.staged)
@@ -382,9 +377,9 @@ func (h *Extensions) Install(ctx context.Context, cfg *config.Config, token stri
 	return e, nil
 }
 
-// Builds an extension of Go source into its entry with the Go toolchain the package manager installs: a program for this computer, or a
-// module for runtime wasm, in the environment of a command of the profile. The toolchain runs in a process tree of its own, which ends
-// whole when the build runs out of time and with icebath however icebath ends
+// build compiles an extension's Go source into its entry with the Go toolchain the package manager installs: a program for this computer,
+// or a module for runtime wasm, in a profile command's environment. The toolchain runs in its own process tree, which ends entirely when
+// the build times out, and whenever icebath ends.
 func (h *Extensions) build(ctx context.Context, cfg *config.Config, dir string, m *Manifest) error {
 	ctx, cancel := context.WithTimeout(ctx, cfg.GetDuration(extensionsconfig.DownloadLimit))
 	defer cancel()
@@ -419,7 +414,7 @@ func (h *Extensions) build(ctx context.Context, cfg *config.Config, dir string, 
 	case ctx.Err() != nil:
 		return ctx.Err()
 	case code != 0:
-		return fmt.Errorf("Couldn't build %s from its source: %s", m.Name, firstLine(cmp.Or(out.String(), fmt.Sprintf("Go exited with code %d.", code))))
+		return fmt.Errorf("Couldn't build %s from its source: %s", m.Name, strings.TrimSpace(cmp.Or(out.String(), fmt.Sprintf("Go exited with code %d.", code))))
 	}
 	return nil
 }

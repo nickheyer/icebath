@@ -40,8 +40,8 @@ const (
 // Largest post of the platform's that is read
 const maxPost = 4 << 20
 
-// Codes the platform refuses a socket with that no later try mends: an app that may not open one, a secret it does not take, and more
-// sockets open than the app may have
+// refused maps the platform's permanent socket refusal codes to their causes: the app is not allowed to open a socket, its secret is
+// rejected, or the app has too many open sockets.
 var refused = map[int]string{
 	403:        "the app may not open a connection. Turn on receiving events through a long connection in the developer console",
 	514:        "the platform does not take the app's id and secret",

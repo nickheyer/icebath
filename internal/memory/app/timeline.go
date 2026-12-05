@@ -21,9 +21,6 @@ import (
 // Keymap context of the views of the journey, whose own keys go between its timeline and its list
 const journeyContext = "journey"
 
-// Events of a stretch its lines under the timeline name at most, the rest counted
-const stretchShown = 6
-
 // Color of a kind of what happened on the timeline, in the theme
 func happeningColor(kind string) func(t theme.Theme) color.Color {
 	return func(t theme.Theme) color.Color {
@@ -39,8 +36,8 @@ func happeningColor(kind string) func(t theme.Theme) color.Color {
 	}
 }
 
-// The timeline of the journey: what happened along the way, a row for each day, week, month or year that fits, the cursor on a stretch
-// showing what happened in it and opening it to read each thing
+// timeline returns the journey's timeline: what happened, with a row for each day, week, month or year that fits. The cursor on a stretch
+// shows every event in it and opens it to read each one.
 func (p *journeyPage) timeline() *cards.Chart {
 	var series []cards.ChartSeries
 	for _, kind := range memory.Happenings() {
@@ -56,10 +53,8 @@ func (p *journeyPage) timeline() *cards.Chart {
 		Moments: p.moments,
 		Intro:   p.intro,
 		Detail:  p.stretchLines,
-		Empty: func() string {
-			return tui.Waiting(p.loaded, p.err, "Nothing yet. What the agent learns shows here as it learns: the notes it writes, the skills it "+
-				"writes and changes, and the curator's work.")
-		},
+		Facts:   p.stretchFacts,
+		Empty:   func() string { return tui.Waiting(p.loaded, p.err, "No skills or notes yet.") },
 		Primary: "hub.use",
 		Actions: map[string]func(*cards.Chart, render.Stretch) tea.Cmd{
 			"hub.use":      func(_ *cards.Chart, s render.Stretch) tea.Cmd { return p.openStretch(s) },
@@ -97,7 +92,7 @@ func (p *journeyPage) moments() []render.Moment {
 	return out
 }
 
-// Events of the journey read last that the stretch holds, oldest first
+// eventsOf returns the stretch's events from the current journey, oldest first.
 func (p *journeyPage) eventsOf(s render.Stretch) []*memoryv1.JourneyEvent {
 	events := p.state.GetEvents()
 	var out []*memoryv1.JourneyEvent
@@ -109,7 +104,7 @@ func (p *journeyPage) eventsOf(s render.Stretch) []*memoryv1.JourneyEvent {
 	return out
 }
 
-// What happened in the stretch under the cursor, as lines under the timeline: how much of each kind, then the first of them
+// stretchLines returns the lines under the timeline about the stretch under the cursor: its label and how much of each kind happened in it.
 func (p *journeyPage) stretchLines(s render.Stretch) []string {
 	t := p.kit.Env.Theme
 	var counts []string
@@ -118,18 +113,21 @@ func (p *journeyPage) stretchLines(s render.Stretch) []string {
 			counts = append(counts, strconv.Itoa(s.Counts[i])+" "+strings.ToLower(memory.HappeningTitle(kind)))
 		}
 	}
-	lines := []string{render.Heading(s.Label, t) + render.Dim(": "+strs.And(counts)+".", t)}
-	events := p.eventsOf(s)
-	for _, event := range events[:min(stretchShown, len(events))] {
-		lines = append(lines, render.Dim(render.When(event.GetAt().AsTime()), t)+"  "+event.GetName()+render.Dim("  "+event.GetWhat(), t))
-	}
-	if rest := len(events) - stretchShown; rest > 0 {
-		lines = append(lines, render.Dim("And "+strconv.Itoa(rest)+" more.", t))
-	}
-	return lines
+	return []string{render.Heading(s.Label, t), render.Dim(strs.Capital(strs.And(counts))+".", t)}
 }
 
-// Opens the stretch: what happened in it, each thing read where the journey still holds what it happened to
+// stretchFacts returns every event in the stretch under the cursor, each by its time.
+func (p *journeyPage) stretchFacts(s render.Stretch) []render.Fact {
+	t := p.kit.Env.Theme
+	events := p.eventsOf(s)
+	facts := make([]render.Fact, 0, len(events))
+	for _, event := range events {
+		facts = append(facts, render.Fact{Label: render.When(event.GetAt().AsTime()), Value: event.GetName() + render.Dim(" · "+event.GetWhat(), t)})
+	}
+	return facts
+}
+
+// openStretch opens the stretch's page: each event in it, readable where the journey still has the item it happened to.
 func (p *journeyPage) openStretch(s render.Stretch) tea.Cmd {
 	events := p.eventsOf(s)
 	if len(events) == 0 {
@@ -162,7 +160,7 @@ func (p *journeyPage) openStretch(s render.Stretch) tea.Cmd {
 				if node := p.nodeOf(events[i]); node != nil {
 					return p.read(node)
 				}
-				return p.hub.Done(events[i].GetName() + " is no longer among what the agent learned, so there is nothing to read.")
+				return p.hub.Say(events[i].GetName()+" was not opened because the agent no longer has it.", cards.NoteInfo)
 			},
 		},
 	})

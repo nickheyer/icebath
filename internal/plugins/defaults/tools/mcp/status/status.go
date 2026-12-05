@@ -40,7 +40,7 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 			failed++
 		}
 	}
-	row := status.Row{Label: "MCP servers", Value: strs.Number(float64(connected)) + " connected of " + strs.Count(on, "server") + " on",
+	row := status.Row{Label: "MCP servers", Value: strs.Number(float64(connected)) + " connected out of " + strs.Count(on, "enabled server"),
 		Mark: status.Good}
 	if failed > 0 {
 		row.Value += ", " + strs.Number(float64(failed)) + " failed"

@@ -171,8 +171,8 @@ type reaction struct {
 	Channel string `json:"channel_id"`
 }
 
-// Signs the bot in, reads how long a post may be on the server, takes the posts of the server on a port of its own where the profile
-// names one, and opens the server's socket, kept open until the connection ends
+// connect signs the bot in, reads the server's post length limit, accepts the server's posts on the bot's own port when the profile sets an
+// actions listener, and opens the server's socket, which stays open until the connection ends
 func connect(ctx context.Context, link *gateway.Link) (gateway.Connection, error) {
 	b := &bot{link: link, base: server(link.Config), token: strings.TrimSpace(link.Config.GetString(mattermostconfig.Token)),
 		client: link.Client(0), people: map[string]known{}, tokens: map[string]bool{}, answers: map[string]string{},

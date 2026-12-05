@@ -102,7 +102,7 @@ func (s *service) writeProvider(cfg *config.Config, key string, value any) (bool
 		}
 		// A key names a model and then at most one of the limits it takes, so more parts are the pieces of a name with dots in it
 		if len(at.rest) > 2 || len(at.rest) == 2 && !slices.Contains(timeoutFields, at.rest[1]) {
-			return false, fmt.Errorf("%s Set its time limits on the page of %s in /providers, under Advanced › Limits by model.", dottedModel,
+			return false, fmt.Errorf("%s Set that model's timeouts in /providers, on the %s page under Advanced › Model timeouts.", dottedModel,
 				instance.Label())
 		}
 		if value != nil && !timed(cfg, instance, at.rest[0]) {
@@ -174,7 +174,7 @@ func (s *service) renameProvider(cfg *config.Config, key, to string) (bool, erro
 		}
 		return false, nil
 	case at.setting == providerconfig.ModelTimeouts && len(at.rest) > 1 && (len(at.rest) > 2 || !slices.Contains(timeoutFields, at.rest[1])):
-		return false, fmt.Errorf("%s Rename its time limits on the page of %s in /providers, under Advanced › Limits by model.", dottedModel,
+		return false, fmt.Errorf("%s Rename that model's timeouts in /providers, on the %s page under Advanced › Model timeouts.", dottedModel,
 			instance.Label())
 	case len(at.rest) == 1:
 		return false, nil
@@ -461,7 +461,7 @@ func (s *service) checkLimits(cfg *config.Config, key string, value any) error {
 		}
 		table, ok := value.(map[string]any)
 		if !ok {
-			return fmt.Errorf("Limits and abilities of %s are set for each of its models.", parts[0])
+			return fmt.Errorf("%s limits and abilities are set per model.", parts[0])
 		}
 		for _, model := range slices.Sorted(maps.Keys(table)) {
 			if err := checkEntry(model, table[model]); err != nil {
@@ -497,7 +497,7 @@ func (s *service) checkLimits(cfg *config.Config, key string, value any) error {
 func checkEntry(model string, value any) error {
 	entry, ok := value.(map[string]any)
 	if !ok {
-		return fmt.Errorf("The limits of %s are a set of named values: %s.", model, strings.Join(overrideFields, ", "))
+		return fmt.Errorf("%s limits are a set of named values: %s.", model, strings.Join(overrideFields, ", "))
 	}
 	for _, field := range slices.Sorted(maps.Keys(entry)) {
 		if err := checkField(field, entry[field]); err != nil {

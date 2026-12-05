@@ -22,7 +22,7 @@ func Register(registry *sessions.Registry) {
 	registry.Register(registrant{})
 }
 
-// Keeps no sessions of its own, only imports those of Claude Code
+// Stores returns nil: the importer does not store any sessions and only imports Claude Code's sessions.
 func (registrant) Stores() map[string]sessions.Store { return nil }
 
 func (registrant) Importers() []sessions.Importer {

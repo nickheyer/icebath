@@ -613,8 +613,8 @@ func (e *editor) list(ctx context.Context, request acp.ListSessionsRequest) (any
 	return out, nil
 }
 
-// Starts a session that holds what the one named holds so far, for the editor to go another way in. A fork the editor hands no MCP
-// servers keeps those it handed the session it came from
+// fork starts a session with the named session's history so far, so the editor can branch from it. When the editor does not give the
+// fork any MCP servers, the fork reuses the MCP servers that the editor gave the source session.
 func (e *editor) fork(ctx context.Context, request acp.SessionRequest) (any, error) {
 	store, err := e.store()
 	if err != nil {

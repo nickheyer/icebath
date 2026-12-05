@@ -30,7 +30,7 @@ const (
 // Longest a cleanup a reply's end starts may take
 const runLimit = 10 * time.Minute
 
-// A path written as Windows writes one from its drive
+// drivePath matches a Windows path that starts with a drive letter
 var drivePath = regexp.MustCompile(`^[A-Za-z]:[\\/]`)
 
 // One call as its two hook points name it: whose it is, and its id

@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"fmt"
+	"path/filepath"
 	"slices"
 	"strings"
 
@@ -130,7 +131,7 @@ func (m *Migrate) source(name string) (Source, error) {
 	if name == "" {
 		return Source{}, fmt.Errorf("Give the program to import: %s.", strs.Or(names))
 	}
-	return Source{}, fmt.Errorf("icebath brings in no program named %s. It knows %s.", name, strs.Or(names))
+	return Source{}, fmt.Errorf("icebath can't bring in a program named %s. It knows %s.", name, strs.Or(names))
 }
 
 // Finds where the ask reads: the place it names, the reply it pasted, otherwise the first place the source finds
@@ -149,14 +150,14 @@ func place(source Source, cfg *config.Config, ask Ask) (Place, error) {
 		if !fsx.Exists(path) {
 			return Place{}, fmt.Errorf("There is nothing at %s.", ask.Place)
 		}
-		return Place{Path: path, Label: fsx.Tilde(path)}, nil
+		return Place{Path: path, Label: filepath.Clean(path)}, nil
 	}
 	if len(found) == 0 {
 		if source.Pasted {
 			return Place{}, fmt.Errorf("No %s export was found on this computer. Get one by giving it the prompt from /migrate prompt %s, then "+
 				"paste its reply on the Migrate page or save it in Downloads.", source.Title, source.Name)
 		}
-		return Place{}, fmt.Errorf("No setup of %s was found on this computer.", source.Title)
+		return Place{}, fmt.Errorf("No %s setup was found on this computer.", source.Title)
 	}
 	return found[0], nil
 }

@@ -173,8 +173,8 @@ func (s *service) changed(ctx context.Context, cfg *config.Config, archived bool
 	return &projectsv1.ChangeResponse{List: list, Project: id, Message: message, Folder: folder}, nil
 }
 
-// Settings of the profile a request names, otherwise of the terminal it came from, otherwise the one in use, once the session it names,
-// when it names one, is found to be one of that profile's
+// profile returns the settings for the request's profile, otherwise the terminal's profile, otherwise the active profile. When the request
+// has a session, the session must belong to that profile
 func (s *service) profile(ctx context.Context, name, session string) (*config.Config, error) {
 	cfg, err := server.Profile(ctx, s.config, name)
 	if err != nil {
@@ -223,7 +223,7 @@ func (s *service) Create(ctx context.Context, request *projectsv1.CreateRequest)
 		if err := s.projects.Use(cfg, made.ID); err != nil {
 			said = append(said, unused(cfg.Profile(), err))
 		} else {
-			said = append(said, fmt.Sprintf("New sessions of %s start in it.", cfg.Profile()))
+			said = append(said, fmt.Sprintf("New sessions on the %s profile start in it.", cfg.Profile()))
 		}
 		if request.GetSession() != "" {
 			entered, err := s.verbs.enter(ctx, cfg, request.GetSession(), made)

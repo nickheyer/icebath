@@ -15,6 +15,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 	"github.com/nickheyer/icebath/v2/pkg/term"
 	"github.com/nickheyer/icebath/v2/pkg/ui/clip"
 	"github.com/nickheyer/icebath/v2/pkg/ui/field"
@@ -45,7 +46,7 @@ const (
 	termRows = 24
 )
 
-// Window running a shell on a pseudo terminal, every key going to it while the window keys still reach the manager
+// Terminal is a window that runs a shell on a pseudo terminal. Every key goes to the shell, while the window keys still reach the manager.
 type Terminal struct {
 	env   *Env
 	id    int
@@ -53,14 +54,33 @@ type Terminal struct {
 	err   error
 	dir   string
 	title string
+	// titles has the title forms as last made, for the program's title and the window's language at that time
+	titles     []string
+	titlesFor  string
+	titlesLang uint64
 	// Rows scrolled back into the scrollback, zero for the live screen
 	scroll int
 	// How the steps of the mouse wheel over the window have come, which how far the next scrolls goes by. nil before the first
 	turns *wheel.Wheel
 	// Rows ever scrolled out as of the last frame, so the view keeps its place while output flows
-	scrolled  uint64
-	sel       *term.Selection
-	drag      bool
+	scrolled uint64
+	sel      *term.Selection
+	drag     bool
+	// grip is the scrollbar's pointer state: the part under the pointer and the thumb held through a drag. bars has the scrollbar's cells
+	// as last drawn, with the scrollbar and the look at that drawing.
+	grip Grip
+	bars struct {
+		ok   bool
+		at   Scrollbar
+		look look
+		col  []string
+	}
+	// paneW and paneH are the size of the window's content at the last paint: the program's columns and the scrollbar's rail, and the
+	// program's rows plus a foot band's rows with the blank rows above it.
+	paneW int
+	paneH int
+	// notes is the notice band's last layout (the question, or how the program ended)
+	notes     noticeShot
 	clicks    int
 	clickAt   time.Time
 	clickPos  term.Pos
@@ -208,17 +228,31 @@ func NewTerminalArgv(env *Env, id int, dir string, argv []string) *Terminal {
 // The program in the terminal lays out its own screen, which a window drawn right to left keeps as the program drew it
 func (t *Terminal) KeepsOrder() bool { return true }
 
-func (t *Terminal) Title() string {
-	if t.title != "" {
-		return render.Truncate(t.title, 40, t.env.Theme)
+// Title returns the terminal's full title: the title that its program set, otherwise its command line, otherwise its number.
+func (t *Terminal) Title() string { return t.Titles()[0] }
+
+// Titles returns the terminal's title forms, longest first (wm.Titled): the title that its program set or its full command line, then the
+// program's name alone, then the terminal's number, so the frame shows the longest form that fits whole. The forms are made again only
+// after the program set another title or the window's language changed.
+func (t *Terminal) Titles() []string {
+	if t.titles != nil && t.titlesFor == t.title && t.titlesLang == lang.Version() {
+		return t.titles
 	}
-	if len(t.argv) > 0 {
-		return render.Truncate(filepath.Base(t.argv[0])+" "+strings.Join(t.argv[1:], " "), 40, t.env.Theme)
+	var forms []string
+	switch {
+	case t.title != "":
+		forms = append(forms, strs.Line(t.title))
+	case len(t.argv) > 0:
+		name := filepath.Base(t.argv[0])
+		forms = append(forms, strs.Line(name+" "+strings.Join(t.argv[1:], " ")), name)
+	case t.line != "":
+		first, _, _ := strings.Cut(t.line, " ")
+		forms = append(forms, strs.Line(t.line), filepath.Base(first))
 	}
-	if t.line != "" {
-		return render.Truncate(t.line, 40, t.env.Theme)
-	}
-	return lang.T("Terminal %s", lang.Window().Number(t.id))
+	forms = append(forms, lang.T("Terminal %s", lang.Window().Number(t.id)))
+	forms = slices.Compact(slices.DeleteFunc(forms, func(form string) bool { return form == "" }))
+	t.titles, t.titlesFor, t.titlesLang = forms, t.title, lang.Version()
+	return forms
 }
 
 func (t *Terminal) Glyph() string       { return t.env.Theme.Glyphs.Terminal }
@@ -806,7 +840,7 @@ func (t *Terminal) drain() tea.Cmd {
 			if ev.Body != "" {
 				text += ": " + ev.Body
 			}
-			cmds = append(cmds, wm.Notify(render.Truncate(text, 80, t.env.Theme), wm.Info))
+			cmds = append(cmds, wm.Notify(text, wm.Info))
 			if !t.focused {
 				cmds = append(cmds, wm.RequestAttention(t, wm.Pulse))
 			}
@@ -1037,9 +1071,10 @@ func (t *Terminal) copy() tea.Cmd {
 	return tea.Batch(clip.Copy(text), wm.Notify(lang.N(n, "Copied %d line.", "Copied %d lines.", n), wm.Success))
 }
 
-// Position of a content cell in absolute rows, a cell in the scrollbar's rail taken as the program's last column
+// posAt returns a content cell's position in absolute rows: a rail cell counts as the program's last column, and a cell in a foot band's
+// rows as the program's last row.
 func (t *Terminal) posAt(x, y int) term.Pos {
-	return term.Pos{Row: t.top() + uint64(max(y, 0)), Col: min(max(x, 0), max(t.w-1, 0))}
+	return term.Pos{Row: t.top() + uint64(min(max(y, 0), max(t.h-1, 0))), Col: min(max(x, 0), max(t.w-1, 0))}
 }
 
 // Pointer event as the emulator encodes it
@@ -1052,8 +1087,8 @@ func (t *Terminal) track(mo tea.Mouse, kind term.MouseKind) bool {
 	if !t.live() || t.scroll > 0 {
 		return false
 	}
-	// A cell in the scrollbar's rail reaches the program as its last column
-	mo.X = min(mo.X, max(t.w-1, 0))
+	// A cell in the scrollbar's rail reaches the program as its last column, and a cell in a band's rows at the foot as its last row
+	mo.X, mo.Y = min(mo.X, max(t.w-1, 0)), min(mo.Y, max(t.h-1, 0))
 	b, ok := t.sess.Emu.Mouse(mouseOf(mo, kind))
 	if ok {
 		t.sess.Input(b)
@@ -1061,10 +1096,15 @@ func (t *Terminal) track(mo tea.Mouse, kind term.MouseKind) bool {
 	return ok
 }
 
-// Starts a selection, extends it to the word or row on repeated clicks, or pastes on the right button
+// click takes a press: on the scrollbar it pages or holds the thumb, and elsewhere it starts a selection, extends it to the word or row on
+// repeated clicks, or pastes on the right button, unless the program tracks the mouse.
 func (t *Terminal) click(msg tea.MouseClickMsg) tea.Cmd {
 	mo := tea.Mouse(msg)
 	if t.sess == nil {
+		return nil
+	}
+	if msg.Button == tea.MouseLeft && t.onBar(mo.X, mo.Y) {
+		t.pressBar(mo.Y)
 		return nil
 	}
 	if t.track(mo, term.MousePress) {
@@ -1129,9 +1169,15 @@ func (t *Terminal) extend(pos term.Pos) {
 	}
 }
 
-// Extends the selection being dragged or reports motion to the program
+// motion moves the held scrollbar thumb, extends the dragged selection, or reports the motion to the program.
 func (t *Terminal) motion(msg tea.MouseMotionMsg) tea.Cmd {
 	mo := tea.Mouse(msg)
+	if t.sess != nil {
+		if top, held := t.grip.Drag(t.scrollbar(), mo.Y, mo.Button == tea.MouseLeft); held {
+			t.scrollTop(top)
+			return nil
+		}
+	}
 	if t.drag && mo.Button == tea.MouseLeft {
 		t.extend(t.posAt(mo.X, mo.Y))
 		t.dirty = true
@@ -1141,9 +1187,13 @@ func (t *Terminal) motion(msg tea.MouseMotionMsg) tea.Cmd {
 	return nil
 }
 
-// Ends a drag, dropping an empty selection and copying a real one to the primary clipboard
+// release ends a drag: it releases the scrollbar's thumb, or drops an empty selection and copies a real selection to the primary clipboard.
 func (t *Terminal) release(msg tea.MouseReleaseMsg) tea.Cmd {
 	mo := tea.Mouse(msg)
+	if t.grip.Release() {
+		t.dirty = true
+		return nil
+	}
 	if !t.drag {
 		t.track(mo, term.MouseRelease)
 		return nil
@@ -1167,7 +1217,8 @@ func (t *Terminal) wheel(msg tea.MouseWheelMsg) tea.Cmd {
 	if t.sess == nil {
 		return nil
 	}
-	if t.track(mo, term.MouseWheel) {
+	// The wheel over the scrollbar scrolls the view, even for a program that follows the mouse
+	if !t.onBar(mo.X, mo.Y) && t.track(mo, term.MouseWheel) {
 		return nil
 	}
 	up := msg.Button == tea.MouseWheelUp
@@ -1298,7 +1349,7 @@ func (t *Terminal) fit(w, h int) {
 	}
 	now := time.Now()
 	rested := now.Sub(t.sized) >= resizeQuiet
-	t.w, t.h, t.sized = w, h, now
+	t.w, t.h, t.sized, t.dirty = w, h, now, true
 	if rested || t.sess == nil || t.env.Send == nil {
 		t.resize()
 		return
@@ -1314,10 +1365,10 @@ func (t *Terminal) settle(wait time.Duration) tea.Cmd {
 	return tea.Tick(wait, func(time.Time) tea.Msg { return termFitMsg{t: t} })
 }
 
-// Tells the program the size of the window when it differs from the one it was told, forgetting what the old width placed, and reports
-// whether it did
+// resize sends the program its area's size when it differs from the size sent last, forgetting what the old width placed, and reports
+// whether it sent one. An ended program gets nothing, and its last screen stays unchanged.
 func (t *Terminal) resize() bool {
-	if t.sess == nil || t.closed || t.w <= 0 || t.h <= 0 || (t.w == t.cols && t.h == t.rows) {
+	if !t.live() || t.closed || t.w <= 0 || t.h <= 0 || (t.w == t.cols && t.h == t.rows) {
 		return false
 	}
 	t.cols, t.rows = t.w, t.h
@@ -1337,13 +1388,15 @@ func (t *Terminal) kept(w, h int, look look) bool {
 	return !t.dirty && t.sess != nil && t.frame != nil && t.frame.Width() == w && t.frame.Height() == h && t.look == look
 }
 
-// Paints the screen with the search, selection, scrollbar and exit banner over it, the last frame copied while it still shows the window. A
-// window parked out of sight takes up its output again here, as being drawn says it is in sight
+// Paint paints the screen with the search, the selection, the scrollbar and the notice band over it, and copies the last frame while it
+// still shows the window. A window parked out of sight takes its output again here, because a paint means the window is in sight.
 func (t *Terminal) Paint(buf *uv.Buffer) {
 	w, h := buf.Width(), buf.Height()
-	// The program never draws in the scrollbar's rail when the window is wide enough for a rail, so the scrollbar that appears on scrolling
-	// back never covers its text, and nothing moves when it appears or leaves
-	t.fit(t.columns(w), h)
+	t.paneW, t.paneH = w, h
+	// The program never draws in the scrollbar's rail, so the scrollbar never covers its text, and nothing moves when it appears or
+	// leaves. A band at the foot takes its rows and the blank rows above it from the program, which gets the real row count
+	band := t.bandRows()
+	t.fit(t.columns(w), max(h-band, 1))
 	if t.parked {
 		t.unpark()
 	}
@@ -1356,7 +1409,10 @@ func (t *Terminal) Paint(buf *uv.Buffer) {
 	t.dirty, t.look = false, look
 	t.paints++
 	if t.sess == nil {
-		t.paintText(buf, h/2, t.startText())
+		lines := t.startText()
+		for i, line := range lines {
+			t.paintText(buf, (h-len(lines))/2+i, line)
+		}
 		return
 	}
 	e := t.sess.Emu
@@ -1380,24 +1436,29 @@ func (t *Terminal) Paint(buf *uv.Buffer) {
 		SelFg: th.Bg, SelBg: th.Ice, Selection: t.sel,
 		Matches: t.matches, MatchFg: th.On(th.SteelBright), MatchBg: th.SteelBright, Current: current, CurFg: th.Bg, CurBg: th.Accent,
 	})
-	if t.scroll > 0 {
-		t.paintScrollbar(buf)
-	}
-	if t.exit != nil || t.err != nil {
-		t.paintText(buf, h-1, t.exitText())
-	}
-	// The question sits on the bottom row until it is answered.
-	if t.ask != nil {
-		base := lipgloss.NewStyle().Background(th.Steel)
-		t.paintText(buf, h-1, t.band(base, "", base.Foreground(th.Over(th.Steel, th.Text)).Render(t.ask.Text), ""))
-	}
-	if t.searching {
-		t.paintSearch(buf)
-	}
 	if t.reading() {
 		t.reader.MarkBuffer(buf, e.ScrollbackLen()-t.scroll, th)
-		line, _ := t.reader.Line(w, th)
+	}
+	clearOutside(buf, t.columns(w), h-band)
+	if t.barShown() {
+		t.paintScrollbar(buf)
+	} else {
+		t.grip.Drop()
+	}
+	// One band sits at the foot, under the blank rows that part it from the program's rows: the reading band, the search bar, the question
+	// until it is answered, or how the program ended
+	switch {
+	case t.reading():
+		// The reading band spans the columns the window's other bands span, so its caret lands where Cursor puts it
+		line, _ := t.reader.Line(t.bandW(), th)
 		t.paintText(buf, h-1, line)
+	case t.searching:
+		t.paintSearch(buf)
+	case band > 0:
+		notice := t.notice()
+		for i, line := range notice {
+			t.paintText(buf, h-len(notice)+i, line)
+		}
 	}
 	if t.frame == nil || t.frame.Width() != w || t.frame.Height() != h {
 		t.frame = uv.NewBuffer(w, h)
@@ -1405,14 +1466,8 @@ func (t *Terminal) Paint(buf *uv.Buffer) {
 	copyBuffer(t.frame, buf)
 }
 
-// columns returns the columns of a window w cells wide that the program draws in, short of the scrollbar's rail when it is wide enough for
-// one.
-func (t *Terminal) columns(w int) int {
-	if w >= ScrollbarWidth {
-		return w - space.Rail
-	}
-	return w
-}
+// columns returns the program's columns in a window w cells wide, short of the scrollbar's rail: the columns every pane gives its text.
+func (t *Terminal) columns(w int) int { return paneLine(w) }
 
 // Copies every cell of src into dst, both the same size
 func copyBuffer(dst, src *uv.Buffer) {
@@ -1421,38 +1476,158 @@ func copyBuffer(dst, src *uv.Buffer) {
 	}
 }
 
-// Text shown before the shell is up, beside a spinner while it starts: its mark in the mark column and its words at space.Lead
-func (t *Terminal) startText() string {
+// clearOutside blanks every buffer cell outside the program's area, which is the first cols columns in the first rows rows, so the rail and
+// the foot rows stay blank regardless of the program's lines.
+func clearOutside(buf *uv.Buffer, cols, rows int) {
+	for y, line := range buf.Lines {
+		for x := range line {
+			if y >= rows || x >= cols {
+				line[x] = uv.EmptyCell
+			}
+		}
+	}
+}
+
+// startText returns the rows shown before the shell is up, beside a spinner while it starts: the mark in the mark column and the words at
+// space.Lead, wrapped under themselves to the pane's last text column.
+func (t *Terminal) startText() []string {
 	th := t.env.Theme
+	mark, words := "", ""
+	paint := func(s string) string { return render.Cool(s, th) }
+	switch {
+	case t.err != nil:
+		alarm := lipgloss.NewStyle().Foreground(th.Alarm)
+		mark, paint = th.Glyphs.Fail, func(s string) string { return alarm.Render(s) }
+		words = alarm.Render(strings.TrimSuffix(lang.Error(t.err), ".")+". ") + render.Dim(lang.T("Press enter to restart the shell")+".", th)
+	case t.program != "":
+		words = render.Dim(lang.T("Starting %s", t.program), th)
+	default:
+		words = render.Dim(lang.T("Starting the shell"), th)
+	}
+	if mark == "" && t.starting {
+		mark = render.Spinner(SpinFrame(t.startAt), th)
+	}
+	w := t.bandW()
+	head := markLead(mark, paint)
+	if w <= space.Lead {
+		head = ""
+	}
+	lines := strings.Split(render.Wrap(words, max(w-ansi.StringWidth(head), 1)), "\n")
+	for i := range lines {
+		if i == 0 {
+			lines[i] = head + lines[i]
+			continue
+		}
+		lines[i] = strings.Repeat(" ", ansi.StringWidth(head)) + lines[i]
+	}
+	return lines
+}
+
+// bandW returns the columns that a band at the foot spans, by the last paint's layout: the program's columns, which end short of the
+// scrollbar's rail, so the rail's blank parts the band from the bar. A band's words end a blank short of its right end inside it.
+func (t *Terminal) bandW() int { return max(t.columns(t.paneW), 1) }
+
+// bandRows returns the rows at the foot that a band takes with the space.Gap blank rows that part it from the program's rows: one row for
+// the reading band and the search bar, as many rows as their words wrap to for the question and for how the program ended, and none while
+// no band shows.
+func (t *Terminal) bandRows() int {
+	switch {
+	case t.reading(), t.searching:
+		return 1 + space.Gap
+	case t.ask != nil, t.sess != nil && (t.exit != nil || t.err != nil):
+		return len(t.notice()) + space.Gap
+	}
+	return 0
+}
+
+// noticeKey is what a notice band is laid out for: the band's width, the look, the language, the question, how the program ended and
+// whether the window closes on enter.
+type noticeKey struct {
+	w        int
+	look     theme.ID
+	language uint64
+	ask      *question
+	exit     *term.Exit
+	err      string
+	ended    bool
+}
+
+// noticeShot is a notice band's last layout and its key.
+type noticeShot struct {
+	ok   bool
+	key  noticeKey
+	rows []string
+}
+
+// notice returns the band rows with the window's question, or else the program's end, laid out again only after their words, the band's
+// width, the look or the language changed.
+func (t *Terminal) notice() []string {
+	th := t.env.Theme
+	key := noticeKey{w: t.bandW(), look: th.ID(), language: lang.Version(), ask: t.ask, exit: t.exit, ended: t.ended}
 	if t.err != nil {
-		return markLead(lipgloss.NewStyle().Foreground(th.Alarm).Render(th.Glyphs.Fail)) +
-			lipgloss.NewStyle().Foreground(th.Alarm).Render(lang.Error(t.err)) + lipgloss.NewStyle().Foreground(th.TextDim).Render(", "+lang.T("Press enter to restart the shell"))
+		key.err = lang.Error(t.err)
 	}
-	said := lang.T("Starting the shell")
-	if t.program != "" {
-		said = lang.T("Starting %s", t.program)
+	if t.notes.ok && t.notes.key == key {
+		return t.notes.rows
 	}
-	spinner := ""
-	if t.starting {
-		spinner = render.Spinner(SpinFrame(t.startAt), th)
+	base := lipgloss.NewStyle().Background(th.Steel)
+	var rows []string
+	if t.ask != nil {
+		rows = t.band(base, "", base.Foreground(th.Over(th.Steel, th.Text)).Render(t.ask.Text), "")
+	} else {
+		rows = t.exitRows(base)
 	}
-	return markLead(render.Cool(spinner, th)) + render.Dim(said, th)
+	t.notes = noticeShot{ok: true, key: key, rows: rows}
+	return rows
 }
 
-// markLead returns a mark followed by the blanks that bring the text after it to space.Lead, the blanks alone for no mark.
-func markLead(mark string) string {
-	return mark + strings.Repeat(" ", max(space.Lead-ansi.StringWidth(mark), 1))
+// bandRoom returns a band's layout at the band's width: the columns before its words, its mark column and the blank after it, and the
+// columns its words take before the blank that ends it. A band too narrow for a column of words past space.Lead and that blank leaves its
+// mark column out, and then its blank.
+func (t *Terminal) bandRoom() (lead, room int) {
+	w, edge := t.bandW(), space.Lead-space.Mark
+	switch {
+	case w-space.Lead-edge >= 1:
+		return space.Lead, w - space.Lead - edge
+	case w-edge >= 1:
+		return 0, w - edge
+	}
+	return 0, w
 }
 
-// band lays out a row across the program's columns on the band's background: the mark in the mark column, the words at space.Lead and the
-// right part ending the blank short of the band's end that mirrors the blank before the words. The parts come styled on the background
-func (t *Terminal) band(base lipgloss.Style, mark, left, right string) string {
-	head := mark + base.Render(strings.Repeat(" ", max(space.Lead-ansi.StringWidth(mark), 1)))
-	if right != "" {
-		right += base.Render(strings.Repeat(" ", space.Lead-space.Mark))
+// band lays out a band across the band's columns on its background: the mark in the mark column, the left words at space.Lead and the right
+// words at the band's right, ending a blank short of its end, which mirrors the blank before the words, render.ColumnGap columns apart.
+// Right words without room beside the left ones go on their own rows under them, and words too long for one row wrap under themselves.
+// The words come styled on the background.
+func (t *Terminal) band(base lipgloss.Style, mark, left, right string) []string {
+	w := t.bandW()
+	lead, room := t.bandRoom()
+	head := ""
+	if lead > 0 {
+		head = mark + base.Render(strings.Repeat(" ", max(lead-ansi.StringWidth(mark), 1)))
 	}
-	pad := max(t.w-ansi.StringWidth(head)-ansi.StringWidth(left)-ansi.StringWidth(right), 0)
-	return head + left + base.Render(strings.Repeat(" ", pad)) + right
+	fill := func(text string) string {
+		return text + base.Render(strings.Repeat(" ", max(w-ansi.StringWidth(text), 0)))
+	}
+	wl, wr := ansi.StringWidth(left), ansi.StringWidth(right)
+	if right == "" && wl <= room || right != "" && wl+render.ColumnGap+wr <= room {
+		return []string{fill(head + left + base.Render(strings.Repeat(" ", max(room-wl-wr, 0))) + right)}
+	}
+	pad := base.Render(strings.Repeat(" ", lead))
+	var rows []string
+	for _, words := range []string{left, right} {
+		if words == "" {
+			continue
+		}
+		for _, part := range strings.Split(render.Wrap(words, room), "\n") {
+			if len(rows) == 0 {
+				rows = append(rows, fill(head+part))
+				continue
+			}
+			rows = append(rows, fill(pad+part))
+		}
+	}
+	return rows
 }
 
 // Turns the spinner while the program starts, the window drawn again only when its frame moved
@@ -1482,15 +1657,15 @@ func (t *Terminal) endedText() string {
 	return lang.T("exit %d", t.exit.Code)
 }
 
-// Banner naming how the shell ended, its mark in the mark column, and how to start it again at its right
-func (t *Terminal) exitText() string {
+// exitRows returns the band naming how the shell ended, its mark in the mark column, and how to start it again at its right.
+func (t *Terminal) exitRows(base lipgloss.Style) []string {
 	th := t.env.Theme
-	base := lipgloss.NewStyle().Background(th.Steel)
 	bad := base.Foreground(th.Over(th.Steel, th.Alarm))
 	mark, state := bad.Render(th.Glyphs.Fail), ""
 	switch {
 	case t.err != nil:
 		state = bad.Render(lang.Error(t.err))
+	case t.exit == nil:
 	case t.exit.Err != nil:
 		state = bad.Render(lang.Error(t.exit.Err))
 	case t.exit.Signal != "":
@@ -1508,27 +1683,39 @@ func (t *Terminal) exitText() string {
 	return t.band(base, mark, state, base.Foreground(th.Over(th.Steel, th.TextDim)).Render(next))
 }
 
-// Writes styled text on one row of the buffer across the program's columns, from the left edge
+// paintText writes styled text on one buffer row across the band's columns, from the left edge. The band lays its rows out to fit the
+// band's width, and the drawing area only guards the buffer's edge.
 func (t *Terminal) paintText(buf *uv.Buffer, y int, text string) {
 	if y < 0 || y >= buf.Height() {
 		return
 	}
-	w := min(t.w, buf.Width())
-	uv.NewStyledString(ansi.Truncate(text, w, t.env.Theme.Glyphs.Ellipsis)).Draw(cells{buf}, uv.Rect(0, y, w, 1))
+	uv.NewStyledString(text).Draw(cells{buf}, uv.Rect(0, y, min(t.bandW(), buf.Width()), 1))
 }
 
-// searchRoom returns the columns the query of the search bar takes: the band less its head, the count and the blanks around it.
-func (t *Terminal) searchRoom() int {
-	return max(t.w-space.Lead-ansi.StringWidth(t.searchCount())-(space.Lead-space.Mark)-1, 1)
+// searchRoom returns the search query's columns and whether the match count shows beside the query: the band's room for words less the
+// count and the render.ColumnGap columns before it, or the whole room with the count left out where the two do not fit.
+func (t *Terminal) searchRoom() (int, bool) {
+	_, room := t.bandRoom()
+	if rest := room - render.ColumnGap - ansi.StringWidth(t.searchCount()); rest >= 1 {
+		return rest, true
+	}
+	return room, false
 }
 
-// Draws the search bar on the bottom row: the search mark in the mark column, the query at space.Lead and the match count at its right
+// paintSearch draws the search bar at the foot: the search mark in the mark column, the query at space.Lead and the match count at the
+// band's right.
 func (t *Terminal) paintSearch(buf *uv.Buffer) {
 	th := t.env.Theme
 	base := lipgloss.NewStyle().Background(th.Steel)
-	query, _ := t.input().Line(t.searchRoom())
-	t.paintText(buf, buf.Height()-1, t.band(base, base.Foreground(th.Over(th.Steel, th.Accent)).Render(th.Glyphs.Search),
-		base.Foreground(th.Over(th.Steel, th.Text)).Render(query), base.Foreground(th.Over(th.Steel, th.TextDim)).Render(t.searchCount())))
+	room, counted := t.searchRoom()
+	query, _ := t.input().Line(room)
+	count := ""
+	if counted {
+		count = base.Foreground(th.Over(th.Steel, th.TextDim)).Render(t.searchCount())
+	}
+	rows := t.band(base, base.Foreground(th.Over(th.Steel, th.Accent)).Render(th.Glyphs.Search), base.Foreground(th.Over(th.Steel, th.Text)).Render(query),
+		count)
+	t.paintText(buf, buf.Height()-1, rows[0])
 }
 
 // Count of the matches with the one in view, or that there is none
@@ -1539,29 +1726,84 @@ func (t *Terminal) searchCount() string {
 	return lang.T("Nothing matches.")
 }
 
-// Draws a scrollbar in the last column showing where the view sits in the scrollback
+// scrollbar returns the scrollbar beside the program's columns while the window keeps a scrollback, as tall as the window's content at the
+// last paint. Its track has the scrollback and the program's rows with search matches ticked, its thumb shows the view, its caps show the
+// scrollback's paging keys, and the part under the pointer lights. Every pane draws the same scrollbar.
+func (t *Terminal) scrollbar() Scrollbar {
+	e := t.sess.Emu
+	n := e.ScrollbackLen()
+	bar := t.grip.On(Scrollbar{Height: t.paneH, Total: n + t.h, Offset: n - t.scroll, Visible: t.h, Up: t.env.Keys.First("terminal.scroll.up"),
+		Down: t.env.Keys.First("terminal.scroll.down")})
+	first := e.Base() - uint64(n)
+	for _, m := range t.matches {
+		if m.Row >= first {
+			bar.Hits = append(bar.Hits, int(m.Row-first))
+		}
+	}
+	return bar
+}
+
+// barShown reports whether the scrollbar shows in the rail: the window keeps a scrollback above the program's screen, and the program is
+// not on its alternate screen, which has no scrollback.
+func (t *Terminal) barShown() bool {
+	return t.sess != nil && t.paneW > t.w && !t.sess.Emu.AltScreen() && t.sess.Emu.ScrollbackLen() > 0
+}
+
+// onBar reports whether a content cell lies on the scrollbar's rail while it shows.
+func (t *Terminal) onBar(x, y int) bool {
+	return t.barShown() && x >= t.w && x < t.paneW && y >= 0 && y < t.paneH
+}
+
+// Grabs reports whether a press at the content cell grabs the scrollbar's thumb, which then follows the drag wherever the pointer goes.
+func (t *Terminal) Grabs(x, y int) bool { return t.onBar(x, y) && t.scrollbar().OnTrack(y) }
+
+// Hover lights the part of the scrollbar under the pointer and reports whether the lit part changed, which draws the window again.
+func (t *Terminal) Hover(x, y int) bool {
+	if t.sess == nil || !t.grip.Hover(t.scrollbar(), y, x >= 0 && t.onBar(x, y)) {
+		return false
+	}
+	t.dirty = true
+	return true
+}
+
+// paintScrollbar paints the scrollbar in the rail's last column. Its cells are drawn again only after the scrollbar, its lit part or the
+// look changed.
 func (t *Terminal) paintScrollbar(buf *uv.Buffer) {
-	th := t.env.Theme
 	w, h := buf.Width(), buf.Height()
-	if w < 2 || h < 2 {
+	if w <= t.w {
 		return
 	}
-	n := t.sess.Emu.ScrollbackLen()
-	total := n + h
-	size := max(h*h/total, 1)
-	start := (n - t.scroll) * (h - size) / max(n, 1)
-	track := uv.Cell{Content: th.Glyphs.Track, Width: 1, Style: uv.Style{Fg: th.Steel}}
-	thumb := uv.Cell{Content: th.Glyphs.Heavy, Width: 1, Style: uv.Style{Fg: th.Ice}}
-	for y := 0; y < h; y++ {
-		c := track
-		if y >= start && y < start+size {
-			c = thumb
-		}
-		if under := buf.Lines[y][w-1]; under.Style.Bg != nil {
-			c.Style.Bg = under.Style.Bg
-		}
-		buf.Lines[y][w-1] = c
+	bar, look := t.scrollbar(), lookOf(t.env.Theme)
+	if b := &t.bars; !b.ok || b.look != look || !b.at.Same(bar) {
+		b.ok, b.at, b.look, b.col = true, bar, look, bar.Column(t.env.Theme)
 	}
+	for y, cell := range t.bars.col {
+		if y >= h {
+			break
+		}
+		uv.NewStyledString(cell).Draw(cells{buf}, uv.Rect(w-1, y, 1, 1))
+	}
+}
+
+// pressBar takes a left press on the scrollbar at row y: a cap pages the scrollback, and a press on the track grabs the thumb, which the
+// drag then moves.
+func (t *Terminal) pressBar(y int) {
+	switch hit, top := t.grip.Press(t.scrollbar(), y); hit {
+	case ScrollPageUp:
+		t.scrollBy(max(t.h-1, 1))
+	case ScrollPageDown:
+		t.scrollBy(-max(t.h-1, 1))
+	case ScrollJump:
+		t.scrollTop(top)
+	}
+	t.dirty = true
+}
+
+// scrollTop moves the view so its first row is row top of the scrollback and the screen, counted from the oldest row kept.
+func (t *Terminal) scrollTop(top int) {
+	n := t.sess.Emu.ScrollbackLen()
+	t.scroll = min(max(n-top, 0), n)
+	t.dirty = true
 }
 
 // Screen as a string, for frames composed from text, made again only from a frame painted since the last
@@ -1575,17 +1817,21 @@ func (t *Terminal) View(w, h int) string {
 	return t.text
 }
 
-// Cursor of the shell, or of the search bar while it is open, none while scrolled back or ended
+// Cursor returns the shell's cursor, or the foot band's caret while a search query or a reading query is typed in the band, where the
+// band's last paint drew the caret. It returns nil while the view is scrolled back or the shell ended.
 func (t *Terminal) Cursor() *tea.Cursor {
+	band, foot := t.bandW(), max(t.paneH-1, 0)
 	if t.reading() {
-		if caret := t.reader.Caret(t.w); caret >= 0 {
-			return tea.NewCursor(min(caret, max(t.w-1, 0)), max(t.h-1, 0))
+		if caret := t.reader.Caret(band); caret >= 0 {
+			return tea.NewCursor(min(caret, max(band-1, 0)), foot)
 		}
 		return nil
 	}
 	if t.searching {
-		_, caret := t.input().Line(t.searchRoom())
-		return tea.NewCursor(min(space.Lead+caret, max(t.w-1, 0)), max(t.h-1, 0))
+		room, _ := t.searchRoom()
+		lead, _ := t.bandRoom()
+		_, caret := t.input().Line(room)
+		return tea.NewCursor(min(lead+caret, max(band-1, 0)), foot)
 	}
 	if !t.live() || t.scroll > 0 {
 		return nil

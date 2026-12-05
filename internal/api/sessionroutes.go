@@ -139,8 +139,8 @@ func sessionPrompt(session *sessionsv1.Session) string {
 // Ids a program may give a session it makes: a word with nothing in it that could name a file elsewhere or break a header
 var sessionID = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$`)
 
-// Makes a session for the profile, which a program then has the agent answer in: under an id of the program's own when it gives one,
-// with the title, the folder, the model and what the agent is told in it as far as the program says
+// createSession creates a session in the profile for a program to chat with the agent. It uses the id, title, folder, model and system
+// prompt from the request when the request sets them.
 func (a *API) createSession(w http.ResponseWriter, r *http.Request, cfg *config.Config) error {
 	var body map[string]json.RawMessage
 	if r.ContentLength != 0 {
@@ -654,10 +654,9 @@ func (a *API) sessionChatStream(w http.ResponseWriter, r *http.Request, cfg *con
 	return nil
 }
 
-// The model a program asks a session to be held to, and where the choice comes from: a name of the profile's own stands for the model
-// set for it, the name the agent goes by for the model of the profile, which is no hold at all, and any other name for the model
-// itself where the profile lets programs name models. A name the profile lets no program pick is refused, so no session is told to be
-// held to a model while the model of the profile answers in it
+// hold resolves the model a program asks to lock a session to, and the source of that choice. A model name from the profile maps to its
+// configured model. The agent's name, or an empty model, removes the lock. Any other name is the model itself when the profile allows
+// other models, and is refused otherwise, so a session is never reported as locked while the profile's model still answers in it.
 func (a *API) hold(cfg *config.Config, model, provider string) (modelRoute, string, error) {
 	model, provider = strings.TrimSpace(model), strings.TrimSpace(provider)
 	if model == "" && provider == "" || agentNamed(cfg, model) && provider == "" {

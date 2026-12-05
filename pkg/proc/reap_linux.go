@@ -187,8 +187,9 @@ func pass() {
 	}
 }
 
-// Children of the first thread, the orphans handed to this process: the kernel's list of them where it keeps one, otherwise those of the
-// processes whose parent this one is that a look of the first thread alone finds its own. Called on the first thread
+// orphans returns the first thread's children, which are the orphans reparented to this process: the kernel's children list when the
+// kernel has that list, otherwise every child process that a check from the first thread finds to be its own. It must be called on the
+// first thread.
 func orphans() []int {
 	self := unix.Getpid()
 	if data, err := os.ReadFile(fmt.Sprintf("/proc/%d/task/%d/children", self, self)); err == nil {

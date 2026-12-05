@@ -44,7 +44,6 @@ func (s *subscriptions) open() tea.Cmd {
 		Context: cards.HubContext,
 		Shared:  []string{eventsContext},
 		Primary: "hub.use",
-		Intro:   s.intro,
 		Columns: configapp.Columns,
 		Rows: func() [][]string {
 			var rows [][]string
@@ -66,8 +65,7 @@ func (s *subscriptions) open() tea.Cmd {
 			return nil
 		},
 		Empty: func() string {
-			return tui.Waiting(s.loaded, s.err, "No MCP server event subscriptions. The agent creates one with the subscribe_event tool on a "+
-				"server with events turned on in its settings.")
+			return tui.Waiting(s.loaded, s.err, "No event subscriptions yet.")
 		},
 		OnFocus: func(*cards.List) tea.Cmd { return s.load() },
 		Hints: func(_ *cards.List, i int) []wm.Hint {
@@ -159,25 +157,21 @@ func (s *subscriptions) grantAt(i int) *mcpv1.EventGrant {
 	return grants[i]
 }
 
-// First lines of the page: what the area is, and in the warm colour why servers can't deliver events now
-func (s *subscriptions) intro() []string {
-	lines := []string{"Agent runs triggered by subscribed MCP events."}
-	if why := s.events.GetUnreachable(); why != "" {
-		lines = append(lines, render.Warm(why, s.kit.Env.Theme))
-	}
-	return lines
-}
-
-// Reads the subscriptions again
+// load reads the subscriptions again. A failed read raises its reason as a toast on the first failure after a good read, so the reads on
+// focus do not repeat it.
 func (s *subscriptions) load() tea.Cmd {
 	return tui.Async(func() func() tea.Cmd {
 		events, err := s.service.Events(s.kit.Env.Ctx, &mcpv1.EventsRequest{Profile: s.profile})
 		return func() tea.Cmd {
+			told := err != nil && s.err == nil
 			s.err, s.loaded = err, true
 			if err == nil {
 				s.events = events
 			}
 			s.list.Refresh()
+			if told {
+				return s.hub.Fail(tui.Reason(err))
+			}
 			return nil
 		}
 	})

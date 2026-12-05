@@ -2,6 +2,7 @@ package tty
 
 import (
 	"io"
+	"maps"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -34,7 +35,7 @@ const (
 	probeForeign
 )
 
-// Turns views into terminal bytes for one terminal, measuring the widths it draws before trusting them
+// Renderer turns views into terminal bytes for one terminal, measuring the widths it draws before trusting them.
 type Renderer struct {
 	// Held by whoever writes to the terminal from before it works out its bytes until they are written, so no two writes mix and a hold
 	// waits for the frame on its way out. Taken before mu, never after it
@@ -98,6 +99,43 @@ type Renderer struct {
 	onFrame func(FrameStat)
 	// Time the model took for the view waiting to be written
 	viewTook time.Duration
+
+	// pics are the pictures the view shows by screen position. next stores the pictures given for the view being composed, which take
+	// effect with it once given is set. drawn lists the pictures on the terminal's screen, and work is the frame's plan for them.
+	pics, next Pictures
+	given      bool
+	drawn      []Picture
+	work       pictureWork
+	// swapped marks the frame rows with kitty cells, which are built again when the swaps change
+	swapped []bool
+	// forget returns the bytes that delete the images the pictures gave the terminal, written when the session is given back. sweep returns
+	// the bytes that delete them without knowing them, which the guard writes if the program dies. Either is nil when unset.
+	forget func() []byte
+	sweep  func() string
+}
+
+// Show takes the pictures that the view being composed shows by screen position. They take effect with that view, so a frame never draws
+// them over another view's cells.
+func (r *Renderer) Show(pics Pictures) {
+	r.mu.Lock()
+	r.next, r.given = pics, true
+	r.mu.Unlock()
+}
+
+// install takes the pictures given for the view that takes effect. Kitty cell rows are built again once the colors that move their frames
+// changed. Called with the lock held.
+func (r *Renderer) install() {
+	if !r.given {
+		return
+	}
+	if !maps.Equal(r.pics.Swaps, r.next.Swaps) {
+		for y, cells := range r.swapped {
+			if cells && y < len(r.parse.changed) {
+				r.parse.changed[y] = true
+			}
+		}
+	}
+	r.pics, r.next, r.given = r.next, Pictures{}, false
 }
 
 // Renderer writing to the terminal, sized w by h
@@ -120,7 +158,7 @@ func (r *Renderer) poke() {
 // Takes the view to show next, the latest one winning
 func (r *Renderer) Render(v tea.View) { r.render(v, 0) }
 
-// Takes the view to show next with the time the model took to build it
+// render takes the view to show next with the time the model took to build it.
 func (r *Renderer) render(v tea.View, took time.Duration) {
 	r.mu.Lock()
 	r.view = &v
@@ -130,6 +168,7 @@ func (r *Renderer) render(v tea.View, took time.Duration) {
 	if v.Content != r.content {
 		r.content, r.parsed = v.Content, false
 	}
+	r.install()
 	r.mu.Unlock()
 	r.poke()
 }
@@ -185,7 +224,8 @@ func (r *Renderer) SetProfile(p colorprofile.Profile) {
 	r.poke()
 }
 
-// Takes a new terminal size, repainting everything at the next frame
+// Resize takes a new terminal size, repainting everything at the next frame. The last view's pictures lie where the old size put them,
+// so none is drawn until a view at the new size gives its own pictures.
 func (r *Renderer) Resize(w, h int) {
 	r.mu.Lock()
 	if w != r.w || h != r.h {
@@ -195,6 +235,7 @@ func (r *Renderer) Resize(w, h int) {
 		r.parsed = false
 		r.awaitView = true
 		r.waiting.Store(true)
+		r.pics = Pictures{}
 	}
 	r.repaint = true
 	r.mu.Unlock()

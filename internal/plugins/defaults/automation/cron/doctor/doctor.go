@@ -109,7 +109,7 @@ func (c checks) pins(ctx context.Context, cfg *config.Config) ([]doctor.Finding,
 	if len(waiting) > 0 {
 		out = append(out, doctor.Finding{Status: doctor.Note, Text: strs.Agreeing(len(waiting), "job", "waits", "wait") +
 			" for you to look at " + agree(len(waiting), "it", "them") + " and resume " + agree(len(waiting), "it", "them"),
-			Detail: strs.AndMore(waiting, 6) + ". Each was made paused, awaiting approval.", Key: "waiting",
+			Detail: strs.And(waiting) + ". Each was made paused, awaiting approval.", Key: "waiting",
 			Fix: "Open each on the Jobs screen, and resume it once its prompt and schedule are right, or remove it."})
 	}
 	return out, nil
@@ -285,14 +285,14 @@ func (c checks) judged(cfg *config.Config, job *server.Job) []doctor.Finding {
 	}
 	if active && job.Script != "" {
 		if _, err := c.host.Script(cfg, job.Script, job.Interpreter); err != nil {
-			out = append(out, doctor.Finding{Status: doctor.Fail, Text: "The script of " + name + " can't run", Detail: doctor.Said(err),
+			out = append(out, doctor.Finding{Status: doctor.Fail, Text: "The script for " + name + " can't run", Detail: doctor.Said(err),
 				Fix: strs.Full(err.Error()), Key: key("script")})
 		}
 	}
 	if active && job.Workdir != "" {
 		if _, err := os.Stat(fsx.ExpandHome(job.Workdir)); errors.Is(err, fs.ErrNotExist) {
-			out = append(out, doctor.Finding{Status: doctor.Fail, Text: "The folder of " + name + " is gone", Detail: job.Workdir,
-				Fix: "Choose a folder that is there for " + name + " in /cron.", Key: key("workdir")})
+			out = append(out, doctor.Finding{Status: doctor.Fail, Text: "The folder for " + name + " is missing", Detail: job.Workdir,
+				Fix: "Choose an existing folder for " + name + " in /cron.", Key: key("workdir")})
 		}
 	}
 	if job.Timezone != "" {
@@ -304,7 +304,7 @@ func (c checks) judged(cfg *config.Config, job *server.Job) []doctor.Finding {
 	switch {
 	case active && job.NextRunAt.IsZero():
 		out = append(out, doctor.Finding{Status: doctor.Warn, Text: name + " is on but has no next run", Key: key("unscheduled"),
-			Fix: "Check the schedule of " + name + " in /cron, or pause it and resume it."})
+			Fix: "Check the schedule for " + name + " in /cron, or pause and resume it."})
 	case active && time.Since(job.NextRunAt) > overdue:
 		out = append(out, doctor.Finding{Status: doctor.Warn, Text: name + " should have run " + strs.Span(time.Since(job.NextRunAt).Round(time.Minute)) +
 			" ago", Key: key("overdue"), Fix: "This profile's schedules are not running. Start icebath server, or keep an icebath window " +

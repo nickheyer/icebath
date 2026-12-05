@@ -11,7 +11,7 @@ func Register(cfg *config.Config, picks string) {
 	cfg.Register(config.Sections{{
 		Key:   Key,
 		Title: "Model list",
-		About: "Model catalogs, capabilities, and limits",
+		About: "Catalogs, capabilities and limits",
 		Group: config.GroupModels,
 		Order: 40,
 		Settings: []config.Setting{

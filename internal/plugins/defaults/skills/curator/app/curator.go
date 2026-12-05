@@ -72,6 +72,8 @@ type row struct {
 type job struct {
 	title, value, about, verb string
 	run                       func(l *cards.List) tea.Cmd
+	// lines are the detail lines above about, such as the latest run on the Runs row. Most jobs leave them empty
+	lines []string
 }
 
 func (p *page) open(target string) tea.Cmd {
@@ -94,7 +96,7 @@ func (p *page) open(target string) tea.Cmd {
 		Key:     Screen,
 		Context: cards.HubContext,
 		Primary: "hub.use",
-		Intro:   p.intro,
+		Status:  p.status,
 		Columns: configapp.Columns,
 		Rows: func() [][]string {
 			rows := p.rows()
@@ -125,12 +127,13 @@ func (p *page) open(target string) tea.Cmd {
 		Detail: func(i int) []string {
 			switch r := shown[i]; {
 			case r.job != nil:
-				return []string{r.job.about + "."}
+				return append(append([]string(nil), r.job.lines...), r.job.about+".")
 			case r.setting != nil:
-				return p.options.Detail(r.setting, p.root.Cut(i, 2))
+				return p.options.Detail(r.setting)
 			}
 			return nil
 		},
+		Facts: func(i int) []render.Fact { return p.options.Facts(shown[i].setting) },
 		Empty: func() string { return tui.Waiting(p.loaded, p.err, "") },
 		Free:  map[string]bool{"hub.refresh": true},
 		Hints: func(_ *cards.List, i int) []wm.Hint {
@@ -194,38 +197,37 @@ func (p *page) refresh() tea.Cmd {
 	}), p.options.Load(nil))
 }
 
-// How the curator stands: on, paused or running, when it ran and what it did, when it runs next
-func (p *page) intro() []string {
-	t := p.kit.Env.Theme
-	lead := "The curator tidies the skills the agent wrote: it marks idle ones stale, archives those nobody used and, when you let it, " +
-		"merges skills that overlap."
-	if p.state == nil || p.state.GetLogged() {
-		lead += " Each run can be put back."
-	}
-	lines := []string{lead}
+// status returns the frame's trailer: whether the curator is running, off or paused, or when it runs next.
+func (p *page) status() string {
 	if p.state == nil {
-		return lines
+		return ""
 	}
 	next := p.state.GetNextRun()
 	switch {
 	case p.state.GetRunning():
-		lines = append(lines, render.Warm("Running now.", t))
+		return "Running now"
 	case !p.state.GetEnabled():
-		lines = append(lines, render.Dim("Off. It runs only when you start it here.", t))
+		return "Off, runs only when you start it"
 	case p.state.GetPaused():
-		lines = append(lines, render.Warm("Paused. It runs only when you start it here, until you resume it.", t))
+		return "Paused, runs only when you start it"
 	case next != nil && next.AsTime().After(time.Now()):
-		lines = append(lines, "Runs next "+when(next.AsTime())+", once you have been away a while.")
-	default:
-		lines = append(lines, "Runs once you have been away a while.")
+		return "Runs next " + when(next.AsTime()) + ", once you are away"
 	}
-	if history := p.state.GetHistory(); len(history) > 0 {
-		latest := history[0]
-		lines = append(lines, render.Dim(kindOf(latest)+" "+when(latest.GetStarted().AsTime())+": "+
-			strs.Sentence(latest.GetSummary()), t))
-		if last := p.state.GetLastRun(); latest.GetPreview() && last != nil {
-			lines = append(lines, render.Dim("Last ran "+when(last.AsTime())+".", t))
-		}
+	return "Runs once you are away"
+}
+
+// latest returns the Runs row's detail lines: what the latest run did, and when the curator last ran for real when the latest was a
+// preview. It returns nothing before the first run.
+func (p *page) latest() []string {
+	t := p.kit.Env.Theme
+	history := p.state.GetHistory()
+	if len(history) == 0 {
+		return nil
+	}
+	latest := history[0]
+	lines := []string{render.Dim(kindOf(latest)+" "+when(latest.GetStarted().AsTime())+": "+strs.Sentence(latest.GetSummary()), t)}
+	if last := p.state.GetLastRun(); latest.GetPreview() && last != nil {
+		lines = append(lines, render.Dim("Last ran "+when(last.AsTime())+".", t))
 	}
 	return lines
 }
@@ -260,7 +262,7 @@ func (p *page) rows() []row {
 func (p *page) runJobs() []*job {
 	var jobs []*job
 	if p.state.GetRunning() {
-		jobs = append(jobs, &job{title: "Stop", about: "Stop the run going on now, keeping what it did so far", verb: "stop",
+		jobs = append(jobs, &job{title: "Stop", about: "Stop the current run and keep the changes it made", verb: "stop",
 			run: func(*cards.List) tea.Cmd { return p.stop() }})
 	} else {
 		jobs = append(jobs, &job{title: "Run", about: "Tidy the skills now, whether or not a run is due", verb: "run", run: func(l *cards.List) tea.Cmd {
@@ -286,8 +288,8 @@ func (p *page) runJobs() []*job {
 
 func (p *page) historyJobs() []*job {
 	return []*job{
-		{title: "Runs", value: strconv.Itoa(len(p.state.GetHistory())), about: "What each run did, and putting one back", verb: "open",
-			run: func(*cards.List) tea.Cmd { return p.runs() }},
+		{title: "Runs", value: strconv.Itoa(len(p.state.GetHistory())), about: "Each run's changes, and undoing a run", verb: "open",
+			run: func(*cards.List) tea.Cmd { return p.runs() }, lines: p.latest()},
 		{title: "Changes", about: "Every change to your skills, by whom, and taking one back", verb: "open",
 			run: func(*cards.List) tea.Cmd { return p.changes("") }},
 		{title: "Snapshots", about: "Restore skill snapshots taken before runs", verb: "open",
@@ -351,9 +353,9 @@ func (p *page) reach(target string) tea.Cmd {
 	return nil
 }
 
-// Reads how the curator stands and shows it on every view, then runs then. The options are read with the page and as it is refreshed, as
-// nothing the curator does changes them. Readings asked for while one is under way can end in any order, so only the last asked for is
-// shown, and what the others were to run after them runs after it
+// load reads the curator's state and shows it on every view, then runs then. The options are read with the page and on refresh, because
+// nothing the curator does changes them. Reads asked for while one is in flight can end in any order, so only the last read asked for is
+// shown, and the other reads' thens run after it. A failed read raises its reason as a toast.
 func (p *page) load(then func() tea.Cmd) tea.Cmd {
 	p.asked++
 	mine := p.asked
@@ -385,9 +387,12 @@ func (p *page) load(then func() tea.Cmd) tea.Cmd {
 			p.views.Refresh()
 			thens := p.thens
 			p.thens = nil
-			cmds := make([]tea.Cmd, len(thens))
-			for i, then := range thens {
-				cmds[i] = then()
+			cmds := make([]tea.Cmd, 0, len(thens)+1)
+			if err != nil {
+				cmds = append(cmds, p.hub.Fail(tui.Reason(err)))
+			}
+			for _, then := range thens {
+				cmds = append(cmds, then())
 			}
 			return tea.Batch(cmds...)
 		}
@@ -448,15 +453,15 @@ func (p *page) run(preview bool) tea.Cmd {
 			case *curatorv1.RunEvent_Done:
 				ended = true
 				run := kind.Done
-				if lines := report(run); len(lines) > 0 {
+				if facts := report(run); len(facts) > 0 {
 					out.Line("", tui.TonePlain)
-					for _, line := range lines {
-						out.Line(line, tui.TonePlain)
-					}
+					out.Facts(facts)
+				}
+				if run.GetUndone() {
+					out.Line(undone, tui.TonePlain)
 				}
 				if words := strings.TrimSpace(run.GetWords()); words != "" {
-					out.Line("", tui.TonePlain)
-					out.Line("What the merge pass said:", tui.ToneDim)
+					out.Line(mergeSaid, tui.ToneStep)
 					out.Markdown(words)
 				}
 				outcome.Note = run.GetSummary()
@@ -466,7 +471,7 @@ func (p *page) run(preview bool) tea.Cmd {
 			}
 		})
 		if !ended && outcome.Err == nil {
-			outcome.Err = errors.New("The server stopped answering before the run ended. The run goes on there, and Runs shows it once it ends.")
+			outcome.Err = errors.New("The server stopped answering before the run ended. The run continues on the server, and Runs shows it when it ends.")
 		}
 		return outcome
 	}, func() tea.Cmd { return p.load(nil) })
@@ -485,37 +490,27 @@ func runTone(tone curatorv1.Tone) tui.Tone {
 	return tui.TonePlain
 }
 
-// Lines of what a run did, skill by skill, as the page of the run and the end of its job show them. Its summary and its failure are left
-// to each to show in its own place
-func report(run *curatorv1.Run) []string {
+// undone is the line under a run's report after all its changes were put back, and mergeSaid is the heading for its merge pass output.
+const undone, mergeSaid = "Everything it did was put back.", "Merge pass output"
+
+// report returns what a run did, skill by skill, as labeled values that the run page and the end of its job both show. Each shows the
+// run's summary, failure and undoing in its own place.
+func report(run *curatorv1.Run) []render.Fact {
 	verb := func(done, would string) string {
 		if run.GetPreview() {
 			return would
 		}
 		return done
 	}
-	var lines []string
-	section := func(heading string, names []string) {
-		if len(names) == 0 {
-			return
-		}
-		lines = append(lines, heading+": "+strs.And(names)+".")
-	}
-	section(verb("Marked stale", "To mark stale"), run.GetStale())
-	section("Back in use", run.GetRevived())
-	section(verb("Archived", "To archive"), run.GetArchived())
-	section(verb("Deleted from the archive", "To delete from the archive"), run.GetDeleted())
 	var merges []string
 	for _, merge := range run.GetMerges() {
 		merges = append(merges, merge.GetFrom()+" into "+merge.GetInto())
 	}
-	section(verb("Merged", "To merge"), merges)
-	section(verb("Made", "To make"), run.GetCreated())
-	section(verb("Changed", "To change"), run.GetChanged())
-	if run.GetUndone() {
-		lines = append(lines, "Everything it did was put back.")
-	}
-	return lines
+	return []render.Fact{{Label: verb("Marked stale", "To mark stale"), Value: strs.And(run.GetStale())},
+		{Label: "Back in use", Value: strs.And(run.GetRevived())}, {Label: verb("Archived", "To archive"), Value: strs.And(run.GetArchived())},
+		{Label: verb("Deleted from the archive", "To delete from the archive"), Value: strs.And(run.GetDeleted())},
+		{Label: verb("Merged", "To merge"), Value: strs.And(merges)}, {Label: verb("Created", "To create"), Value: strs.And(run.GetCreated())},
+		{Label: verb("Changed", "To change"), Value: strs.And(run.GetChanged())}}
 }
 
 // Run or preview, as the verb of a sentence about it
@@ -548,19 +543,14 @@ func (p *page) runs() tea.Cmd {
 		Key:     Screen + ":runs",
 		Context: cards.HubContext,
 		Primary: "hub.use",
-		Intro: func() []string {
-			if len(p.state.GetHistory()) == 0 {
-				return []string{"No runs yet. The curator keeps each one here, previews too."}
-			}
-			lines := []string{"What each run did, newest first. A run can be put back, every change it made undone."}
+		// The frame's trailer counts the real runs, previews aside.
+		Status: func() string {
 			if n := int(p.state.GetRuns()); n > 0 {
-				lines = append(lines, render.Dim("Ran "+strs.Count(n, "time")+" so far, previews aside.", t))
+				return strs.Count(n, "run") + " so far"
 			}
-			if !p.state.GetLogged() {
-				lines = append(lines, render.Warm("Changes to skills are not recorded, so runs can't be put back. Turn on History in the options of Skills.", t))
-			}
-			return lines
+			return ""
 		},
+		Empty:   func() string { return "No runs yet." },
 		Columns: []render.Column{{}, {}, {Flex: 1}},
 		Rows: func() [][]string {
 			var rows [][]string
@@ -608,9 +598,9 @@ func (p *page) find(id string) *curatorv1.Run {
 func (p *page) runPage(id string) tea.Cmd {
 	t := p.kit.Env.Theme
 	width, rendered, words := 0, []string(nil), ""
-	title := "Run of "
+	title := "Run, "
 	if p.find(id).GetPreview() {
-		title = "Preview of "
+		title = "Preview, "
 	}
 	view := cards.NewPage(p.kit.Env, cards.PageSpec{
 		Title:   title + render.When(p.find(id).GetStarted().AsTime()),
@@ -621,24 +611,30 @@ func (p *page) runPage(id string) tea.Cmd {
 			if run == nil {
 				return []string{render.Warm("That run is no longer in the history.", t)}
 			}
-			lines := append([]string{run.GetSummary()}, report(run)...)
+			took := ""
 			if started, ended := run.GetStarted(), run.GetEnded(); started != nil && ended != nil {
-				lines = append(lines, render.Dim("Took "+strs.Rounded(ended.AsTime().Sub(started.AsTime()))+".", t))
+				took = strs.Rounded(ended.AsTime().Sub(started.AsTime()))
+			}
+			var notes []string
+			if run.GetUndone() {
+				notes = append(notes, undone)
 			}
 			if failure := run.GetFailure(); failure != "" {
-				lines = append(lines, render.Warm(t.Glyphs.Warn+" "+strs.Full(failure), t))
+				notes = append(notes, render.Warm(t.Glyphs.Warn+" "+strs.Full(failure), t))
 			}
 			if snap := run.GetSnapshot(); snap != "" {
-				lines = append(lines, render.Dim("The snapshot "+snap+" holds your skills as they were before it, and shows what it changed.", t))
+				notes = append(notes, render.Dim("The snapshot "+snap+" saved your skills from before the run, and shows what it changed.", t))
 			}
+			var said []string
 			if text := strings.TrimSpace(run.GetWords()); text != "" {
 				if w != width || text != words || rendered == nil {
 					width, words = w, text
-					rendered = strings.Split(strings.Trim(p.markdown.Render(text, w, t), "\n"), "\n")
+					rendered = p.markdown.Lines(text, w, t)
 				}
-				lines = append(append(lines, "", render.Dim("What the merge pass said:", t)), rendered...)
+				said = render.Section(mergeSaid, rendered, t)
 			}
-			return lines
+			facts := render.Facts(append(report(run), render.Fact{Label: "Took", Value: took}), w, t)
+			return render.Blocks([]string{run.GetSummary()}, facts, notes, said)
 		},
 		Hints: func(*cards.Page) []wm.Hint {
 			run := p.find(id)
@@ -663,7 +659,7 @@ func (p *page) runPage(id string) tea.Cmd {
 				if run == nil || run.GetPreview() || run.GetUndone() || !p.state.GetLogged() {
 					return nil
 				}
-				pg.Confirm(cards.Question{Text: "Put back every change of the run of " + render.When(run.GetStarted().AsTime()) + "? Skills it archived come " +
+				pg.Confirm(cards.Question{Text: "Undo every change the run made " + render.On(run.GetStarted().AsTime()) + "? Skills it archived come " +
 					"back and merges are undone.", Verb: "Restore"}, func() tea.Cmd {
 					return p.call("Putting back...", func() (*curatorv1.ChangeResponse, error) {
 						return p.service.Undo(p.kit.Env.Ctx, &curatorv1.UndoRequest{Profile: p.profile, Id: id})
@@ -702,10 +698,7 @@ func (p *page) skills() tea.Cmd {
 		Key:     Screen + ":skills",
 		Context: cards.HubContext,
 		Primary: "hub.use",
-		Intro: func() []string {
-			return []string{"Every skill of the profile. The curator tends the agent's own and those you adopt, never one you pin."}
-		},
-		Columns: []render.Column{{}, {}, {Flex: 1, Whole: true}},
+		Columns: []render.Column{{}, {}, {Flex: 1}},
 		Rows: func() [][]string {
 			now := time.Now()
 			if look := p.kit.Env.Theme.ID(); !made.ok || made.gen != p.gen || made.look != look {
@@ -750,7 +743,7 @@ func (p *page) skills() tea.Cmd {
 		Group:  func(i int) string { return stateTitle(shown[i].GetState()) },
 		Words:  func(i int) string { return words[i] },
 		Detail: func(i int) []string { return details[i] },
-		Empty:  func() string { return "No skills yet. The agent writes them as it learns." },
+		Empty:  func() string { return "No skills yet." },
 		Hints: func(_ *cards.List, i int) []wm.Hint {
 			if i < 0 || i >= len(shown) {
 				return []wm.Hint{}
@@ -769,7 +762,8 @@ func (p *page) skills() tea.Cmd {
 // Skill of the name as last read, nil for none
 func (p *page) skill(name string) *curatorv1.Skill { return p.named[name] }
 
-// The page of one skill: how it was used and what the curator may do with it, and the acts that change that
+// skillPage opens one skill's page: its About row, with the skill's description, its use and the curator's permissions in the detail pane,
+// then the acts that change them.
 func (p *page) skillPage(name string) tea.Cmd {
 	t := p.kit.Env.Theme
 	var acts []*job
@@ -779,49 +773,46 @@ func (p *page) skillPage(name string) tea.Cmd {
 		Key:     Screen + ":skill:" + name,
 		Context: cards.HubContext,
 		Primary: "hub.use",
-		Intro: func() []string {
-			s := p.skill(name)
-			if s == nil {
-				return []string{render.Warm(name+" is no longer there.", t)}
-			}
-			var lines []string
-			if about := strs.Full(s.GetDescription()); about != "" {
-				lines = append(lines, about)
-			}
-			lines = append(lines, render.Dim(stateTitle(s.GetState())+". "+strs.Capital(activity(s))+". "+provenanceWords(s), t))
-			if s.GetPinned() {
-				lines = append(lines, "Pinned: the curator leaves it as it is.")
-			}
-			if s.GetLocked() {
-				lines = append(lines, "Locked: the agent can't change it.")
-			}
-			return lines
-		},
-		Columns: []render.Column{{}, {Flex: 1, Whole: true}},
+		Columns: []render.Column{{}, {Flex: 1}},
 		Rows: func() [][]string {
 			acts = p.skillActs(name)
 			rows := make([][]string, len(acts))
 			for i, a := range acts {
 				rows[i] = []string{a.title, a.about}
+				if a.run == nil {
+					rows[i][1] = render.Dim(a.about, t)
+				}
 			}
 			return rows
 		},
-		Detail: func(i int) []string { return []string{acts[i].about + "."} },
+		Detail: func(i int) []string {
+			if acts[i].run == nil {
+				return acts[i].lines
+			}
+			return []string{acts[i].about + "."}
+		},
+		Empty: func() string { return "There is no skill " + name + " now." },
 		Hints: func(_ *cards.List, i int) []wm.Hint {
-			if i < 0 || i >= len(acts) {
+			if i < 0 || i >= len(acts) || acts[i].run == nil {
 				return []wm.Hint{}
 			}
 			return []wm.Hint{{Action: "hub.use", Label: acts[i].verb}}
 		},
 		Actions: map[string]func(*cards.List, int) tea.Cmd{
-			"hub.use": func(l *cards.List, i int) tea.Cmd { return acts[i].run(l) },
+			"hub.use": func(l *cards.List, i int) tea.Cmd {
+				if i < 0 || i >= len(acts) || acts[i].run == nil {
+					return nil
+				}
+				return acts[i].run(l)
+			},
 		},
 	})
 	p.watch(view)
 	return p.hub.Push(view)
 }
 
-// What can be done with a skill now
+// skillActs returns a skill's page rows: the About row, which runs nothing and has detail lines with the skill's description, its use and
+// whether it is pinned or locked, then what can be done with the skill now.
 func (p *page) skillActs(name string) []*job {
 	s := p.skill(name)
 	if s == nil {
@@ -830,7 +821,22 @@ func (p *page) skillActs(name string) []*job {
 	act := func(title, about, verb string) *job {
 		return &job{title: title, about: about, verb: verb, run: func(*cards.List) tea.Cmd { return p.call("Saving...", p.act(name, verb)) }}
 	}
-	var acts []*job
+	var lines []string
+	if about := strs.Full(s.GetDescription()); about != "" {
+		lines = append(lines, about)
+	}
+	lines = append(lines, render.Dim(stateTitle(s.GetState())+". "+strs.Capital(activity(s))+". "+provenanceWords(s), p.kit.Env.Theme))
+	if s.GetPinned() {
+		lines = append(lines, "Pinned, so the curator never changes it.")
+	}
+	if s.GetLocked() {
+		lines = append(lines, "Locked: the agent can't change it.")
+	}
+	state := stateTitle(s.GetState())
+	if marked := marks(s); marked != "" {
+		state += ", " + marked
+	}
+	acts := []*job{{title: "About", about: state, lines: lines}}
 	if s.GetState() == skills.StateArchived {
 		acts = append(acts, act("Restore", "Bring the skill back from the archive", "restore"))
 	} else {
@@ -847,7 +853,7 @@ func (p *page) skillActs(name string) []*job {
 			acts = append(acts, act("Lock", "Keep the agent from changing this skill", "lock"))
 		}
 		if s.GetEligible() && !s.GetTended() {
-			acts = append(acts, act("Adopt", "Let the curator tend this skill as one of the agent's own", "adopt"))
+			acts = append(acts, act("Adopt", "Let the curator maintain this skill like the skills the agent wrote", "adopt"))
 		}
 		if s.GetEligible() && !s.GetPinned() {
 			acts = append(acts, &job{title: "Archive", about: "Move the skill to the archive, where it can be restored", verb: "archive",
@@ -946,6 +952,8 @@ func (p *page) changes(skill string) tea.Cmd {
 				loaded, failure = true, err
 				if err == nil {
 					changes, shownLimit = response.GetChanges(), want
+				} else {
+					cmds = append(cmds, p.hub.Fail(tui.Reason(err)))
 				}
 				answers++
 				view.Refresh()
@@ -969,9 +977,6 @@ func (p *page) changes(skill string) tea.Cmd {
 		Key:     Screen + ":changes:" + skill,
 		Context: cards.HubContext,
 		Primary: "hub.use",
-		Intro: func() []string {
-			return []string{"Who changed what and when, newest first. Taking a change back keeps what was there as a change of its own."}
-		},
 		Columns: []render.Column{{}, {}, {}, {Flex: 1}},
 		Rows: func() [][]string {
 			now, more, look := time.Now(), older(), p.kit.Env.Theme.ID()
@@ -984,27 +989,30 @@ func (p *page) changes(skill string) tea.Cmd {
 				rows[i] = []string{render.When(c.GetWhen().AsTime()), actorWord(c.GetActor()), actionWords(c.GetAction()), c.GetSkill()}
 			}
 			if more {
-				rows = append(rows, []string{"", "", render.Dim("Older changes", t), ""})
+				rows = append(rows, []string{"Older changes", "", "", ""})
 			}
 			made.ok, made.answers, made.older, made.look, made.year, made.day, made.cells = true, answers, more, look, now.Year(), now.YearDay(), rows
 			return rows
 		},
 		Detail: func(i int) []string {
 			if i >= len(changes) {
-				return []string{"The list holds the newest " + strs.Count(limit, "change") + ". Enter reads older ones too."}
+				return []string{"The list shows the newest " + strs.Count(limit, "change") + ". This reads the older ones too."}
 			}
 			c := changes[i]
-			lines := []string{fmt.Sprintf("%s %s %s.", actorWord(c.GetActor()), actionWords(c.GetAction()), c.GetSkill())}
-			if into := c.GetInto(); into != "" {
-				lines = append(lines, "Merged into "+into+".")
+			return []string{fmt.Sprintf("%s %s %s.", actorWord(c.GetActor()), actionWords(c.GetAction()), c.GetSkill())}
+		},
+		Facts: func(i int) []render.Fact {
+			if i < 0 || i >= len(changes) {
+				return nil
 			}
-			if n := c.GetBefore(); n > 0 {
-				lines = append(lines, render.Dim(strs.Count(int(n), "file")+" before it.", t))
+			c, files := changes[i], func(n int32) string {
+				if n <= 0 {
+					return ""
+				}
+				return strs.Count(int(n), "file")
 			}
-			if n := c.GetAfter(); n > 0 {
-				lines = append(lines, render.Dim(strs.Count(int(n), "file")+" after it.", t))
-			}
-			return lines
+			return []render.Fact{{Label: "Merged into", Value: c.GetInto()}, {Label: "Files before", Value: files(c.GetBefore())},
+				{Label: "Files after", Value: files(c.GetAfter())}}
 		},
 		Empty: func() string { return tui.Waiting(loaded, failure, "No changes yet.") },
 		Hints: func(_ *cards.List, i int) []wm.Hint {
@@ -1012,7 +1020,7 @@ func (p *page) changes(skill string) tea.Cmd {
 			case i >= 0 && i < len(changes):
 				return []wm.Hint{{Action: "hub.use", Label: "undo"}}
 			case i == len(changes) && older():
-				return []wm.Hint{{Action: "hub.use", Label: "read"}}
+				return []wm.Hint{{Action: "hub.use", Label: "read older"}}
 			}
 			return []wm.Hint{}
 		},
@@ -1117,7 +1125,7 @@ func (p *page) matches(f *tui.Flow, purge bool, verb string, days int, names []s
 				case purge && logged:
 					text = "Delete " + strs.Count(len(names), "archived skill") + " for good? Changes can still bring each one back."
 				case purge:
-					text = "Delete " + strs.Count(len(names), "archived skill") + " for good? Nothing brings them back."
+					text = "Delete " + strs.Count(len(names), "archived skill") + " permanently? They can't be recovered."
 				}
 				l.Confirm(cards.Question{Text: text, Verb: verb, Deletes: purge}, func() tea.Cmd {
 					p.hub.Busy("Working...")
@@ -1215,7 +1223,7 @@ func provenanceWords(s *curatorv1.Skill) string {
 	from := cmp.Or(provenances[s.GetProvenance()], "Custom")
 	switch {
 	case s.GetNeeded():
-		return from + ". A scheduled job, a bundle or every session loads it, so the curator leaves it as it is."
+		return from + ". A scheduled job, a bundle or every session loads it, so the curator never changes it."
 	case s.GetTended():
 		return from + ". The curator tends it."
 	case s.GetEligible() && s.GetState() != skills.StateArchived:

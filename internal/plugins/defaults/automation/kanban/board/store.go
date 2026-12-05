@@ -511,9 +511,9 @@ func (b *Boards) prepare(ctx context.Context, db *sql.DB, path string) error {
 	return begun.Commit()
 }
 
-// Puts the file in write-ahead log mode, otherwise, where its file system can't keep one, in delete mode with a warning once for the file.
-// A file that keeps a log stays as it is, and one another icebath holds open in delete mode stays in it, as SQLite changes the mode only
-// while no other connection uses the file
+// journal puts the file in write-ahead log mode. When the file system can't store a write-ahead log, it uses delete mode instead and warns
+// once for the file. A file already in write-ahead log mode is not changed, and a file that another icebath has open in delete mode stays
+// in delete mode, because SQLite changes the mode only while no other connection uses the file
 func (b *Boards) journal(ctx context.Context, db *sql.DB, path string) error {
 	if walMode(ctx, db) {
 		return nil
@@ -644,11 +644,12 @@ func (d damaged) still(path string) bool {
 	return d.file != "" && fsx.Version(path) == d.file && fsx.Version(path+"-wal") == d.log
 }
 
-// Refusal of the open of a damaged board, naming what the check said first and where a copy of its file is kept, when one could be
+// damage refuses to open a damaged board, with the integrity check's first finding in full and where a copy of the board's file is kept,
+// when one could be made. /kanban repair lists every finding.
 func damage(slug, backup string, messages []string) error {
 	what := "its integrity check returned nothing"
 	if len(messages) > 0 {
-		what = strs.Clip(strs.Line(messages[0]), 200)
+		what = strs.Line(messages[0])
 	}
 	if backup == "" {
 		return fmt.Errorf("The board %s is damaged (%s). /kanban --board %s repair checks it again and keeps a copy aside first.", slug,

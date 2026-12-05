@@ -14,7 +14,7 @@ func Register(cfg *config.Config) {
 		About:  "A Daytona cloud sandbox for each session",
 		Order:  50,
 		Settings: []config.Setting{
-			{Key: APIKey, Title: "Key", About: "Your Daytona API key.", Help: "Get one at daytona.io.", Default: "", Env: []string{"DAYTONA_API_KEY"},
+			{Key: APIKey, Title: "Key", About: "Your Daytona API key.", Help: "Get a key at daytona.io.", Default: "", Env: []string{"DAYTONA_API_KEY"},
 				Secret: true},
 			{Key: Target, Title: "Region", About: "Region for new Daytona sandboxes.", Default: "", Empty: true,
 				Env: []string{"DAYTONA_TARGET"}},

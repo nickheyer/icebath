@@ -66,8 +66,8 @@ func (g *Gateway) fetched(ctx context.Context, cfg *config.Config, session, mark
 	return text
 }
 
-// The sandbox the session runs its commands in, when it has one now: taken up the first time held is called, which gives it each time
-// after, nil for none and for no session, and let go of by release
+// leased returns the session's current command sandbox. held leases the sandbox on its first call and returns it on later calls, or nil
+// when there is no sandbox or session. release frees the sandbox.
 func (g *Gateway) leased(ctx context.Context, cfg *config.Config, session string) (held func() *terminal.Lease, release func()) {
 	if g.terminal == nil {
 		return func() *terminal.Lease { return nil }, func() {}

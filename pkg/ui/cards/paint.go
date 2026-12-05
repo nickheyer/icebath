@@ -13,12 +13,12 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
 )
 
-// Cell buffer measured by grapheme width, as the window manager draws it
+// cells is a cell buffer measured by grapheme width, the same way the window manager draws it.
 type cells struct{ *uv.Buffer }
 
 func (cells) WidthMethod() uv.WidthMethod { return uv.WidthMethod(ansi.GraphemeWidth) }
 
-// Writes text, boxes and panels into the cells of a painted card in the theme
+// Painter writes text, boxes and panels into a painted card's cells in the theme.
 type Painter struct {
 	buf cells
 	t   theme.Theme
@@ -30,7 +30,7 @@ func NewPainter(buf *uv.Buffer, t theme.Theme) *Painter {
 	return &Painter{buf: cells{buf}, t: t, w: buf.Width(), h: buf.Height()}
 }
 
-// Tints a box toward a color by a share, text under it kept, for a panel laid over a drawing
+// Tint tints a box toward a color by a share and keeps the text under it, for a panel over a drawing.
 func (p *Painter) Tint(x, y, w, h int, bg color.Color, share float64) {
 	for cy := max(y, 0); cy < min(y+h, p.h); cy++ {
 		for cx := max(x, 0); cx < min(x+w, p.w); cx++ {
@@ -52,35 +52,38 @@ func (p *Painter) Tint(x, y, w, h int, bg color.Color, share float64) {
 	}
 }
 
-// Writes plain text at a cell in a color over whatever background is there, cut at the right edge
+// Text writes plain text at a cell in a color over whatever background is there, and returns the number of cells it took. A wide character
+// takes its two cells, so the text after it never overlaps it. The caller lays the text out to fit, and the buffer's right edge only guards
+// against a character drawn past it.
 func (p *Painter) Text(x, y int, s string, fg color.Color, bold bool) int {
 	if y < 0 || y >= p.h {
 		return 0
 	}
 	n := 0
 	for _, g := range Graphemes(s) {
-		if x+n >= p.w {
+		gw := max(ansi.StringWidth(g), 1)
+		if x+n+gw > p.w {
 			break
 		}
 		if x+n < 0 {
-			n++
+			n += gw
 			continue
 		}
 		bg := color.Color(p.t.Bg)
 		if have := p.buf.CellAt(x+n, y); have != nil && have.Style.Bg != nil {
 			bg = have.Style.Bg
 		}
-		c := uv.Cell{Content: g, Width: 1, Style: uv.Style{Fg: fg, Bg: bg}}
+		c := uv.Cell{Content: g, Width: gw, Style: uv.Style{Fg: fg, Bg: bg}}
 		if bold {
 			c.Style.Attrs = uv.AttrBold
 		}
 		p.buf.SetCell(x+n, y, &c)
-		n++
+		n += gw
 	}
 	return n
 }
 
-// Draws a styled string, as lipgloss renders it, into a box
+// Styled draws a string styled by lipgloss into a box.
 func (p *Painter) Styled(x, y, w, h int, s string) {
 	if w <= 0 || h <= 0 {
 		return
@@ -88,7 +91,12 @@ func (p *Painter) Styled(x, y, w, h int, s string) {
 	uv.NewStyledString(s).Draw(p.buf, uv.Rect(x, y, w, h))
 }
 
-// Draws a bordered panel with a title over the cells, tinted by a share, its body left for the caller
+// panelLead is the number of cells that a panel's top edge keeps before its title and after it: the corner and one line cell, like a
+// window's frame before its title. The title has a blank at each end.
+const panelLead = 2
+
+// Panel draws a bordered panel with a title over the cells, tinted by a share. The title shows whole on the top edge, or not at all when
+// the edge is too narrow for it. Its body is left for the caller.
 func (p *Painter) Panel(x, y, w, h int, title string, share float64) {
 	t := p.t
 	p.Tint(x, y, w, h, t.Surface, share)
@@ -117,22 +125,20 @@ func (p *Painter) Panel(x, y, w, h int, title string, share float64) {
 	put(x+w-1, y, b.TopRight)
 	put(x, y+h-1, b.BottomLeft)
 	put(x+w-1, y+h-1, b.BottomRight)
-	if title != "" && w > 6 {
-		p.Text(x+2, y, " "+ansi.Truncate(title, w-6, "")+" ", t.Ice, true)
+	if room := w - 2*panelLead - 2; title != "" && ansi.StringWidth(title) <= room {
+		p.Text(x+panelLead, y, " "+title+" ", t.Ice, true)
 	}
 }
 
-// Writes lines down a box, each cut to its width, the rest of the box left as it is
+// Lines writes lines down a box and leaves the rest of the box unchanged. The caller wraps each line to the box's width and sizes the box
+// for every line, and the box only guards its edges.
 func (p *Painter) Lines(x, y, w, h int, lines []string) {
-	for i, line := range lines {
-		if i >= h {
-			break
-		}
-		p.Styled(x, y+i, w, 1, ansi.Truncate(line, w, p.t.Glyphs.Ellipsis))
+	for i, line := range lines[:min(len(lines), max(h, 0))] {
+		p.Styled(x, y+i, w, 1, line)
 	}
 }
 
-// Grapheme clusters of a string, each one cell wide or wider
+// Graphemes returns a string's grapheme clusters, each one cell wide or wider.
 func Graphemes(s string) []string {
 	var out []string
 	for s != "" {
@@ -146,7 +152,7 @@ func Graphemes(s string) []string {
 	return out
 }
 
-// Lines of styled text wrapped to a width, every line after the first led by an indent of spaces
+// WrapIndent returns styled text wrapped to a width, with every line after the first indented by indent spaces.
 func WrapIndent(text string, w, indent int) []string {
 	if w <= 0 {
 		return []string{text}
@@ -163,7 +169,7 @@ func WrapIndent(text string, w, indent int) []string {
 	return out
 }
 
-// Text wrapped to a width in a color
+// WrapStyled returns text wrapped to a width in a color.
 func WrapStyled(text string, w int, fg color.Color) []string {
 	style := lipgloss.NewStyle().Foreground(fg)
 	var out []string

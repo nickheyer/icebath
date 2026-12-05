@@ -30,17 +30,23 @@ type accountLock struct {
 	lock, said string
 }
 
-// Locks on the account an app is signed in as, by the app and the account's id: one in the settings folder, which every user of the folder
-// sees, and one of this user, which every settings folder of the user sees, so no two profiles of any folder connect one account
+// accountLocks returns the locks for the account an app is signed in as, by app and account id: one in the settings folder, which every
+// folder user sees, and one for this user, which all of this user's settings folders see, so no two profiles in any folder connect the same
+// account.
 func accountLocks(cfg *config.Config, platform, id string) []accountLock {
 	sum := sha256.Sum256([]byte(platform + "\x00" + id))
 	name := platform + "-" + hex.EncodeToString(sum[:8])
 	var out []accountLock
-	for _, dir := range []string{filepath.Join(cfg.Dir(), "gateway", "accounts"), filepath.Join(install.Cache(), "gateway-accounts")} {
+	for _, dir := range []string{filepath.Join(cfg.Dir(), "gateway", "accounts"), AccountLocks()} {
 		base := filepath.Join(dir, name)
 		out = append(out, accountLock{lock: base + ".lock", said: base + ".json"})
 	}
 	return out
+}
+
+// AccountLocks returns the folder in this user's icebath cache with the chat account locks that all the user's settings folders share.
+func AccountLocks() string {
+	return filepath.Join(install.Cache(), "gateway-accounts")
 }
 
 // Takes the locks on the account the connection is signed in as, so no two profiles and no two processes connect the same account at once,
@@ -122,7 +128,7 @@ func (g *Gateway) elsewhere(link *Link, account Person, said string) error {
 	where := "another terminal"
 	switch {
 	case held.Profile != "" && held.Folder != "" && held.Folder != g.config.Dir():
-		where = "profile " + held.Profile + " in the settings folder " + fsx.Tilde(held.Folder)
+		where = "profile " + held.Profile + " in the settings folder " + filepath.Clean(held.Folder)
 	case held.Profile != "" && held.PID == os.Getpid():
 		where = "profile " + held.Profile
 	case held.Profile != "":

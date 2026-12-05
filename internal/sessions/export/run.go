@@ -317,7 +317,7 @@ func (e *run) flat() error {
 	case e.r.Prompts && format == FormatJSONL:
 		e.out.Line(fmt.Sprintf("Saved %s to %s.", strs.Count(prompts, "message"), path), sessions.ToneGood)
 	case e.r.Prompts:
-		e.out.Line(fmt.Sprintf("Saved your messages of %s to %s.", strs.Count(len(transcripts), "session"), path), sessions.ToneGood)
+		e.out.Line(fmt.Sprintf("Saved your messages from %s to %s.", strs.Count(len(transcripts), "session"), path), sessions.ToneGood)
 	case format == FormatHTML:
 		e.out.Line(fmt.Sprintf("Saved %s as a web page to %s.", strs.Count(len(transcripts), "session"), path), sessions.ToneGood)
 	default:
@@ -534,7 +534,7 @@ func (e *run) trajectories() error {
 		e.out.Line("Saved the session's trajectory to "+path+".", sessions.ToneGood)
 		return nil
 	}
-	e.out.Line(fmt.Sprintf("Saved the trajectories of %s to %s.", strs.Count(written, "session"), path), sessions.ToneGood)
+	e.out.Line(fmt.Sprintf("Saved trajectories for %s to %s.", strs.Count(written, "session"), path), sessions.ToneGood)
 	return nil
 }
 
@@ -619,7 +619,7 @@ func (e *run) note(dir string, line []byte) error {
 	path := filepath.Join(dir, manifest)
 	release, err := fsx.Lock(e.ctx, path+".lock", manifestWait)
 	if err != nil {
-		return fmt.Errorf("The manifest of %s could not be written, because another export held it: %w", dir, err)
+		return fmt.Errorf("The manifest in %s could not be written because another export had it locked: %w", dir, err)
 	}
 	defer release()
 	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o644)

@@ -24,7 +24,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Blobs no entry points to are kept this long before they are deleted, for a write in flight
+// blobGrace is how long an unreferenced blob is kept before it is deleted, to protect a write in progress
 const blobGrace = time.Hour
 
 // Share of the size limit an over limit log is trimmed down to
@@ -408,7 +408,7 @@ func (s *Scope) Compact(ctx context.Context) (int, int, int, error) {
 	return kept, before, after, err
 }
 
-// Deletes the blobs no entry points to that are past the grace time: how many, and the bytes freed
+// Collect deletes unreferenced blobs past the grace time and returns how many it deleted and the bytes freed
 func (s *Scope) Collect(ctx context.Context) (int, int64, error) {
 	_, release, err := s.logLock(ctx)
 	if err != nil {

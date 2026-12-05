@@ -25,15 +25,6 @@ import (
 // Least time between two answers to messages sent while the agent works on one reply
 const ackEvery = 30 * time.Second
 
-// Lines of the model's thinking shown above an answer, the rest counted
-const thoughtLines = 15
-
-// Most characters of the model's thinking a line of tool progress shows, and of what the line of an app that says what the bot does says
-const (
-	thinkingShown = 500
-	statusShown   = 49
-)
-
 // Phrases a notice that the reply still runs says where the app's setting asks for a phrase alone
 var stillPhrases = []string{"still on it", "still working through it", "this is taking a bit, still running", "still checking",
 	"not stuck, just still running", "waiting on the slow part", "still alive, still working", "letting it finish", "still processing this",
@@ -250,8 +241,8 @@ func (g *Gateway) unwork(ctx context.Context, f *follow, ended bool) {
 	}
 }
 
-// Keeps which tool calls of the reply under way still run, and shows the one that started last on the app's line of what the bot does,
-// as the profile's status line asks. The line goes once the call ends
+// doing tracks which of the current reply's tool calls still run, and shows the most recent one on the app's status line, as the profile's
+// status line setting asks. The line clears when the call ends.
 func (g *Gateway) doing(ctx context.Context, f *follow, calls []Call) {
 	w := f.work
 	if w == nil || !f.replying {
@@ -285,7 +276,7 @@ func (g *Gateway) doing(ctx context.Context, f *follow, calls []Call) {
 			if subject := def.SubjectOf(call.Arguments); mode == gatewayconfig.StatusFull && subject != "" {
 				phrase += ": " + subject
 			}
-			phrase = strs.Fit(phrase, statusShown-3, "") + "..."
+			phrase += "..."
 		}
 		if err := liner.ShowStatus(ctx, f.route.chat(), phrase); err != nil {
 			link.Log().Debug().Err(err).Msg("The app's line of what the bot does could not be changed")
@@ -380,8 +371,8 @@ func (g *Gateway) acked(ctx context.Context, f *follow, taken, tip string) {
 	g.tell(ctx, link, f.route, text)
 }
 
-// Keeps the thinking of the model the reply under way told, which an answer posted whole shows above it where the app's setting asks,
-// and shows it among the lines of tool progress where the app's setting asks for thinking lines and no card of tasks takes their place
+// thinks saves the model's thinking for the current reply, which an answer posted in one message shows above itself when the app's setting
+// asks, and shows it among the tool progress lines when the app's setting asks for thinking lines and no task card replaces them.
 func (g *Gateway) thinks(ctx context.Context, f *follow, reasoning string) {
 	if !f.replying || reasoning == "" {
 		return
@@ -402,7 +393,7 @@ func (g *Gateway) thinks(ctx context.Context, f *follow, reasoning string) {
 		return
 	}
 	t.mu.Lock()
-	t.add("💬 " + strs.Fit(reasoning, thinkingShown, "..."))
+	t.add("💬 " + reasoning)
 	t.shell = false
 	t.mu.Unlock()
 	g.showLines(ctx, f, t, false)
@@ -424,9 +415,9 @@ func (g *Gateway) passed(ctx context.Context, f *follow, id int64) {
 	}
 }
 
-// What goes above and below the answer of a reply: the model's thinking, where the app's setting shows it and the answer is posted
-// whole, and the line that says what answered, where the app's setting adds it. Nothing for what the agent writes on the way, nor for the
-// word for staying silent
+// dressed returns what goes above and below a reply's answer: the model's full thinking, when the app's setting shows it and the answer is
+// posted in one message, and the footer line that says what answered, when the app's setting adds it. Interim messages and the silent
+// marker get neither.
 func (g *Gateway) dressed(ctx context.Context, f *follow, event Event) (above, below string) {
 	if event.Interim || silent(event.Text) {
 		return "", ""
@@ -444,14 +435,10 @@ func (g *Gateway) dressed(ctx context.Context, f *follow, event Event) (above, b
 	return above, below
 }
 
-// The model's thinking as an answer shows it above itself, in the style the app's setting names: its first lines, with how many more
-// there are, in a block of code, quoted, or in small type
+// reasoned returns the model's full thinking for the top of an answer, in the style the app's setting picks: in a block of code, quoted,
+// or in small type.
 func reasoned(thought, style string) string {
-	lines := strings.Split(strings.ReplaceAll(strings.TrimSpace(thought), "\r\n", "\n"), "\n")
-	shown := strings.Join(lines, "\n")
-	if len(lines) > thoughtLines {
-		shown = strings.Join(lines[:thoughtLines], "\n") + fmt.Sprintf("\n_... (%d more lines)_", len(lines)-thoughtLines)
-	}
+	shown := strings.ReplaceAll(strings.TrimSpace(thought), "\r\n", "\n")
 	label, mark, blank := "", "", ""
 	switch style {
 	case gatewayconfig.ReasoningQuote:

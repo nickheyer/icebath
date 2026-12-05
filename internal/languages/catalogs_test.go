@@ -93,7 +93,7 @@ func TestCatalogsHoldOnlyWhatIsSaid(t *testing.T) {
 		for name, catalog := range byFile {
 			for key := range catalog {
 				if !saidIn[name][key] && !copies[key] && !structural(key) {
-					t.Errorf("%s/%s/%s.yaml holds %q, which nothing in the folders of %s says any more", localesDir, id, name, key, name)
+					t.Errorf("%s/%s/%s.yaml contains %q, but the %s folders no longer use that key", localesDir, id, name, key, name)
 				}
 			}
 		}

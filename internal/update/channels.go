@@ -86,8 +86,8 @@ func (u *Updater) following(in install.Install, asked string) (following, error)
 	return following{Channel: u.defaultChannel(in), From: fromDefault}, nil
 }
 
-// Channel an install follows when nobody chose one: stable for a release of icebath's own repository and a checkout of it, main for any
-// other build
+// defaultChannel returns the channel for an install without a chosen channel: stable for official icebath releases and checkouts, main
+// for any other build
 func (u *Updater) defaultChannel(in install.Install) string {
 	if repo, err := parseRepo(u.repository(in)); err == nil && repo.official() && (install.Running().Published() || in.Method == install.Checkout) {
 		return Stable

@@ -23,7 +23,8 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Most a message holds, in bytes, before the server turns it into a file
+// messageLimit keeps a message under ntfy's documented 4,096 byte message limit, past which the server turns it into an attachment. The
+// host splits a longer reply into several messages.
 const messageLimit = 4000
 
 // Longest a publish may take, and how long the stream may stay silent before it counts as fallen: the server says it is alive well
@@ -249,7 +250,7 @@ func (t *topic) published(id string) {
 	t.mu.Unlock()
 }
 
-// Publishes one notification on the topic answers go to: text as its body, or a file as its body with the text as its message
+// notify publishes one notification on the topic answers go to, with the text or the file as its body.
 func (t *topic) notify(ctx context.Context, to, text string, silent bool, file *gateway.File) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, callLimit)
 	defer cancel()
@@ -277,9 +278,6 @@ func (t *topic) notify(ctx context.Context, to, text string, silent bool, file *
 	}
 	if file != nil {
 		request.Header.Set("Filename", strs.Filled(file.Name, filepath.Base(file.Path), "file"))
-		if text != "" {
-			request.Header.Set("Message", strings.ReplaceAll(strs.Head(text, 1000), "\n", "\\n"))
-		}
 	}
 	t.publishing.Lock()
 	defer t.publishing.Unlock()

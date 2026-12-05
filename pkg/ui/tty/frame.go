@@ -190,8 +190,8 @@ func (ps *parser) rows(f *Frame, content string, w, h int) bool {
 	return true
 }
 
-// Parses one line into its row from the pen, link and riding sequences the line before left, returning them as the line leaves them with the
-// last cell written and the state of the sequence parser at its end
+// line parses one line into its row from the pen, link and riding sequences the previous line left, returning them in their state at
+// the line's end, with the last cell written and the sequence parser's state at its end.
 func (ps *parser) line(row []Cell, str string, y, w, lastX, lastY int, pen Style, link uint32, rider string) (int, int, Style, uint32, string, byte) {
 	var state byte
 	x := 0
@@ -209,7 +209,7 @@ func (ps *parser) line(row []Cell, str string, y, w, lastX, lastY int, pen Style
 				if len(seq) == 1 && seq[0] < 0x80 {
 					text = asciiText[seq[0]]
 				}
-				putCell(row, x, Cell{Text: text, Width: uint8(width), Style: convertStyle(pen, ps.profile, ps.colors), Link: link, Rider: rider})
+				putCell(row, x, Cell{Text: text, Width: uint8(width), Style: ps.style(text, pen), Link: link, Rider: rider})
 				lastX, lastY = x, y
 			}
 			rider = ""
@@ -233,8 +233,17 @@ func (ps *parser) line(row []Cell, str string, y, w, lastX, lastY int, pen Style
 	return lastX, lastY, pen, link, rider, state
 }
 
-// Parses the whole content in one pass the way the terminal reads it, for content with a sequence running across lines. Every row is marked
-// changed and none is kept
+// style returns the style for a cell with the text in the terminal's profile. A kitty cell keeps its colors in any profile that writes
+// colors, because they identify its image.
+func (ps *parser) style(text string, pen Style) Style {
+	if placeholder(text) && ps.profile != colorprofile.NoTTY {
+		return pen
+	}
+	return convertStyle(pen, ps.profile, ps.colors)
+}
+
+// whole parses the full content in one pass the way the terminal reads it, for content with a sequence running across lines. Every row is
+// marked changed and none is kept.
 func (ps *parser) whole(f *Frame, content string, w, h int) {
 	f.reset(w, h)
 	for y := range ps.kept {
@@ -267,7 +276,7 @@ func (ps *parser) whole(f *Frame, content string, w, h int) {
 				if len(seq) == 1 && seq[0] < 0x80 {
 					text = asciiText[seq[0]]
 				}
-				putCell(row, x, Cell{Text: text, Width: uint8(width), Style: convertStyle(pen, ps.profile, ps.colors), Link: link, Rider: rider})
+				putCell(row, x, Cell{Text: text, Width: uint8(width), Style: ps.style(text, pen), Link: link, Rider: rider})
 				lastX, lastY = x, y
 			}
 			rider = ""
@@ -309,7 +318,8 @@ func (ps *parser) readLink(data []byte) uint32 {
 	return ps.links.id(parts[2], parts[1])
 }
 
-// Reports whether a sequence travels with the next cell, a terminated string sequence that changes no cell or lasting state
+// rideable reports whether a sequence travels with the next cell: a terminated string sequence that does not change any cell or lasting
+// state
 func rideable(seq string) bool {
 	if !ansi.HasApcPrefix(seq) && !ansi.HasDcsPrefix(seq) && !ansi.HasSosPrefix(seq) && !ansi.HasPmPrefix(seq) {
 		return false

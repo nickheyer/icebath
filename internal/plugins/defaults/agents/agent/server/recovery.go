@@ -84,7 +84,7 @@ func (a *Agent) salvage(r *run, settings *config.Config, failure *provider.APIEr
 		return &provider.Response{Message: &sessionsv1.Message{Role: sessionsv1.Role_ROLE_ASSISTANT}, FinishReason: "length", Cut: cut}
 	}
 	if names := partial.tools; len(names) > 0 {
-		warn := fmt.Sprintf("\n\n⚠ The reply broke off while the model wrote a call to %s, so it did not run.", strs.AndMore(names, 4))
+		warn := fmt.Sprintf("\n\n⚠ The reply broke off while the model wrote a call to %s, so it did not run.", strs.And(names))
 		text += warn
 		r.delta(warn, "")
 		log.Warn().Msgf("Partial stream dropped %s %q after %d chars of text, surfaced warning to user: %v",
@@ -278,9 +278,9 @@ func (a *Agent) truncated(ctx context.Context, store sessions.Store, r *run, set
 		nudge := continueLimit
 		switch {
 		case stream && len(dropped) > 0:
-			nudge = fmt.Sprintf(continueDropped, strings.Join(dropped[:min(3, len(dropped))], ", "))
+			nudge = fmt.Sprintf(continueDropped, strings.Join(dropped, ", "))
 			a.tell(r, fmt.Sprintf("The stream broke off while the model wrote a call to %s. It is asked to send it in smaller parts, try %d of %d.",
-				strs.AndMore(dropped, 4), c.nudges, continueTries-1))
+				strs.And(dropped), c.nudges, continueTries-1))
 		case stream:
 			nudge = continueCut
 			a.tell(r, fmt.Sprintf("The stream broke off before the reply ended. The model is asked to continue, try %d of %d.", c.nudges, continueTries-1))

@@ -113,13 +113,7 @@ func (p *agentPage) shortcuts(open string) tea.Cmd {
 	list = pageList(p.kit, pageSpec{
 		title: "Model shortcuts",
 		key:   agentScreen + ":shortcuts",
-		intro: func() []string {
-			lines := []string{"Short names you can use in place of a model's full name."}
-			if held, _ := entriesOf(setting()); len(held) == 0 {
-				lines = append(lines, "No shortcuts yet.")
-			}
-			return lines
-		},
+		intro: func() []string { return []string{"Short names you can use in place of a model's full name."} },
 		rows: func() []pageRow {
 			held, order := entriesOf(setting())
 			var rows []pageRow
@@ -222,9 +216,10 @@ func (p *agentPage) shortcut(name string, names map[string]string) tea.Cmd {
 	list = pageList(p.kit, pageSpec{
 		title: name,
 		key:   agentScreen + ":shortcut:" + name,
-		intro: func() []string {
+		// The frame's trailer shows the shortcut's target, so changing its model on the page does not move any row
+		status: func() string {
 			held, _ := entriesOf(p.options.Setting(agentconfig.Aliases))
-			return []string{"Stands for " + shortcutWords(held[name], names) + "."}
+			return "Stands for " + shortcutWords(held[name], names)
 		},
 		made: p.made,
 		rows: func() []pageRow {
@@ -239,16 +234,15 @@ func (p *agentPage) shortcut(name string, names map[string]string) tea.Cmd {
 	return p.hub.Push(list)
 }
 
-// What a personality says of itself as a row shows it: its description, otherwise the first line of what it tells the agent
+// personalityWords returns what a personality says of itself, whole on one line: its description, otherwise all it tells the agent. A row
+// shows it whole where it fits, and the list moves it to the row's detail where it does not.
 func personalityWords(entry any) string {
 	if text, ok := entry.(string); ok {
-		first, _, _ := strings.Cut(strings.TrimSpace(text), "\n")
-		return first
+		return strs.Line(text)
 	}
 	for _, field := range []string{"description", "system_prompt", "tone", "style"} {
 		if text := fieldText(entry, field); text != "" {
-			first, _, _ := strings.Cut(text, "\n")
-			return first
+			return strs.Line(text)
 		}
 	}
 	return ""
@@ -263,13 +257,7 @@ func (p *agentPage) personalities(open string) tea.Cmd {
 	list = pageList(p.kit, pageSpec{
 		title: "Your personalities",
 		key:   agentScreen + ":personalities",
-		intro: func() []string {
-			lines := []string{"Custom personalities that you can pick by name."}
-			if held, _ := entriesOf(setting()); len(held) == 0 {
-				lines = append(lines, "No personalities yet.")
-			}
-			return lines
-		},
+		intro: func() []string { return []string{"Custom personalities that you can pick by name."} },
 		rows: func() []pageRow {
 			held, order := entriesOf(setting())
 			var rows []pageRow
@@ -391,8 +379,9 @@ func (p *agentPage) personality(name string) tea.Cmd {
 	list = pageList(p.kit, pageSpec{
 		title: name,
 		key:   agentScreen + ":personality:" + name,
-		intro: func() []string { return []string{p.personalityState(name)} },
-		made:  p.made,
+		// The frame's trailer says whether new sessions use it, so choosing it on the page does not move any row
+		status: func() string { return strings.TrimSuffix(p.personalityState(name), ".") },
+		made:   p.made,
 		rows: func() []pageRow {
 			var rows []pageRow
 			if p.persona() != name {

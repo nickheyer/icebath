@@ -133,8 +133,8 @@ func Wait(header http.Header, now time.Time) (time.Duration, bool) {
 	return ResetIn(header.Get("x-ratelimit-reset"), now)
 }
 
-// Wait until the windows an answer states let a request through again: the latest reset of the windows it has spent, otherwise the earliest
-// reset of those it states. false when it states no reset of a window
+// Refill returns the wait until the answer's rate limit windows let a request through again: the latest reset among the spent windows,
+// otherwise the earliest reset among all the stated windows. It returns false when the answer does not state a reset for any window.
 func Refill(header http.Header, now time.Time) (time.Duration, bool) {
 	var spent, earliest time.Duration
 	anySpent, anyReset := false, false
@@ -240,5 +240,5 @@ func (l *RateLimits) Lines(now time.Time) []string {
 		freshness = strs.About(age) + " ago"
 	}
 	name := cmp.Or(l.Provider, "the provider")
-	return append(append([]string{fmt.Sprintf("**Rate limits of %s**, read %s", name, freshness)}, rows...), warnings...)
+	return append(append([]string{fmt.Sprintf("**Rate limits for %s**, read %s", name, freshness)}, rows...), warnings...)
 }

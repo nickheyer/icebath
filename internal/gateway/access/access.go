@@ -90,7 +90,7 @@ const (
 	Refuse
 	// It is dropped and the sender is given a pairing code
 	Pair
-	// It is answered by the engine itself and goes no further, as /whoami is
+	// It is answered by the engine itself and not passed on, like /whoami
 	Answer
 )
 
@@ -209,8 +209,8 @@ func (a *Access) Title(cfg *config.Config, name string) string {
 	return Titles(a.Apps(cfg))(name)
 }
 
-// What a user calls each app of the list by its name, for one listing that names many: the title of the first of the name that has one,
-// otherwise the name made a title
+// Titles returns a lookup from an app name to the title shown to users, for listings that show many apps: the first titled app with that
+// name gives the title, otherwise the name is turned into a title.
 func Titles(apps []App) func(name string) string {
 	titles := make(map[string]string, len(apps))
 	for _, app := range apps {
@@ -357,7 +357,7 @@ func (a *Access) admit(ctx context.Context, cfg *config.Config, request Request)
 	why := ""
 	switch {
 	case request.Bot:
-		// A bot is answered when the app answers bots, or when a list names that very bot: what lets every person in lets no bot in
+		// A bot is answered when the app answers bots, or when an allow list includes that bot. Allowing every user does not admit bots.
 		switch mode := p.choice(accessconfig.AllowBots, accessconfig.BotsNone); {
 		case mode == accessconfig.BotsAll, mode == accessconfig.BotsMentions && named:
 			why = "other bots are answered"

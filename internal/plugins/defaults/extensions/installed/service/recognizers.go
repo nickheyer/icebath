@@ -236,7 +236,7 @@ func recognizerFaults(spec proto.Message) []string {
 	}
 	var out []string
 	if r.GetEndpoints() && !r.GetLive() {
-		out = append(out, "It hears where the speaker stops but does not hear live, so it ends no recording.")
+		out = append(out, "It detects when the speaker stops but is not live, so it can't end recordings.")
 	}
 	switch {
 	case r.GetMaxBytes() < 0 || r.GetMaxSeconds() < 0:

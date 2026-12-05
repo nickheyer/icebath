@@ -206,9 +206,9 @@ type Request struct {
 	Launch bool
 }
 
-// Makes an isolated tree of the repository under .worktrees on a branch icebath/<name> of its own, off the freshest base when the
-// settings fetch first, its .worktreeinclude entries copied in and locked for the owner: the tree, nil when it could not be made, and
-// what happened saying line by line
+// Create makes an isolated repository tree under .worktrees on its own icebath/<name> branch, from the newest base when the settings fetch
+// first, with its .worktreeinclude entries copied in and locked for the owner. It returns the tree, or nil when it could not be created,
+// and reports each step through say.
 func (w *Worktrees) Create(ctx context.Context, cfg *config.Config, repo string, request Request, sync bool, say func(string)) *Tree {
 	if repo == "" {
 		say("✗ A worktree needs a git repository, and this folder is not in one.")
@@ -217,7 +217,9 @@ func (w *Worktrees) Create(ctx context.Context, cfg *config.Config, repo string,
 	}
 	name := ""
 	if request.Name != "" {
-		name = strs.Head(strings.Trim(unsafeName.ReplaceAllString(request.Name, "-"), "-._"), 40)
+		// The name is a folder name and a branch ref's file name. File systems limit a name to 255 bytes and git adds .lock to a ref
+		// it writes, so 250 characters fit both. The name has only ASCII characters, one byte each.
+		name = strs.Head(strings.Trim(unsafeName.ReplaceAllString(request.Name, "-"), "-._"), 250)
 	}
 	if name == "" {
 		name = "icebath-" + strings.ReplaceAll(uuid.NewString(), "-", "")[:8]

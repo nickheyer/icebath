@@ -450,7 +450,7 @@ func lerp8(a, b uint32, t float64) uint8 {
 	return uint8(fa + (fb-fa)*t + 0.5)
 }
 
-// Every mark the interface draws, swapped as one set so the whole surface keeps one look
+// Glyphs is every mark the interface draws, swapped as one set so the full surface keeps one look.
 type Glyphs struct {
 	// Mark of the product beside its name
 	Brand    string
@@ -514,22 +514,27 @@ type Glyphs struct {
 	Mask     string
 	Fork     string
 	// Arrow of the send button, the voice input mark and the spoken replies mark
-	Send      string
-	Voice     string
-	Speak     string
-	Sep       string
-	Ellipsis  string
-	Close     string
-	Prompt    string
-	Notch     string
-	Grip      string
-	Back      string
-	Forward   string
-	Info      string
-	Success   string
-	Warn      string
-	Fail      string
-	Search    string
+	Send  string
+	Voice string
+	Speak string
+	Sep   string
+	// Ellipsis marks text left out of a long output, always three periods
+	Ellipsis string
+	Close    string
+	Prompt   string
+	Notch    string
+	Grip     string
+	Back     string
+	Forward  string
+	Info     string
+	Success  string
+	Warn     string
+	Fail     string
+	Search   string
+	// Bell is the notification button's mark on the bar, and Muted replaces it while pop-up notifications are silenced. Each is one code
+	// point, because a terminal may draw a combining mark beside its letter.
+	Bell      string
+	Muted     string
 	None      string
 	Rule      string
 	Dashed    string
@@ -557,7 +562,7 @@ type Glyphs struct {
 	Chords map[string]string
 }
 
-// Frost, signal and hazard marks in single cells, the icebath set
+// IcebathGlyphs returns the icebath set: frost, signal and hazard marks in single cells.
 func IcebathGlyphs() Glyphs {
 	return Glyphs{
 		Brand: "󰆧", Session: "❆", Trace: "⟁", Agent: "⟁", Approval: "!", Metrics: "⌬", Findings: "⌖", Jobs: "⎔", Mission: "⟐", Sessions: "⧈", Settings: "◩", Config: "⎈", Palette: "$", Terminal: "❯", Card: "▰",
@@ -565,7 +570,7 @@ func IcebathGlyphs() Glyphs {
 		Read: "◇", Write: "◆", Edit: "◈", Glob: "✶", Grep: "⚲", Shell: "⌁", Output: "⇩", Kill: "⊗", Fetch: "⇶", Spawn: "⟁", Record: "⌖", Plan: "≔", Server: "⇆", Tool: "⊳",
 		Steer: "⤷", Thinking: "∴", Compact: "⇊", Hook: "↯", Note: "◦", Error: "✘", Flag: "!", Ask: "?", Child: "⟁", Attach: "⎘", Cursor: "▍", Marked: "▮",
 		Live: "◉", Hollow: "○", Check: "✓", Skip: "⊠", Todo: "□", Done: "■", Active: "◈", Bullet: "▹", Mask: "∙", Fork: "⋔", Send: "➤", Voice: "∿", Speak: "♪",
-		Sep: "│", Ellipsis: "...", Close: "✕", Prompt: "$", Notch: "▍", Grip: "⊹", Back: "❮", Forward: "❯", Info: "◈", Success: "✓", Warn: "◬", Fail: "✘", Search: "⚲", None: "∅",
+		Sep: "│", Ellipsis: "...", Close: "✕", Prompt: "$", Notch: "▍", Grip: "⊹", Back: "❮", Forward: "❯", Info: "◈", Success: "✓", Warn: "◬", Fail: "✘", Search: "⚲", Bell: "⍾", Muted: "⊘", None: "∅",
 		Rule: "─", Dashed: "┈", Bar: "▎", Fill: "━", Slide: "┈", Thumb: "◆", SwitchOn: "━━●", SwitchOff: "●┈┈", Caret: "▎", Up: "⌃", Down: "⌄", Track: "┊", Heavy: "┃", Tick: "╂", HeavyTick: "╋", Hit: "◈", Full: "━", Empty: "─",
 		Ramp:    []rune("▁▂▃▄▅▆▇█"),
 		Spinner: []string{"⣾", "⣽", "⣻", "⢿", "⡿", "⣟", "⣯", "⣷"},
@@ -573,7 +578,7 @@ func IcebathGlyphs() Glyphs {
 	}
 }
 
-// The same marks in printable ASCII for terminals without box drawing or symbol fonts
+// ASCIIGlyphs returns the same marks in printable ASCII, for terminals without box drawing or symbol fonts.
 func ASCIIGlyphs() Glyphs {
 	return Glyphs{
 		Brand: "#", Session: "~", Trace: "&", Agent: "&", Approval: "!", Metrics: "%", Findings: "!", Jobs: "@", Mission: "o", Sessions: "=", Settings: "%", Config: "*", Palette: "$", Terminal: ">", Card: "*",
@@ -581,8 +586,8 @@ func ASCIIGlyphs() Glyphs {
 		Read: "r", Write: "w", Edit: "e", Glob: "*", Grep: "/", Shell: "$", Output: "v", Kill: "x", Fetch: "@", Spawn: "&", Record: "!", Plan: ":", Server: "=", Tool: ">",
 		Steer: "~", Thinking: ":", Compact: "v", Hook: "!", Note: "-", Error: "x", Flag: "!", Ask: "?", Child: "&", Attach: "+", Cursor: ">", Marked: "#",
 		Live: "*", Hollow: "o", Check: "+", Skip: "x", Todo: "_", Done: "#", Active: ">", Bullet: "-", Mask: "*", Fork: "Y", Send: ">", Voice: "~", Speak: "*",
-		Sep: "|", Ellipsis: "...", Close: "x", Prompt: "$", Notch: "|", Grip: "+", Back: "<", Forward: ">", Info: "*", Success: "+", Warn: "!", Fail: "x", Search: "/", None: "-",
-		Rule: "-", Dashed: "-", Bar: "|", Fill: "=", Slide: "-", Thumb: "O", SwitchOn: "==O", SwitchOff: "O--", Caret: "|", Up: "^", Down: "v", Track: "|", Heavy: "#", Tick: "+", HeavyTick: "+", Hit: "*", Full: "#", Empty: "-",
+		Sep: "|", Ellipsis: "...", Close: "x", Prompt: "$", Notch: "|", Grip: "+", Back: "<", Forward: ">", Info: "*", Success: "+", Warn: "!", Fail: "x", Search: "/", Bell: "!", Muted: "z", None: "-",
+		Rule: "-", Dashed: "-", Bar: "|", Fill: "=", Slide: "-", Thumb: "O", SwitchOn: "==O", SwitchOff: "O--", Caret: "|", Up: "^", Down: "v", Track: "|", Heavy: "#", Tick: "+", HeavyTick: "#", Hit: "*", Full: "#", Empty: "-",
 		Ramp:    []rune(".:-=+*#%"),
 		Spinner: []string{"|", "/", "-", "\\"},
 		Chords:  map[string]string{},

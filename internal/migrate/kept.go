@@ -16,16 +16,16 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
-// What a kept file would be written as: in the folder of the import, its secrets masked
+// planFile returns how a kept file would be written: in the import's folder, with its secrets masked.
 func (m *Migrate) planFile(_ context.Context, cfg *config.Config, thing Thing) Fit {
 	file, _ := thing.Value.(File)
 	if !filepath.IsLocal(filepath.FromSlash(file.Name)) {
 		return Fit{State: Refused, Why: "Its name points outside the import folder."}
 	}
-	return Fit{State: Fresh, Does: "Keeps " + file.Name + " for you to look at", To: fsx.Tilde(filepath.Join(importsFolder(cfg), "...", file.Name))}
+	return Fit{State: Fresh, Does: "Keeps " + file.Name + " for you to look at", To: filepath.Join(importsFolder(cfg), "<import id>", file.Name)}
 }
 
-// Writes a kept file into the folder of the import going on, its secrets masked, the owner alone reading it
+// landFile writes a kept file into the current import's folder, with its secrets masked and only its owner able to read it.
 func (m *Migrate) landFile(ctx context.Context, _ *config.Config, thing Thing, _ Settle) (Landed, error) {
 	file, _ := thing.Value.(File)
 	folder := folderIn(ctx)
@@ -40,7 +40,7 @@ func (m *Migrate) landFile(ctx context.Context, _ *config.Config, thing Thing, _
 	if err := fsx.Write(path, data, 0o600); err != nil {
 		return Landed{}, err
 	}
-	return Landed{Did: Added, Name: path, Digest: Digest(data), Said: "Kept in " + fsx.Tilde(path) + "."}, nil
+	return Landed{Did: Added, Name: path, Digest: Digest(data), Said: "Kept in " + filepath.Clean(path) + "."}, nil
 }
 
 // Removes a kept file, unless it changed since
@@ -52,7 +52,7 @@ func (m *Migrate) undoFile(_ context.Context, _ *config.Config, landed Landed, _
 	case err != nil:
 		return "", err
 	case Digest(data) != landed.Digest:
-		return "It changed since, so it stays at " + fsx.Tilde(landed.Name) + ".", nil
+		return "It changed since, so it stays at " + filepath.Clean(landed.Name) + ".", nil
 	}
 	if err := os.Remove(landed.Name); err != nil {
 		return "", err
@@ -63,7 +63,7 @@ func (m *Migrate) undoFile(_ context.Context, _ *config.Config, landed Landed, _
 			break
 		}
 	}
-	return "Removed " + fsx.Tilde(landed.Name) + ".", nil
+	return "Removed " + filepath.Clean(landed.Name) + ".", nil
 }
 
 // Words of a name that say what it holds, split at underscores, dashes, dots and the capitals of a name written in camel case

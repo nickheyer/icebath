@@ -17,7 +17,6 @@ import (
 	"time"
 
 	"github.com/nickheyer/icebath/v2/pkg/httpx"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 const (
@@ -232,15 +231,16 @@ func (c OpenAI) attempt(ctx context.Context, method, path string, header http.He
 	return response.StatusCode, response.Header, raw, nil
 }
 
-// Error of a failed status: the status and what the service said, its own message when its body is JSON that carries one
+// apiError returns the error for a failed status: the status and the service's whole answer, or its own message when the body is JSON
+// with one.
 func apiError(status int, raw []byte) error {
 	var parsed any
 	if json.Unmarshal(raw, &parsed) == nil {
 		if message := httpx.Message(parsed); message != "" {
-			return fmt.Errorf("Error code %d: %s", status, strs.Head(message, 500))
+			return fmt.Errorf("Error code %d: %s", status, message)
 		}
 		compact, _ := json.Marshal(parsed)
-		return fmt.Errorf("Error code %d: %s", status, strs.Head(string(compact), 500))
+		return fmt.Errorf("Error code %d: %s", status, string(compact))
 	}
 	if text := strings.TrimSpace(strings.ToValidUTF8(string(raw), "�")); text != "" {
 		return errors.New(text)

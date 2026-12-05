@@ -68,8 +68,8 @@ func (s *settings) choose(picker tui.Picker, setting *configv1.Setting) tea.Cmd 
 		}
 		return s.keep(setting, kept, nil, true, "", nil)
 	}
-	// The picker registers its own list once it shows one, so nothing waits for a list that never comes. The empty value goes to the
-	// setting and to each setting kept beside it that takes one, as they are one choice
+	// The picker registers its own list when it shows a list, so no caller waits for a list that never arrives. The empty value goes to the
+	// setting and to each grouped setting that accepts an empty value, because together they are one choice
 	if setting.GetEmpty() {
 		ask.Empty = func() tea.Cmd {
 			values := map[string]string{}
@@ -128,7 +128,7 @@ func (s *settings) change(setting *configv1.Setting) tea.Cmd {
 				})
 			}
 			if !ok {
-				return s.fail(consent + " It is turned on from /settings.")
+				return s.fail(setting.GetTitle() + " was not turned on because it needs your consent first. Turn it on in /settings.")
 			}
 			asker.Confirm(cards.Question{Text: consent, Verb: "Enable"}, flip)
 			return nil
@@ -146,7 +146,7 @@ func (s *settings) change(setting *configv1.Setting) tea.Cmd {
 			}, func(next []any, from wm.Card, told string) tea.Cmd {
 				encoded, err := encode(append([]any{}, next...))
 				if err != nil {
-					return s.fail(err.Error())
+					return s.fail(tui.Reason(err))
 				}
 				return s.save(setting, setting.GetKey(), encoded, from, told)
 			}))
@@ -209,8 +209,9 @@ func (s *settings) things(setting *configv1.Setting) *cards.List {
 	return s.pick(setting, options, held, func(option *configv1.Option) string { return strconv.Quote(option.GetValue()) })
 }
 
-// List of the options of a setting to pick one from by their titles, the one held marked and in hand. Enter saves the one in hand as value
-// says it and finishes the job, and the reset key puts the default back, which clears a setting whose default is empty
+// pick lists a setting's options by title for the user to choose from, with the current option marked and selected. Enter saves the
+// selected option, formatted by value, and finishes the job, and the reset key restores the default, which clears a setting with an empty
+// default
 func (s *settings) pick(setting *configv1.Setting, options []*configv1.Option, held func() string, value func(*configv1.Option) string) *cards.List {
 	t := s.kit.Env.Theme
 	said := func(option *configv1.Option) string {
@@ -227,7 +228,7 @@ func (s *settings) pick(setting *configv1.Setting, options []*configv1.Option, h
 		Context: cards.HubContext,
 		Primary: "hub.use",
 		Pick:    true,
-		Columns: []render.Column{{}, {Flex: 1, Whole: true}},
+		Columns: []render.Column{{}, {Flex: 1, Rank: render.Stays}},
 		Rows: func() [][]string {
 			now := held()
 			rows := make([][]string, len(options))
@@ -237,7 +238,7 @@ func (s *settings) pick(setting *configv1.Setting, options []*configv1.Option, h
 			return rows
 		},
 		Detail: func(i int) []string { return described(options, i) },
-		Empty:  func() string { return "Nothing to choose from." },
+		Empty:  func() string { return "No options yet." },
 		Hints: func(*cards.List, int) []wm.Hint {
 			hints := []wm.Hint{{Action: "hub.use", Label: "choose"}}
 			if s.yours(s.current(setting)) {
@@ -253,7 +254,7 @@ func (s *settings) pick(setting *configv1.Setting, options []*configv1.Option, h
 				if !s.yours(s.current(setting)) {
 					return nil
 				}
-				return s.save(setting, setting.GetKey(), s.cleared(setting), list, "")
+				return s.save(setting, setting.GetKey(), s.cleared(setting), list, "Reset "+setting.GetTitle()+".")
 			},
 		},
 	})
@@ -321,12 +322,10 @@ func (s *settings) items(setting *configv1.Setting) *cards.List {
 	held := func() []string { return read.of(s.current(setting).GetValue()) }
 	noun := setting.GetEntry().GetNoun()
 	spec := cards.ItemsSpec{
-		Title: setting.GetTitle(),
-		Glyph: s.kit.Env.Theme.Glyphs.Settings,
-		Key:   "setting:" + setting.GetKey(),
-		Intro: func() []string {
-			return s.opening(setting.GetDescription(), noun, setting.GetTitle(), len(held()) == 0)
-		},
+		Title:   setting.GetTitle(),
+		Glyph:   s.kit.Env.Theme.Glyphs.Settings,
+		Key:     "setting:" + setting.GetKey(),
+		Intro:   func() []string { return opening(setting.GetDescription()) },
 		Adding:  adds(noun, setting.GetTitle()),
 		Ordered: setting.GetOrdered(),
 		Held:    held,
@@ -407,24 +406,20 @@ func adds(noun, title string) string {
 	return "Add to " + title
 }
 
-// Cell of the row that adds another to a list: its words and the mark of a row that opens
+// adder returns the cell for a list's add row: its words, then the opens mark one blank after them. The kit's item lists draw their add
+// row the same way.
 func (s *settings) adder(words string) string {
 	t := s.kit.Env.Theme
-	return words + "  " + render.Dim(t.Glyphs.Forward, t)
+	return words + " " + render.Dim(t.Glyphs.Forward, t)
 }
 
-// Lines over a list that can grow: what it is, then while it is empty one sentence saying what would be here, the things by the noun the
-// list gives them, otherwise by its title
-func (s *settings) opening(about, noun, title string, empty bool) []string {
-	lines := []string{about}
-	// A noun is declared in the case it reads in inside a sentence. A title is a name as it is written
-	switch {
-	case empty && noun != "":
-		lines = append(lines, "No "+strings.TrimPrefix(strs.Count(2, noun), "2 ")+" yet.")
-	case empty:
-		lines = append(lines, "Nothing in "+title+" yet.")
+// opening returns the intro line over a list that can grow: its description, the same whether the list is empty or not, so the rows under
+// it never move. A list without a description has no intro.
+func opening(about string) []string {
+	if about == "" {
+		return nil
 	}
-	return slices.DeleteFunc(lines, func(line string) bool { return line == "" })
+	return []string{about}
 }
 
 // Indefinite article before a noun as it is said
@@ -445,7 +440,7 @@ func (s *settings) store(setting *configv1.Setting, items []string, told string,
 	}
 	value, err := encode(append([]string{}, items...))
 	if err != nil {
-		return s.fail(err.Error())
+		return s.fail(tui.Reason(err))
 	}
 	return s.keep(setting, map[string]string{setting.GetKey(): value}, nil, false, told, then)
 }
@@ -635,7 +630,9 @@ func (s *settings) field(setting *configv1.Setting) *cards.Form {
 		Submit:  "Save",
 		Context: fieldContext,
 		Actions: map[string]func(*cards.Form) tea.Cmd{
-			"settings.default": func(*cards.Form) tea.Cmd { return s.save(setting, setting.GetKey(), "null", form, "") },
+			"settings.default": func(*cards.Form) tea.Cmd {
+				return s.save(setting, setting.GetKey(), "null", form, "Reset "+setting.GetTitle()+".")
+			},
 		},
 		Done: func(_ *cards.Form, values map[string]string) tea.Cmd {
 			typed := strings.TrimSpace(values["value"])
@@ -658,7 +655,7 @@ func (s *settings) field(setting *configv1.Setting) *cards.Form {
 				}
 				encoded, err := encode(number)
 				if err != nil {
-					return s.fail(err.Error())
+					return s.fail(tui.Reason(err))
 				}
 				value = encoded
 			case setting.GetKind() == configv1.Kind_KIND_LIST:
@@ -666,7 +663,7 @@ func (s *settings) field(setting *configv1.Setting) *cards.Form {
 			case setting.GetKind() == configv1.Kind_KIND_TABLE:
 				encoded, err := encode(entryValue(typed))
 				if err != nil {
-					return s.fail(err.Error())
+					return s.fail(tui.Reason(err))
 				}
 				value = encoded
 			}
@@ -683,13 +680,14 @@ func (s *settings) save(setting *configv1.Setting, key, value string, from wm.Ca
 	return s.keep(setting, map[string]string{key: value}, from, from != nil, told, nil)
 }
 
-// Saves values written in YAML by key, each the setting's own, one of a setting beside it or one of its entries, and tells the app the
-// values the settings hold now. The note says what changed, told when given and otherwise the setting's new value, and when the change
-// takes hold. A job that ends with the save finishes: the view it came from closes, or the menu the user came straight into for it. A
-// refusal shows under the field of the form it came from. Then runs once the values are kept
+// keep saves values written in YAML by key, for the setting, a setting beside it or one of its entries, and tells the app the settings'
+// new values. A busy note shows while the values are saved. One toast reports the outcome: told when given, otherwise that the setting was
+// saved, followed by when the change applies or what overrides it. A job that ends with the save finishes: its source view closes, or the
+// menu the user came straight into for it. A refusal shows on the value's row in its source form. Then runs after the values are saved.
 func (s *settings) keep(setting *configv1.Setting, values map[string]string, from wm.Card, ends bool, told string, then func()) tea.Cmd {
-	if s.hub != nil && s.hub.Shown() {
-		s.hub.Busy("Saving...")
+	hub, note := s.hub, 0
+	if hub != nil && hub.Shown() {
+		note = hub.Busy("Saving...")
 	}
 	keys := slices.Sorted(maps.Keys(values))
 	// What is kept before what is taken out, so a thing that moves is never lost on the way, and the setting's own value last
@@ -725,9 +723,11 @@ func (s *settings) keep(setting *configv1.Setting, values map[string]string, fro
 		}
 		return func() tea.Cmd {
 			s.writes++
+			if note != 0 {
+				hub.Over(note)
+			}
 			if err != nil {
 				if form, ok := from.(*cards.Form); ok && form == s.typed && s.hub != nil && s.hub.Shown() {
-					s.hub.Quiet()
 					form.SetError("value", tui.Reason(err))
 					return nil
 				}
@@ -744,24 +744,7 @@ func (s *settings) keep(setting *configv1.Setting, values map[string]string, fro
 			if then != nil {
 				then()
 			}
-			now := read[0]
-			if told == "" {
-				told = "Saved " + now.GetTitle() + "."
-			}
-			switch now.GetApply() {
-			case configv1.Apply_APPLY_NEXT_MESSAGE:
-				told += " Takes effect from your next message."
-			case configv1.Apply_APPLY_NEW_SESSIONS:
-				told += " Takes effect in new sessions."
-			case configv1.Apply_APPLY_RESTART:
-				told += " Takes effect after icebath restarts."
-			}
-			switch now.GetSource() {
-			case configv1.Source_SOURCE_ENVIRONMENT:
-				told += " The environment variable " + now.GetVariable() + " overrides this setting."
-			case configv1.Source_SOURCE_MANAGED:
-				told += " Your administrator's value overrides this setting."
-			}
+			told = savedWords(read[0], told)
 			var cmds []tea.Cmd
 			// Screens follow the settings of the profile in use, so a change to another profile's is theirs to hear only when every profile shares it
 			for _, each := range read {
@@ -776,10 +759,10 @@ func (s *settings) keep(setting *configv1.Setting, values map[string]string, fro
 			} else if s.again != nil {
 				cmds = append(cmds, s.again())
 			}
+			cmds = append(cmds, s.done(told))
 			if s.hub == nil || !s.hub.Shown() {
-				return tea.Batch(append(cmds, s.kit.WM.Toast(told, wm.Success, wm.DefaultToastTTL))...)
+				return tea.Batch(cmds...)
 			}
-			cmds = append(cmds, s.hub.Done(told))
 			switch {
 			case ends && from == nil:
 				cmds = append(cmds, s.hub.Picked())
@@ -789,6 +772,27 @@ func (s *settings) keep(setting *configv1.Setting, values map[string]string, fro
 			return tea.Batch(cmds...)
 		}
 	})
+}
+
+// savedWords returns the one sentence that a toast says after a setting was saved: told when given, otherwise that the setting was saved,
+// followed by what overrides the saved value, or otherwise by when the change applies.
+func savedWords(now *configv1.Setting, told string) string {
+	said := strings.TrimSuffix(cmp.Or(told, "Saved "+now.GetTitle()+"."), ".")
+	switch now.GetSource() {
+	case configv1.Source_SOURCE_ENVIRONMENT:
+		return said + ", but the environment variable " + now.GetVariable() + " overrides it."
+	case configv1.Source_SOURCE_MANAGED:
+		return said + ", but your administrator's value overrides it."
+	}
+	switch now.GetApply() {
+	case configv1.Apply_APPLY_NEXT_MESSAGE:
+		return said + ", effective from your next message."
+	case configv1.Apply_APPLY_NEW_SESSIONS:
+		return said + ", effective in new sessions."
+	case configv1.Apply_APPLY_RESTART:
+		return said + ", effective after icebath restarts."
+	}
+	return said + "."
 }
 
 // Place of a write among those kept together: values first, then what is taken out, then the setting's own key

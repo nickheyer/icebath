@@ -71,6 +71,7 @@ type line struct {
 	group  string
 	cells  []string
 	detail []string
+	facts  []render.Fact
 	words  string
 }
 
@@ -96,6 +97,8 @@ type page struct {
 	asked, heard int
 	watching     bool
 	placed       bool
+	// reading is the number of the busy note that shows while the user waits for a read
+	reading int
 }
 
 func (p *page) open() tea.Cmd {
@@ -106,7 +109,7 @@ func (p *page) open() tea.Cmd {
 		Key:     Screen,
 		Context: cards.HubContext,
 		Shared:  []string{monitoringContext},
-		Columns: []render.Column{{Max: 48}, {Flex: 1}},
+		Columns: []render.Column{{}, {Flex: 1}},
 		Rows:    func() [][]string { return p.rows },
 		Group: func(i int) string {
 			if i < 0 || i >= len(p.lines) {
@@ -126,14 +129,17 @@ func (p *page) open() tea.Cmd {
 			}
 			return p.lines[i].detail
 		},
-		Intro: p.intro,
-		Banner: func() string {
-			if p.err != nil {
-				return render.Bad(tui.Reason(p.err), p.kit.Env.Theme)
+		Facts: func(i int) []render.Fact {
+			if i < 0 || i >= len(p.lines) {
+				return nil
 			}
-			return ""
+			return p.lines[i].facts
 		},
-		Empty:   func() string { return tui.Waiting(p.loaded, p.err, "Nothing to show yet.") },
+		// The line over the rows is static, whether the export is on sits in the frame's trailer, and why it is off or incomplete shows
+		// under each export row, so no row moves when monitoring is read again
+		Intro:   func() []string { return []string{privacy} },
+		Status:  p.status,
+		Empty:   func() string { return tui.Waiting(p.loaded, p.err, "No measures yet.") },
 		OnFocus: func(*cards.List) tea.Cmd { return p.watch() },
 		Free:    map[string]bool{"hub.refresh": true, "monitoring.test": true, "monitoring.token": true, "monitoring.settings": true},
 		Hints: func(*cards.List, int) []wm.Hint {
@@ -154,7 +160,7 @@ func (p *page) open() tea.Cmd {
 				return tea.Batch(p.hub.Leave(), p.kit.Open(configapp.Settings, monitoringconfig.ExportKey))
 			},
 			"hub.refresh": func(*cards.List, int) tea.Cmd {
-				p.hub.Busy("Reading monitoring...")
+				p.reading = p.hub.Busy("Reading monitoring...")
 				return p.load()
 			},
 		},
@@ -162,37 +168,46 @@ func (p *page) open() tea.Cmd {
 	p.list.ToggleDetail()
 	hub, cmd := p.kit.Show(Screen, p.list)
 	p.hub = hub
-	p.hub.Busy("Reading monitoring...")
+	p.reading = p.hub.Busy("Reading monitoring...")
 	return tea.Batch(cmd, p.load(), p.watch())
 }
 
-// Lines above the rows: whether the export is on and where it goes, otherwise why not, and what keeps it from being whole
-func (p *page) intro() []string {
+// privacy is the line over the rows about what never leaves this computer.
+const privacy = "Prompts, messages, tool input and output, paths and user-chosen names are never sent. Profiles, jobs and boards are " +
+	"sent as ids, listed below."
+
+// status returns the frame's trailer: whether the export is on and how often it sends metrics.
+func (p *page) status() string {
+	switch o := p.overview; {
+	case o == nil:
+		return ""
+	case o.GetOn():
+		return "Export on, metrics every " + strs.Span(o.GetInterval().AsDuration())
+	}
+	return "Export off"
+}
+
+// exported returns the lines under each export row: whether the export is on and where it goes, otherwise why not, and what keeps it from
+// being complete.
+func (p *page) exported() []string {
 	t := p.kit.Env.Theme
 	o := p.overview
-	if o == nil {
-		return nil
-	}
-	var lines []string
-	switch {
-	case o.GetOn():
-		lines = append(lines, render.Good("The export is on: this "+o.GetKind()+" sends metrics every "+
-			strs.Span(o.GetInterval().AsDuration())+" and events immediately.", t))
-	default:
-		lines = append(lines, render.Dim(o.GetOff()+" "+p.kit.Env.Keys.Display("monitoring.test")+" sends a test all the same.", t))
+	lines := []string{render.Dim(o.GetOff(), t)}
+	if o.GetOn() {
+		lines = []string{"This " + o.GetKind() + " sends metrics every " + strs.Span(o.GetInterval().AsDuration()) + " and events immediately."}
 	}
 	for _, problem := range o.GetProblems() {
 		lines = append(lines, render.Warm(problem, t))
 	}
-	lines = append(lines, render.Dim("Prompts, messages, tool input and output, paths and user-chosen names are never sent. Profiles, jobs "+
-		"and boards are sent as ids, listed below.", t))
 	return lines
 }
 
-// Reads what the page shows again. A read that answers after one asked later is dropped
+// load reads what the page shows again and ends a reading's busy note. A read that answers after one asked later is dropped. A failed
+// read raises a toast with the reason when the failure is new or the user asked for the read.
 func (p *page) load() tea.Cmd {
 	p.asked++
 	at := p.asked
+	noted := p.hub.Waiting()
 	return tui.AsyncTo(p.hub, func() func() tea.Cmd {
 		ctx := p.kit.Env.Ctx
 		overview, err := p.service.Overview(ctx, &monitoringv1.OverviewRequest{})
@@ -209,13 +224,17 @@ func (p *page) load() tea.Cmd {
 				return nil
 			}
 			p.heard = at
-			p.hub.Quiet()
+			p.hub.Over(p.reading)
+			fresh := err != nil && (p.err == nil || tui.Reason(err) != tui.Reason(p.err))
 			p.loaded, p.err = true, err
 			if err == nil {
 				p.overview, p.measures, p.events = overview, measures.GetMeasures(), events.GetEvents()
 				p.made()
 			}
 			p.list.Refresh()
+			if fresh || (err != nil && noted) {
+				return p.hub.Fail(tui.Reason(err))
+			}
 			return nil
 		}
 	})
@@ -289,6 +308,7 @@ func (p *page) made() {
 	o := p.overview
 	var lines []line
 	export := "Export to a collector"
+	exported := p.exported()
 	for _, signal := range o.GetSignals() {
 		state := ""
 		switch {
@@ -305,27 +325,28 @@ func (p *page) made() {
 		}
 		where := signal.GetWhere()
 		if signal.GetStandard() {
-			where += ", the standard address as none is set"
+			where += ", the standard address because none is set"
 		}
-		detail := []string{render.Dim("To "+where+" over "+protocol(signal.GetProtocol())+", "+compressed(signal.GetCompression())+".", t)}
-		if headers := signal.GetHeaders(); len(headers) > 0 {
-			detail = append(detail, render.Dim("Each request carries the headers "+strs.And(headers)+".", t))
-		}
+		facts := []render.Fact{{Label: "Address", Value: where}, {Label: "Protocol", Value: protocol(signal.GetProtocol())},
+			{Label: "Compression", Value: compressed(signal.GetCompression())}, {Label: "Headers", Value: strs.And(signal.GetHeaders())}}
 		if signal.GetTried() != nil {
-			detail = append(detail, render.Dim("Last tried "+render.Relative(signal.GetTried().AsTime())+". Since this process started: "+
-				strs.Number(float64(signal.GetTaken()))+" taken, "+strs.Number(float64(signal.GetRefused()))+" refused, "+
-				strs.Number(float64(signal.GetLost()))+" dropped as their send failed, "+strs.Count(int(signal.GetFailures()), "failed send")+".", t))
+			// The counts run from this process's start
+			facts = append(facts, render.Fact{Label: "Last tried", Value: render.Relative(signal.GetTried().AsTime())},
+				render.Fact{Label: "Taken", Value: strs.Number(float64(signal.GetTaken()))},
+				render.Fact{Label: "Refused", Value: strs.Number(float64(signal.GetRefused()))},
+				render.Fact{Label: "Lost in failed sends", Value: strs.Number(float64(signal.GetLost()))},
+				render.Fact{Label: "Failed sends", Value: strs.Number(float64(signal.GetFailures()))})
 		}
-		lines = append(lines, line{group: export, cells: []string{strs.Capital(signal.GetName()), state}, detail: detail,
+		lines = append(lines, line{group: export, cells: []string{strs.Capital(signal.GetName()), state}, detail: exported, facts: facts,
 			words: signal.GetWhere()})
 	}
-	queued := strs.Count(int(o.GetQueued()), "event") + " waiting of " + strs.Number(float64(o.GetQueue()))
+	queued := strs.Count(int(o.GetQueued()), "event") + ", limit " + strs.Number(float64(o.GetQueue()))
 	if o.GetDropped() > 0 {
 		queued += render.Warm(", "+strs.Number(float64(o.GetDropped()))+" dropped as too many waited", t)
 	}
-	lines = append(lines, line{group: export, cells: []string{"Events waiting", queued},
-		detail: []string{render.Dim("Requests time out after "+strs.Span(o.GetTimeout().AsDuration())+". A failed batch is retried for "+
-			strs.Span(o.GetRetry().AsDuration())+". Totals are sent "+temporality(o.GetDelta())+".", t)}})
+	lines = append(lines, line{group: export, cells: []string{"Events waiting", queued}, detail: exported,
+		facts: []render.Fact{{Label: "Request timeout", Value: strs.Span(o.GetTimeout().AsDuration())},
+			{Label: "Retried for", Value: strs.Span(o.GetRetry().AsDuration())}, {Label: "Totals", Value: temporality(o.GetDelta())}}})
 	scrape := render.Dim("Not served", t)
 	detail := []string{render.Dim("Turn on Served under Monitoring in the settings to serve the measures for Prometheus.", t)}
 	if o.GetScrape() {
@@ -339,7 +360,7 @@ func (p *page) made() {
 	lines = append(lines, line{group: "Scraping", cells: []string{"/metrics", scrape}, detail: detail})
 	for _, id := range o.GetIds() {
 		lines = append(lines, line{group: "Ids that leave this computer", cells: []string{id.GetWhat(), id.GetId()}, words: id.GetWhat(),
-			detail: []string{render.Dim("What leaves in place of the name, made with a key kept in the settings folder.", t)}})
+			detail: []string{render.Dim("Sent instead of the name, derived from a key in the settings folder.", t)}})
 	}
 	for _, attribute := range o.GetResource() {
 		lines = append(lines, line{group: "Labels on every request", cells: []string{attribute.GetKey(), attribute.GetValue()}})
@@ -369,16 +390,12 @@ func (p *page) made() {
 		case "error":
 			cell = render.Bad(said, t)
 		}
-		var values []string
+		var values []render.Fact
 		for _, value := range event.GetValues() {
-			values = append(values, value.GetName()+" "+strs.Number(value.GetValue()))
-		}
-		var detail []string
-		if len(values) > 0 {
-			detail = append(detail, render.Dim(strings.Join(values, " · "), t))
+			values = append(values, render.Fact{Label: value.GetName(), Value: strs.Number(value.GetValue())})
 		}
 		lines = append(lines, line{group: "Events, the newest first", cells: []string{event.GetAt().AsTime().Local().Format(time.TimeOnly), cell},
-			detail: detail, words: event.GetName()})
+			facts: values, words: event.GetName()})
 	}
 	p.lines = lines
 	p.rows = make([][]string, len(lines))
@@ -435,20 +452,20 @@ func protocol(name string) string {
 	return "HTTP"
 }
 
-// Whether the requests are compressed, in words
+// compressed returns whether the requests are compressed, in words.
 func compressed(compression string) string {
 	if compression == monitoringconfig.Gzip {
-		return "gzipped"
+		return "gzip"
 	}
-	return "not compressed"
+	return "None"
 }
 
-// How totals are sent, in words
+// temporality returns how totals are sent, in words.
 func temporality(delta bool) string {
 	if delta {
-		return "as what they grew by since the last send"
+		return "Growth since the last send"
 	}
-	return "as cumulative totals since the process started"
+	return "Cumulative since the process started"
 }
 
 // Who may read /metrics, in words

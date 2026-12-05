@@ -57,11 +57,14 @@ type scored struct {
 	hits  []int
 }
 
-// One line of the sheet: a match, the heading of a group, or the gap above a heading
+// line is one line on the sheet: a match's line, a group heading's line, or the gap above a heading.
 type line struct {
 	// Match the line shows, -1 for a heading or a gap
 	match int
-	// Heading the line shows, empty for a match or a gap
+	// Line among the match's lines, zero on its first line and on a heading or a gap. A match takes more lines only where its title is wider
+	// than the row and wraps
+	part int
+	// head is the heading text that the line shows, in capitals. It is empty on a match or a gap
 	head string
 }
 
@@ -84,9 +87,11 @@ type Palette struct {
 	input   *field.Field
 	matches []scored
 	sel     int
-	// Lines of the sheet, the matches with the headings and gaps between their groups, and the line each match is shown on
-	lines []line
-	at    []int
+	// lines has the sheet's lines, the matches with the headings and gaps between their groups, at has each match's first line, and
+	// arrangedW is the row width of the lines' layout, which is the wrapping width for titles and headings
+	lines     []line
+	at        []int
+	arrangedW int
 	// Text the matches were last made for: other text puts the selection back on the first match
 	asked string
 	// First line shown, kept so the list scrolls only when the selection leaves it or the wheel turns
@@ -112,11 +117,11 @@ type Palette struct {
 	drawn []paletteRow
 	// Count of the themes put on the palette
 	look uint64
-	// Whether the matches scroll beside a scrollbar at the last view, its cells as last drawn, and one past the row of its thumb held
-	// through a drag, zero between drags
-	barred  bool
-	bar     paletteBar
-	barHeld int
+	// barred reports whether the matches scrolled beside a scrollbar at the last view, bar has its cells as last drawn, and grip is its
+	// pointer state
+	barred bool
+	bar    paletteBar
+	grip   render.Grip
 }
 
 // Cells of the scrollbar beside the matches as last drawn, with the scrollbar and the look they were drawn for
@@ -126,13 +131,13 @@ type paletteBar struct {
 	col  []string
 }
 
-// Match row as last drawn and what it was drawn for
+// paletteRow is a match row's lines as last drawn, with the state they show.
 type paletteRow struct {
 	made            uint64
 	look            uint64
 	selected, terse bool
 	w, names        int
-	text            string
+	lines           []string
 }
 
 // Puts the theme on the palette, every row drawn again
@@ -265,8 +270,18 @@ func (p *Palette) Rows() int {
 	return max(len(p.lines), 1) + p.under()
 }
 
-// Tells the palette the columns its rows get, before its rows are counted
-func (p *Palette) Measure(w int) { p.w = w }
+// Measure tells the palette its sheet's columns before its rows are counted. The rows take the sheet less the scrollbar's rail, which
+// stays reserved whether or not the bar shows, so no row moves when the bar comes and goes. A title or a heading wider than the rows wraps,
+// so the lines are laid out again for another width.
+func (p *Palette) Measure(w int) {
+	p.w = rowsOf(w)
+	if p.w != p.arrangedW {
+		p.arrange()
+	}
+}
+
+// rowsOf returns the width of the palette's rows on a sheet w columns wide: the sheet less the scrollbar's rail.
+func rowsOf(w int) int { return max(w-space.Rail, 1) }
 
 // Widest the titles of the rows that carry a detail run, where the details start, held under the widest a name column grows
 func (p *Palette) names() int {
@@ -274,16 +289,17 @@ func (p *Palette) names() int {
 	return p.measured.names
 }
 
-// rowWidth returns the columns a row takes to show its mark column, its title, its detail past the name column and its keys whole.
+// rowWidth returns the columns a row takes to show its mark column, its title, its detail past the name column and its keys whole, its
+// columns render.ColumnGap apart as a table's are, and the blank that ends the row.
 func rowWidth(it Item, names int) int {
 	w := ansi.StringWidth(it.Title)
 	if it.Detail != "" {
-		w = max(w, names) + 2 + ansi.StringWidth(it.Detail)
+		w = max(w, names) + render.ColumnGap + ansi.StringWidth(it.Detail)
 	}
 	if it.Keys != "" {
-		w += 2 + ansi.StringWidth(it.Keys)
+		w += render.ColumnGap + ansi.StringWidth(it.Keys)
 	}
-	return space.Lead + w
+	return space.Lead + w + 1
 }
 
 // Columns the rows want so that every one of them shows whole, whatever is typed
@@ -310,7 +326,7 @@ func (p *Palette) under() int {
 	lines := 0
 	for _, it := range p.items {
 		if it.Detail != "" {
-			lines = max(lines, len(strings.Split(ansi.Wordwrap(it.Detail, max(p.w-space.Lead, 1), ""), "\n")))
+			lines = max(lines, len(strings.Split(render.Wrap(it.Detail, max(p.w-space.Lead, 1)), "\n")))
 		}
 	}
 	// The widths of a sheet resized many times are let go of together
@@ -460,31 +476,59 @@ func (p *Palette) filter() {
 	p.reveal()
 }
 
-// Lays the matches out as lines, one each, with a heading over every group and a gap between groups while nothing is typed and a row
-// names a heading
+// arrange lays the matches out as lines at the row width, with a heading over every group and space.Gap blank lines between groups while
+// nothing is typed and a row has a heading. A match takes one line, and more where its title is wider than the row's text and wraps, and
+// a heading wider than the row wraps too, so every title and heading shows whole. Before the width is known, nothing wraps.
 func (p *Palette) arrange() {
+	p.arrangedW = p.w
 	p.lines = p.lines[:0]
 	p.at = slices.Grow(p.at[:0], len(p.matches))[:len(p.matches)]
+	room := p.textRoom(p.w)
 	grouped := strings.TrimSpace(p.Query()) == "" && slices.ContainsFunc(p.matches, func(m scored) bool { return m.item.Group != "" })
 	for i, m := range p.matches {
 		if grouped && (i == 0 || m.item.Group != p.matches[i-1].item.Group) {
-			if i > 0 {
+			for range space.Gap * min(i, 1) {
 				p.lines = append(p.lines, line{match: -1})
 			}
-			p.lines = append(p.lines, line{match: -1, head: m.item.Group})
+			head := []string{lang.Upper(m.item.Group)}
+			if p.w > 0 {
+				head = strings.Split(render.Wrap(head[0], max(p.w-space.Lead, 1)), "\n")
+			}
+			for _, part := range head {
+				p.lines = append(p.lines, line{match: -1, head: part})
+			}
 		}
 		p.at[i] = len(p.lines)
-		p.lines = append(p.lines, line{match: i})
+		parts := 1
+		if p.w > 0 && ansi.StringWidth(m.item.Title) > room {
+			parts = len(strings.Split(render.Wrap(m.item.Title, room), "\n"))
+		}
+		for part := range parts {
+			p.lines = append(p.lines, line{match: i, part: part})
+		}
 	}
 	p.before = slices.Grow(p.before[:0], len(p.lines)+1)
 	count := 0
 	for _, l := range p.lines {
 		p.before = append(p.before, count)
-		if l.match >= 0 {
+		if l.match >= 0 && l.part == 0 {
 			count++
 		}
 	}
 	p.before = append(p.before, count)
+}
+
+// textRoom returns the columns that a row's text takes in a row w columns wide: the row less its mark column and blank, and the blank that
+// ends the row.
+func (p *Palette) textRoom(w int) int { return max(w-1-space.Lead, 1) }
+
+// partsOf returns the number of lines that match i takes.
+func (p *Palette) partsOf(i int) int {
+	n := 0
+	for at := p.lineOf(i); at < len(p.lines) && p.lines[at].match == i; at++ {
+		n++
+	}
+	return max(n, 1)
 }
 
 func (p *Palette) Update(msg tea.Msg) (Card, tea.Cmd) {
@@ -499,24 +543,23 @@ func (p *Palette) Update(msg tea.Msg) (Card, tea.Cmd) {
 	case tea.MouseClickMsg:
 		switch {
 		case msg.Button != tea.MouseLeft:
-		case p.barred && msg.X >= p.w && msg.Y >= 0 && msg.Y < p.limit():
+		case p.onBar(msg.X, msg.Y):
 			p.pressBar(msg.Y)
-		case p.onRow(msg.Y):
+		case msg.X < p.w && p.onRow(msg.Y):
 			p.sel, _ = p.matchAt(p.top + msg.Y)
 			return p, p.pick()
 		}
 	case tea.MouseMotionMsg:
-		switch {
-		case p.barHeld > 0 && msg.Button == tea.MouseLeft:
-			p.scroll(p.scrollbar().DragTo(msg.Y, p.barHeld-1)-p.top, -1)
-		case msg.Button == tea.MouseNone:
-			p.barHeld = 0
-			if msg.X >= 0 && msg.X < p.w && p.onRow(msg.Y) {
-				p.sel, _ = p.matchAt(p.top + msg.Y)
-			}
+		if top, held := p.grip.Drag(p.scrollbar(), msg.Y, msg.Button == tea.MouseLeft); held {
+			p.scroll(top-p.top, -1)
+			return p, nil
+		}
+		if msg.Button == tea.MouseNone && msg.X >= 0 && msg.X < p.w && p.onRow(msg.Y) {
+			p.sel, _ = p.matchAt(p.top + msg.Y)
 		}
 	case tea.MouseReleaseMsg:
-		p.barHeld = 0
+		p.grip.Release()
+		p.grip.Hover(p.scrollbar(), msg.Y, p.onBar(msg.X, msg.Y))
 	case tea.MouseWheelMsg:
 		switch msg.Button {
 		case tea.MouseWheelDown:
@@ -597,20 +640,21 @@ func (p *Palette) scroll(d, y int) {
 	}
 }
 
-// Scrolls the least that keeps the selection in view within the lines the matches fill, the heading over the first row of a group
-// coming into view with it
+// reveal scrolls the matches just enough to show every line of the selection within the matches' lines, or its first lines when it is
+// taller than the rows. The heading over a group's first row comes into sight with that row.
 func (p *Palette) reveal() {
 	limit := p.limit()
 	at := p.lineOf(p.sel)
+	end := at + p.partsOf(p.sel) - 1
 	first := at
-	if at > 0 && p.lines[at-1].head != "" && limit > 1 {
+	if at > 0 && at <= len(p.lines) && p.lines[at-1].head != "" && end-(at-1) < limit {
 		first = at - 1
+	}
+	if end >= p.top+limit {
+		p.top = end - limit + 1
 	}
 	if first < p.top {
 		p.top = first
-	}
-	if at >= p.top+limit {
-		p.top = at - limit + 1
 	}
 	p.top = min(max(p.top, 0), max(len(p.lines)-limit, 0))
 }
@@ -636,6 +680,9 @@ func (p *Palette) limit() int { return max(p.rows, 1) }
 // the rows the matches get and the first line in view
 func (p *Palette) fit(rw, h int, listing bool) (terse bool, under int) {
 	p.w = rw
+	if rw != p.arrangedW {
+		p.arrange()
+	}
 	terse = p.terse()
 	if listing {
 		under = p.under()
@@ -645,12 +692,22 @@ func (p *Palette) fit(rw, h int, listing bool) (terse bool, under int) {
 	return terse, under
 }
 
-// Scrollbar beside the matches in view
+// scrollbar returns the scrollbar beside the visible matches, lit where the pointer is on it.
 func (p *Palette) scrollbar() render.Scrollbar {
-	return render.Scrollbar{Height: p.limit(), Total: len(p.lines), Offset: p.top, Visible: p.limit()}
+	return p.grip.On(render.Scrollbar{Height: p.limit(), Total: len(p.lines), Offset: p.top, Visible: p.limit()})
 }
 
-// Cells of the scrollbar beside the matches, drawn again only once where the matches stand, how many lines they take or the look changed
+// onBar reports whether a content cell lies on the scrollbar's rail beside the matches while they scroll.
+func (p *Palette) onBar(x, y int) bool { return p.barred && x >= p.w && y >= 0 && y < p.limit() }
+
+// Grabs reports whether a press at the content cell grabs the scrollbar's thumb, which the drag then moves.
+func (p *Palette) Grabs(x, y int) bool { return p.onBar(x, y) && p.scrollbar().OnTrack(y) }
+
+// Hover lights the part of the scrollbar under the pointer, and reports whether the lit part changed.
+func (p *Palette) Hover(x, y int) bool { return p.grip.Hover(p.scrollbar(), y, p.onBar(x, y)) }
+
+// barCells returns the scrollbar's cells beside the matches, drawn again only after the matches' place, their line count, the part lit
+// under the pointer or the look changed.
 func (p *Palette) barCells() []string {
 	bar := p.scrollbar()
 	if d := &p.bar; d.col == nil || d.look != p.look || !d.at.Same(bar) {
@@ -659,29 +716,27 @@ func (p *Palette) barCells() []string {
 	return p.bar.col
 }
 
-// Pages the matches for a click on a cap of the scrollbar, and takes hold of its thumb for one on its track, the highlight kept on a
-// match in view
+// pressBar pages the matches for a click on a scrollbar cap, and grabs the thumb for a click on its track. The highlight stays on a visible
+// match.
 func (p *Palette) pressBar(y int) {
-	bar := p.scrollbar()
-	switch hit, _ := bar.Hit(y); hit {
+	switch hit, top := p.grip.Press(p.scrollbar(), y); hit {
 	case render.ScrollPageUp:
 		p.scroll(-max(p.limit()-1, 1), -1)
 	case render.ScrollPageDown:
 		p.scroll(max(p.limit()-1, 1), -1)
 	case render.ScrollJump:
-		p.barHeld = bar.Grab(y) + 1
-		p.scroll(bar.DragTo(y, p.barHeld-1)-p.top, -1)
+		p.scroll(top-p.top, -1)
 	}
 }
 
-// Match rows of the sheet, the input itself painted in the field. Matches that run past the rows scroll beside a scrollbar in the last
-// two columns, on a sheet wide enough for one
+// View returns the sheet's match rows, and the field paints the input itself. The rows leave the sheet's last two columns to the
+// scrollbar's rail whether or not the bar shows, and matches that run past the rows scroll beside the bar there.
 func (p *Palette) View(w, h int) string {
 	listing := len(p.items) > 0
-	terse, under := p.fit(w, h, listing)
-	p.barred = listing && len(p.matches) > 0 && w >= render.ScrollbarWidth && len(p.lines) > p.limit()
-	if p.barred {
-		terse, under = p.fit(w-space.Rail, h, listing)
+	terse, under := p.fit(rowsOf(w), h, listing)
+	p.barred = listing && len(p.matches) > 0 && len(p.lines) > p.limit()
+	if !p.barred {
+		p.grip.Drop()
 	}
 	rw := p.w
 	t := p.theme
@@ -693,18 +748,22 @@ func (p *Palette) View(w, h int) string {
 		dim := lipgloss.NewStyle().Background(t.Surface).Foreground(t.TextDim)
 		lines = append(lines, dim.Render(strings.Repeat(" ", space.Lead)+lang.T("Nothing matches.")))
 	default:
-		lit := p.top + p.highlightRow()
+		// The highlight lights every line of the match it is on
+		lit, ok := p.matchAt(p.top + p.highlightRow())
+		if !ok {
+			lit = -1
+		}
 		// The details start in one column, past the longest name of every row, so the column stays where it is as the rows scroll
 		names := p.names()
 		plain := lipgloss.NewStyle().Background(t.Surface)
 		for at := p.top; at < len(p.lines) && at < p.top+p.limit(); at++ {
 			switch l := p.lines[at]; {
 			case l.match >= 0:
-				lines = append(lines, p.rowAt(l.match, at == lit, rw, names, terse))
+				rows := p.rowAt(l.match, l.match == lit, rw, names, terse)
+				lines = append(lines, rows[min(l.part, len(rows)-1)])
 			case l.head != "":
-				head := ansi.Truncate(lang.Upper(l.head), max(rw-space.Lead, 1), ellipsis)
-				lines = append(lines, plain.Render(strings.Repeat(" ", space.Lead))+plain.Foreground(t.TextDim).Bold(true).Render(head)+
-					plain.Render(strings.Repeat(" ", max(rw-space.Lead-ansi.StringWidth(head), 0))))
+				lines = append(lines, plain.Render(strings.Repeat(" ", space.Lead))+plain.Foreground(t.TextDim).Bold(true).Render(l.head)+
+					plain.Render(strings.Repeat(" ", max(rw-space.Lead-ansi.StringWidth(l.head), 0))))
 			default:
 				lines = append(lines, plain.Render(strings.Repeat(" ", max(rw, 0))))
 			}
@@ -721,7 +780,7 @@ func (p *Palette) View(w, h int) string {
 	if under > 0 {
 		var said []string
 		if it, ok := p.Lit(); ok && it.Detail != "" {
-			said = strings.Split(ansi.Wordwrap(it.Detail, max(rw-space.Lead, 1), ""), "\n")
+			said = strings.Split(render.Wrap(it.Detail, max(rw-space.Lead, 1)), "\n")
 		}
 		dim := lipgloss.NewStyle().Background(t.Surface).Foreground(t.TextDim)
 		for i := range under {
@@ -738,23 +797,26 @@ func (p *Palette) View(w, h int) string {
 // Widest the column of names grows before a longer name pushes its own detail right
 const paletteNames = 24
 
-// Row of match i, drawn again only when the matches were made again, the theme changed or the row is lit, cut or measured otherwise, so a
-// highlight gliding over the rows draws only the rows it leaves and reaches
-func (p *Palette) rowAt(i int, selected bool, w, names int, terse bool) string {
+// Lines of match i's row, drawn again only when the matches were made again, the theme changed or the row is lit, terse or measured
+// otherwise, so a highlight gliding over the rows draws only the rows it leaves and reaches
+func (p *Palette) rowAt(i int, selected bool, w, names int, terse bool) []string {
 	if len(p.drawn) != len(p.matches) {
 		p.drawn = slices.Grow(p.drawn[:0], len(p.matches))[:len(p.matches)]
 	}
 	d := &p.drawn[i]
-	if d.made == p.made && d.look == p.look && d.selected == selected && d.terse == terse && d.w == w && d.names == names {
-		return d.text
+	if d.made == p.made && d.look == p.look && d.selected == selected && d.terse == terse && d.w == w && d.names == names && d.lines != nil {
+		return d.lines
 	}
-	*d = paletteRow{made: p.made, look: p.look, selected: selected, terse: terse, w: w, names: names, text: p.row(p.matches[i], selected, w, names, terse)}
-	return d.text
+	*d = paletteRow{made: p.made, look: p.look, selected: selected, terse: terse, w: w, names: names, lines: p.row(p.matches[i], selected, w, names, terse)}
+	return d.lines
 }
 
-// row returns one match row w wide: the mark column with the notch while selected, the title at the lead column with its hits lit, the
-// detail dimmed in a column that starts past names cells of name unless the rows leave theirs out, and the keys ending at the last column.
-func (p *Palette) row(m scored, selected bool, w, names int, terse bool) string {
+// row returns a match row's lines w wide: the mark column with the notch on the first line while selected, the title at the lead column
+// with its hits lit, the detail dimmed in a column render.ColumnGap past names cells of name unless the rows leave theirs out, and the keys
+// at least render.ColumnGap columns after the rest, ending one blank before the row's end, so the text keeps off the edge of the lit row.
+// Every part shows whole: a title wider than the row's text wraps over more lines, and keys that do not fit beside the whole title on its
+// line are left out. Details show only while every row fits whole with its detail (Palette.terse).
+func (p *Palette) row(m scored, selected bool, w, names int, terse bool) []string {
 	t := p.theme
 	bg := t.Surface
 	if selected {
@@ -765,7 +827,8 @@ func (p *Palette) row(m scored, selected bool, w, names int, terse bool) string 
 	}
 	fg, hit, dim, key := t.On(bg), t.Over(bg, t.Ice), t.Over(bg, t.TextDim), t.Over(bg, t.Ice)
 	base := lipgloss.NewStyle().Background(bg)
-	lead := base.Render(strings.Repeat(" ", space.Lead))
+	blank := base.Render(strings.Repeat(" ", space.Lead))
+	lead := blank
 	if selected {
 		lead = base.Foreground(t.Over(bg, t.Accent)).Render(t.Glyphs.Notch) + base.Render(strings.Repeat(" ", space.Lead-space.Mark))
 	}
@@ -790,24 +853,34 @@ func (p *Palette) row(m scored, selected bool, w, names int, terse bool) string 
 		from = to
 	}
 	title := sb.String()
-	right := ""
-	if m.item.Keys != "" {
-		right = base.Foreground(key).Render(m.item.Keys)
+	room := p.textRoom(w)
+	tw := ansi.StringWidth(m.item.Title)
+	right, rw := "", 0
+	if kw := ansi.StringWidth(m.item.Keys); m.item.Keys != "" && tw+render.ColumnGap+kw <= room {
+		right, rw = base.Foreground(key).Render(m.item.Keys), kw
 	}
 	detail := ""
 	if m.item.Detail != "" && !terse {
-		gap := max(names-ansi.StringWidth(m.item.Title), 0) + 2
+		gap := max(names-tw, 0) + render.ColumnGap
 		detail = base.Render(strings.Repeat(" ", gap)) + base.Foreground(dim).Render(m.item.Detail)
 	}
-	rw := ansi.StringWidth(right)
-	avail := w - space.Lead - rw
-	if rw > 0 {
-		avail -= 2
+	parts := []string{title + detail}
+	if tw > room {
+		parts = strings.Split(render.Wrap(title, room), "\n")
 	}
-	left := ansi.Truncate(title+detail, max(avail, 1), ellipsis)
-	pad := max(w-space.Lead-ansi.StringWidth(left)-rw, 1)
-	line := lead + left + base.Render(strings.Repeat(" ", pad)) + right
-	return ansi.Truncate(line, w, "")
+	out := make([]string, len(parts))
+	for k, part := range parts {
+		start, end, ew := lead, "", 0
+		if k > 0 {
+			start = blank
+		}
+		if k == 0 {
+			end, ew = right, rw
+		}
+		pad := max(w-1-space.Lead-ansi.StringWidth(part)-ew, 0)
+		out[k] = start + part + base.Render(strings.Repeat(" ", pad)) + end + base.Render(" ")
+	}
+	return out
 }
 
 // Action the palette lists and the keymap fires, the manager's own or one the app registers
@@ -838,14 +911,15 @@ func (c Command) TitleText() string {
 	return lang.Copy("command", c.ID, "title", c.Title)
 }
 
-// Headings the palette lists the manager's own commands under, and the one over the commands used last. What the focused window
-// answers is listed under its kind, such as Session
+// The palette lists the manager's commands under these headings, and the recently used commands under GroupRecent. The focused window's
+// actions are listed under the window's kind, such as Session.
 const (
-	GroupRecent  = "Recent"
-	GroupWindows = "Windows"
-	GroupTabs    = "Tabs"
-	GroupLayout  = "Layout"
-	GroupSpaces  = "Spaces"
+	GroupRecent        = "Recent"
+	GroupWindows       = "Windows"
+	GroupTabs          = "Tabs"
+	GroupLayout        = "Layout"
+	GroupSpaces        = "Spaces"
+	GroupNotifications = "Notifications"
 )
 
 // Rows of the commands used last the palette lists first
@@ -860,7 +934,7 @@ func (m *Model) builtin() []Command {
 	return m.builtins
 }
 
-// The manager's own commands, made for builtin
+// ownCommands returns the manager's own commands, which builtin makes once.
 func (m *Model) ownCommands() []Command {
 	hasTiles := func() bool { return m.Active() != nil && len(m.Active().tiles) > 1 }
 	hasFocus := func() bool { return m.focused() != nil }
@@ -911,7 +985,10 @@ func (m *Model) ownCommands() []Command {
 		{ID: "layout.main.fewer", Group: GroupLayout, Title: "Fewer main windows", When: func() bool { ws := m.Active(); return ws != nil && ws.mode == Master && ws.MainCount() > 1 }, Run: func() tea.Cmd { return m.SetMainCount(-1) }},
 		{ID: "layout.split", Group: GroupLayout, Title: "Flip split", When: func() bool { ws := m.Active(); return ws != nil && ws.mode == Dwindle }, Run: m.FlipSplit},
 		{ID: "layout.master", Group: GroupLayout, Title: "Main column", When: func() bool { ws := m.Active(); return ws != nil && ws.mode != Master }, Run: func() tea.Cmd { return m.SetLayout(Master) }},
-		{ID: "select.all", Group: GroupWindows, Title: "Select all", Detail: "Select all the text of this window", When: m.selects, Run: m.selectAll},
+		{ID: "select.all", Group: GroupWindows, Title: "Select all", Detail: "Select all text in this window", When: m.selects, Run: m.selectAll},
+		{ID: "notify.tray", Group: GroupNotifications, Title: "Notifications", Run: m.ToggleTray},
+		{ID: "notify.clear", Group: GroupNotifications, Title: "Clear notifications", When: func() bool { return len(m.notes) > 0 }, Run: m.ClearNotifications},
+		{ID: "notify.silence", Group: GroupNotifications, Title: "Silence notifications", Text: m.silenceTitle, Run: m.ToggleSilence},
 	}
 	for i := 1; i <= 9; i++ {
 		n := i

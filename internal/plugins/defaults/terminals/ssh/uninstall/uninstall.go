@@ -13,7 +13,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/proc"
 )
 
-// Longest the master of one connection gets to end
+// exitWait limits how long one connection's master process gets to exit.
 const exitWait = 5 * time.Second
 
 type left struct{}
@@ -22,14 +22,15 @@ func Register(registry *uninstall.Registry) {
 	registry.Register(left{})
 }
 
-// The ControlMaster connections to the SSH hosts commands ran on, which stay open a while after their last command, and the folder of
-// their sockets in the temporary folder: each master is told to exit, then the folder goes with the program
+// Leftovers returns the shared SSH connections to the hosts commands ran on, which stay open for a while after their last command, with
+// their socket folder in the temporary folder. Each connection's master process is asked to exit, then the folder is removed with the
+// program.
 func (left) Leftovers(context.Context, *config.Config) []uninstall.Leftover {
 	dir := terminal.SocketDir()
 	if !fsx.Lexists(dir) {
 		return nil
 	}
-	return []uninstall.Leftover{{Title: "SSH connections kept open", Where: dir, Part: uninstall.Program, Runs: true, Paths: []string{dir},
+	return []uninstall.Leftover{{Title: "SSH shared connections", Where: dir, Part: uninstall.Program, Runs: true, Paths: []string{dir},
 		Remove: func(ctx context.Context) error {
 			ssh, err := exec.LookPath("ssh")
 			if err != nil {

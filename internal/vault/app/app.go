@@ -92,9 +92,11 @@ type page struct {
 	opened bool
 	// Count of the reads of the vault asked for, the one whose answer was taken last, and the one the hub says it waits for, zero for none
 	asked, heard, told uint64
+	// note is the number of the busy note that a reread shows until told answers
+	note int
 }
 
-// Row of the first view: an item, the row that adds one, a password manager, the row that locks them all, or the vault key
+// row is one row in the first view: an item, the add row, a password manager, the lock-all row, or the vault key
 type row struct {
 	item   *vaultv1.Item
 	add    bool
@@ -117,7 +119,9 @@ func (p *page) open(target string) tea.Cmd {
 		Key:     Screen,
 		Context: cards.HubContext,
 		Primary: "hub.use",
-		Intro:   p.intro,
+		Intro: func() []string {
+			return []string{"Accounts and cards the agent may fill into web pages. It never sees them."}
+		},
 		Columns: configapp.Columns,
 		Rows: func() [][]string {
 			if cells != nil && made == p.heard && look == p.kit.Env.Theme.ID() {
@@ -202,17 +206,8 @@ func (p *page) open(target string) tea.Cmd {
 	return tea.Batch(cmd, p.options.Load(nil), p.load(func() tea.Cmd { return p.reach(target) }))
 }
 
-// What the area is and why it is safe, then while it holds nothing that nothing is saved yet
-func (p *page) intro() []string {
-	lines := []string{"Accounts and cards the agent may fill into web pages. It never sees them."}
-	if p.loaded && p.err == nil && len(p.state.GetItems()) == 0 {
-		lines = append(lines, "No items yet.")
-	}
-	return lines
-}
-
-// Keeps the vault as read and makes the rows of the first view of it once: the items by kind, the row that adds one, the password managers
-// with the row that locks them all while one is unlocked, then the vault key
+// take stores the vault state and builds the first view's rows once: the items by kind, the add row, the password managers with the
+// lock-all row while any manager is unlocked, then the vault key
 func (p *page) take(state *vaultv1.ListResponse) {
 	p.state = state
 	items := slices.Clone(state.GetItems())
@@ -367,12 +362,10 @@ func (p *page) load(then func() tea.Cmd) tea.Cmd {
 	return tui.Async(func() func() tea.Cmd {
 		response, err := p.service.List(p.kit.Env.Ctx, &vaultv1.ListRequest{Profile: p.profile})
 		return func() tea.Cmd {
-			// The note that says the vault is read again goes once it answers, a note saying what came of other work meanwhile kept
+			// A reread's busy note ends when it answers, and a note for other work started in the meantime stays
 			if p.told > 0 && at >= p.told {
 				p.told = 0
-				if p.hub.Waiting() {
-					p.hub.Quiet()
-				}
+				p.hub.Over(p.note)
 			}
 			if at <= p.heard {
 				if then == nil || err != nil || !p.loaded || p.err != nil {
@@ -387,10 +380,9 @@ func (p *page) load(then func() tea.Cmd) tea.Cmd {
 			}
 			p.refresh()
 			switch {
-			case err != nil && p.hub.Top() != p.root:
-				// The first view says why in place of its rows. A view over it has the reason under it
+			case err != nil:
 				return p.hub.Fail(tui.Reason(err))
-			case then == nil || err != nil:
+			case then == nil:
 				return nil
 			}
 			return then()
@@ -400,7 +392,7 @@ func (p *page) load(then func() tea.Cmd) tea.Cmd {
 
 // Reads the vault and the option rows again at the user's asking, the hub saying so until the vault answers
 func (p *page) again() tea.Cmd {
-	p.hub.Busy("Reading the vault again...")
+	p.note = p.hub.Busy("Reading the vault again...")
 	cmd := p.load(nil)
 	p.told = p.asked
 	return tea.Batch(cmd, p.options.Load(nil))

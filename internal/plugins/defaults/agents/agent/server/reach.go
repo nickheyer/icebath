@@ -222,7 +222,7 @@ func (a *Agent) pickedWords(r *run) string {
 	case err != nil && instance.ID == "":
 		return "no model"
 	case route.Model == "":
-		return "the default model of " + instance.Label()
+		return instance.Label() + "'s default model"
 	}
 	return route.Model + " · " + instance.Label()
 }

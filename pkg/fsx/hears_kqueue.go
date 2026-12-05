@@ -2,5 +2,5 @@
 
 package fsx
 
-// NameWatchHearsWrites is false here, because a kqueue name watch hears no write in place.
+// NameWatchHearsWrites is false here, because a kqueue name watch does not detect in-place writes.
 const NameWatchHearsWrites = false

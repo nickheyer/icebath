@@ -30,9 +30,6 @@ const pageContext = "teams-pipeline"
 // How often the page reads how the meetings stand while it is shown
 const refresh = 5 * time.Second
 
-// Meetings the page lists
-const shownJobs = 12
-
 var pageKeys = []keys.Action{
 	{ID: "teams.switch", Context: pageContext, Label: "toggle", Doc: "Turn the summaries of Teams meetings on or off", Default: []string{"o"}},
 	{ID: "teams.maintain", Context: pageContext, Label: "renew", Doc: "Renew the subscriptions now", Default: []string{"m"}},
@@ -77,12 +74,10 @@ type page struct {
 	jobs     []*teamspipelinev1.Job
 	err      error
 	loaded   bool
-	asked    time.Time
 	watching bool
 }
 
 func (p *page) open(words string) tea.Cmd {
-	p.asked = time.Now()
 	p.card = cards.NewPage(p.kit.Env, cards.PageSpec{
 		Title:   "Teams meetings",
 		Key:     Screen,
@@ -103,15 +98,10 @@ func (p *page) open(words string) tea.Cmd {
 			return []wm.Hint{{Action: "teams.switch", Label: turn}, {Action: "teams.maintain", Label: "renew"},
 				{Action: "teams.retry", Label: "retry"}, {Action: "teams.summary", Label: "summary"}, {Action: "teams.settings", Label: "settings"}}
 		},
-		Frame: func() (int, bool) {
-			if p.loaded {
-				return -1, false
-			}
-			return cards.SpinFrame(p.asked), true
-		},
 	})
 	hub, cmd := p.kit.Show(Screen, p.card)
 	p.hub = hub
+	p.hub.Busy("Reading the meeting status...")
 	cmds := []tea.Cmd{cmd, p.load(), p.watch()}
 	if words != "" {
 		cmds = append(cmds, p.command(words))
@@ -127,17 +117,16 @@ func timeOf(at *timestamppb.Timestamp) time.Time {
 	return at.AsTime()
 }
 
-// Lines of the page: whether summaries are made and through whose app, where Microsoft posts, the subscriptions, the meetings and what
-// keeps it from working
+// view returns the page's lines at width w: whether summaries are made and through which app, the settings, the subscriptions and the
+// meetings as kit tables, and what keeps it from working. The page is blank while the hub's foot shows the first read's spinner, and shows
+// the kit's static failed text when no read has succeeded.
 func (p *page) view(w int) []string {
 	t := p.kit.Env.Theme
-	width := max(w, 1)
-	wrap := func(text string) []string { return strings.Split(render.Wrap(text, width), "\n") }
 	switch {
 	case !p.loaded:
-		return []string{cards.Spinning("Reading the meeting status...", p.asked, t)}
-	case p.err != nil && p.standing == nil:
-		return wrap(render.Bad("The meeting status could not be read. "+tui.Reason(p.err), t))
+		return nil
+	case p.standing == nil:
+		return []string{render.Dim(tui.Waiting(p.loaded, p.err, ""), t)}
 	}
 	s := p.standing
 	var lines []string
@@ -145,70 +134,69 @@ func (p *page) view(w int) []string {
 	case s.GetEnabled() && len(s.GetProblems()) > 0:
 		lines = append(lines, render.Bad(t.Glyphs.Fail+" On, and something keeps it from working", t))
 	case s.GetEnabled():
-		lines = append(lines, render.Good(t.Glyphs.Live+" On, through the app of "+s.GetFrom(), t))
+		lines = append(lines, render.Good(t.Glyphs.Live+" On, through "+s.GetFrom()+"'s app", t))
 	default:
-		// With no place named, a summary is told as a notice of the profile's windows
-		goes := "a notice"
-		if deliver := strings.TrimSpace(s.GetDeliver()); deliver != "" {
-			goes = deliver
-		}
 		lines = append(lines, render.Dim(t.Glyphs.Hollow+" Off", t))
-		lines = append(lines, wrap(render.Dim("When it is on, each subscribed Teams meeting's transcript is sent from Microsoft to the "+
-			"meeting summaries helper model, and the summary goes to "+goes+" and any other configured destination.", t))...)
 	}
-	lines = append(lines, "")
-	facts := [][2]string{{"App", s.GetClient()}, {"Organisation", s.GetTenant()}, {"Posts to", s.GetNotify()},
-		{"Resources", strings.Join(s.GetResources(), ", ")}, {"Summary destination", s.GetDeliver()}}
-	for _, fact := range facts {
-		if fact[1] != "" {
-			lines = append(lines, wrap(render.Dim(fact[0]+": ", t)+fact[1])...)
+	settings := render.Facts([]render.Fact{{Label: "App", Value: s.GetClient()}, {Label: "Organisation", Value: s.GetTenant()},
+		{Label: "Posts to", Value: s.GetNotify()}, {Label: "Resources", Value: strings.Join(s.GetResources(), ", ")},
+		{Label: "Summary destination", Value: s.GetDeliver()}}, w, t)
+	var subs [][]string
+	for _, sub := range s.GetSubscriptions() {
+		subs = append(subs, []string{sub.GetId(), sub.GetResource(), strings.ReplaceAll(sub.GetStatus(), "_", " "),
+			render.Dim("Ends "+render.Relative(timeOf(sub.GetExpires())), t)})
+	}
+	var meetings [][]string
+	for _, job := range p.jobs {
+		status := strings.ReplaceAll(job.GetStatus(), "_", " ")
+		switch job.GetStatus() {
+		case "failed":
+			status = render.Bad(status, t)
+		case "retry_scheduled":
+			status = render.Warm(status+", tries "+strconv.Itoa(int(job.GetTries())), t)
 		}
+		meetings = append(meetings, []string{render.Dim(timeOf(job.GetUpdated()).Local().Format("01-02 15:04"), t), status, job.GetTitle()})
 	}
-	if subs := s.GetSubscriptions(); len(subs) > 0 {
-		lines = append(lines, "", render.Dim("Subscriptions", t))
-		for _, sub := range subs {
-			lines = append(lines, wrap(sub.GetId()+"  "+sub.GetResource()+"  "+strings.ReplaceAll(sub.GetStatus(), "_", " ")+", ends "+
-				render.Relative(timeOf(sub.GetExpires())))...)
+	table := func(rows [][]string, cols ...render.Column) []string {
+		if len(rows) == 0 {
+			return nil
 		}
+		return strings.Split(render.Table(cols, rows, w, t), "\n")
 	}
-	if len(p.jobs) > 0 {
-		lines = append(lines, "", render.Dim("Meetings", t))
-		for _, job := range p.jobs {
-			line := timeOf(job.GetUpdated()).Local().Format("01-02 15:04") + "  " + strings.ReplaceAll(job.GetStatus(), "_", " ") + "  " +
-				job.GetTitle()
-			switch job.GetStatus() {
-			case "failed":
-				lines = append(lines, wrap(render.Bad(line, t))...)
-			case "retry_scheduled":
-				lines = append(lines, wrap(render.Warm(line+", tries "+strconv.Itoa(int(job.GetTries())), t))...)
-			default:
-				lines = append(lines, wrap(line)...)
-			}
-		}
-	}
+	var trouble []string
 	for _, problem := range s.GetProblems() {
-		lines = append(lines, wrap(render.Bad(problem, t))...)
+		trouble = append(trouble, render.Bad(problem, t))
 	}
 	for _, warning := range s.GetWarnings() {
-		lines = append(lines, wrap(render.Warm(warning, t))...)
+		trouble = append(trouble, render.Warm(warning, t))
 	}
-	return lines
+	return render.Blocks(lines, settings,
+		render.Section("Subscriptions", table(subs, render.Column{}, render.Column{Flex: 1}, render.Column{}, render.Column{}), t),
+		render.Section("Meetings", table(meetings, render.Column{}, render.Column{}, render.Column{Flex: 1}), t), trouble)
 }
 
-// Reads how the meetings stand
+// load reads the meeting status and the newest meetings. A failed read raises its reason as a toast on the first read and on the first
+// failure after a good read, so the watch's reads do not repeat it.
 func (p *page) load() tea.Cmd {
 	return tui.AsyncTo(p.hub, func() func() tea.Cmd {
 		got, err := p.service.Status(p.kit.Env.Ctx, &teamspipelinev1.ProfileRequest{Profile: p.profile})
 		var jobs []*teamspipelinev1.Job
 		if err == nil {
-			if listed, err := p.service.Jobs(p.kit.Env.Ctx, &teamspipelinev1.JobsRequest{Profile: p.profile, Limit: shownJobs}); err == nil {
+			if listed, err := p.service.Jobs(p.kit.Env.Ctx, &teamspipelinev1.JobsRequest{Profile: p.profile}); err == nil {
 				jobs = listed.GetJobs()
 			}
 		}
 		return func() tea.Cmd {
+			if !p.loaded {
+				p.hub.Quiet()
+			}
+			told := err != nil && p.err == nil
 			p.loaded, p.err = true, err
 			if err == nil {
 				p.standing, p.jobs = got.GetStanding(), jobs
+			}
+			if told {
+				return p.hub.Fail(tui.Reason(err))
 			}
 			return nil
 		}
@@ -240,15 +228,9 @@ func (p *page) tick() tea.Cmd {
 	})
 }
 
-// A page of lines, each wrapped to the width
+// text returns a page of lines, which the page wraps to its width.
 func (p *page) text(title string, lines []string) *cards.Page {
-	return cards.NewPage(p.kit.Env, cards.PageSpec{Title: title, Key: Screen + ":said", Lines: func(w int) []string {
-		var out []string
-		for _, line := range lines {
-			out = append(out, strings.Split(render.Wrap(line, max(w, 8)), "\n")...)
-		}
-		return out
-	}})
+	return cards.NewPage(p.kit.Env, cards.PageSpec{Title: title, Key: Screen + ":said", Lines: func(int) []string { return lines }})
 }
 
 // Runs words typed after /teams-pipeline on the screen: a short answer along the bottom, a longer one on a page of its own

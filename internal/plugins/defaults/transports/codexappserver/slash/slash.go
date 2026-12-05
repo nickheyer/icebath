@@ -31,7 +31,7 @@ func Register(registry *slash.Registry, codex *codexapptransport.Codex, provider
 }
 
 func (c commands) Commands(*config.Config) []slash.Command {
-	return []slash.Command{{Name: "codex", Usage: usage, Help: "Have the Codex program do the work of this provider, or see how it stands",
+	return []slash.Command{{Name: "codex", Usage: usage, Help: "Run this provider through the Codex program, or show the Codex app status",
 		Run: c.run}}
 }
 
@@ -60,8 +60,8 @@ func (c commands) run(ctx context.Context, call *slash.Call) (string, error) {
 	case (verb == "on" || verb == "off") && (len(rest) == 0 || len(rest) == 1 && strings.EqualFold(rest[0], "here")):
 		here := len(rest) == 1
 		if !here && limited {
-			return "", errors.New("Turning the Codex app on or off for the whole profile is not offered in this chat. Type /codex " + verb +
-				" here for this session alone, or use a terminal of icebath.")
+			return "", errors.New("Turning the Codex app on or off for the full profile is not available in this chat. Type /codex " + verb +
+				" here for only this session, or use an icebath terminal.")
 		}
 		name := c.provider(call.Config)
 		if name == "" {
@@ -74,24 +74,24 @@ func (c commands) run(ctx context.Context, call *slash.Call) (string, error) {
 		return codexappserver.Use(ctx, c.codex, c.providers, call.Config, name, session, verb == "on")
 	case verb == "signin" && (len(rest) == 0 || len(rest) == 1 && strings.EqualFold(rest[0], "device")):
 		if limited {
-			return "", errors.New("Signing Codex in is not offered in this chat. Use /codexapp in a terminal of icebath on the computer it runs on.")
+			return "", errors.New("Signing Codex in is not available in this chat. Use /codexapp in an icebath terminal on the computer it runs on.")
 		}
 		signing, err := c.codex.SignIn(ctx, call.Config, len(rest) == 1)
 		if err != nil {
 			return "", err
 		}
 		if signing.Code != "" {
-			return fmt.Sprintf("Open %s and type the code %s there. Codex is signed in once you did.", signing.URL, signing.Code), nil
+			return fmt.Sprintf("Open %s and type the code %s there. Codex is signed in after that.", signing.URL, signing.Code), nil
 		}
-		return "Open " + signing.URL + " in a browser on this computer to sign Codex in. Codex is signed in once you did.", nil
+		return "Open " + signing.URL + " in a browser on this computer to sign Codex in. Codex is signed in after that.", nil
 	case verb == "signout" && len(rest) == 0:
 		if limited {
-			return "", errors.New("Signing Codex out is not offered in this chat. Use /codexapp in a terminal of icebath.")
+			return "", errors.New("Signing Codex out is not available in this chat. Use /codexapp in an icebath terminal.")
 		}
 		if err := c.codex.SignOut(ctx, call.Config); err != nil {
 			return "", err
 		}
-		return "Codex is signed out. Sessions that use Codex's own sign-in can't go on until it is signed in again with /codex signin.", nil
+		return "Codex is signed out. Sessions that use Codex's own account can't continue until it is signed in again with /codex signin.", nil
 	}
 	return slash.Answered("", given.Wrong(strings.Join(given.Words, " ")+" is nothing /codex does."))
 }
@@ -108,12 +108,13 @@ func (c commands) provider(cfg *config.Config) string {
 // What /codex takes and does
 func help() string {
 	return "/codex " + usage + "\n" +
-		"Says how the Codex app stands: the codex program, whose sign-in Codex uses, the providers that run on it, its app servers.\n" +
-		"  on, off: the provider of this session runs on the Codex app, or on icebath's own agent, from the next message; with here, in " +
-		"this session alone\n" +
-		"  signin: signs Codex's own sign-in in, in a browser on this computer, or with device by a code typed on another device\n" +
-		"  signout: signs Codex's own sign-in out\n" +
-		"The settings of the Codex app are in /codexapp."
+		"Without arguments, /codex shows the Codex app status: the codex program, the account Codex signs in with, the providers that run " +
+		"on it, and its app servers.\n" +
+		"  on, off: this session's provider runs on the Codex app, or on icebath's built-in agent, starting with the next message (with " +
+		"here, in only this session)\n" +
+		"  signin: signs in Codex's own account, in a browser on this computer, or with device by a code typed on another device\n" +
+		"  signout: signs out Codex's own account\n" +
+		"The Codex app settings are in /codexapp."
 }
 
 // How the Codex app stands for the session's profile, as text
@@ -131,13 +132,13 @@ func (c commands) status(ctx context.Context, call *slash.Call) string {
 	b.WriteString("Oldest release taken: " + appserver.Least.String() + "\n")
 	signIn := "The provider's account, renewed by icebath"
 	if standing.SignIn == codexappconfig.ByCodex {
-		signIn = "Codex's own"
+		signIn = "Codex's own account"
 	}
 	b.WriteString("Sign-in: " + signIn + "\n")
-	b.WriteString("Folder of Codex: " + standing.Folder + "\n")
+	b.WriteString("Codex folder: " + standing.Folder + "\n")
 	mine := c.provider(cfg)
 	if len(standing.Providers) == 0 {
-		b.WriteString("Providers on it: none. /codex on puts the provider of this session on it.\n")
+		b.WriteString("Providers on it: none. /codex on puts this session's provider on it.\n")
 	} else {
 		b.WriteString("Providers on it: " + strs.And(standing.Providers) + "\n")
 	}
@@ -157,7 +158,7 @@ func (c commands) status(ctx context.Context, call *slash.Call) string {
 			if live.Working {
 				doing = "working"
 			}
-			line := fmt.Sprintf("  - session %s, thread %s, process %d, %s", strs.Head(live.Session, 8), strs.Head(live.Thread, 8), live.PID, doing)
+			line := fmt.Sprintf("  - session %s, thread %s, process %d, %s", live.Session, live.Thread, live.PID, doing)
 			if live.Window > 0 {
 				line += fmt.Sprintf(", %d%% of the window", live.Tokens*100/live.Window)
 			}

@@ -54,8 +54,8 @@ type Dispatcher struct {
 	settled map[string]*tally
 	// Counted crashes of the attempts of each board in the last interval, for a failure many attempts share
 	crashes map[string][]crash
-	// Whether the last pass found starting tasks turned off in the settings, and the cap on running tasks the memory gave where no setting
-	// gave one, each logged as it changes
+	// off records whether the last pass found task starts turned off in the settings, and derived is the memory-based cap on running tasks
+	// when no setting sets a cap. Each is logged when it changes
 	off     bool
 	derived int
 	// How hard low memory held back the starts of each board at its last pass, logged as it changes
@@ -550,8 +550,9 @@ type crash struct {
 	at    time.Time
 }
 
-// Crashes of one cause in one interval that make a failure every attempt shares rather than one of its task, and the characters of the
-// words of a crash its cause is told by
+// systemicCrashes is how many crashes with one cause in one interval make a failure that every attempt shares, rather than a single task's
+// failure. printLength is how many leading characters of a crash's words make the key that matches its cause. The key is internal and is
+// never shown.
 const (
 	systemicCrashes = 3
 	printLength     = 80

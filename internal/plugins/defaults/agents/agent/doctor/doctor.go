@@ -95,7 +95,7 @@ func (c checks) answer(ctx context.Context, cfg *config.Config) ([]doctor.Findin
 	took, err := c.agent.Ping(ctx, cfg, route)
 	if err != nil {
 		return []doctor.Finding{{Status: doctor.Fail, Text: route.Model + " does not answer", Detail: doctor.Said(err), Key: "silent",
-			Fix: "Check the key and the credit of " + route.Provider + " in /providers, or choose another model with /model."}}, nil
+			Fix: "Check " + route.Provider + "'s key and credit in /providers, or choose another model with /model."}}, nil
 	}
 	return []doctor.Finding{{Status: doctor.Good, Text: route.Model + " answers", Detail: "first words in " + strs.Span(took.Round(10*time.Millisecond))}}, nil
 }
@@ -156,8 +156,8 @@ func (c checks) chainAnswers(ctx context.Context, cfg *config.Config) ([]doctor.
 			took, err := c.agent.Ping(ctx, cfg, item.Route)
 			if err != nil {
 				out[i] = doctor.Finding{Status: doctor.Fail, Text: "Fallback " + item.Entry + " does not answer", Detail: doctor.Said(err),
-					Key: "silent:" + item.Entry, Fix: "Check the key and the credit of " + item.Route.Provider + " in /providers, or take " +
-						item.Entry + " out of the fallback models."}
+					Key: "silent:" + item.Entry, Fix: "Check " + item.Route.Provider + "'s key and credit in /providers, or remove " +
+						item.Entry + " from the fallback models."}
 				return
 			}
 			out[i] = doctor.Finding{Status: doctor.Good, Text: "Fallback " + item.Entry + " answers",

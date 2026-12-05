@@ -132,6 +132,8 @@ type page struct {
 	stale bool
 	// Count of the reads of the board asked, and the newest one shown, so a read that answers after a later one is dropped
 	asked, heard int
+	// rereading is the number of the read that the user asked for last. Its failure is raised even when the read before it failed too
+	rereading int
 	// Moves a task of each status can make, by status, learned from the tasks read whole, and the statuses being learned now
 	moves    map[string][]*kanbanv1.Move
 	learning map[string]bool
@@ -148,9 +150,7 @@ func (p *page) open(argument string) tea.Cmd {
 		Context: cards.HubContext,
 		Shared:  []string{boardContext},
 		Primary: "hub.use",
-		Intro:   p.intro,
-		Columns: []render.Column{{}, {Flex: 1}, {Max: 18}, {Right: true}},
-		Yield:   []int{2},
+		Columns: []render.Column{{}, {Flex: 1, Rank: render.Stays}, {Rank: -1}, {Right: true}},
 		// The rows are made again only once the tasks or the look changed, and once a second for how long ago each task was made, the very
 		// rows handed back while they read the same
 		Rows: func() [][]string {
@@ -171,16 +171,21 @@ func (p *page) open(argument string) tea.Cmd {
 			if i < 0 || i >= len(p.rows) {
 				return nil
 			}
-			return p.about(p.rows[i], false)
+			return p.about(p.rows[i])
+		},
+		Facts: func(i int) []render.Fact {
+			if i < 0 || i >= len(p.rows) {
+				return nil
+			}
+			return p.taskFacts(p.rows[i], false)
 		},
 		Status: p.status,
-		Banner: p.banner,
 		Empty: func() string {
 			if !p.loaded {
-				// The spinner along the bottom tells of the first read
+				// The hub's foot shows the first read's spinner.
 				return ""
 			}
-			return tui.Waiting(p.loaded, p.err, "No tasks on "+p.name()+". "+p.kit.Env.Keys.Reach("hub.add")+" adds one.")
+			return tui.Waiting(p.loaded, p.err, "No tasks yet.")
 		},
 		// The board back on top is read at once when a read passed it by while it was covered
 		OnFocus: func(*cards.List) tea.Cmd {
@@ -238,8 +243,9 @@ func (p *page) with(do func(task *kanbanv1.Row) tea.Cmd) func(*cards.List, int) 
 	}
 }
 
-// Reads the board again, the cursor kept on the task it was on, then runs then. A read of a board or a set of tasks the screen no longer
-// shows is dropped, and so is one that answers after a read asked later
+// load reads the board again, with the cursor kept on its task, then runs then. A read for a board or for tasks no longer on the screen
+// is dropped, and so is a read that answers after a later read was asked. A failed read raises its reason once as a toast: the
+// first failure after a good read, or a read the user asked for, so the watch's reads do not repeat it.
 func (p *page) load(then func() tea.Cmd) tea.Cmd {
 	p.asked++
 	at := p.asked
@@ -257,6 +263,9 @@ func (p *page) load(then func() tea.Cmd) tea.Cmd {
 					p.hub.Quiet()
 				}
 				changed := !same || p.view != before || p.err != nil
+				if err != nil && (p.err == nil || at == p.rereading) {
+					cmds = append(cmds, p.hub.Fail(tui.Reason(err)))
+				}
 				p.loaded, p.err = true, err
 				switch {
 				case err != nil:
@@ -283,7 +292,7 @@ func (p *page) load(then func() tea.Cmd) tea.Cmd {
 	})
 }
 
-// Reads the board again as the user asked, saying so along the bottom until the newest read asked answers
+// reread reads the board again because the user asked, with a spinner in the hub's foot until the newest read answers.
 func (p *page) reread() tea.Cmd {
 	p.hub.Busy("Reading the board...")
 	asked := 0
@@ -294,6 +303,7 @@ func (p *page) reread() tea.Cmd {
 		return nil
 	})
 	asked = p.asked
+	p.rereading = asked
 	return cmd
 }
 
@@ -508,27 +518,6 @@ func glyph(g theme.Glyphs, status string) string {
 	return g.None
 }
 
-// Lines above the rows: ready work the board has not started for a while, and why the ready tasks of a profile wait
-func (p *page) intro() []string {
-	t := p.kit.Env.Theme
-	var lines []string
-	if stuck := p.view.GetStuck(); stuck != "" {
-		lines = append(lines, render.Warm(strs.Full(stuck), t))
-	}
-	for _, wait := range p.view.GetWaits() {
-		lines = append(lines, render.Warm(strs.Full(wait), t))
-	}
-	return lines
-}
-
-// Line above the rows while the board could not be read again and the rows are those it held before
-func (p *page) banner() string {
-	if p.err == nil || len(p.rows) == 0 {
-		return ""
-	}
-	return render.Warm("The board could not be read again, so it shows what it held before. "+strs.Full(tui.Reason(p.err)), p.kit.Env.Theme)
-}
-
 // Trailer of the board: its name, the project its new tasks are linked to, how many tasks it shows, and whether archived ones are among
 // them
 func (p *page) status() string {
@@ -603,62 +592,11 @@ func (p *page) mark(task *kanbanv1.Row) string {
 	return render.Dim(g, t)
 }
 
-// Lines that say what a task is: its title with its column and id, who takes it and how, who made it and when, how many tasks it waits on
-// and how many wait on it, its details, its result and its last error. The details cut short and the links left to the rows where the lines
-// lead a page of their own
-func (p *page) about(task *kanbanv1.Row, short bool) []string {
+// about returns the lines that say what a task is: its title with its column and id, who is working on it, its failures and its full
+// details. Its facts follow.
+func (p *page) about(task *kanbanv1.Row) []string {
 	t := p.kit.Env.Theme
-	field := func(label, value string) string { return render.Dim(label+": ", t) + value }
-	lines := []string{render.Heading(task.GetTitle(), t) + "  " + render.Dim(p.label(task.GetStatus())+" · "+task.GetId(), t)}
-	if task.GetAssignee() != "" {
-		lines = append(lines, field("Assignee", task.GetAssignee()))
-	}
-	if task.GetPriority() != 0 {
-		lines = append(lines, field("Priority", strconv.Itoa(int(task.GetPriority()))))
-	}
-	if len(task.GetSkills()) > 0 {
-		lines = append(lines, field("Skills", strings.Join(task.GetSkills(), ", ")))
-	}
-	if model := task.GetModel(); model != "" {
-		if task.GetProvider() != "" {
-			model += " · " + task.GetProvider()
-		}
-		lines = append(lines, field("Model", model))
-	}
-	if task.GetEffort() != "" {
-		lines = append(lines, field("Effort", task.GetEffort()))
-	}
-	if task.GetProject() != "" {
-		lines = append(lines, field("Project", task.GetProject()))
-	}
-	if task.GetWorkspace() != "" {
-		lines = append(lines, field("Workspace", task.GetWorkspace()))
-	}
-	if task.GetBranch() != "" {
-		lines = append(lines, field("Branch", task.GetBranch()))
-	}
-	if task.GetTenant() != "" {
-		lines = append(lines, field("Tenant", task.GetTenant()))
-	}
-	made := render.Relative(timeOf(task.GetCreated()))
-	if by := task.GetCreatedBy(); by != "" {
-		made = strings.TrimSpace(made + " by " + by)
-	}
-	if made != "" {
-		lines = append(lines, field("Made", made))
-	}
-	if done := timeOf(task.GetCompleted()); !done.IsZero() {
-		lines = append(lines, field("Done", render.Relative(done)))
-	}
-	if until := timeOf(task.GetUntil()); !until.IsZero() && task.GetStatus() == scheduled {
-		lines = append(lines, field("Wakes", render.Relative(until)))
-	}
-	if n := int(task.GetParents()); n > 0 && !short {
-		lines = append(lines, field("Depends on", strs.Count(n, "task")))
-	}
-	if n := int(task.GetChildren()); n > 0 && !short {
-		lines = append(lines, field("Needed by", strs.Count(n, "task")))
-	}
+	lines := []string{render.Heading(task.GetTitle(), t) + render.Dim(" · "+p.label(task.GetStatus())+" · "+task.GetId(), t)}
 	switch {
 	case task.GetStatus() != running:
 	case task.GetHere():
@@ -671,20 +609,51 @@ func (p *page) about(task *kanbanv1.Row, short bool) []string {
 	if n := task.GetFailures(); n > 0 {
 		lines = append(lines, render.Warm("Its last "+strs.Count(int(n), "run")+" failed in a row.", t))
 	}
-	body, result, failure := strings.TrimSpace(task.GetBody()), strings.TrimSpace(task.GetResult()), strings.TrimSpace(task.GetLastError())
-	if short {
-		body, result, failure = strs.Clip(body, 400), strs.Clip(result, 200), strs.Clip(failure, 200)
+	body := render.Untab(strings.TrimSpace(task.GetBody()))
+	if body == "" {
+		return lines
 	}
-	if body != "" {
-		lines = append(lines, "", body)
+	return render.Blocks(lines, strings.Split(body, "\n"))
+}
+
+// taskFacts returns a task's labeled values: who takes it and how, who created it and when, when it was done or wakes, how many tasks it
+// depends on and how many need it, and its full result and last error. The rows on the task's own page pass short, which leaves the
+// links to the page's rows.
+func (p *page) taskFacts(task *kanbanv1.Row, short bool) []render.Fact {
+	t := p.kit.Env.Theme
+	priority, model, made, done, wakes, parents, children := "", task.GetModel(), "", "", "", "", ""
+	if task.GetPriority() != 0 {
+		priority = strconv.Itoa(int(task.GetPriority()))
 	}
-	if result != "" {
-		lines = append(lines, "", field("Result", result))
+	if model != "" && task.GetProvider() != "" {
+		model += " · " + task.GetProvider()
 	}
+	made = render.Relative(timeOf(task.GetCreated()))
+	if by := task.GetCreatedBy(); by != "" {
+		made = strings.TrimSpace(made + " by " + by)
+	}
+	if at := timeOf(task.GetCompleted()); !at.IsZero() {
+		done = render.Relative(at)
+	}
+	if at := timeOf(task.GetUntil()); !at.IsZero() && task.GetStatus() == scheduled {
+		wakes = render.Relative(at)
+	}
+	if n := int(task.GetParents()); n > 0 && !short {
+		parents = strs.Count(n, "task")
+	}
+	if n := int(task.GetChildren()); n > 0 && !short {
+		children = strs.Count(n, "task")
+	}
+	result, failure := strings.TrimSpace(task.GetResult()), strings.TrimSpace(task.GetLastError())
 	if failure != "" {
-		lines = append(lines, render.Bad("Last error: "+failure, t))
+		failure = render.Bad(failure, t)
 	}
-	return lines
+	return []render.Fact{{Label: "Assignee", Value: task.GetAssignee()}, {Label: "Priority", Value: priority},
+		{Label: "Skills", Value: strings.Join(task.GetSkills(), ", ")}, {Label: "Model", Value: model}, {Label: "Effort", Value: task.GetEffort()},
+		{Label: "Project", Value: task.GetProject()}, {Label: "Workspace", Value: task.GetWorkspace()}, {Label: "Branch", Value: task.GetBranch()},
+		{Label: "Tenant", Value: task.GetTenant()}, {Label: "Created", Value: made}, {Label: "Done", Value: done}, {Label: "Wakes", Value: wakes},
+		{Label: "Depends on", Value: parents}, {Label: "Needed by", Value: children}, {Label: "Result", Value: result},
+		{Label: "Last error", Value: failure}}
 }
 
 // Buttons for the task in hand, then those of the board
@@ -783,7 +752,8 @@ func told(said, more string) string {
 	return said
 }
 
-// Runs words of /kanban on the board, the one in use for none, and shows what they answered on a page of its own over the board
+// command runs /kanban arguments on the board, or on the board in use when board is empty. Output shows on its own page over the board.
+// A command that fails with a one-line output, or that succeeds without output, reports through a toast instead of a page.
 func (p *page) command(words, board string) tea.Cmd {
 	first, _, _ := strings.Cut(strings.TrimSpace(words), " ")
 	title := "/kanban " + first
@@ -792,19 +762,27 @@ func (p *page) command(words, board string) tea.Cmd {
 		return p.service.Command(p.kit.Env.Ctx, &kanbanv1.CommandRequest{Profile: p.profile, Board: board, Words: words, Session: p.chat})
 	}, func(ran *kanbanv1.CommandResponse) tea.Cmd {
 		p.hub.Quiet()
-		cmds := []tea.Cmd{p.hub.Push(p.output(title, ran.GetOutput())), p.load(nil)}
+		cmds := []tea.Cmd{p.load(nil)}
 		for _, s := range p.shown() {
 			cmds = append(cmds, s.load(false))
 		}
-		if !ran.GetOk() {
-			cmds = append(cmds, p.hub.Fail(cmp.Or(strs.Last(ran.GetOutput()), "That did not work.")))
+		output := strings.TrimSpace(ran.GetOutput())
+		switch {
+		case !ran.GetOk() && !strings.Contains(output, "\n"):
+			cmds = append(cmds, p.hub.Fail(cmp.Or(strs.Full(output), title+" failed.")))
+		case !ran.GetOk():
+			cmds = append(cmds, p.hub.Push(p.output(title, output)), p.hub.Fail(title+" failed."))
+		case output == "":
+			cmds = append(cmds, p.hub.Done("Ran "+title+"."))
+		default:
+			cmds = append(cmds, p.hub.Push(p.output(title, output)))
 		}
 		return tea.Batch(cmds...)
 	})
 }
 
-// Page of what words of /kanban answered, line by line as it came
+// output returns the page with a /kanban command's output, line by line.
 func (p *page) output(title, text string) *cards.Page {
-	lines := strings.Split(cmp.Or(strings.TrimRight(text, "\n"), "It answered nothing."), "\n")
+	lines := strings.Split(text, "\n")
 	return cards.NewPage(p.kit.Env, cards.PageSpec{Title: title, Key: "kanban.output", Lines: func(int) []string { return lines }})
 }

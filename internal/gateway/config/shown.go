@@ -58,8 +58,3 @@ func ShownText(cfg *config.Config, name, leaf string) string {
 func ShownList(cfg *config.Config, name, leaf string) []string {
 	return cast.ToStringSlice(Shown(cfg, name, leaf))
 }
-
-// The leaf as Shown has it, of a setting of a whole number; 0 where the app has no such setting
-func ShownCount(cfg *config.Config, name, leaf string) int {
-	return cast.ToInt(Shown(cfg, name, leaf))
-}

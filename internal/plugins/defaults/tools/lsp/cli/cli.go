@@ -78,7 +78,7 @@ func (commands) Commands(conn *connect.Client) []*cobra.Command {
 			}
 			c := cli.NewConsole(cmd)
 			if len(rows) == 0 {
-				c.Say("No language server is installed yet. Install one with icebath lsp install <server>.")
+				c.Say("No language servers are installed yet.")
 				return nil
 			}
 			c.Table([]string{"Server", "State", "Files it checks"}, rows)

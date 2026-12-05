@@ -13,7 +13,7 @@ func Register(cfg *config.Config) {
 		About:  "Image generation through FAL",
 		Order:  30,
 		Settings: []config.Setting{
-			{Key: APIKey, Title: "API key", About: "FAL API key for image and video generation.", Help: "Get one at " + KeyLink + ".",
+			{Key: APIKey, Title: "API key", About: "FAL API key for image and video generation.", Help: "Get a key at " + KeyLink + ".",
 				Default: "", Env: []string{"FAL_KEY"}, Secret: true},
 			{Key: Model, Title: "Model", About: "FAL image model.", Default: DefaultModel, Picks: generationconfig.ImageModelOf(Name)},
 			{Key: KeyID, Title: "Key ID", About: "ID for a FAL key stored as separate ID and secret values.", Help: "Used with Key secret if API key is empty.",

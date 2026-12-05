@@ -21,7 +21,7 @@ const Chromium = "chromium"
 // File the image of icebath writes the program of the Chromium it laid out at build into, which the image pins
 const Baked = "/etc/icebath/chromium-executable-path"
 
-// Distribution commands looked for only where the package manager builds no Chromium for the machine
+// systemCommands are distribution commands, looked up only when the package manager does not provide a Chromium build for the machine.
 var systemCommands = []string{"chromium", "chromium-browser"}
 
 // Flags that start Chromium where its sandbox cannot work, shared with the Bot Desktop dock
@@ -46,7 +46,7 @@ func (b *Browser) Managed() string {
 	return installed.Binary
 }
 
-// Whether the package manager builds no Chromium for this machine
+// Unbuilt reports whether the package manager does not provide a Chromium build for this machine.
 func (b *Browser) Unbuilt() bool {
 	reason, err := b.packages.Missing(Chromium)
 	return err == nil && reason != ""
@@ -128,7 +128,7 @@ func (b *Browser) MissingHint(cfg *config.Config) string {
 			"installs."
 	}
 	if proc.Termux() {
-		return "icebath has no Chromium for Termux. Install one with pkg install x11-repo && pkg install chromium, or set Program in /browser to " +
+		return "icebath has no Chromium for Termux. Install Chromium with pkg install x11-repo && pkg install chromium, or set Program in /browser to " +
 			"a browser you have."
 	}
 	if lost := b.packages.Lost(Chromium); lost != "" {

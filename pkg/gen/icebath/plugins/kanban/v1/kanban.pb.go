@@ -228,7 +228,7 @@ type Project struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Id    string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
 	Slug  string                 `protobuf:"bytes,2,opt,name=slug,proto3" json:"slug,omitempty"`
-	// Name as a person reads it, its mark before it
+	// Name as a user reads it, its mark before it
 	Title         string `protobuf:"bytes,3,opt,name=title,proto3" json:"title,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -290,7 +290,7 @@ type BoardsResponse struct {
 	Boards []*Board               `protobuf:"bytes,1,rep,name=boards,proto3" json:"boards,omitempty"`
 	// Slug of the board in use where none is named
 	Current string `protobuf:"bytes,2,opt,name=current,proto3" json:"current,omitempty"`
-	// What a change did, for the person
+	// What a change did, for the user
 	Message string `protobuf:"bytes,3,opt,name=message,proto3" json:"message,omitempty"`
 	// Projects not archived a board can be bound to
 	Projects      []*Project `protobuf:"bytes,4,rep,name=projects,proto3" json:"projects,omitempty"`
@@ -369,9 +369,9 @@ type SaveBoardRequest struct {
 	Workdir     *string `protobuf:"bytes,8,opt,name=workdir,proto3,oneof" json:"workdir,omitempty"`
 	// Makes it the board in use as well
 	Use bool `protobuf:"varint,9,opt,name=use,proto3" json:"use,omitempty"`
-	// Project by its id, slug or name; empty or none for none
+	// Project by its id, slug or name. Empty or none for none
 	Project *string `protobuf:"bytes,10,opt,name=project,proto3,oneof" json:"project,omitempty"`
-	// The board's default Writable folders; unset keeps them
+	// The board's default Writable folders. Unset keeps them
 	Writable      *Folders `protobuf:"bytes,11,opt,name=writable,proto3" json:"writable,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -599,7 +599,7 @@ func (x *RemoveBoardRequest) GetDelete() bool {
 
 type Column struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Status of the tasks under it, and what a person calls it
+	// Status of the tasks under it, and what a user calls it
 	Key   string `protobuf:"bytes,1,opt,name=key,proto3" json:"key,omitempty"`
 	Label string `protobuf:"bytes,2,opt,name=label,proto3" json:"label,omitempty"`
 	// Tasks it holds
@@ -1697,7 +1697,7 @@ type TaskResponse struct {
 	Attachments []*Attachment          `protobuf:"bytes,7,rep,name=attachments,proto3" json:"attachments,omitempty"`
 	Warnings    []*Warning             `protobuf:"bytes,8,rep,name=warnings,proto3" json:"warnings,omitempty"`
 	Moves       []*Move                `protobuf:"bytes,9,rep,name=moves,proto3" json:"moves,omitempty"`
-	// What a change did, for the person
+	// What a change did, for the user
 	Message       string `protobuf:"bytes,10,opt,name=message,proto3" json:"message,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1822,7 +1822,7 @@ type SaveRequest struct {
 	Session string `protobuf:"bytes,12,opt,name=session,proto3" json:"session,omitempty"`
 	// For a new task: the project to link it to by its id, none for none, the board's own when empty
 	Project string `protobuf:"bytes,13,opt,name=project,proto3" json:"project,omitempty"`
-	// Folders its worker changes without asking; unset keeps them
+	// Folders its worker changes without asking. Unset keeps them
 	Writable      *Folders `protobuf:"bytes,14,opt,name=writable,proto3" json:"writable,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1963,7 +1963,7 @@ type MoveRequest struct {
 	Id      string                 `protobuf:"bytes,3,opt,name=id,proto3" json:"id,omitempty"`
 	// One of the moves the task offers
 	Verb string `protobuf:"bytes,4,opt,name=verb,proto3" json:"verb,omitempty"`
-	// Why, kept as a comment on the task; the summary of a completion or of a review asked
+	// Why, kept as a comment on the task. The summary of a completion or of a review asked
 	Reason string `protobuf:"bytes,5,opt,name=reason,proto3" json:"reason,omitempty"`
 	// When a scheduled task wakes and goes back to work, unset for one that waits for an unblock
 	Until *timestamppb.Timestamp `protobuf:"bytes,6,opt,name=until,proto3" json:"until,omitempty"`
@@ -2269,7 +2269,7 @@ func (x *RemoveRequest) GetDelete() bool {
 
 type RemoveResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// What a change did, for the person
+	// What a change did, for the user
 	Message       string `protobuf:"bytes,1,opt,name=message,proto3" json:"message,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

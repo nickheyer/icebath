@@ -20,32 +20,41 @@ import (
 // Tool a sample call of a tool names when none is picked
 const sampleTool = "terminal"
 
-// Lines telling how one run of a hook's command ended: how it ended, what it printed, and what icebath reads of its answer
-func (p *page) runLines(run *hooksv1.Run) []string {
+// ended returns a line about how a hook command's run ended, or nothing when that is still unknown.
+func (p *page) ended(run *hooksv1.Run) string {
 	t := p.kit.Env.Theme
 	took := strs.Span(run.GetTook().AsDuration())
-	var out []string
 	switch {
 	case run.GetError() != "":
-		out = append(out, render.Bad("It couldn't run. "+strs.Full(run.GetError()), t))
+		return render.Bad("It couldn't run. "+strs.Full(run.GetError()), t)
 	case run.GetTimedOut():
-		out = append(out, render.Bad("It didn't finish within "+took+".", t))
+		return render.Bad("It didn't finish within "+took+".", t)
 	case run.GetExited() && run.GetExitCode() != 0:
-		out = append(out, render.Warm("It ended with exit code "+strconv.Itoa(int(run.GetExitCode()))+" after "+took+".", t))
+		return render.Warm("It ended with exit code "+strconv.Itoa(int(run.GetExitCode()))+" after "+took+".", t)
 	case run.GetExited():
-		out = append(out, render.Good("It ended well after "+took+".", t))
+		return render.Good("It finished successfully after "+took+".", t)
 	}
-	for _, stream := range []struct{ heading, text string }{{"Output", run.GetStdout()}, {"Its errors", run.GetStderr()}} {
+	return ""
+}
+
+// runLines returns the blocks about a hook command's run: how it ended, what it printed under section headings, and what icebath does
+// with its answer.
+func (p *page) runLines(run *hooksv1.Run) []string {
+	t := p.kit.Env.Theme
+	var blocks [][]string
+	if ended := p.ended(run); ended != "" {
+		blocks = append(blocks, []string{ended})
+	}
+	for _, stream := range []struct{ heading, text string }{{"Output", run.GetStdout()}, {"Errors", run.GetStderr()}} {
 		if text := strings.TrimRight(stream.text, "\n"); strings.TrimSpace(text) != "" {
-			out = append(out, "", render.Heading(stream.heading, t))
-			out = append(out, strings.Split(text, "\n")...)
+			blocks = append(blocks, render.Section(stream.heading, strings.Split(render.Untab(text), "\n"), t))
 		}
 	}
-	out = append(out, "")
-	if run.GetDirective() == "" {
-		return append(out, render.Dim("icebath reads no answer from it, so it changes nothing.", t))
+	answer := render.Dim("icebath ignores its output, so it changes nothing.", t)
+	if run.GetDirective() != "" {
+		answer = "icebath reads its answer as " + run.GetDirective()
 	}
-	return append(out, "icebath reads its answer as "+run.GetDirective())
+	return render.Blocks(append(blocks, []string{answer})...)
 }
 
 // Page of the hub showing the lines
@@ -71,9 +80,9 @@ func (p *page) test(hook *hooksv1.Hook) tea.Cmd {
 		}, func(response *hooksv1.TestResponse) tea.Cmd {
 			p.hub.Quiet()
 			t := p.kit.Env.Theme
-			said := "Ran on a sample of " + shellconfig.PointOf(hook.GetEvent()).Title + "."
+			said := "Ran on a sample " + shellconfig.PointOf(hook.GetEvent()).Title + " event."
 			if tool != "" {
-				said = "Ran on a sample call of " + p.tools.title(tool) + "."
+				said = "Ran on a sample " + p.tools.title(tool) + " call."
 			}
 			lines := []string{render.Dim(said, t), ""}
 			for _, tested := range response.GetRuns() {
@@ -94,7 +103,7 @@ func (p *page) test(hook *hooksv1.Hook) tea.Cmd {
 	if hook.GetMatcher() == "" && slices.ContainsFunc(choices, func(choice tui.Choice) bool { return choice.ID == sampleTool }) {
 		current = sampleTool
 	}
-	return p.kit.PickFrom(p.hub, "Test", []string{"The tool the sample call is for."}, "test", choices, current, func(choice tui.Choice) tea.Cmd {
+	return p.kit.PickFrom(p.hub, "Test", []string{"Pick a tool for the sample call."}, "test", choices, current, func(choice tui.Choice) tea.Cmd {
 		return run(choice.ID)
 	})
 }
@@ -115,7 +124,7 @@ func (p *page) testEvent() tea.Cmd {
 		// An event about a tool takes the tool the sample call is for, left empty to run every hook of the event
 		if point, _ := hooks.PointOf(event); point.Tool {
 			tool := cards.Field{ID: "tool", Label: "Tool", Kind: cards.FieldChoice, Unset: true,
-				Help: "Only the hooks for this tool run. Leave empty to run every hook of the event."}
+				Help: "Only the hooks for this tool run. Leave empty to run every hook for the event."}
 			for _, each := range p.tools.choices("") {
 				tool.Choices = append(tool.Choices, cards.Choice{Value: each.ID, Label: each.Title, Meaning: each.Detail})
 			}
@@ -127,23 +136,23 @@ func (p *page) testEvent() tea.Cmd {
 	})
 }
 
-// Runs the hooks of the event on its sample and shows what each printed as the last step of the flow
+// runEvent runs the event's hooks on its sample and shows each hook's output as the flow's last step
 func (p *page) runEvent(f *tui.Flow, event, tool, payload string) tea.Cmd {
 	title := shellconfig.PointOf(event).Title
-	p.hub.Busy("Running the hooks of " + title + "...")
+	p.hub.Busy("Running " + title + " hooks...")
 	return tui.Call(p.hub, func() (*hooksv1.TestResponse, error) {
 		return p.service.Test(p.kit.Env.Ctx, &hooksv1.TestRequest{Profile: p.profile, Event: event, Tool: tool, Payload: payload})
 	}, func(response *hooksv1.TestResponse) tea.Cmd {
 		p.hub.Quiet()
 		t := p.kit.Env.Theme
-		lines := []string{render.Dim("Ran on a sample of "+title+".", t)}
+		blocks := [][]string{{render.Dim("Ran on a sample "+title+" event.", t)}}
 		if len(response.GetRuns()) == 0 {
-			lines = append(lines, "", "No hook runs on "+title+".")
+			blocks = append(blocks, []string{"No hook runs on " + title + "."})
 		}
 		for _, tested := range response.GetRuns() {
-			lines = append(append(lines, "", render.Heading(tested.GetCommand(), t)), p.runLines(tested.GetRun())...)
+			blocks = append(blocks, append([]string{render.Heading(tested.GetCommand(), t)}, p.runLines(tested.GetRun())...))
 		}
-		return f.Show(p.linesPage("Test an event", Screen+":test-event", lines))
+		return f.Show(p.linesPage("Test an event", Screen+":test-event", render.Blocks(blocks...)))
 	})
 }
 
@@ -191,7 +200,9 @@ func (p *page) checkLines(c *hooksv1.Checked) []string {
 		case "invalid":
 			lines = append(lines, render.Bad("Its answer is not well formed: "+strings.TrimSpace(run.GetStdout()), t))
 		default:
-			lines = append(lines, p.runLines(run)[0])
+			if ended := p.ended(run); ended != "" {
+				lines = append(lines, ended)
+			}
 		}
 	}
 	if n := int(c.GetProblems()); n > 0 {
@@ -223,17 +234,17 @@ func (p *page) checkAll() tea.Cmd {
 	}, func(response *hooksv1.CheckResponse) tea.Cmd {
 		p.hub.Quiet()
 		t := p.kit.Env.Theme
-		var lines []string
+		blocks := [][]string{nil}
 		problems := 0
 		for _, c := range response.GetChecks() {
 			problems += int(c.GetProblems())
-			lines = append(lines, "", render.Heading(c.GetCommand(), t)+render.Dim(" · "+shellconfig.PointOf(c.GetEvent()).Title, t))
-			lines = append(lines, p.checkLines(c)...)
+			blocks = append(blocks, append([]string{render.Heading(c.GetCommand(), t) + render.Dim(" · "+shellconfig.PointOf(c.GetEvent()).Title, t)},
+				p.checkLines(c)...))
 		}
-		summary := render.Good("Every hook looks healthy.", t)
+		blocks[0] = []string{render.Good("Every hook looks healthy.", t)}
 		if problems > 0 {
-			summary = render.Bad(strs.Count(problems, "problem")+" found.", t)
+			blocks[0] = []string{render.Bad(strs.Count(problems, "problem")+" found.", t)}
 		}
-		return p.showPage("Check every hook", Screen+":check-all", append([]string{summary}, lines...))
+		return p.showPage("Check every hook", Screen+":check-all", render.Blocks(blocks...))
 	})
 }

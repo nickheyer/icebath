@@ -23,9 +23,6 @@ import (
 // are answered by the chat itself (routing.go)
 const commandStop = "stop"
 
-// Most of a message answered that the agent is shown before what the user wrote
-const quoteLimit = 500
-
 // The kind of chat as the access engine names it
 func kindOf(kind string) string {
 	switch kind {
@@ -285,7 +282,7 @@ func (g *Gateway) converse(ctx context.Context, link *Link, message Message, nam
 		}
 		g.followed(link, r, true)
 		g.tell(g.inLanguage(ctx, link, r, message.From), link, r,
-			"This chat starts over in a new session. What was said before is kept, and /resume goes back to it.")
+			"This chat starts over in a new session. The previous session is saved, and /resume returns to it.")
 		return nil
 	}
 	// What became of the chat's session since it last wrote is settled before the message is read, and the chat is told of starting over
@@ -468,9 +465,9 @@ func (g *Gateway) failed(ctx context.Context, link *Link, r *route) {
 	}
 }
 
-// What the agent is sent for a message: who wrote it in a chat of several people, what it answers, the text, and the files it carried by
-// where each is kept, with a line for each that was left out. At gives the path the agent's commands see a file of this computer at.
-// Read says the words of a small file of text are told with it, so the agent need not open it
+// wording returns what the agent is sent for a message: its writer in a group chat, the message it answers, the text, and the saved
+// location of each attached file, with a line for each file left out. At gives the path the agent's commands see for a local file. Read
+// sends a small text file's contents with it, so the agent need not open it.
 func wording(message Message, files []File, problems []string, heard map[string]hearing, at func(path string) string, read bool) string {
 	if at == nil {
 		at = func(path string) string { return path }
@@ -478,14 +475,14 @@ func wording(message Message, files []File, problems []string, heard map[string]
 	var lines []string
 	if reply := message.Reply; reply != nil && strings.TrimSpace(reply.Text) != "" && !reply.Own {
 		from := strs.Filled(reply.From.Name, reply.From.ID)
-		quote := strs.Clip(strs.Line(reply.Text), quoteLimit)
+		quote := strs.Line(reply.Text)
 		if from != "" {
 			lines = append(lines, fmt.Sprintf("[Replying to %s: %q]", from, quote))
 		} else {
 			lines = append(lines, fmt.Sprintf("[Replying to: %q]", quote))
 		}
 	} else if reply != nil && reply.Own && strings.TrimSpace(reply.Text) != "" {
-		lines = append(lines, fmt.Sprintf("[Replying to your message: %q]", strs.Clip(strs.Line(reply.Text), quoteLimit)))
+		lines = append(lines, fmt.Sprintf("[Replying to your message: %q]", strs.Line(reply.Text)))
 	}
 	text := strings.TrimSpace(message.Text)
 	if message.Chat.Kind != Direct && message.Chat.Kind != "" {

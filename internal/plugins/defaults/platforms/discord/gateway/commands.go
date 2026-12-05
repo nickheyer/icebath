@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/bwmarrin/discordgo"
 
@@ -18,8 +19,9 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Most commands Discord lists for a bot, most characters of what a command or what follows it says it is, the name of what follows a
-// command, and how long Discord takes answers to a command
+// Discord's documented limits: 100 commands listed for a bot, and 100 characters in a command or option description, which can't be split,
+// so a longer one is cut at the limit with "...". argsOption is the name of the option a command's arguments go in, and answersFor is how
+// long Discord accepts answers to a command.
 const (
 	mostCommands = 100
 	commandHelp  = 100
@@ -166,11 +168,18 @@ func (b *bot) commanded(i *discordgo.Interaction) {
 			}
 		}
 	}
+	// The full command is shown, its parts past Discord's message limit in ephemeral follow-up messages
+	parts := gateway.Split("Running "+text+"...", messageLimit, plainText, utf8.RuneCountInString)
 	ctx, cancel := context.WithTimeout(b.link.Context(), pressWait)
-	running := &discordgo.InteractionResponseData{Content: strs.Fit("Running "+text+"...", messageLimit, "..."),
+	running := &discordgo.InteractionResponseData{Content: parts[0],
 		Flags: discordgo.MessageFlagsEphemeral, AllowedMentions: &discordgo.MessageAllowedMentions{Parse: []discordgo.AllowedMentionType{}}}
 	err := b.session.InteractionRespond(i, &discordgo.InteractionResponse{Type: discordgo.InteractionResponseChannelMessageWithSource,
 		Data: running}, discordgo.WithContext(ctx))
+	if err == nil && len(parts) > 1 {
+		if failed := b.followups(ctx, i, parts[1:]); failed != nil {
+			b.link.Log().Debug().Str("command", data.Name).Err(failed).Msg("A slash command's full text could not be shown")
+		}
+	}
 	cancel()
 	if err != nil {
 		// The command still runs, its answers then posted in the chat

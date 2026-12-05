@@ -291,16 +291,16 @@ func (t *Tools) Find(cfg *config.Config, queries []string, limit int) ([][]tools
 	return found, catalog.Len()
 }
 
-// What the model is told once of groups of tools the kept listing of tool_search does not name, and of those it names that are gone, as a
-// note of the next message. Empty when the listing names them all
+// Note returns a one-time note for the model's next message about tool groups that the saved tool_search listing omits, and about listed
+// groups that are gone. It is empty when the listing covers every group.
 func (a Assembly) Note() string {
 	var parts []string
 	if len(a.Unlisted) > 0 {
-		parts = append(parts, fmt.Sprintf("[icebath note: %s also finds the tools of %s, which the listing in its description does not name.]",
+		parts = append(parts, fmt.Sprintf("[icebath note: %s also finds tools from %s, which the listing in its description does not name.]",
 			SearchTool, strings.Join(a.Unlisted, ", ")))
 	}
 	if len(a.Gone) > 0 {
-		parts = append(parts, fmt.Sprintf("[icebath note: the tools of %s that the listing of %s names can no longer be called.]",
+		parts = append(parts, fmt.Sprintf("[icebath note: tools from %s in the %s listing can no longer be called.]",
 			strings.Join(a.Gone, ", "), SearchTool))
 	}
 	return strings.Join(parts, "\n")
@@ -488,7 +488,8 @@ func (s *searched) sources() []any {
 	return out
 }
 
-// Text cut to so many characters, marked where it was cut
+// clipped returns a text within so many characters, marked "..." where it was cut. Tool search lists many tools in one result inside the
+// model's context, so each description keeps a budget there, and tool_describe gives a tool's full description.
 func clipped(text string, most int) string {
 	if utf8.RuneCountInString(text) <= most {
 		return text

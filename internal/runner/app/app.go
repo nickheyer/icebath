@@ -96,8 +96,8 @@ func ReadPlaces(ctx context.Context, service runnerv1connect.RunnerServiceClient
 	return places, nil
 }
 
-// Delivery addresses in words, a comma list said one by one: the title of each place with what of it the address names, an address of a
-// kind not read yet as it is
+// Said returns delivery addresses in words, one by one from a comma list: each destination's title with the address's target there, and an
+// unknown kind of address written unchanged.
 func (p Places) Said(addresses string) string {
 	var words []string
 	for _, address := range runner.Split(addresses) {
@@ -113,7 +113,7 @@ func (p Places) Said(addresses string) string {
 		case rest == "":
 			words = append(words, title)
 		default:
-			words = append(words, title+" "+strs.Clip(rest, 40))
+			words = append(words, title+" "+rest)
 		}
 	}
 	if len(words) == 0 {
@@ -122,7 +122,7 @@ func (p Places) Said(addresses string) string {
 	return strings.Join(words, ", ")
 }
 
-// The list of runs of one profile, read again while it is shown
+// runs is one profile's list of runs, read again while it is shown.
 type runs struct {
 	kit     *tui.Kit
 	service runnerv1connect.RunnerServiceClient
@@ -142,8 +142,8 @@ type runs struct {
 	gen      int
 	table    table
 	watching bool
-	// The note along the bottom says the runs are being read, which it stops saying once they are
-	reading bool
+	// reading is the number of the busy note that shows while the user waits for a read, and zero while no one waits
+	reading int
 	// Places the runs deliver to, which say their addresses in words, read with the first list
 	places Places
 	// Attempts of the runs as the ledger keeps them, by run, newest first, read with each list
@@ -235,12 +235,18 @@ func (r *runs) open() tea.Cmd {
 			}
 			return r.detail(r.rows[i])
 		},
+		Facts: func(i int) []render.Fact {
+			if i < 0 || i >= len(r.rows) {
+				return nil
+			}
+			return r.facts(r.rows[i])
+		},
 		Empty: func() string {
 			if !r.loaded {
-				// The spinner along the bottom tells of the first read
+				// The spinner along the bottom shows the first read
 				return ""
 			}
-			return tui.Waiting(r.loaded, r.err, "No runs yet. Scheduled jobs, webhooks, loops and background tasks show here while they run.")
+			return tui.Waiting(r.loaded, r.err, "No runs yet.")
 		},
 		OnFocus: func(*cards.List) tea.Cmd { return r.watch() },
 		Free:    map[string]bool{"hub.refresh": true},
@@ -301,8 +307,7 @@ func (r *runs) open() tea.Cmd {
 				return nil
 			},
 			"hub.refresh": func(*cards.List, int) tea.Cmd {
-				r.hub.Busy("Reading the runs...")
-				r.reading = true
+				r.reading = r.hub.Busy("Reading the runs...")
 				return r.load()
 			},
 		},
@@ -316,8 +321,7 @@ func (r *runs) open() tea.Cmd {
 		unwatch()
 		return nil
 	})
-	r.hub.Busy("Reading the runs...")
-	r.reading = true
+	r.reading = r.hub.Busy("Reading the runs...")
 	return tea.Batch(cmd, r.load(), r.watch())
 }
 
@@ -335,7 +339,7 @@ func (r *runs) runBy(run *runnerv1.Run) string {
 	return r.kit.RunBy(run.GetSession(), owner)
 }
 
-// Cells of a row: what the run is, what started it and how it stands
+// cells returns a run's row cells: the run, what started it, and its status.
 func (r *runs) cells(run *runnerv1.Run) []string {
 	t := r.kit.Env.Theme
 	source := render.Dim(cmp.Or(run.GetSourceTitle(), run.GetSource()), t)
@@ -374,32 +378,40 @@ func (r *runs) cells(run *runnerv1.Run) []string {
 	return []string{title(run), source, state}
 }
 
-// Lines under the list about a run
-func (r *runs) detail(run *runnerv1.Run) []string {
-	t := r.kit.Env.Theme
-	facts := []string{"Started " + render.Relative(run.GetStarted().AsTime())}
+// facts returns a run's labeled values: when it started, its attempt, where it delivers, and each earlier attempt when there were several.
+func (r *runs) facts(run *runnerv1.Run) []render.Fact {
+	attempt, deliver := "", ""
 	if run.GetAttempt() > 1 {
-		facts = append(facts, strs.Ordinal(int(run.GetAttempt()))+" attempt")
+		attempt = strs.Ordinal(int(run.GetAttempt()))
 	}
 	if run.GetDeliver() != "" {
-		facts = append(facts, "Delivers to "+r.places.Said(run.GetDeliver()))
+		deliver = r.places.Said(run.GetDeliver())
 	}
-	lines := []string{render.Dim(strings.Join(facts, " · "), t)}
+	facts := []render.Fact{{Label: "Started", Value: render.Relative(run.GetStarted().AsTime())}, {Label: "Attempt", Value: attempt},
+		{Label: "Delivers to", Value: deliver}}
+	// The ledger keeps each attempt, which shows when there was more than one
+	if attempts := r.attempts[run.GetId()]; len(attempts) > 1 {
+		for _, a := range slices.Backward(attempts) {
+			said := strs.Capital(a.GetStatus()) + " " + render.Relative(a.GetClaimed().AsTime())
+			if a.GetError() != "" {
+				said += ". " + strs.Full(a.GetError())
+			}
+			facts = append(facts, render.Fact{Label: fmt.Sprintf("Attempt %d", a.GetNumber()), Value: said})
+		}
+	}
+	return facts
+}
+
+// detail returns the lines under the list about a run: whether you can view its session, its failure, and its deliveries that did not go
+// through on the first try.
+func (r *runs) detail(run *runnerv1.Run) []string {
+	t := r.kit.Env.Theme
+	var lines []string
 	if said := r.runBy(run); said != "" && run.GetSession() != "" {
 		lines = append(lines, render.Warm(said+" You can view it or clone it.", t))
 	}
 	if failure := run.GetFailure(); failure != "" {
 		lines = append(lines, render.Warm(strs.Full(failure), t))
-	}
-	// Each attempt of the run as the ledger keeps it, where there was more than one
-	if attempts := r.attempts[run.GetId()]; len(attempts) > 1 {
-		for _, a := range slices.Backward(attempts) {
-			line := fmt.Sprintf("Attempt %d %s %s.", a.GetNumber(), a.GetStatus(), render.Relative(a.GetClaimed().AsTime()))
-			if a.GetError() != "" {
-				line += " " + strs.Full(a.GetError())
-			}
-			lines = append(lines, render.Dim(line, t))
-		}
 	}
 	for _, sent := range run.GetSent() {
 		place := r.places.Said(sent.GetAddress())
@@ -420,7 +432,7 @@ func (r *runs) detail(run *runnerv1.Run) []string {
 		}
 	}
 	if reply := strings.TrimSpace(run.GetReply()); reply != "" {
-		lines = append(lines, "", reply)
+		lines = append(append(lines, ""), strings.Split(reply, "\n")...)
 	}
 	return lines
 }
@@ -450,15 +462,13 @@ func (r *runs) load() tea.Cmd {
 				return nil
 			}
 			r.heard = at
+			// The runs read before stay, and a failed read raises a toast when the failure is new or the user waits on the read
 			var note tea.Cmd
-			if r.reading {
-				r.reading = false
-				r.hub.Quiet()
-				// The runs read before stay, and why they could not be read again is said along the bottom
-				if err != nil && len(r.rows) > 0 {
-					note = r.hub.Fail(tui.Reason(err))
-				}
+			if err != nil && (r.reading != 0 || r.err == nil || tui.Reason(err) != tui.Reason(r.err)) {
+				note = r.hub.Fail(tui.Reason(err))
 			}
+			r.hub.Over(r.reading)
+			r.reading = 0
 			changed := err != nil || r.err != nil || !same || r.listed != before || places != nil
 			r.loaded, r.err = true, err
 			if places != nil {

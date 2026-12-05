@@ -21,15 +21,19 @@ func Register(registry *status.Registry, pets *store.Store, hatches *hatchery.Ha
 	registry.Register(report{pets: pets, hatches: hatches})
 }
 
-// Ways a window draws the pet, in words
+// ways has each method a window reports drawing the pet with, in words.
 var ways = map[string]string{"kitty": "kitty graphics", "kitty placed": "kitty graphics placed by position", "iterm2": "iTerm2 images",
 	"sixel": "sixel", petconfig.DrawText: "text blocks", petconfig.DrawOff: "nothing"}
 
-// The pet the profile shows and how the last window drew it at every depth. The installed pets, where they are kept and the index in the
-// full report
+// states has each running hatch state in words.
+var states = map[string]string{hatchery.Drawing: "drawing looks", hatchery.Picking: "waiting for a pick", hatchery.Hatching: "drawing moves",
+	hatchery.Ready: "waiting to be kept", hatchery.Stopped: "stopped"}
+
+// Sections reports the profile's pet and how the last window drew it at every depth, and the installed pets, their folder, the index and
+// the running hatches in the full report.
 func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 	cfg := ask.Config
-	row := status.Row{Label: "Pet", Value: "Put away", Mark: status.Off}
+	row := status.Row{Label: "Pet", Value: "Hidden", Mark: status.Off}
 	chosen, installed := r.pets.Chosen(cfg)
 	switch {
 	case !installed:
@@ -81,7 +85,7 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 			if it.Ended() {
 				continue
 			}
-			row := status.Row{Label: it.Title, Value: it.State + ", " + strs.Count(it.Images, "picture") + " drawn"}
+			row := status.Row{Label: it.Title, Value: cmp.Or(states[it.State], it.State) + ", " + strs.Count(it.Images, "picture") + " drawn"}
 			switch it.State {
 			case hatchery.Stopped:
 				row.Mark = status.Warn
@@ -92,7 +96,7 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 		}
 		// The row shows only while a hatch runs, since an empty value would be a stand-in.
 		if len(hatchRow.Rows) > 0 {
-			hatchRow.Value = strs.Number(float64(len(hatchRow.Rows))) + " under way"
+			hatchRow.Value = strs.Number(float64(len(hatchRow.Rows))) + " running"
 			rows = append(rows, hatchRow)
 		}
 	}

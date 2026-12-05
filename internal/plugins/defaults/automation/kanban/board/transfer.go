@@ -572,7 +572,7 @@ func vetCopy(ctx context.Context, path string) error {
 	if err != nil || !ok {
 		what := "it can't be checked"
 		if err == nil && len(messages) > 0 {
-			what = strs.Clip(strs.Line(messages[0]), 200)
+			what = strs.Line(messages[0])
 		}
 		return fmt.Errorf("The kanban.db the archive holds is damaged (%s), so the board was not imported.", what)
 	}
@@ -621,8 +621,8 @@ func holds(ctx context.Context, q sqlitex.Querier, table string) bool {
 	return q.QueryRowContext(ctx, `SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = ?`, table).Scan(&n) == nil && n > 0
 }
 
-// The slug when no board has it, otherwise the first of slug-2, slug-3 and on that none has, cut short to leave room for the number. Called
-// holding the lock of the boards
+// freeSlug gives the slug when no board has it, otherwise the first of slug-2, slug-3 and on that none has. A slug is the board's folder
+// name and is at most 64 characters, so its stem is cut to 58 to leave room for the number. It is called holding the boards' lock.
 func (b *Boards) freeSlug(slug string) string {
 	if _, ok := b.meta(slug); !ok && !fsx.Lexists(b.Folder(slug)) {
 		return slug

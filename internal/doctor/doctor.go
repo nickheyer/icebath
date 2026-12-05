@@ -35,7 +35,7 @@ const (
 	AreaInstall Area = "install"
 	// This computer: the operating system, its permissions, containers, WSL, Termux, certificates, disk
 	AreaSystem Area = "system"
-	// Config files, .env, keys no setting reads, values that do not parse
+	// AreaSettings covers config files, .env, unused keys and values that do not parse
 	AreaSettings Area = "settings"
 	// Folders and stores: profile folders, session stores, databases, caches, backups
 	AreaStorage Area = "storage"

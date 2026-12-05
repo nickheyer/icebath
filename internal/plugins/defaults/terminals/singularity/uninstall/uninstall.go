@@ -17,9 +17,9 @@ func Register(registry *uninstall.Registry) {
 	registry.Register(left{})
 }
 
-// What the Singularity sandboxes of the profiles keep on this computer: the images icebath built, a cache of its own with what Apptainer
-// downloaded for them, which go with the program, and the overlays and other entries of scratch folders outside the profiles' folders,
-// which go with the data of their profile, or of every profile for a scratch folder several profiles share
+// Leftovers returns what the profiles' Singularity sandboxes keep on this computer. The images icebath built and its own image cache with
+// Apptainer's downloads are removed with the program. The overlays and other scratch folder entries outside the profile folders are
+// removed with their profile's data, or with every profile's data when several profiles share them.
 func (left) Leftovers(_ context.Context, cfg *config.Config) []uninstall.Leftover {
 	names, err := profile.Names(cfg)
 	if err != nil {
@@ -51,13 +51,13 @@ func (left) Leftovers(_ context.Context, cfg *config.Config) []uninstall.Leftove
 		if len(of[path]) == 1 {
 			owner = of[path][0]
 		}
-		out = append(out, uninstall.Leftover{Title: "Singularity sandbox files", Where: path, Part: uninstall.Data, Profile: owner,
+		out = append(out, uninstall.Leftover{Title: "Singularity sandbox overlay", Where: path, Part: uninstall.Data, Profile: owner,
 			Paths: []string{path}})
 	}
 	for _, path := range images {
-		title := "Sandbox image icebath built for Singularity"
+		title := "Singularity sandbox image"
 		if !strings.HasSuffix(path, ".sif") {
-			title = "Sandbox images icebath built for Singularity, with their downloads"
+			title = "Singularity image cache folder"
 		}
 		out = append(out, uninstall.Leftover{Title: title, Where: path, Part: uninstall.Program, Paths: []string{path}})
 	}

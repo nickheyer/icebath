@@ -136,11 +136,9 @@ func (in *installing) result() *cards.List {
 		Key:     Screen + ":installed:" + in.request.GetServer(),
 		Context: cards.HubContext,
 		Primary: "hub.use",
+		// The job's outcome note already says what was installed, so the intro says where each server runs from and what the others need
 		Intro: func() []string {
 			var intro []string
-			if done := told.GetDone(); done != "" {
-				intro = append(intro, render.Good(done, t))
-			}
 			// Where each server now installed runs from
 			for _, done := range told.GetInstalled() {
 				if !done.GetAlready() && done.GetPath() != "" {
@@ -170,7 +168,8 @@ func (in *installing) result() *cards.List {
 			}
 			return cells
 		},
-		Detail: func(i int) []string { return p.options.Detail(fixes[i], list.Cut(i, 2)) },
+		Detail: func(i int) []string { return p.options.Detail(fixes[i]) },
+		Facts:  func(i int) []render.Fact { return p.options.Facts(fixes[i]) },
 		Empty:  func() string { return "" },
 		Hints: func(_ *cards.List, i int) []wm.Hint {
 			if i < 0 || i >= len(fixes) {

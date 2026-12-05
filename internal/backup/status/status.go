@@ -2,12 +2,12 @@ package status
 
 import (
 	"context"
+	"path/filepath"
 	"time"
 
 	"github.com/nickheyer/icebath/v2/internal/backup"
 	backupconfig "github.com/nickheyer/icebath/v2/internal/backup/config"
 	"github.com/nickheyer/icebath/v2/internal/status"
-	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
@@ -40,7 +40,7 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 		snaps.Value, snaps.Mark, snaps.Notes = "Can't be read", status.Bad, []string{strs.Full(snapshotsErr.Error())}
 	case len(snapshots) == 0:
 		snaps.Value, snaps.Mark = "None yet", status.Warn
-		snaps.Notes = []string{"Nothing could be brought back if a store broke. Take one with /snapshot create."}
+		snaps.Notes = []string{"A damaged database can't be restored without a snapshot. Take a snapshot with /snapshot create."}
 	case snapshots[0].Manifest == nil:
 		snaps.Value, snaps.Mark = "The newest is unreadable", status.Warn
 	default:
@@ -65,7 +65,7 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 		return []status.Section{{Name: status.Safety, Rows: []status.Row{backups, snaps}}}
 	}
 	backups.Rows = append(backups.Rows, status.Row{Label: "Kept", Value: strs.Count(len(archives), "archive")},
-		status.Row{Label: "Folder", Value: fsx.Tilde(r.backup.Folder())})
+		status.Row{Label: "Folder", Value: filepath.Clean(r.backup.Folder())})
 	var bytes int64
 	for _, a := range archives {
 		bytes += a.Size
@@ -79,10 +79,10 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 	}
 	backups.Rows = append(backups.Rows, status.Row{Label: "Keys and passwords", Value: held})
 	if key := r.backup.PublicKey(); key != "" {
-		backups.Rows = append(backups.Rows, status.Row{Label: "Signed with", Value: strs.Head(key, 12) + "..."})
+		backups.Rows = append(backups.Rows, status.Row{Label: "Signed with", Value: key})
 	}
 	snaps.Rows = append(snaps.Rows, status.Row{Label: "Kept", Value: strs.Count(len(snapshots), "snapshot") + " of " +
-		strs.Number(float64(cfg.GetInt(backupconfig.Snapshots)))}, status.Row{Label: "Folder", Value: fsx.Tilde(r.backup.SnapshotFolder())})
+		strs.Number(float64(cfg.GetInt(backupconfig.Snapshots)))}, status.Row{Label: "Folder", Value: filepath.Clean(r.backup.SnapshotFolder())})
 	before := map[string]string{backupconfig.Off: "Nothing", backupconfig.Snapshot: "A snapshot",
 		backupconfig.Full: "A snapshot and a full archive"}[cfg.GetString(backupconfig.BeforeUpdate)]
 	update := status.Row{Label: "Before an update", Value: before}

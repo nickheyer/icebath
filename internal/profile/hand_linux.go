@@ -29,9 +29,6 @@ type handing struct {
 	left    []string
 }
 
-// Most of what a hand-over left that it names in the log. The count says the rest
-const leftNamed = 10
-
 // Opens the folder at the path from the root of the system, one component at a time and never through a link: a component that is a link is
 // refused, and so is a folder above it, or the folder itself when whole, that belongs to neither root nor this process's user or that others
 // can change without the sticky bit, since someone else could swap what is below it. With made other than zero a missing component is made,
@@ -321,17 +318,13 @@ func (h *handing) leave(path string, err error) {
 	h.left = append(h.left, path+": "+err.Error())
 }
 
-// What the hand-over left, as one line a user reads, empty when it left nothing
+// leftover returns every entry the hand-over did not change, with the reason, as one line a user reads. It is empty when every entry
+// changed.
 func (h *handing) leftover() string {
 	if len(h.left) == 0 {
 		return ""
 	}
-	named := h.left[:min(len(h.left), leftNamed)]
-	line := strconv.Itoa(len(h.left)) + " entries were not changed: " + strings.Join(named, ", ")
-	if len(h.left) > leftNamed {
-		line += "; and " + strconv.Itoa(len(h.left)-leftNamed) + " more"
-	}
-	return line + "."
+	return strconv.Itoa(len(h.left)) + " entries were not changed: " + strings.Join(h.left, ", ") + "."
 }
 
 // How long a hand-over took, as the log says it

@@ -19,8 +19,8 @@ func Register(registry *uninstall.Registry, accounts *account.Accounts) {
 	registry.Register(left{accounts: accounts})
 }
 
-// The access each signed in profile gave the Spotify app of its Client ID, which Spotify keeps after the sign-in goes with the profile's
-// folder, until the user takes it back on the page of their account
+// Leftovers returns the access each signed-in profile gave the Spotify app with its Client ID. Spotify keeps that access after the
+// sign-in is removed with the profile folder, until the user revokes it on their Spotify account page.
 func (l left) Leftovers(_ context.Context, cfg *config.Config) []uninstall.Leftover {
 	names, err := profile.Names(cfg)
 	if err != nil {
@@ -32,10 +32,8 @@ func (l left) Leftovers(_ context.Context, cfg *config.Config) []uninstall.Lefto
 		if err != nil || !found {
 			continue
 		}
-		out = append(out, uninstall.Leftover{Title: "Access given to the Spotify app",
-			Where: "Spotify account " + strs.Filled(signin.Who(), signin.ClientID), Part: uninstall.Data, Profile: name,
-			Kept: "Spotify keeps the access you gave the app until you take it back at " + spotifyconfig.Apps + ", so remove the app there " +
-				"once icebath is gone."})
+		out = append(out, uninstall.Leftover{Title: "Spotify app access", Where: strs.Filled(signin.Who(), signin.ClientID),
+			Part: uninstall.Data, Profile: name, Kept: "Spotify keeps this access until you revoke it at " + spotifyconfig.Apps + "."})
 	}
 	return out
 }

@@ -3,8 +3,8 @@ package slash
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
-	"unicode/utf8"
 
 	"github.com/nickheyer/icebath/v2/internal/checkpoints"
 	"github.com/nickheyer/icebath/v2/internal/config"
@@ -111,49 +111,36 @@ func (c commands) diff(ctx context.Context, scope *checkpoints.Scope, reference 
 		parts = append(parts, "```\n"+diff.Stat+"\n```")
 	}
 	if diff.Patch != "" {
-		lines := strings.Split(diff.Patch, "\n")
-		body, cut := diff.Patch, false
-		if len(lines) > 60 {
-			body, cut = strings.Join(lines[:60], "\n"), true
-		}
-		if utf8.RuneCountInString(body) > 3000 {
-			body, cut = strs.Head(body, 3000), true
-		}
-		if cut {
-			body += "\n..."
-			parts = append(parts, "```diff\n"+body+"\n```", "The diff is cut here. It has "+strs.Count(len(lines), "line")+
-				" in all, and /rollback diff in icebath in your terminal shows all of it.")
-			return strings.Join(parts, "\n\n"), nil
-		}
-		parts = append(parts, "```diff\n"+body+"\n```")
+		// The whole diff goes: a chat app's gateway splits a long answer into as many messages as it needs
+		parts = append(parts, "```diff\n"+diff.Patch+"\n```")
 	}
 	return strings.Join(parts, "\n\n"), nil
 }
 
 // What /rollback says when the folder has no checkpoint yet
 func none(directory string) string {
-	return "There are no checkpoints of " + directory + " yet. One is saved each time the agent is about to change files there."
+	return "There are no checkpoints for " + directory + " yet."
 }
 
-// Numbered listing of checkpoints with how to use them
+// list returns a numbered Markdown list of the checkpoints, then a Markdown list of their commands. Every app lays out Markdown lists with
+// its own list spacing.
 func list(entries []checkpoints.Entry, directory string) string {
 	if len(entries) == 0 {
 		return none(directory)
 	}
-	lines := []string{"Checkpoints for " + directory + ":\n"}
+	lines := []string{"Checkpoints for " + directory + ":", ""}
 	for i, entry := range entries {
-		when := render.When(entry.When)
-		stat := ""
+		parts := []string{"`" + entry.Short + "`", render.When(entry.When), entry.Reason}
 		if entry.Files != 0 {
-			stat = "  " + strs.Count(entry.Files, "file") + " changed, " + strs.Count(entry.Insertions, "line") + " added, " +
-				strs.Number(float64(entry.Deletions)) + " removed"
+			parts = append(parts, strs.Count(entry.Files, "file")+" changed, "+strs.Count(entry.Insertions, "line")+" added, "+
+				strs.Number(float64(entry.Deletions))+" removed")
 		}
-		lines = append(lines, fmt.Sprintf("  %d. %s  %s  %s%s", i+1, entry.Short, when, entry.Reason, stat))
+		lines = append(lines, fmt.Sprintf("%d. %s", i+1, strings.Join(slices.DeleteFunc(parts, func(part string) bool { return part == "" }), " · ")))
 	}
-	lines = append(lines,
-		"\n  /rollback <N>             Restore your files to checkpoint N",
-		"  /rollback diff <N>        Show what changed since checkpoint N",
-		"  /rollback diff            Show everything that changed since the oldest checkpoint",
-		"  /rollback <N> <file>      Restore one file from checkpoint N")
+	lines = append(lines, "",
+		"- `/rollback <N>`: restore your files to checkpoint N",
+		"- `/rollback diff <N>`: show the changes since checkpoint N",
+		"- `/rollback diff`: show every change since the oldest checkpoint",
+		"- `/rollback <N> <file>`: restore one file from checkpoint N")
 	return strings.Join(lines, "\n")
 }

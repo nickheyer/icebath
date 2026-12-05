@@ -20,7 +20,8 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Most a notification holds
+// messageLimit is the most characters icebath puts in one Home Assistant notification. The host splits a longer reply into several
+// notifications.
 const messageLimit = 4096
 
 // Longest a call of Home Assistant's API, or its answer on the socket, may take
@@ -37,7 +38,7 @@ const title = "icebath"
 
 const hint = "Home Assistant sends you state changes from the user's home, and nobody may be reading along as you answer: each " +
 	"message is an entity state change. Your answer arrives as a notification, so keep it to a few plain sentences, and stay " +
-	"silent with [SILENT] when a change needs no response. Markdown renders in Home Assistant's own notifications."
+	"silent with [SILENT] when a change does not need a response. Markdown renders in Home Assistant's own notifications."
 
 func Register(registry *gateway.Registry) {
 	registry.Register(gateway.Platform{

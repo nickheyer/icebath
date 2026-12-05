@@ -53,15 +53,15 @@ func (c checks) folders(_ context.Context, cfg *config.Config) ([]doctor.Finding
 		}
 		switch {
 		case f.Err != nil:
-			out = append(out, doctor.Finding{Status: doctor.Fail, Text: "The hook folder " + f.Base + " does not read", Detail: f.Dir,
+			out = append(out, doctor.Finding{Status: doctor.Fail, Text: "The hook folder " + f.Base + " is invalid", Detail: f.Dir,
 				Key: "unread:" + key, Fix: strs.Full(f.Err.Error()) + " Correct its HOOK.yaml, or remove the folder."})
 		case f.Off:
 			out = append(out, doctor.Finding{Status: doctor.Note, Text: "The hook folder " + f.Base + " is turned off", Detail: f.Dir, Key: "off:" + key,
 				Fix: "Turn it on in /hooks when you want it to run."})
 		case !f.Present():
-			out = append(out, doctor.Finding{Status: doctor.Fail, Text: "The command of the hook folder " + f.Base + " is not there or can't run",
+			out = append(out, doctor.Finding{Status: doctor.Fail, Text: "The hook folder " + f.Base + "'s command is missing or can't run",
 				Detail: f.Folder.Command, Key: "command:" + key,
-				Fix: "Put the program its HOOK.yaml names in " + f.Dir + " and make it runnable, such as with chmod +x, or name another command."})
+				Fix: "Put the program from its HOOK.yaml in " + f.Dir + " and make it runnable, such as with chmod +x, or set another command."})
 		case f.Changed && !f.Unasked:
 			out = append(out, doctor.Finding{Status: doctor.Warn, Text: "The hook folder " + f.Base + " changed since it was allowed, so it does not run",
 				Detail: f.Dir, Key: "changed:" + key, Fix: "Read what changed in its HOOK.yaml and its command, then allow it again in /hooks."})
@@ -111,7 +111,7 @@ func (c checks) inspected(_ context.Context, cfg *config.Config) ([]doctor.Findi
 			out = append(out, doctor.Finding{Status: doctor.Warn, Text: "The hook " + named(spec) + " is not allowed, so it never runs",
 				Key: "unallowed:" + key, Fix: "Allow it in /hooks once you read what it does."})
 		case check.Drift == 1:
-			out = append(out, doctor.Finding{Status: doctor.Warn, Text: "The script of the hook " + named(spec) + " changed since it was allowed",
+			out = append(out, doctor.Finding{Status: doctor.Warn, Text: "The hook " + named(spec) + "'s script changed since it was allowed",
 				Detail: check.DriftWas + " then, " + check.DriftNow + " now", Key: "changed:" + key,
 				Fix: "Read what changed, then allow it again in /hooks."})
 		case ran.Lates >= hooks.Late:
@@ -122,7 +122,7 @@ func (c checks) inspected(_ context.Context, cfg *config.Config) ([]doctor.Findi
 			out = append(out, doctor.Finding{Status: doctor.Warn, Text: "The hook " + named(spec) + " keeps failing", Detail: strs.Line(ran.Failure),
 				Key: "failing:" + key, Fix: "Test it in /hooks to see why its script fails."})
 		case c.shell.Unfired(spec.Event):
-			out = append(out, doctor.Finding{Status: doctor.Warn, Text: "Nothing in this icebath fires the event of the hook " + named(spec) +
+			out = append(out, doctor.Finding{Status: doctor.Warn, Text: "This icebath never fires the hook " + named(spec) + "'s event" +
 				", so it never runs", Key: "unfired:" + key, Fix: "Set it on another event in /hooks, or remove it."})
 		default:
 			fine++
@@ -160,7 +160,7 @@ func (c checks) runs(ctx context.Context, cfg *config.Config) ([]doctor.Finding,
 				Detail: strs.Line(run.Error), Key: "error:" + key, Fix: "Run its script by hand with the sample of /hooks to see why."})
 		case check.Output == "invalid":
 			out = append(out, doctor.Finding{Status: doctor.Fail, Text: "The hook " + named(spec) + " printed something that is not JSON",
-				Detail: strs.Clip(strs.Line(run.Stdout), 120), Key: "output:" + key,
+				Detail: strs.Line(run.Stdout), Key: "output:" + key,
 				Fix: "Have the script print nothing, or one JSON object icebath acts on."})
 		default:
 			out = append(out, doctor.Finding{Status: doctor.Good, Text: "The hook " + named(spec) + " runs", Detail: "in " + took, Key: "runs:" + key})
@@ -176,7 +176,7 @@ func (c checks) webhooks(ctx context.Context, cfg *config.Config) ([]doctor.Find
 		if target.Missing {
 			out = append(out, doctor.Finding{Status: doctor.Warn, Text: "The webhook " + target.Label() + " posts nothing",
 				Detail: target.Variable + " is not set", Key: "unsigned:" + target.Key,
-				Fix: "Set " + target.Variable + " in the .env of the profile, or name another variable on the page of the webhook in /hooks."})
+				Fix: "Set " + target.Variable + " in the profile's .env, or give another variable on the webhook's page in /hooks."})
 		}
 		if unposted := c.shell.Unposted(target); len(unposted) > 0 {
 			titles := make([]string, len(unposted))
@@ -192,9 +192,9 @@ func (c checks) webhooks(ctx context.Context, cfg *config.Config) ([]doctor.Find
 			out = append(out, doctor.Finding{Status: doctor.Fail, Text: "The webhook " + target.Label() + " can't post", Detail: doctor.Said(err),
 				Key: "failed:" + target.Key, Fix: "Check its address in /hooks."})
 		case !ok:
-			out = append(out, doctor.Finding{Status: doctor.Fail, Text: "The address of the webhook " + target.Label() + " refuses its posts",
+			out = append(out, doctor.Finding{Status: doctor.Fail, Text: "The webhook " + target.Label() + "'s address refuses its posts",
 				Detail: fmt.Sprintf("HTTP %d: %s", status, strs.Line(said)), Key: "refused:" + target.Key,
-				Fix: "Check the address and the secret of the webhook in /hooks."})
+				Fix: "Check the webhook's address and secret in /hooks."})
 		default:
 			out = append(out, doctor.Finding{Status: doctor.Good, Text: "The webhook " + target.Label() + " posts", Key: "posts:" + target.Key})
 		}

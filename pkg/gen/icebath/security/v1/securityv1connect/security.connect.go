@@ -73,7 +73,7 @@ type SecurityServiceClient interface {
 	Report(context.Context, *v1.ReportRequest) (*v1.ReportResponse, error)
 	// Puts right the findings icebath can put right, then audits again
 	Repair(context.Context, *v1.RepairRequest) (*v1.RepairResponse, error)
-	// Dismisses findings the person chose to keep, or takes them back
+	// Dismisses findings the user chose to keep, or takes them back
 	Dismiss(context.Context, *v1.DismissRequest) (*v1.DismissResponse, error)
 }
 
@@ -91,7 +91,7 @@ type SecurityServiceHandler interface {
 	Report(context.Context, *v1.ReportRequest) (*v1.ReportResponse, error)
 	// Puts right the findings icebath can put right, then audits again
 	Repair(context.Context, *v1.RepairRequest) (*v1.RepairResponse, error)
-	// Dismisses findings the person chose to keep, or takes them back
+	// Dismisses findings the user chose to keep, or takes them back
 	Dismiss(context.Context, *v1.DismissRequest) (*v1.DismissResponse, error)
 }
 

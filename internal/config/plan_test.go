@@ -278,7 +278,7 @@ func TestRenameGoesThroughTheGuard(t *testing.T) {
 		t.Fatalf("the guard's consent renamed nothing: %v", err)
 	}
 	if want := []string{"kit.servers.refused", "kit.servers.two"}; !reflect.DeepEqual(asked, want) {
-		t.Fatalf("the guard was asked of %v", asked)
+		t.Fatalf("the guard checked %v, want %v", asked, want)
 	}
 	// An owner that renames for itself is handed the rename whole
 	cfg.Guard("kit.servers", config.Guard{Rename: func(cfg *config.Config, key, to string) (bool, error) {

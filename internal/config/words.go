@@ -275,7 +275,7 @@ func (s Setting) Takes() string {
 	var least, most string
 	switch s.Kind() {
 	case Number:
-		// An Empty number spells no least of 0 or under, as only an empty input writes its 0
+		// An Empty number never shows a minimum at or below 0, because only an empty input stores its 0
 		_, fraction := s.Default.(float64)
 		switch {
 		case s.Least != nil && !(s.Empty && *s.Least <= 0):
@@ -290,7 +290,7 @@ func (s Setting) Takes() string {
 			return "0% to 100%"
 		}
 	case Duration:
-		// An Empty length spells no least of 0 or under, as only an empty input writes its 0
+		// An Empty length never shows a minimum at or below 0, because only an empty input stores its 0
 		if s.Min != nil && !(s.Empty && *s.Min <= 0) {
 			least = shortLength(*s.Min)
 		}

@@ -94,7 +94,7 @@ const (
 	Again_AGAIN_CHANGED Again = 2
 	// Came, changed at its source and here since
 	Again_AGAIN_EDITED Again = 3
-	// The person left it
+	// The user left it
 	Again_AGAIN_DROPPED Again = 4
 )
 
@@ -143,13 +143,13 @@ func (Again) EnumDescriptor() ([]byte, []int) {
 	return file_icebath_migrate_v1_migrate_proto_rawDescGZIP(), []int{1}
 }
 
-// A group of things of a program a person takes or leaves as a whole
+// A group of things of a program a user takes or leaves as a whole
 type Option struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Id    string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
 	Title string                 `protobuf:"bytes,2,opt,name=title,proto3" json:"title,omitempty"`
 	About string                 `protobuf:"bytes,3,opt,name=about,proto3" json:"about,omitempty"`
-	// Left unless the person takes it
+	// Left unless the user takes it
 	Off bool `protobuf:"varint,4,opt,name=off,proto3" json:"off,omitempty"`
 	// It moves keys, tokens or passwords
 	Keys          bool `protobuf:"varint,5,opt,name=keys,proto3" json:"keys,omitempty"`
@@ -283,7 +283,7 @@ func (x *Preset) GetOptions() []string {
 	return nil
 }
 
-// A value a person may give a program, such as a folder
+// A value a user may give a program, such as a folder
 type Field struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Name  string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
@@ -357,7 +357,7 @@ func (x *Field) GetFolder() bool {
 type Imported struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Id    string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
-	// Program, by name and as a person calls it
+	// Program, by name and as a user calls it
 	Source string `protobuf:"bytes,2,opt,name=source,proto3" json:"source,omitempty"`
 	Title  string `protobuf:"bytes,3,opt,name=title,proto3" json:"title,omitempty"`
 	// Where its setup was read, empty for a reply pasted
@@ -372,7 +372,7 @@ type Imported struct {
 	Left   int32                  `protobuf:"varint,9,opt,name=left,proto3" json:"left,omitempty"`
 	Failed int32                  `protobuf:"varint,10,opt,name=failed,proto3" json:"failed,omitempty"`
 	Undone *timestamppb.Timestamp `protobuf:"bytes,11,opt,name=undone,proto3" json:"undone,omitempty"`
-	// Where it kept files for the person
+	// Where it kept files for the user
 	Folder string `protobuf:"bytes,12,opt,name=folder,proto3" json:"folder,omitempty"`
 	// It brought keys, tokens and passwords
 	Keys          bool `protobuf:"varint,13,opt,name=keys,proto3" json:"keys,omitempty"`
@@ -574,7 +574,7 @@ type Source struct {
 	Options []*Option `protobuf:"bytes,5,rep,name=options,proto3" json:"options,omitempty"`
 	Presets []*Preset `protobuf:"bytes,6,rep,name=presets,proto3" json:"presets,omitempty"`
 	Fields  []*Field  `protobuf:"bytes,7,rep,name=fields,proto3" json:"fields,omitempty"`
-	// What the person sends the program so it writes the export icebath reads, empty for a program whose files are read as they are
+	// What the user sends the program so it writes the export icebath reads, empty for a program whose files are read as they are
 	Prompt string `protobuf:"bytes,8,opt,name=prompt,proto3" json:"prompt,omitempty"`
 	// It takes a reply pasted
 	Pasted bool `protobuf:"varint,9,opt,name=pasted,proto3" json:"pasted,omitempty"`
@@ -686,7 +686,7 @@ func (x *Source) GetCleans() bool {
 
 type SourcesRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Which profile is asked about, the terminal's, else the one in use, when empty
+	// Which profile is asked about, the terminal's, otherwise the one in use, when empty
 	Profile       string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -773,7 +773,7 @@ func (x *SourcesResponse) GetSources() []*Source {
 	return nil
 }
 
-// What the person said of one thing of a plan
+// What the user said of one thing of a plan
 type Choice struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Take  bool                   `protobuf:"varint,1,opt,name=take,proto3" json:"take,omitempty"`
@@ -827,7 +827,7 @@ func (x *Choice) GetSettle() string {
 	return ""
 }
 
-// What a person asks of a program
+// What a user asks of a program
 type Ask struct {
 	state  protoimpl.MessageState `protogen:"open.v1"`
 	Source string                 `protobuf:"bytes,1,opt,name=source,proto3" json:"source,omitempty"`
@@ -1008,7 +1008,7 @@ type Item struct {
 	Take   bool   `protobuf:"varint,17,opt,name=take,proto3" json:"take,omitempty"`
 	Settle string `protobuf:"bytes,18,opt,name=settle,proto3" json:"settle,omitempty"`
 	Comes  bool   `protobuf:"varint,19,opt,name=comes,proto3" json:"comes,omitempty"`
-	// Why it comes only when the person takes it themselves, such as risky patterns a scan found in it
+	// Why it comes only when the user takes it themselves, such as risky patterns a scan found in it
 	Ask           string `protobuf:"bytes,20,opt,name=ask,proto3" json:"ask,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1431,7 +1431,7 @@ type ApplyRequest struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	Ask     *Ask                   `protobuf:"bytes,2,opt,name=ask,proto3" json:"ask,omitempty"`
-	// The plan the person saw, summed up as Plan answered it, unchecked when empty
+	// The plan the user saw, summed up as Plan answered it, unchecked when empty
 	Digest        string `protobuf:"bytes,3,opt,name=digest,proto3" json:"digest,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1869,7 +1869,7 @@ type isApplyResponse_Kind interface {
 }
 
 type ApplyResponse_Line struct {
-	// Something a person reads as it goes, one line
+	// Something a user reads as it goes, one line
 	Line string `protobuf:"bytes,1,opt,name=line,proto3,oneof"`
 }
 
@@ -2159,7 +2159,7 @@ func (x *Standing) GetEdited() int32 {
 	return 0
 }
 
-// A folder of a program put aside at the person's ask
+// A folder of a program put aside at the user's ask
 type Aside struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Source        string                 `protobuf:"bytes,1,opt,name=source,proto3" json:"source,omitempty"`

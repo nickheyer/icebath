@@ -23,11 +23,8 @@ const (
 	approvalEvent     = "approval.request"
 )
 
-// Most characters of what a call works on that a program is told
-const subjectLimit = 120
-
-// What a program shows of a call of a tool: the name people know the tool by, what the call works on where the tool says which of its
-// arguments names that, otherwise the name again, and a sign for the kind of tool it is
+// shown returns what a client shows for a tool call: the tool's title, the call's whole subject when the tool marks a subject argument,
+// otherwise the title again, and a sign for the tool's kind.
 func (a *API) shown(tool, arguments string) (title, label, sign string) {
 	title, label, sign = tool, tool, tools.Def{}.Sign()
 	if a.tools == nil {
@@ -41,7 +38,7 @@ func (a *API) shown(tool, arguments string) (title, label, sign string) {
 	var given map[string]any
 	if def.Subject != "" && json.Unmarshal([]byte(arguments), &given) == nil {
 		if subject := strs.Line(cast.ToString(given[def.Subject])); subject != "" {
-			label = strs.Clip(subject, subjectLimit)
+			label = subject
 		}
 	}
 	return title, label, sign

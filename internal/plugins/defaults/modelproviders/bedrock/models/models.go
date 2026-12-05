@@ -252,7 +252,7 @@ func (c *catalog) probe(ctx context.Context, env httpx.Env, route provider.Route
 			return limit
 		}
 	}
-	log.Debug().Msgf("Bedrock context probe for %s returned no parseable limit: %s", model, strs.Head(last, 200))
+	log.Debug().Msgf("A Bedrock context probe for %s did not return a parseable limit: %s", model, strs.Head(last, 200))
 	return 0
 }
 
@@ -269,7 +269,7 @@ func (c *catalog) static(model, resolved string) int {
 		return best
 	}
 	if profileModel.MatchString(model) {
-		log.Warn().Msgf("The Bedrock inference profile %s resolved no known model window, so the %s default is used. Grant "+
+		log.Warn().Msgf("The Bedrock inference profile %s did not resolve to a known model window, so the %s default is used. Grant "+
 			"bedrock:GetInferenceProfile, or set the provider's context_length if the wrapped model has a larger window.", model,
 			strs.Thousands(fallbackWindow))
 		return fallbackWindow
@@ -279,8 +279,8 @@ func (c *catalog) static(model, resolved string) int {
 	c.warned[model] = true
 	c.mu.Unlock()
 	if first {
-		log.Warn().Msgf("The Bedrock model %s has no known context window, so a fallback of %s tokens is used, which is no detected "+
-			"limit. Set the provider's context_length if the model's window is larger.", model, strs.Thousands(fallbackWindow))
+		log.Warn().Msgf("The Bedrock model %s has no known context window, so the %s token fallback is used. Set the provider's "+
+			"context_length if the model's window is larger.", model, strs.Thousands(fallbackWindow))
 	}
 	return fallbackWindow
 }

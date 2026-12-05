@@ -456,9 +456,9 @@ func gitlinks(listing string) []string {
 	return paths
 }
 
-// Note a snapshot's reason ends with when it could not capture the files of nested repositories
+// uncaptured returns the note that ends a snapshot's reason when the snapshot could not capture the nested repositories' files.
 func uncaptured(nested []string) string {
-	return ", without the nested git repositories " + strs.AndMore(nested, 4)
+	return ", without the nested git repositories " + strs.And(nested)
 }
 
 // Parts of a relative path, empty and . parts left out

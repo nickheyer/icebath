@@ -318,8 +318,8 @@ func sdkFindings(path string, add func(file string, line int, level manifests.Le
 	this := provider.Version()
 	switch {
 	case version == "":
-		add("go.mod", 0, manifests.Noted, "It does not require %s, so it is written without the extensionsdk and speaks the protocol of "+
-			"extensions, version %d, itself.", sdkModule, wire.Version)
+		add("go.mod", 0, manifests.Noted, "It does not require %s, so it does not use the extensionsdk and implements extension protocol "+
+			"version %d directly.", sdkModule, wire.Version)
 	case replaced != "":
 		add("go.mod", line, manifests.Noted, "It builds against the copy of icebath at %s in place of %s.", replaced, version)
 	case pseudoVersion.MatchString(version):
@@ -552,8 +552,8 @@ func (r Removed) Told(title string) string {
 	return r.told(title)
 }
 
-// Validates a pack's file: every refusal of its reading at its line, each extension against the catalog as kept, and each seed against
-// the setting an installed extension of its name declares
+// validatePack validates a pack file: every reading refusal at its line, each extension against the saved catalog, and each seed against
+// the setting that the installed extension with its name declares.
 func (h *Extensions) validatePack(ctx context.Context, cfg *config.Config, path string) (*Report, error) {
 	r := &Report{Path: path, Pack: true}
 	file := filepath.Base(path)
@@ -611,7 +611,7 @@ func (h *Extensions) validatePack(ctx context.Context, cfg *config.Config, path 
 		case at < 0:
 		case entries[at].Commit != entry.Ref:
 			add(0, manifests.Noted, "The pack pins %s at %s, and the catalog reviewed %s, so it installs as any repository does and the "+
-				"catalog's update is offered after.", entry.Name, Short(entry.Ref), Short(entries[at].Commit))
+				"catalog's update is offered after.", entry.Name, entry.Ref, entries[at].Commit)
 		case entries[at].Problem() != "":
 			add(0, manifests.Warned, "%s can't be installed here. %s", entry.Name, entries[at].Problem())
 		}
@@ -619,8 +619,8 @@ func (h *Extensions) validatePack(ctx context.Context, cfg *config.Config, path 
 	for _, seed := range pack.Seeds {
 		if !slices.ContainsFunc(pack.Extensions, func(e packs.Entry) bool { return e.Name == seed.Extension }) &&
 			!h.Has(cfg, seed.Extension) {
-			add(0, manifests.Noted, "The pack seeds settings of %s, which it names by no catalog name, so they are set once an extension of "+
-				"that name is installed by its repository.", seed.Extension)
+			add(0, manifests.Noted, "The pack seeds settings for %s, which is not in the catalog, so they are set when an extension with that "+
+				"name is installed from its repository.", seed.Extension)
 		}
 		installed, ok := h.Extension(cfg, seed.Extension)
 		if !ok || installed.Manifest == nil {
@@ -635,9 +635,9 @@ func (h *Extensions) validatePack(ctx context.Context, cfg *config.Config, path 
 			}
 			declared := setting(seed.Extension, installed.Manifest.Settings[spec])
 			if declared.Secret {
-				add(0, manifests.Refused, "The pack seeds %s of %s, which holds a secret: a pack never sets one.", key, seed.Extension)
+				add(0, manifests.Refused, "The pack seeds %s for %s, which is a secret setting. Packs never set secrets.", key, seed.Extension)
 			} else if _, err := declared.Check(asDeclared(declared, seed.Values[key])); err != nil {
-				add(0, manifests.Warned, "The pack seeds %s of %s with a value it does not take: %s", key, seed.Extension,
+				add(0, manifests.Warned, "The pack seeds %s for %s with an invalid value: %s", key, seed.Extension,
 					strs.Full(err.Error()))
 			}
 		}

@@ -157,18 +157,20 @@ func pageable(content string) string {
 	return fmt.Sprintf("%s\n\n<mcp-result-metadata>\n%s\n</mcp-result-metadata>\n", text, metadata)
 }
 
-// Leads of the lines of the block of a saved result that say how large it is and name the file it is in
+// spillSizeLead, spillPathLead and spillPreviewLead start the lines in a saved result's block that give its size, its file, and the start
+// the model got
 const (
-	spillSizeLead = "This tool result was too large ("
-	spillPathLead = "Full output saved to: "
+	spillSizeLead    = "This tool result was too large ("
+	spillPathLead    = "Full output saved to: "
+	spillPreviewLead = "Preview (first "
 )
 
-// Where a result saved to a file for being too large is, and its size in words such as 1.2 MB, read from the block that stands in for it;
-// false for a result kept whole
-func Saved(result string) (path, size string, ok bool) {
+// Saved returns a saved result's file, its size in words such as 1.2 MB, and the start the model got, all read from the block in its place.
+// A result the session kept in full gives false.
+func Saved(result string) (path, size, preview string, ok bool) {
 	rest, found := strings.CutPrefix(strings.TrimSpace(result), SpillTag+"\n")
 	if !found {
-		return "", "", false
+		return "", "", "", false
 	}
 	for line := range strings.SplitSeq(rest, "\n") {
 		if named, ok := strings.CutPrefix(line, spillPathLead); ok {
@@ -181,7 +183,14 @@ func Saved(result string) (path, size string, ok bool) {
 			break
 		}
 	}
-	return path, size, path != ""
+	if at := strings.Index(rest, "\n"+spillPreviewLead); at >= 0 {
+		preview = rest[at+1:]
+		if _, after, cut := strings.Cut(preview, "):\n"); cut {
+			preview = after
+		}
+		preview = strings.TrimSuffix(strings.TrimSuffix(strings.TrimSuffix(preview, spillCloseTag), "\n"), "\n...")
+	}
+	return path, size, preview, path != ""
 }
 
 // Block that stands in for a saved result: its size, where it is and how to read it, and its start
@@ -204,7 +213,7 @@ func spilledBlock(preview string, more bool, size int, path string) string {
 		"remote API: the archive is kept while this session's transcript references " +
 		"it. If it is missing, inspect the current state before retrying, since the call " +
 		"that produced it may already have taken effect.\n\n" +
-		fmt.Sprintf("Preview (first %d chars):\n", utf8.RuneCountInString(preview)) +
+		fmt.Sprintf(spillPreviewLead+"%d chars):\n", utf8.RuneCountInString(preview)) +
 		preview + tail + "\n" + spillCloseTag
 }
 
@@ -248,8 +257,10 @@ func Expired(path string) string {
 		"taken effect."
 }
 
-// Result in the session: the text when it fits the threshold, otherwise a block pointing at the file it was saved in with its start. Its
-// start alone with a note when it could not be saved
+// Spill returns the session's copy of a result for the model: the text when it fits the threshold, otherwise a block pointing at its saved
+// file, with its start. The threshold and the preview are the Budget that keeps one result, and all of a reply's results, to a share of
+// the model's context window. The block tells the model the full size, the file and how to page through it with read_file. A result that
+// could not be saved keeps its start with a note that says it was cut.
 func Spill(env *Env, content, tool, id string, threshold, preview int) string {
 	if threshold == Unlimited || utf8.RuneCountInString(content) <= threshold {
 		return content

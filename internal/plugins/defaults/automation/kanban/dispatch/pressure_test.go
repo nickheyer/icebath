@@ -53,7 +53,7 @@ func TestLowMemoryIsLoggedAsItChangesNotAtEveryPass(t *testing.T) {
 	d.sized(0)
 	d.sized(8)
 	if n := logged("tasks at once"); n != 0 {
-		t.Errorf("the cap the memory gives as icebath starts, and after a setting gave one, was logged %d times, want none", n)
+		t.Errorf("the first memory-based cap, and the cap after a setting set a cap, was logged %d times, want 0", n)
 	}
 	d.sized(4)
 	if n := logged("at most 4 tasks at once, not 8"); n != 1 {

@@ -217,7 +217,7 @@ func (b *bridge) token(ctx context.Context, code deviceCode) (string, error) {
 			case "access_denied":
 				return "", errors.New("The sign-in to Photon was turned down. A new code comes with the next try.")
 			default:
-				return "", errors.New("Photon would not sign you in. " + strs.Full(strs.Filled(why, strs.Clip(string(raw), 200))))
+				return "", errors.New("Photon refused the sign-in. " + strs.Full(strs.Filled(why, string(raw))))
 			}
 		default:
 			b.link.Log().Warn().Int("status", response.StatusCode).Str("answer", strs.Clip(string(raw), 200)).
@@ -354,7 +354,7 @@ func (b *bridge) setUp(ctx context.Context, code deviceCode) error {
 	if held.Line = line(); held.Line == "" {
 		added := map[string]string{"platform": "imessage"}
 		if err := b.asDashboard(ctx, token, http.MethodPost, "/api/projects/"+held.Dashboard+"/lines", added, nil); err != nil {
-			b.link.Log().Warn().Err(err).Msg("Photon gave the project no iMessage line, so add one in its dashboard")
+			b.link.Log().Warn().Err(err).Msg("An iMessage line could not be added to the Photon project, so it needs to be added in the Photon dashboard")
 		}
 		held.Line = line()
 	}

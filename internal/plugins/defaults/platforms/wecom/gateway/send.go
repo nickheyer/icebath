@@ -12,7 +12,6 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/nickheyer/icebath/v2/internal/gateway"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
@@ -27,13 +26,14 @@ const (
 	pieceSize  = 512 << 10
 )
 
-// Most a reply that is still being written holds, in bytes. How long after its last change it is closed when nothing says it is whole;
-// how many changes of it WeCom takes. And how long after it began WeCom takes changes of it
+// WeCom's documented limit for a streamed reply is 20,480 bytes. The host keeps each message within messageLimit, 4,000 characters and so
+// at most 16,000 bytes, so a streamed reply always fits and is never cut. closeAfter is how long after its last change a reply is closed
+// when nothing says it is complete, mostFrames is how many changes WeCom accepts for one reply, and streamFor is how long after it began
+// WeCom accepts changes to it.
 const (
-	streamLimit = 20480
-	closeAfter  = 5 * time.Minute
-	mostFrames  = 85
-	streamFor   = 330 * time.Second
+	closeAfter = 5 * time.Minute
+	mostFrames = 85
+	streamFor  = 330 * time.Second
 )
 
 // What the id of a message that shows a reply still being written starts with, before the request it answers and its own id
@@ -47,24 +47,24 @@ func settled(err error) error {
 	return err
 }
 
-// What the chat is told of a file that went as a document though it was of another kind, empty for one that went as its kind
+// demoted says why a file was sent as a document instead of as its own kind. It is empty when the file was sent as its own kind.
 func demoted(file gateway.File, name, kind string, size int64) string {
 	if kind != "file" {
 		return ""
 	}
 	switch file.Kind {
 	case gateway.Image, gateway.Sticker, gateway.Animation:
-		return fmt.Sprintf("%s went as a file, as WeCom shows no image of more than %s.", name, strs.Size(imageLimit))
+		return fmt.Sprintf("%s was sent as a file because WeCom shows images only up to %s.", name, strs.Size(imageLimit))
 	case gateway.Video:
 		if size > videoLimit {
-			return fmt.Sprintf("%s went as a file, as WeCom shows no video of more than %s.", name, strs.Size(videoLimit))
+			return fmt.Sprintf("%s was sent as a file because WeCom shows videos only up to %s.", name, strs.Size(videoLimit))
 		}
-		return name + " went as a file, as WeCom shows only MP4 videos in the chat."
+		return name + " was sent as a file because WeCom shows only MP4 videos in the chat."
 	case gateway.Voice:
 		if strings.EqualFold(filepath.Ext(name), ".amr") {
-			return fmt.Sprintf("%s went as a file, as WeCom plays no voice message of more than %s.", name, strs.Size(voiceLimit))
+			return fmt.Sprintf("%s was sent as a file because WeCom plays voice messages only up to %s.", name, strs.Size(voiceLimit))
 		}
-		return name + " went as a file, as WeCom plays only AMR recordings as voice messages."
+		return name + " was sent as a file because WeCom plays only AMR recordings as voice messages."
 	}
 	return ""
 }
@@ -166,10 +166,6 @@ func (b *bot) grow(ctx context.Context, id, text string, last bool) error {
 	if one == nil {
 		return gateway.Refuse(errors.New("WeCom lets a reply be changed only while it is being written."))
 	}
-	for len(text) > streamLimit {
-		_, size := utf8.DecodeLastRuneInString(text)
-		text = text[:len(text)-size]
-	}
 	if !last {
 		b.mu.Lock()
 		old, spent := time.Since(one.began) >= streamFor, one.frames >= mostFrames
@@ -179,7 +175,7 @@ func (b *bot) grow(ctx context.Context, id, text string, last bool) error {
 		b.mu.Unlock()
 		if old {
 			b.forget(id)
-			return gateway.Refuse(errors.New("WeCom takes changes to a reply only for a few minutes, so the reply is posted again once it is whole."))
+			return gateway.Refuse(errors.New("WeCom accepts changes to a reply only for a few minutes, so the complete reply is posted again when it is done."))
 		}
 		if spent {
 			return nil
@@ -287,7 +283,7 @@ func (b *bot) send(ctx context.Context, chat gateway.Chat, file gateway.File) (s
 		Type  string `json:"type"`
 	}
 	if json.Unmarshal(begun.Body, &upload); upload.ID == "" {
-		return "", "", errors.New("WeCom gave no id to upload the file under.")
+		return "", "", errors.New("WeCom did not return an id for the file upload.")
 	}
 	for index := 0; index < pieces; index++ {
 		piece := data[index*pieceSize : min((index+1)*pieceSize, len(data))]

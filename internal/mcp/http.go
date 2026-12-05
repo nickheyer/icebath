@@ -80,10 +80,9 @@ func (r *rejections) record(resp *http.Response, body []byte) {
 	if resp == nil || resp.StatusCode < 400 {
 		return
 	}
-	head := strs.Head(strs.Line(string(body)), 300)
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.last = HTTPRejection{Status: resp.StatusCode, Method: resp.Request.Method, URL: resp.Request.URL.String(), Body: head}
+	r.last = HTTPRejection{Status: resp.StatusCode, Method: resp.Request.Method, URL: resp.Request.URL.String(), Body: strs.Line(string(body))}
 }
 
 func (r *rejections) snapshot() HTTPRejection {

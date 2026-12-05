@@ -152,7 +152,7 @@ func (Kind) EnumDescriptor() ([]byte, []int) {
 // What keeps a part of voice from working, and the kind of thing that fixes it
 type Hindrance struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// What is wrong, a clause in a person's words, such as Local Whisper is not installed
+	// What is wrong, a clause in a user's words, such as Local Whisper is not installed
 	Cause string `protobuf:"bytes,1,opt,name=cause,proto3" json:"cause,omitempty"`
 	Lack  Lack   `protobuf:"varint,2,opt,name=lack,proto3,enum=icebath.speech.v1.Lack" json:"lack,omitempty"`
 	// Service it is about, empty for none in particular
@@ -519,7 +519,7 @@ type Recognition struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// stt.enabled
 	Enabled bool `protobuf:"varint,1,opt,name=enabled,proto3" json:"enabled,omitempty"`
-	// Recognizer in use: the one chosen, its fallback while that one can't and the fallback can, else the first that is ready; none when
+	// Recognizer in use: the one chosen, its fallback while that one can't and the fallback can, otherwise the first that is ready. None when
 	// none is chosen and none is ready
 	Provider string `protobuf:"bytes,2,opt,name=provider,proto3" json:"provider,omitempty"`
 	// Its short name for the logs, empty for none
@@ -733,7 +733,7 @@ type Wake struct {
 	InputDevice string `protobuf:"bytes,3,opt,name=input_device,json=inputDevice,proto3" json:"input_device,omitempty"`
 	// Engine as wake_word.provider names it, auto for the automatic choice
 	Provider string `protobuf:"bytes,4,opt,name=provider,proto3" json:"provider,omitempty"`
-	// Phrase in effect: the one set, else hey and the profile's name while each profile has its own, else hey icebath
+	// Phrase in effect: the one set, otherwise hey and the profile's name while each profile has its own, otherwise hey icebath
 	Phrase string `protobuf:"bytes,5,opt,name=phrase,proto3" json:"phrase,omitempty"`
 	// 0 to 1, higher catching more
 	Sensitivity float64 `protobuf:"fixed64,6,opt,name=sensitivity,proto3" json:"sensitivity,omitempty"`
@@ -1080,7 +1080,7 @@ type Audio_Data struct {
 }
 
 type Audio_Install struct {
-	// A program the person did not let the speech install
+	// A program the user did not let the speech install
 	Install *Install `protobuf:"bytes,3,opt,name=install,proto3,oneof"`
 }
 
@@ -1092,7 +1092,7 @@ func (*Audio_Install) isAudio_Part() {}
 
 type Clip struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// pcm for 16 bit little endian mono PCM, else the extension of an audio file
+	// pcm for 16 bit little endian mono PCM, otherwise the extension of an audio file
 	Format string `protobuf:"bytes,1,opt,name=format,proto3" json:"format,omitempty"`
 	// Sample rate of PCM
 	Rate          int32 `protobuf:"varint,2,opt,name=rate,proto3" json:"rate,omitempty"`
@@ -1144,7 +1144,7 @@ func (x *Clip) GetRate() int32 {
 	return 0
 }
 
-// A program the person did not let a voice action install, which turns voice off in the app
+// A program the user did not let a voice action install, which turns voice off in the app
 type Install struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Name of the program, as Programs and PackageService.Install know it
@@ -1285,7 +1285,7 @@ type Transcript struct {
 	Segments int32 `protobuf:"varint,7,opt,name=segments,proto3" json:"segments,omitempty"`
 	// Why nothing claimed the configured recognizer
 	Kind string `protobuf:"bytes,8,opt,name=kind,proto3" json:"kind,omitempty"`
-	// A program the person did not let the recognition install
+	// A program the user did not let the recognition install
 	Install       *Install `protobuf:"bytes,9,opt,name=install,proto3" json:"install,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1727,7 +1727,7 @@ type LeaseRequest struct {
 	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	// Name of the lease, such as the terminal that holds it
 	Lease string `protobuf:"bytes,2,opt,name=lease,proto3" json:"lease,omitempty"`
-	// Takes the lease, else drops it
+	// Takes the lease, otherwise drops it
 	Active        bool `protobuf:"varint,3,opt,name=active,proto3" json:"active,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1952,7 +1952,7 @@ type Service struct {
 	Local bool `protobuf:"varint,4,opt,name=local,proto3" json:"local,omitempty"`
 	// Can run now
 	Ready bool `protobuf:"varint,5,opt,name=ready,proto3" json:"ready,omitempty"`
-	// What it says it lacks, in its own words; empty when it lacks nothing
+	// What it says it lacks, in its own words. Empty when it lacks nothing
 	Missing string `protobuf:"bytes,6,opt,name=missing,proto3" json:"missing,omitempty"`
 	Setup   *Setup `protobuf:"bytes,7,opt,name=setup,proto3" json:"setup,omitempty"`
 	// Settings of it picked from a list, such as its voice or model
@@ -2174,7 +2174,7 @@ type ChangeProgramRequest struct {
 	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	Kind    Kind                   `protobuf:"varint,2,opt,name=kind,proto3,enum=icebath.speech.v1.Kind" json:"kind,omitempty"`
 	Name    string                 `protobuf:"bytes,3,opt,name=name,proto3" json:"name,omitempty"`
-	// Field of its entry and its value as YAML, null putting the field's default back; none when it is renamed
+	// Field of its entry and its value as YAML, null putting the field's default back. None when it is renamed
 	Field string `protobuf:"bytes,4,opt,name=field,proto3" json:"field,omitempty"`
 	Value string `protobuf:"bytes,5,opt,name=value,proto3" json:"value,omitempty"`
 	// New name, empty to keep it
@@ -2601,7 +2601,7 @@ func (x *Choice) GetAbout() string {
 	return ""
 }
 
-// What a person sets up to use a service
+// What a user sets up to use a service
 type Setup struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Variables of the profile's environment that hold its key
@@ -2915,7 +2915,7 @@ func (x *ValuesReply) GetError() string {
 type Value struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Value string                 `protobuf:"bytes,1,opt,name=value,proto3" json:"value,omitempty"`
-	// Name a person knows it by and what it is, empty for a value that says it all
+	// Name a user knows it by and what it is, empty for a value that says it all
 	Title         string `protobuf:"bytes,2,opt,name=title,proto3" json:"title,omitempty"`
 	About         string `protobuf:"bytes,3,opt,name=about,proto3" json:"about,omitempty"`
 	unknownFields protoimpl.UnknownFields

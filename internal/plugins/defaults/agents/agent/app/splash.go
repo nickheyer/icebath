@@ -52,10 +52,10 @@ type restFor struct {
 	look  theme.ID
 }
 
-// The splash of a new window while its profile shows one: the backdrop of Theme, its art in the bottom right corner of the window with its
-// logo on it, by default the icebath banner, the bather in the tub drawn in cells from the art itself with the wordmark over the left end
-// of the tub. A logo with no art behind it stands in the middle of the window, icebath's as its name in text, and a backdrop with neither
-// shows nothing. It rises into view once for each new session the window opens on
+// splash is a new window's splash screen while its profile shows it: Theme's backdrop, with the backdrop's art in the window's bottom
+// right corner and its logo on the art. The default is the icebath banner: the bather in the tub, drawn in cells from the art, with the
+// wordmark over the tub's left end. A logo without art sits in the window's middle (icebath's logo is its name in text), and a backdrop
+// with neither shows nothing. The splash rises into view once for each new session opened in the window.
 type splash struct {
 	// Whether the profile of the window shows it, read as the window opens and as the setting changes
 	on bool
@@ -252,9 +252,9 @@ func (s *splash) show(epoch int) {
 	s.bands, s.playing = 0, true
 }
 
-// Steps the rise by the seconds, zero for a splash shown at rest at once, answering whether another band of its rows shows than when it
-// was last drawn: the window is drawn again only then, a handful of times for the whole rise. It stops once the splash is drawn no more, so
-// a window that filled up costs no frames
+// step advances the rise by dt seconds and reports whether a different band of rows shows than at the last draw. dt is zero when the
+// splash shows immediately in its final position. The window is redrawn only when the band changes, a handful of times for the full rise.
+// The rise stops when the splash is no longer drawn, so a filled window does not cost any frames.
 func (s *splash) step(dt float64) bool {
 	if !s.playing {
 		return false
@@ -376,13 +376,14 @@ func (c *chat) Awake() bool {
 		c.desk.front == c && c.desk.around.Awake()
 }
 
-// Rows of an empty window: why the agent can't answer yet, from the top, when it can't, and for a new window whose profile shows the splash,
-// the splash in the room under that, the banner in the bottom right corner of the window or the name alone in the middle
+// welcome returns an empty window's rows, w columns wide: the reason the agent can't answer yet, from the top, at space.Lead and wrapped
+// short of the scrollbar's rail, when it can't answer, and for a new window with a profile that shows the splash, the splash in the room
+// under that, a gap apart: the banner in the window's bottom right corner, or just the name in the middle.
 func (c *chat) welcome(w int) []row {
 	t := c.kit.Env.Theme
 	var rows []row
 	if c.stranded != "" {
-		for _, line := range atLead("", c.stranded, w, func(text string) string { return render.Dim(text, t) }) {
+		for _, line := range atLead("", c.stranded, lineWidth(w), func(text string) string { return render.Dim(text, t) }) {
 			rows = append(rows, row{text: line})
 		}
 	}
@@ -391,11 +392,11 @@ func (c *chat) welcome(w int) []row {
 		return rows
 	}
 	// A row stays clear between why the agent can't answer and the splash
-	apart := 0
+	between := 0
 	if len(rows) > 0 {
-		apart = space.Gap
+		between = space.Gap
 	}
-	room := c.shown - len(rows) - apart
+	room := c.shown - len(rows) - between
 	lines, corner := c.intro.rows(c, t, w, room)
 	if len(lines) == 0 {
 		return rows
@@ -409,7 +410,7 @@ func (c *chat) welcome(w int) []row {
 	if !corner {
 		above /= 2
 	}
-	rows = append(rows, make([]row, apart+above)...)
+	rows = append(rows, make([]row, between+above)...)
 	for _, line := range lines {
 		rows = append(rows, row{text: line})
 	}

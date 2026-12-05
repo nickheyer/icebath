@@ -914,7 +914,8 @@ func storeAlias(dir string) bool {
 	return len(found) == 0
 }
 
-// Bash of the package manager's Git for Windows, the shell commands run with on Windows. Empty elsewhere or when it is not installed
+// GitBash returns the bash from the package manager's Git for Windows, which runs shell commands on Windows. It is empty on other systems
+// or when Git for Windows is not installed.
 func (h *Packages) GitBash() string {
 	if runtime.GOOS != "windows" {
 		return ""
@@ -938,7 +939,7 @@ func (h *Packages) GitBash() string {
 	return ""
 }
 
-// First twelve characters of a digest
+// short returns a digest's first twelve characters, for the repair log line.
 func short(digest string) string {
 	return digest[:min(12, len(digest))]
 }

@@ -42,7 +42,7 @@ const (
 	// Overload failures in a row after which a summary falls back rather than aborting
 	overloadEscalation = 3
 	// Sentinel the task snapshot holds when no turn of the user was summarised
-	noUserTask = "None. This session contains no user-authored turns."
+	noUserTask = "None. This session has no user-authored turns."
 	// Line the in flight request is restated after the handoff with
 	inflightHeader = "[STILL IN PROGRESS: this is the active request, restated after the compaction boundary because it was not finished yet. Continue it; do not start over.]"
 
@@ -169,8 +169,8 @@ If no outstanding task exists, write "None."]`,
 		resolved: "[Questions the user asked that were ALREADY answered, each with its answer so it is not repeated]",
 	},
 	false: {
-		language: "This session contains no user-authored turns. Write the summary in the dominant language of the " +
-			"source turns; if they are mixed, use the language of the most recent natural-language assistant " +
+		language: "This session has no user-authored turns. Write the summary in the dominant language from the " +
+			"source turns. If they are mixed, use the language from the most recent natural-language assistant " +
 			"turn. Do not translate, invent a user, or attribute any request to a user. ",
 		task: "[NO user-authored turn exists in this session. Write exactly:\n" + noUserTask + "\n" +
 			"Do not write \"User asked:\" or any translated equivalent anywhere in the summary.\n" +
@@ -238,7 +238,7 @@ func checkProvenance(summary string, hasUser bool) error {
 		snapshot = strings.TrimSpace(parts[len(parts)-1])
 	}
 	if snapshot != noUserTask || userAsked.MatchString(summary) {
-		return errors.New("The summary claimed you asked for things in a session where you sent no message, so it was refused.")
+		return errors.New("The summary was refused because it claimed you asked for things in a session where you did not send a message.")
 	}
 	return nil
 }
@@ -616,7 +616,7 @@ func (c *compressor) call(ctx context.Context, env *contexts.Env, prompt string,
 	if answer.Failed.Model != "" {
 		c.record.Failure = cmp.Or(c.record.Failure, "aux_model_fallback")
 		if answer.Route.Model == env.Route.Model && answer.Route.Provider == env.Route.Provider {
-			c.auxFailedModel, c.auxFailure = answer.Failed.Model, shortError(errors.New(answer.Failure), 220)
+			c.auxFailedModel, c.auxFailure = answer.Failed.Model, errorText(errors.New(answer.Failure))
 		}
 	}
 	where := "(provider=" + cmp.Or(env.Route.Provider, "auto") + " model=" + cmp.Or(c.lastAuxModel, env.Route.Model) + ")"
@@ -777,20 +777,16 @@ func accessFailure(err error) bool {
 	return has(text, missingMarkers...) || has(text, quotaMarkers...)
 }
 
-// Text of an error bounded for a status line
-func shortError(err error, limit int) string {
-	text := strings.TrimSpace(err.Error())
-	if text == "" {
-		text = "No reason was given."
-	}
-	return strs.Fit(text, limit, "...")
+// errorText returns an error's whole text for the notice a failed summary gives the user.
+func errorText(err error) string {
+	return cmp.Or(strings.TrimSpace(err.Error()), "No reason was given.")
 }
 
 // Handles a failed summary: once on the main model when the summarising model differs, otherwise a cooldown on the rung the failure calls
 // for, with the failures that abort the compression marked. Empty for the caller to fall back
 func (c *compressor) failed(ctx context.Context, env *contexts.Env, err error, turns []*sessionsv1.Message, focus, memory string) (string, error) {
 	if _, none := errors.AsType[*auxiliary.NoProvider](err); none {
-		c.recordCooldown(failureCooldown, "No helper model can make summaries. Set one in /settings under Helper models › Summaries.")
+		c.recordCooldown(failureCooldown, "No helper model can make summaries. Set a summary model in /settings under Helper models › Summaries.")
 		log.Warn().Msgf("Context compression: no provider available for summary. Middle turns will be dropped without summary for "+
 			"%.0f seconds.", failureCooldown.Seconds())
 		return "", nil
@@ -810,7 +806,7 @@ func (c *compressor) failed(ctx context.Context, env *contexts.Env, err error, t
 		c.fallenBack = true
 		log.Warn().Msgf("Summary model '%s' %s (%v). Falling back to main model '%s' for compression.",
 			model, kind.reason(), err, env.Route.Model)
-		c.auxFailure, c.auxFailedModel = shortError(err, 220), model
+		c.auxFailure, c.auxFailedModel = errorText(err), model
 		c.record.Failure = cmp.Or(c.record.Failure, "aux_model_fallback")
 		c.clearCooldown()
 		return c.summarize(ctx, env, turns, focus, memory, false, pinned{main: true})
@@ -826,7 +822,7 @@ func (c *compressor) failed(ctx context.Context, env *contexts.Env, err error, t
 	default:
 		wait = transientWait
 	}
-	text := shortError(err, 220)
+	text := errorText(err)
 	c.recordCooldown(wait, text)
 	switch {
 	case kind.closed:

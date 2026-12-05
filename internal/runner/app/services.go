@@ -3,7 +3,6 @@ package app
 import (
 	"context"
 	"strconv"
-	"strings"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
@@ -73,7 +72,8 @@ type services struct {
 	gen      int
 	table    table
 	watching bool
-	reading  bool
+	// reading is the number of the busy note that shows while the user waits for a read, and zero while no one waits
+	reading int
 }
 
 func (s *services) open() tea.Cmd {
@@ -85,7 +85,7 @@ func (s *services) open() tea.Cmd {
 		Context: cards.HubContext,
 		Shared:  []string{servicesContext},
 		Primary: "services.restart",
-		Columns: []render.Column{{}, {Max: 24}, {Flex: 1}},
+		Columns: []render.Column{{}, {}, {Flex: 1}},
 		// The rows are made again once what was read or the look changed, and once a second for how long each has been up
 		Rows: func() [][]string {
 			return s.table.of(s.gen, s.kit.Env.Theme.ID(), true, func() [][]string {
@@ -114,18 +114,19 @@ func (s *services) open() tea.Cmd {
 			}
 			return s.detail(s.rows[i])
 		},
-		Intro: s.intro,
-		Banner: func() string {
-			if s.err != nil {
-				return render.Bad(tui.Reason(s.err), s.kit.Env.Theme)
+		Facts: func(i int) []render.Fact {
+			if i < 0 || i >= len(s.rows) {
+				return nil
 			}
-			return ""
+			return serviceFacts(s.rows[i])
 		},
+		// Whether icebath is well sits in the frame's trailer, so no row moves when the health is read
+		Status: s.status,
 		Empty: func() string {
 			if !s.loaded {
 				return ""
 			}
-			return tui.Waiting(s.loaded, s.err, "No service runs in this icebath.")
+			return tui.Waiting(s.loaded, s.err, "No services yet.")
 		},
 		OnFocus: func(*cards.List) tea.Cmd { return s.watch() },
 		Free:    map[string]bool{"hub.refresh": true},
@@ -162,8 +163,7 @@ func (s *services) open() tea.Cmd {
 				return nil
 			},
 			"hub.refresh": func(*cards.List, int) tea.Cmd {
-				s.hub.Busy("Reading the services...")
-				s.reading = true
+				s.reading = s.hub.Busy("Reading the services...")
 				return s.load()
 			},
 		},
@@ -171,8 +171,7 @@ func (s *services) open() tea.Cmd {
 	s.list.ToggleDetail()
 	hub, cmd := s.kit.Show(ServicesScreen, s.list)
 	s.hub = hub
-	s.hub.Busy("Reading the services...")
-	s.reading = true
+	s.reading = s.hub.Busy("Reading the services...")
 	return tea.Batch(cmd, s.load(), s.watch())
 }
 
@@ -187,22 +186,17 @@ func where(row *runnerv1.Service) string {
 	return "A window, process " + strconv.Itoa(int(row.GetPid()))
 }
 
-// Lines above the services: whether the icebath the app talks to is well, and what is not
-func (s *services) intro() []string {
-	t := s.kit.Env.Theme
+// status returns the frame's trailer: whether the icebath the app talks to is well, and where it serves.
+func (s *services) status() string {
 	switch {
 	case s.well == nil:
-		return nil
+		return ""
 	case s.well.GetWell():
-		return []string{render.Good("icebath is well: it serves at "+s.well.GetAddress()+" and every service it wants up is up and ready.", t)}
+		return "Well, serving at " + s.well.GetAddress()
 	case s.well.GetAddress() == "":
-		return []string{render.Dim("This icebath is a window without a server address, so it has no health checks.", t)}
+		return "No health checks"
 	}
-	lines := []string{render.Bad("icebath is not well.", t)}
-	for _, problem := range s.well.GetProblems() {
-		lines = append(lines, render.Warm(problem.GetTitle()+": "+problem.GetWhy(), t))
-	}
-	return lines
+	return "Not well"
 }
 
 // Cells of a row: what the service is, its name, and how it stands
@@ -240,26 +234,26 @@ func (s *services) detail(row *runnerv1.Service) []string {
 			lines = append(lines, render.Warm(ended, t))
 		}
 	}
-	var facts []string
-	if row.GetStarts() > 0 {
-		facts = append(facts, "Started "+strs.Count(int(row.GetStarts()), "time"))
-	}
-	if row.GetDeaths() > 0 {
-		facts = append(facts, strs.Agreeing(int(row.GetDeaths()), "run", "died", "died"))
-	}
-	if next := row.GetNext(); next != nil {
-		facts = append(facts, "Starts again "+render.Relative(next.AsTime()))
-	}
-	if limit := row.GetLimit(); limit != nil {
-		facts = append(facts, "Takes up to "+strs.Span(limit.AsDuration())+" to stop")
-	}
-	if len(facts) > 0 {
-		lines = append(lines, render.Dim(strings.Join(facts, " · "), t))
-	}
-	if len(row.GetProfiles()) > 0 {
-		lines = append(lines, render.Dim("Works for "+strs.And(row.GetProfiles())+".", t))
-	}
 	return lines
+}
+
+// serviceFacts returns a service's labeled values: its start and death counts, its next start, its stop time limit and its profiles.
+func serviceFacts(row *runnerv1.Service) []render.Fact {
+	starts, deaths, next, limit := "", "", "", ""
+	if n := row.GetStarts(); n > 0 {
+		starts = strs.Number(float64(n))
+	}
+	if n := row.GetDeaths(); n > 0 {
+		deaths = strs.Number(float64(n))
+	}
+	if at := row.GetNext(); at != nil {
+		next = render.Relative(at.AsTime())
+	}
+	if d := row.GetLimit(); d != nil {
+		limit = strs.Span(d.AsDuration())
+	}
+	return []render.Fact{{Label: "Starts", Value: starts}, {Label: "Runs that died", Value: deaths}, {Label: "Starts again", Value: next},
+		{Label: "Stop time limit", Value: limit}, {Label: "Profiles", Value: strs.And(row.GetProfiles())}}
 }
 
 // Reads the services and the health again. A read that answers after one asked later is dropped, and one that answers what the list
@@ -282,14 +276,13 @@ func (s *services) load() tea.Cmd {
 				return nil
 			}
 			s.heard = at
+			// A failed read raises a toast when the failure is new or the user waits on the read
 			var note tea.Cmd
-			if s.reading {
-				s.reading = false
-				s.hub.Quiet()
-				if err != nil && len(s.rows) > 0 {
-					note = s.hub.Fail(tui.Reason(err))
-				}
+			if err != nil && (s.reading != 0 || s.err == nil || tui.Reason(err) != tui.Reason(s.err)) {
+				note = s.hub.Fail(tui.Reason(err))
 			}
+			s.hub.Over(s.reading)
+			s.reading = 0
 			changed := err != nil || s.err != nil || !same || !s.loaded
 			s.loaded, s.err = true, err
 			if err == nil && changed {

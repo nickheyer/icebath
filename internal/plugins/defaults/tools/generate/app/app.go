@@ -128,7 +128,6 @@ func (p *page) open(target string) tea.Cmd {
 		Key:     p.kind.id,
 		Context: cards.HubContext,
 		Primary: "hub.use",
-		Intro:   p.intro,
 		Columns: configapp.Columns,
 		Rows: func() [][]string {
 			var advanced []string
@@ -154,11 +153,10 @@ func (p *page) open(target string) tea.Cmd {
 			}
 			return ""
 		},
-		Detail: func(i int) []string { return p.detail(shown[i], p.root.Cut(i, 2)) },
-		Empty: func() string {
-			return tui.Waiting(p.loaded, p.err, "No services that make "+p.kind.noun+" are installed.")
-		},
-		Free: map[string]bool{"hub.refresh": true},
+		Detail: func(i int) []string { return p.detail(shown[i]) },
+		Facts:  func(i int) []render.Fact { return p.options.Facts(shown[i].setting) },
+		Empty:  func() string { return tui.Waiting(p.loaded, p.err, "No services yet.") },
+		Free:   map[string]bool{"hub.refresh": true},
 		// Read again as a view over it closes, which may have changed how the services stand, such as a key kept. The options changed there
 		// are kept as they were changed, so they are not read again
 		OnFocus: func(*cards.List) tea.Cmd {
@@ -226,15 +224,6 @@ func (p *page) open(target string) tea.Cmd {
 	p.options = configapp.NewRows(p.kit, hub, p.settings, p.profile)
 	p.watch(p.root)
 	return tea.Batch(cmd, p.load(true, func() tea.Cmd { return p.reach(target) }))
-}
-
-// What the area is, then in the warm color what keeps the agent from making them
-func (p *page) intro() []string {
-	lines := []string{"Which service makes " + p.kind.noun + " for the agent."}
-	if p.loaded && p.err == nil && p.state.GetHindrance() != "" {
-		lines = append(lines, render.Warm(p.state.GetHindrance(), p.kit.Env.Theme))
-	}
-	return lines
 }
 
 // Rows of the first view, and the cells of the row of the advanced options when there is one
@@ -310,7 +299,7 @@ func stateWords(s *generatev1.Service, t theme.Theme) string {
 }
 
 // Lines under the rows about the row in hand: what the switch does, what Automatic does and which service it takes now, what a service is
-func (p *page) detail(r row, cut bool) []string {
+func (p *page) detail(r row) []string {
 	t := p.kit.Env.Theme
 	switch {
 	case r.videos:
@@ -328,7 +317,7 @@ func (p *page) detail(r row, cut bool) []string {
 		}
 		return lines
 	case r.setting != nil:
-		return p.options.Detail(r.setting, cut)
+		return p.options.Detail(r.setting)
 	}
 	return []string{"Advanced " + p.kind.title + " settings."}
 }
@@ -366,15 +355,17 @@ func (p *page) reach(target string) tea.Cmd {
 	return nil
 }
 
-// Reads the services, then the option rows when settings says something other than the options themselves may have changed them, then
-// draws every list again and runs then. A read that answers after a later one is dropped, then running with what the later one read
+// load reads the services, then the option rows when settings reports that something other than the options may have changed them, then
+// draws every list again and runs then. A read that answers after a later read is dropped, and then runs with the later read's results. A
+// failed read raises its reason once as a toast.
 func (p *page) load(settings bool, then func() tea.Cmd) tea.Cmd {
 	p.reads++
 	at, ctx, request := p.reads, p.kit.Env.Ctx, &generatev1.ListRequest{Profile: p.profile, Kind: p.kind.proto}
 	return tui.Async(func() func() tea.Cmd {
 		response, err := p.service.List(ctx, request)
 		return func() tea.Cmd {
-			if at > p.heard {
+			heard := at > p.heard
+			if heard {
 				p.heard = at
 				// What was read of the services shows whether or not the options can be read after it
 				p.loaded, p.err = true, err
@@ -387,6 +378,10 @@ func (p *page) load(settings bool, then func() tea.Cmd) tea.Cmd {
 				p.asked = 0
 				p.hub.Quiet()
 			}
+			var failed tea.Cmd
+			if heard && err != nil {
+				failed = p.hub.Fail(tui.Reason(err))
+			}
 			after := func() tea.Cmd {
 				if then == nil || p.err != nil {
 					return nil
@@ -394,12 +389,12 @@ func (p *page) load(settings bool, then func() tea.Cmd) tea.Cmd {
 				return then()
 			}
 			if !settings {
-				return after()
+				return tea.Batch(failed, after())
 			}
-			return p.options.Load(func() tea.Cmd {
+			return tea.Batch(failed, p.options.Load(func() tea.Cmd {
 				p.refresh()
 				return after()
-			})
+			}))
 		}
 	})
 }

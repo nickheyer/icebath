@@ -264,7 +264,7 @@ func TestSweepEndsOrphans(t *testing.T) {
 		t.Errorf("Sweep() = %d; want at least the 2 orphans", ended)
 	}
 	if took < grace {
-		t.Errorf("Sweep() took %s; the orphan that ignores TERM should have held it for the grace of %s", took, grace)
+		t.Errorf("Sweep() took %s, but the orphan that ignores TERM should have delayed it for the %s grace period", took, grace)
 	}
 	if left := running("sleep"); len(left) > 0 {
 		t.Errorf("orphans %v still run after Sweep()", left)

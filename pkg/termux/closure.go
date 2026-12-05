@@ -29,11 +29,11 @@ type Plan struct {
 	// Libraries something taken needs that the phone's Termux has from a current package, by file name, with the package owning each (empty
 	// for a file no package owns)
 	Linked map[string]string
-	// Packages the Depends of the packages taken name that they need no library of and that the phone's Termux lacks, as a user installs
-	// them: never taken, as nothing would read them in icebath's folder
+	// Wanted lists packages from the taken packages' Depends fields that the phone's Termux lacks and that do not supply any library the
+	// taken packages need. A user installs them. They are never taken, because nothing in icebath's folder would read them.
 	Wanted []string
-	// ELF files of the packages taken, by package, that need libraries besides Android's and name no folder to find them in, so they run
-	// from icebath's folder only when what they need is loaded already
+	// Stranded lists the taken packages' ELF files, by package, that need libraries besides Android's but do not set a library search
+	// folder, so they run from icebath's folder only when their libraries are already loaded.
 	Stranded map[string][]string
 	// ELF files of the packages taken built for another processor, by package, which nothing here loads
 	Foreign map[string][]string

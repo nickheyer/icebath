@@ -189,7 +189,7 @@ func (c *chat) branch(argument string) (tea.Cmd, bool) {
 		c.say(echo, "No session to clone.")
 		return nil, true
 	case !c.log.conversed():
-		c.say(echo, "This session has no messages yet. Send one first, then clone it.")
+		c.say(echo, "This session has no messages yet. Send a message first, then clone it.")
 		return nil, true
 	}
 	return c.clone(strings.TrimSpace(argument), 0, ""), true

@@ -95,7 +95,7 @@ func (s *Source) chain(account credentials.Account) *aws.Chain {
 	if !ok || chain.Stale() {
 		fips, dual := switches(account)
 		chain = aws.NewChain(aws.Options{Profile: profile(account), Lookup: account.Fields.LookupEnv, Environ: account.Fields.Environ, MFA: aws.NoMFA,
-			FIPS: fips, DualStack: dual, Switch: "the settings of " + account.Provider.Label()})
+			FIPS: fips, DualStack: dual, Switch: account.Provider.Label() + "'s settings"})
 		s.chains[key] = chain
 		delete(s.missed, key)
 	}
@@ -135,8 +135,8 @@ func (s *Source) detect(account credentials.Account) (string, bool) {
 	return name, true
 }
 
-// The credential of the account is none while its runtime can't be called as the user asked, such as FIPS in a region AWS publishes no
-// FIPS host of, which Why says in words: nothing is sent to another host
+// Credential is unavailable while the account's runtime can't be called with the requested settings, such as FIPS in a region without an
+// AWS FIPS host. Why gives the reason, and nothing is sent to another host
 func (s *Source) Credential(account credentials.Account) (credentials.Credential, bool) {
 	if account.Spec() != bedrockconfig.Name {
 		return credentials.Credential{}, false
@@ -192,16 +192,16 @@ func (s *Source) Renew(ctx context.Context, account credentials.Account) (bool, 
 	return true, nil
 }
 
-// Runtime address of the provider: the Base URL the user set for it, such as a VPC endpoint, which wins as a setting of the client wins for
-// AWS. Otherwise the runtime's configured endpoint of the AWS settings, otherwise the host AWS publishes in the provider's region of what
-// FIPS and dual-stack ask. An error in words where AWS publishes no such host or a switch does not read
+// address returns the provider's runtime address: the Base URL the user set, such as a VPC endpoint, which takes priority like an AWS
+// client setting. Otherwise it is the runtime endpoint configured in the AWS settings, otherwise the AWS host in the provider's region with
+// the requested FIPS and dual-stack variants. It returns an error when AWS does not publish such a host or a switch value is invalid
 func (s *Source) address(account credentials.Account) (aws.Endpoint, error) {
 	if err := unread(account); err != nil {
 		return aws.Endpoint{}, err
 	}
 	region := s.Region(account)
 	if base := strings.TrimSpace(account.Provider.Spec.BaseURL); base != "" && base != bedrockconfig.BaseURL {
-		return aws.Resolve(aws.BedrockRuntime, region, aws.Choice{}, base, "the Base URL of "+account.Provider.Label())
+		return aws.Resolve(aws.BedrockRuntime, region, aws.Choice{}, base, account.Provider.Label()+"'s Base URL")
 	}
 	return s.chain(account).Endpoint(aws.BedrockRuntime, region)
 }
@@ -373,7 +373,7 @@ func (s *Source) Why(account credentials.Account) (string, bool) {
 		return fmt.Sprintf("%s needs an AWS sign-in. Sign in with `aws sso login` or `aws configure`, or pick its AWS profile or a Bedrock API "+
 			"key in /providers.", label), true
 	case account.Ignores(aws.Title(name)):
-		return fmt.Sprintf("%s leaves out the AWS sign-in of %s. Turn it on again in /providers, or add a Bedrock API key there.", label,
+		return fmt.Sprintf("%s ignores the AWS sign-in from %s. Turn it on again in /providers, or add a Bedrock API key there.", label,
 			aws.Title(name)), true
 	}
 	return "", false

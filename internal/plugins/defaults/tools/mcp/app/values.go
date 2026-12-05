@@ -24,12 +24,12 @@ const (
 	valueUnset
 )
 
-// The values a server's settings read as ${NAME}, each set or not: enter sets or changes a value, ctrl+d removes one. Values are hidden, so
-// a row says whether it is set
+// values lists the values that a server's settings read as ${NAME}, set or not. Enter sets or changes a value, and ctrl+d removes a value.
+// Values are hidden, so each row shows only whether its value is set
 func (s *servers) values(server *mcpv1.Server) tea.Cmd {
 	name := server.GetName()
-	return s.valueList("Values", Screen+":"+name+":values", "Values and keys that the settings of "+name+" read as ${NAME}.",
-		"The "+name+" settings do not read any values now.", false, func() []string { return s.find(name).GetValues() })
+	return s.valueList("Values", Screen+":"+name+":values", "Values and keys that "+name+"'s settings read as ${NAME}.",
+		"No values yet.", false, func() []string { return s.find(name).GetValues() })
 }
 
 // Every value of the profile: those it keeps, a server reading it or not, and those its servers read, so one no server reads any more can
@@ -37,7 +37,7 @@ func (s *servers) values(server *mcpv1.Server) tea.Cmd {
 func (s *servers) allValues() tea.Cmd {
 	// Keyed apart from the page of any server, as no server's name is empty
 	return s.valueList("Values", Screen+"::values", "Values and keys that your server settings read as ${NAME}.",
-		"No saved values or references.", true, func() []string { return s.names })
+		"No values yet.", true, func() []string { return s.names })
 }
 
 // How the value stands as last read, not set for one the profile neither keeps nor any server reads
@@ -193,7 +193,7 @@ func (s *servers) tools(server *mcpv1.Server) tea.Cmd {
 		return s.service.Probe(s.kit.Env.Ctx, &mcpv1.ProbeRequest{Profile: s.profile, Name: server.GetName()})
 	}, func(r *mcpv1.ProbeResponse) tea.Cmd {
 		if !r.GetOk() {
-			return s.hub.Fail(strings.TrimSpace("Couldn't list the tools of " + server.GetName() + ". " + strs.Full(r.GetError()) + " " + strs.Full(r.GetNextStep())))
+			return s.hub.Fail(strings.TrimSpace("Couldn't list " + server.GetName() + "'s tools. " + strs.Full(r.GetError()) + " " + strs.Full(r.GetNextStep())))
 		}
 		s.hub.Quiet()
 		found := r.GetTools()
@@ -304,7 +304,7 @@ func (s *servers) tools(server *mcpv1.Server) tea.Cmd {
 			Intro: func() []string {
 				return []string{server.GetName() + " tools that the agent can use in new sessions."}
 			},
-			Columns: []render.Column{{}, {}, {Flex: 1, Whole: true}},
+			Columns: []render.Column{{}, {Rank: render.Stays}, {Flex: 1}},
 			Words:   func(i int) string { return found[i].GetDescription() },
 			Rows: func() [][]string {
 				t := s.kit.Env.Theme
@@ -334,7 +334,7 @@ func (s *servers) tools(server *mcpv1.Server) tea.Cmd {
 				}
 				return lines
 			},
-			Empty: func() string { return server.GetName() + " has no tools." },
+			Empty: func() string { return "No tools yet." },
 			Hints: func(_ *cards.List, i int) []wm.Hint {
 				if i < 0 || i >= len(found) {
 					return nil

@@ -26,7 +26,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Most a message holds
+// messageLimit is the most characters icebath puts in one Yuanbao message. The host splits a longer reply into several messages.
 const messageLimit = 4000
 
 // How long a call of Yuanbao's service and a request over the socket may take, how often the socket is checked, and how many checks
@@ -74,7 +74,7 @@ const owner = "owner"
 const hint = "You are on Yuanbao (腾讯元宝), Tencent's assistant app. Markdown renders: code blocks, tables, bold and italic. To send a " +
 	"file, put MEDIA:/absolute/path on its own line: images show in the chat and other files arrive as documents, up to 50 MB. A " +
 	"sticker a user sends reads as [emoji: name]. To send a sticker, find it with yb_search_sticker and send it with yb_send_sticker, " +
-	"never as an image you made. In a group, write @ and a member's name to call them, as yb_query_group_members gives it."
+	"never as an image you made. In a group, write @ and a member's name from yb_query_group_members to call them."
 
 func Register(registry *gateway.Registry) {
 	registry.Register(gateway.Platform{
@@ -361,7 +361,7 @@ func (b *bot) dial(ctx context.Context) (*websocket.Conn, error) {
 }
 
 // Yuanbao took the bot's connection away for another, which no later try mends while the other stands
-var errKicked = errors.New("Yuanbao handed the bot's connection to another program that connected the same bot. Stop that program so " +
+var errKicked = errors.New("Yuanbao gave the bot's connection to another program that connected the same bot. Stop that program so " +
 	"icebath keeps the bot.")
 
 // Fails everything that waits for an answer on a socket that is gone
@@ -584,7 +584,7 @@ func (b *bot) Group(ctx context.Context, code string) (Group, error) {
 	}
 	info, ok := parse(answer.bytes(3))
 	if !ok {
-		return Group{}, errors.New("Yuanbao said nothing of the group.")
+		return Group{}, errors.New("Yuanbao did not return the group.")
 	}
 	return Group{Name: info.text(1), Owner: info.text(2), OwnedBy: info.text(3), Members: info.number(4)}, nil
 }

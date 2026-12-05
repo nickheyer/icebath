@@ -15,8 +15,9 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Text a hook hands the turn, saved to a file of the session's under the hook output folder when it is longer than the profile allows and
-// a preview naming the file kept in its place: so many characters of its start and end, source naming what gave it
+// Spill keeps a hook's text for the turn within the model's context budget, the hook output limit the profile sets. Longer text is saved to
+// a file in the session's hook output folder, and the model gets a marker that says the text was truncated and gives the file's path, with
+// the text's start and end. Source identifies what produced the text.
 func Spill(cfg *config.Config, text, session, source string) string {
 	if !cfg.GetBool(hooksconfig.SpillEnabled) {
 		return text

@@ -46,9 +46,6 @@ const AddOf = "add:"
 // limit:openrouter:anthropic/claude-sonnet-4
 const LimitOf = "limit:"
 
-// What the Providers area is, the first line of its page
-const intro = "A provider runs the models the agent works with."
-
 type screens struct {
 	connectors *Connectors
 	// Names providers are shown by, by profile and then by their names there, read with every listing
@@ -211,13 +208,14 @@ func (p *providers) env(name string) string {
 	return p.getenv(p.profile, name)
 }
 
-// Row of the first view: a provider of the profile, or the row that adds one when provider is nil
+// root is a row of the first view: a profile provider, or the add row when provider is nil.
 type root struct {
 	provider *providerv1.Provider
 }
 
-// Rows of the first view: the providers, then the row that adds one. None before the providers were read or when no reading of them
-// succeeded, so the page says that it is reading or why it could not. What was read before stays listed when a later reading fails
+// roots returns the rows of the first view: the providers, then the add row. The list is empty before the first reading and after
+// readings that all failed, so the page shows that it is reading or why it could not read. Rows from an earlier reading stay listed when a
+// later reading fails.
 func (p *providers) roots() []root {
 	if !p.loaded || p.err != nil && len(p.rows) == 0 {
 		return nil
@@ -235,8 +233,7 @@ type rootKey struct {
 	look theme.ID
 }
 
-// Page of the area: what a provider is, a warm line while none is ready, the providers under the headings of their state, and the row
-// that adds one, always last
+// open shows the area's page: the providers grouped by state, and the add row, always last.
 func (p *providers) open(search string) tea.Cmd {
 	t := p.kit.Env.Theme
 	var shown []root
@@ -251,13 +248,6 @@ func (p *providers) open(search string) tea.Cmd {
 		Context: cards.HubContext,
 		Primary: "hub.use",
 		Pick:    true,
-		Intro: func() []string {
-			lines := []string{intro}
-			if warm := p.warning(); warm != "" {
-				lines = append(lines, render.Warm(warm, p.kit.Env.Theme))
-			}
-			return lines
-		},
 		Columns: configapp.Columns,
 		Rows: func() [][]string {
 			look := p.kit.Env.Theme
@@ -292,6 +282,12 @@ func (p *providers) open(search string) tea.Cmd {
 				return nil
 			}
 			return p.describe(shown[i].provider)
+		},
+		Facts: func(i int) []render.Fact {
+			if entry := shown[i].provider; entry != nil {
+				return providerFacts(entry)
+			}
+			return nil
 		},
 		Empty: func() string { return tui.Waiting(p.loaded, p.err, "") },
 		Free:  map[string]bool{"hub.refresh": true, "hub.add": true},
@@ -337,19 +333,11 @@ func (p *providers) open(search string) tea.Cmd {
 	return tea.Batch(cmds...)
 }
 
-// Line in the warm color while the profile has providers and none of them is ready, saying what to do
-func (p *providers) warning() string {
-	if !p.loaded || len(p.rows) == 0 || slices.ContainsFunc(p.rows, Ready) {
-		return ""
-	}
-	return "No providers are ready. Open one to finish setup."
-}
-
-// Asks before a provider is removed, naming what goes with it, then removes it and says what was cleared
+// remove asks before it removes a provider and the provider's accounts, then removes it and reports what was cleared.
 func (p *providers) remove(l *cards.List, entry *providerv1.Provider) tea.Cmd {
-	text := "Remove " + entry.GetDisplayName() + "? Every setting and session that names it is cleared."
+	text := "Remove " + entry.GetDisplayName() + "? Settings and sessions that use it are cleared."
 	if n := len(entry.GetAccounts()); n > 0 {
-		text = "Remove " + entry.GetDisplayName() + " and its " + strs.Count(n, "account") + "? Every setting and session that names it is cleared."
+		text = "Remove " + entry.GetDisplayName() + " and its " + strs.Count(n, "account") + "? Settings and sessions that use it are cleared."
 	}
 	l.Confirm(cards.Question{Text: text, Verb: "Remove", Deletes: true}, func() tea.Cmd {
 		p.hub.Busy("Removing " + entry.GetDisplayName() + "...")
@@ -421,16 +409,13 @@ func (p *providers) reload(selected string, then func() tea.Cmd) tea.Cmd {
 			p.views.Refresh()
 			switch {
 			case err != nil:
-				// The first view with nothing to list says why in place of its rows. Anywhere else the reason goes under the view
-				if p.hub.Top() != p.list || len(p.rows) > 0 {
-					opened = p.hub.Fail(tui.Reason(err))
-				}
+				opened = p.hub.Fail(tui.Reason(err))
 			case p.focus != "" && !found:
 				// The page opened at once for a provider the profile turned out not to have closes again
 				if p.early != "" {
 					opened = p.closeView("providers:" + p.early)
 				}
-				opened = tea.Batch(opened, p.hub.Fail("This profile has no provider named "+p.focus+"."))
+				opened = tea.Batch(opened, p.hub.Fail("There is no provider "+p.focus+" in this profile."))
 			case p.adding != "":
 				opened = p.addOf(p.adding)
 			case first && len(p.rows) == 0 && !p.list.Filtered():
@@ -491,10 +476,9 @@ func (p *providers) stateWords(entry *providerv1.Provider) string {
 	return render.Warm(entry.GetState(), p.kit.Env.Theme)
 }
 
-// What the provider is and the sentence of its state, the facts a user acts on, and what its account may still spend. Nothing the row
-// says already
+// describe returns the detail lines for a provider: its description, its state as a sentence, and whether the model list hides it. Its
+// facts follow.
 func (p *providers) describe(entry *providerv1.Provider) []string {
-	t := p.kit.Env.Theme
 	var lines []string
 	if about := entry.GetDescription(); about != "" {
 		lines = append(lines, about)
@@ -502,23 +486,20 @@ func (p *providers) describe(entry *providerv1.Provider) []string {
 	if standing := entry.GetStanding(); standing != "" {
 		lines = append(lines, standing)
 	}
-	var facts []string
-	if model := entry.GetDefaultModel(); model != "" {
-		facts = append(facts, "Default model: "+model)
-	}
-	if base := entry.GetBaseUrl(); base != "" && entry.GetOwn() {
-		facts = append(facts, "Address: "+base)
-	}
 	if entry.GetHidden() {
-		facts = append(facts, "Left out of the model list")
-	}
-	if len(facts) > 0 {
-		lines = append(lines, render.Dim(strings.Join(facts, " · "), t))
-	}
-	if said := glance(entry.GetAccountUsage()); said != "" {
-		lines = append(lines, render.Dim("Account use: "+said, t))
+		lines = append(lines, render.Dim("Not listed in the model list.", p.kit.Env.Theme))
 	}
 	return lines
+}
+
+// providerFacts returns a provider's labeled values: its default model, its own address, and its account's remaining use.
+func providerFacts(entry *providerv1.Provider) []render.Fact {
+	base := ""
+	if entry.GetOwn() {
+		base = entry.GetBaseUrl()
+	}
+	return []render.Fact{{Label: "Default model", Value: entry.GetDefaultModel()}, {Label: "Address", Value: base},
+		{Label: "Account use", Value: glance(entry.GetAccountUsage())}}
 }
 
 // Format of requests of a provider in words, as the Request format setting names it

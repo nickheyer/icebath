@@ -47,17 +47,23 @@ func (d *desk) page(hub *cards.Hub, named string) tea.Cmd {
 		Key:     Screen + ":bot",
 		Context: cards.HubContext,
 		Shared:  []string{botsContext},
-		Columns: []render.Column{{}, {Max: 6}, {Max: 24}, {Max: 22}, {Flex: 1}},
-		Yield:   []int{4},
-		Intro:   p.intro,
-		Rows:    func() [][]string { return p.rows },
-		Words:   func(i int) string { return p.message(i).GetId() + " " + p.message(i).GetReply() },
-		Detail:  func(i int) []string { return p.detail(p.message(i)) },
+		Columns: []render.Column{{}, {}, {}, {}, {Flex: 1}},
+		// The title shows the bot's name, and the frame's trailer shows its state, so its changes move no row. The roster's detail pane shows
+		// its Bot Session and its newest session
+		Status: func() string {
+			if p.bot == nil {
+				return ""
+			}
+			return strs.Capital(state(p.bot))
+		},
+		Rows:   func() [][]string { return p.rows },
+		Words:  func(i int) string { return p.message(i).GetId() + " " + p.message(i).GetReply() },
+		Detail: func(i int) []string { return p.detail(p.message(i)) },
 		Empty: func() string {
 			if !p.loaded {
 				return ""
 			}
-			return tui.Waiting(p.loaded, p.err, "No messages yet. "+d.kit.Env.Keys.Display("bots.send")+" sends it one.")
+			return tui.Waiting(p.loaded, p.err, "No messages yet.")
 		},
 		OnFocus: func(*cards.List) tea.Cmd { return tea.Batch(p.watch(), p.load()) },
 		Free:    map[string]bool{"bots.send": true, "bots.chat": true, "bots.fresh": true, "bots.unpause": true, "hub.refresh": true},
@@ -106,52 +112,20 @@ func (p *page) with(do func(bot *botsv1.Bot) tea.Cmd) func(*cards.List, int) tea
 	}
 }
 
-// Lines above the messages: the bot, its role, how it stands, its Bot Session and its newest message
-func (p *page) intro() []string {
-	bot := p.bot
-	if bot == nil {
-		return nil
-	}
-	t := p.d.kit.Env.Theme
-	field := func(name, value string) string { return render.Dim(name+": ", t) + value }
-	lines := []string{render.Heading(bot.GetName(), t) + "  " + render.Dim("@"+bot.GetHandle(), t)}
-	if bot.GetRole() != "" {
-		lines = append(lines, bot.GetRole())
-	}
-	lines = append(lines, field("State", state(bot)))
-	if bot.GetPeer() != "" {
-		return lines
-	}
-	if chat := bot.GetChat(); chat != nil {
-		lines = append(lines, field("Bot Session", strs.Count(int(chat.GetMessages()), "message")+", active "+ago(chat.GetActive())+" ago"))
-		if chat.GetPreview() != "" {
-			lines = append(lines, field("Newest", chat.GetPreview()))
-		}
-	} else {
-		lines = append(lines, field("Bot Session", "none yet: its first message makes one"))
-	}
-	if newest := bot.GetNewest(); newest != nil {
-		lines = append(lines, field("Newest session", strs.Filled(newest.GetTitle(), newest.GetPreview(), newest.GetSession())+", active "+
-			ago(newest.GetActive())+" ago"))
-	}
-	return lines
-}
-
-// Lines under the messages about one: who sent it to whom and when, what it said, and its reply or why it got none
+// detail returns the lines under the messages about one: its sender, recipient and time, its text, and its reply or failure.
 func (p *page) detail(message *botsv1.Message) []string {
 	if message == nil {
 		return nil
 	}
 	t := p.d.kit.Env.Theme
-	lines := []string{render.Heading(message.GetFrom()+" → @"+message.GetTo(), t) + "  " + render.Dim(standing(message)+", sent "+
+	lines := []string{render.Heading(message.GetFrom()+" → @"+message.GetTo(), t) + render.Dim(" · "+standing(message)+", sent "+
 		ago(message.GetCreated())+" ago, "+message.GetId(), t)}
-	lines = append(lines, strings.Split(strings.TrimSpace(message.GetText()), "\n")...)
+	lines = append(lines, strings.Split(render.Untab(strings.TrimSpace(message.GetText())), "\n")...)
 	switch {
 	case message.GetReply() != "":
-		lines = append(lines, "", render.Dim("Reply:", t))
-		lines = append(lines, strings.Split(strings.TrimSpace(message.GetReply()), "\n")...)
+		return render.Blocks(lines, render.Section("Reply", strings.Split(render.Untab(strings.TrimSpace(message.GetReply())), "\n"), t))
 	case message.GetError() != "":
-		lines = append(lines, "", render.Bad(message.GetError(), t))
+		return render.Blocks(lines, []string{render.Bad(message.GetError(), t)})
 	}
 	return lines
 }
@@ -187,11 +161,13 @@ func (p *page) load() tea.Cmd {
 			if p.hub.Waiting() {
 				p.hub.Quiet()
 			}
-			first := !p.loaded
+			first, was := !p.loaded, p.err
 			p.loaded, p.err = true, err
 			if err != nil {
 				p.list.Refresh()
-				if first {
+				// The first read's failure and the first failure after a good read raise the reason as a toast, so the watch's reads do not
+				// repeat it
+				if first || was == nil {
 					return p.hub.Fail(tui.Reason(err))
 				}
 				return nil

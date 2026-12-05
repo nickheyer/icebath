@@ -100,8 +100,8 @@ type probe struct {
 	known, ok bool
 }
 
-// CPU, memory and process limits where cgroups allow them, the shared memory size, the disk quota where the storage driver takes one,
-// and no network for an air-gapped sandbox
+// resourceArgs returns the docker run arguments for CPU, memory and process limits when cgroups allow them, the shared memory size, the
+// disk quota when the storage driver supports a quota, and network isolation for an air-gapped sandbox.
 func (r *registrant) resourceArgs(ctx context.Context, docker engine, o *options) ([]string, error) {
 	var args []string
 	if r.cgroupLimits(ctx, docker, o.image) {

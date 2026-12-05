@@ -78,7 +78,7 @@ func Unusable(redirect string) string {
 func Unready(cfg *config.Config) string {
 	redirect := strings.TrimSpace(cfg.GetString(spotifyconfig.Redirect))
 	if strings.TrimSpace(cfg.GetString(spotifyconfig.ClientID)) == "" {
-		return "Spotify signs you in through your own app. Create one at " + spotifyconfig.Dashboard + " with the redirect address " +
+		return "Spotify signs you in through your own app. Create an app at " + spotifyconfig.Dashboard + " with the redirect address " +
 			cmp.Or(redirect, spotifyconfig.DefaultRedirect) + " and Web API checked, then set its Client ID in /spotify."
 	}
 	return Unusable(redirect)

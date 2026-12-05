@@ -93,8 +93,8 @@ func (r registrant) Tools() []tools.Def {
 				"until": str("For pause: when it resumes automatically, such as 3h, 9am, tomorrow 9am or 2026-12-02T09:00. For resume: a " +
 					"time to resume at instead of now, or for a one-time job that ran, when to run it once more."),
 				"catch_up": map[string]any{"type": "boolean",
-					"description": "Runs missed while icebath was off: true runs one on return, false skips them. Left out, the setting decides."},
-				"grace": str("How late a run may still start before it is skipped, such as 10m. Left out, it is worked out from the schedule."),
+					"description": "Runs missed while icebath was off: true runs one of them on return, false skips them. Default: the jobs setting."},
+				"grace": str("How late a run may still start before it is skipped, such as 10m. Default: calculated from the schedule."),
 				"limit": str("Time limit for a run, such as 30m. An empty value removes the limit."),
 				"attach": map[string]any{"type": "boolean",
 					"description": "True keeps one session for the job: each run continues in it and sees earlier runs, and the user can open and answer it."},
@@ -379,7 +379,7 @@ func summary(cfg *config.Config, job *server.Job, running bool) map[string]any {
 	}
 	out := map[string]any{"job_id": job.ID, "name": job.Title(), "schedule": job.Schedule.Display, "repeat": job.RepeatDisplay(),
 		"deliver": job.Deliver, "state": job.Effective(), "enabled": job.Enabled,
-		"prompt_preview": strs.Clip(strs.Line(job.Prompt), 100), "schedule_meaning": explained.Meaning, "next_runs": next}
+		"prompt": job.Prompt, "schedule_meaning": explained.Meaning, "next_runs": next}
 	if len(job.Skills) > 0 {
 		out["skills"] = job.Skills
 	}

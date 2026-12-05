@@ -39,6 +39,16 @@ type convertError struct {
 
 func (e *convertError) Error() string { return e.message }
 
+// Cache returns the folder in the user's cache folder where the converter's compiled native code is kept. It is empty when the system
+// has no user cache folder.
+func Cache() string {
+	dir, err := os.UserCacheDir()
+	if err != nil {
+		return ""
+	}
+	return filepath.Join(dir, "icebath", "wazero")
+}
+
 // Compiled converter, compiled on first use with its native code cached under the user cache folder. A failed compile is tried
 // again by the next call
 func (r *Reader) module(ctx context.Context) (wazero.Runtime, wazero.CompiledModule, error) {
@@ -51,8 +61,8 @@ func (r *Reader) module(ctx context.Context) (wazero.Runtime, wazero.CompiledMod
 	ctx = context.WithoutCancel(ctx)
 	config := wazero.NewRuntimeConfig().WithCloseOnContextDone(true)
 	var cache wazero.CompilationCache
-	if dir, err := os.UserCacheDir(); err == nil {
-		if c, err := wazero.NewCompilationCacheWithDir(filepath.Join(dir, "icebath", "wazero")); err == nil {
+	if dir := Cache(); dir != "" {
+		if c, err := wazero.NewCompilationCacheWithDir(dir); err == nil {
 			cache, config = c, config.WithCompilationCache(c)
 		}
 	}

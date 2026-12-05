@@ -26,7 +26,7 @@ func (backends sections) Sections(values *config.Config) []config.Section {
 	return []config.Section{{
 		Key:   Key,
 		Title: "Subagents",
-		About: "Helper agents that split up a big task",
+		About: "Models and limits for delegated tasks",
 		Group: config.GroupAbilities,
 		Order: 70,
 		Settings: []config.Setting{

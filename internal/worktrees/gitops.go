@@ -215,12 +215,13 @@ func mergeBase(ctx context.Context, path string, timeout time.Duration) (string,
 	return "", nil
 }
 
-// Whether the tree's branch holds commits no remote branch has, or no trunk when there are no remotes. true when git can't tell
+// Unpushed reports whether the tree's branch has commits that are missing from every remote branch, or from the trunk when there are no
+// remotes. It returns true when git can't tell
 func Unpushed(tree string, timeout time.Duration) bool {
 	return unpushed(context.Background(), tree, timeout)
 }
 
-// Whether the tree's branch holds commits no remote branch has, as Unpushed tells, its runs of git stopped once the context ends
+// unpushed is Unpushed with a context: its git runs stop when the context ends
 func unpushed(ctx context.Context, tree string, timeout time.Duration) bool {
 	remotes, ok, err := output(ctx, tree, timeout, "for-each-ref", "--format=%(refname)", "refs/remotes")
 	if err != nil || !ok {

@@ -308,7 +308,7 @@ type APIRequest struct {
 	// Most tokens the reply may take, nil for the provider's limit
 	MaxTokens *int  `json:"max_tokens"`
 	Trace     []any `json:"middleware_trace"`
-	// The request as it is sent, secrets masked and cut to hooks.payload_max_chars
+	// Body is the sent request, with secrets masked and cut only past the hooks.payload_max_chars limit the user set.
 	Body any `json:"request"`
 	// What the request asks the model with as it sets them, such as temperature, max_tokens, reasoning_effort and response_format, and the
 	// fields it puts at the top of the body
@@ -372,7 +372,7 @@ type APIResponse struct {
 	Finish    *string  `json:"finish_reason"`
 	Messages  int      `json:"message_count"`
 	Answering string   `json:"response_model"`
-	// The reply as it came, secrets masked and cut to hooks.payload_max_chars
+	// Body is the received reply, with secrets masked and cut only past the hooks.payload_max_chars limit the user set.
 	Body  any    `json:"response"`
 	Usage *Usage `json:"usage"`
 	// Tokens the model takes in at once, nil when not known
@@ -491,7 +491,7 @@ type Classification struct {
 	Reason string
 	// What the agent does about it, each nil to leave it to the agent
 	Retryable, Compress, Rotate, Fallback *bool
-	// What the user is told, at most 500 characters
+	// Message is the text shown to the user.
 	Message string
 	Context map[string]any
 }
@@ -978,8 +978,8 @@ func System(list []*sessionsv1.Message) string {
 	return ""
 }
 
-// What a request asks the model with as hooks read it: the most tokens, the temperature, the reasoning effort, the shape of the reply and
-// the tools offered as it sets them, and the fields it puts at the top of its body, those that name a credential left out
+// Parameters returns the request's model parameters for hooks: the token limit, the temperature, the reasoning effort, the reply format,
+// the offered tools, and the fields at the top of its body, except those that contain a credential.
 func Parameters(request *provider.Request) map[string]any {
 	out := map[string]any{}
 	if request.MaxTokens > 0 {
@@ -1005,7 +1005,8 @@ func Parameters(request *provider.Request) map[string]any {
 	return out
 }
 
-// The request as hooks are handed it: the body sent, secrets masked and cut to hooks.payload_max_chars
+// RequestView returns the request for hooks: the sent body, with secrets masked and cut only past the hooks.payload_max_chars limit the
+// user set.
 func RequestView(cfg *config.Config, request *provider.Request) any {
 	body := map[string]any{"model": request.Model, "messages": Messages(request.Messages)}
 	if len(request.Tools) > 0 {
@@ -1029,8 +1030,8 @@ func RequestView(cfg *config.Config, request *provider.Request) any {
 	return Sanitize(cfg, map[string]any{"method": "POST", "body": body})
 }
 
-// The reply as hooks are handed it: the model, why it stopped, the assistant's message and the tokens, secrets masked and cut to
-// hooks.payload_max_chars
+// ResponseView returns the reply for hooks: the model, the finish reason, the assistant's message and the tokens, with secrets masked and
+// cut only past the hooks.payload_max_chars limit the user set.
 func ResponseView(cfg *config.Config, model string, response *provider.Response) any {
 	message := response.Message
 	calls := []any{}

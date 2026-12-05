@@ -10,6 +10,9 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/nickheyer/icebath/v2/pkg/ui/render"
+	"github.com/nickheyer/icebath/v2/pkg/ui/space"
 )
 
 // Addresses the weather asks: Open-Meteo's search of places and its forecast, as alpha's weather asks them, and ipwho.is, which says where
@@ -25,8 +28,8 @@ type Unknown struct{ Said string }
 
 func (u Unknown) Error() string { return u.Said }
 
-// A service that turned icebath away: asked too often, or answering only some programs or networks. Told from a symbol it does not know,
-// since asking another source or less often is what helps
+// Refused is a service that refused icebath, because icebath asked too often or the service answers only some programs or networks. It is
+// kept apart from an unknown symbol, because asking another source or asking less often is the fix.
 type Refused struct{ Said string }
 
 func (r Refused) Error() string { return r.Said }
@@ -53,10 +56,10 @@ func Turned(service string, status int) error {
 	said := strconv.Itoa(status) + " " + http.StatusText(status)
 	switch {
 	case status == http.StatusTooManyRequests:
-		return Refused{service + " turned icebath away for asking too often (" + said + "). Set the widget's refresh longer in /settings, " +
+		return Refused{service + " refused icebath for asking too often (" + said + "). Set a longer refresh for the widget in /settings, " +
 			"under Widgets."}
 	case status == http.StatusUnauthorized || status == http.StatusForbidden:
-		return Refused{service + " turned icebath away (" + said + "), as it answers only some programs or networks. Ask another " +
+		return Refused{service + " refused icebath (" + said + ") because it only answers some programs or networks. Ask another " +
 			"source first in /settings, under Widgets."}
 	case status >= http.StatusInternalServerError:
 		return errors.New(service + " failed to answer (" + said + "). It is asked again at the next refresh.")
@@ -130,7 +133,7 @@ func ParseLocated(data []byte) (Place, error) {
 		return Place{}, fmt.Errorf("ipwho.is answered in a way icebath can't read: %w", err)
 	}
 	if !here.Success {
-		return Place{}, errors.New("ipwho.is does not know where this computer is. Name a place: /weather Paris.")
+		return Place{}, errors.New("ipwho.is could not locate this computer. Give a place to show, such as /weather Paris.")
 	}
 	return Place{Name: strings.Trim(here.City+", "+here.Country, ", "), Latitude: here.Latitude, Longitude: here.Longitude,
 		Zone: either(here.Timezone.ID, "auto")}, nil
@@ -195,7 +198,7 @@ func ParseWeather(data []byte, place string, imperial bool) (Weather, error) {
 		return Weather{}, fmt.Errorf("Open-Meteo answered in a way icebath can't read: %w", err)
 	}
 	if report.Current == nil {
-		return Weather{}, errors.New("Open-Meteo gave no weather. " + either(report.Reason, "It said nothing of why."))
+		return Weather{}, errors.New("Open-Meteo did not return the weather. " + either(report.Reason, "It did not give a reason."))
 	}
 	c := report.Current
 	return Weather{Place: place, Code: c.Code, Temperature: c.Temperature, Feels: c.Feels, Humidity: c.Humidity, Wind: c.Wind,
@@ -221,8 +224,12 @@ var art = map[string][]string{
 
 var artRole = map[string]string{"cloud": "muted", "fog": "muted", "rain": "accent", "snow": "text", "sun": "primary", "thunder": "warn"}
 
-// Columns of a drawing and the space after it
-const drawn = 14
+// artCols is a drawing's width in columns, and drawn is that width plus the gap before the facts beside the drawing, the gap between two
+// cells on a row.
+const (
+	artCols = 13
+	drawn   = artCols + render.ColumnGap
+)
 
 // Fewest columns the facts beside a drawing get: below, the facts show alone
 const beside = 20
@@ -270,7 +277,7 @@ func (w Weather) Lines(width int) []Line {
 		}
 		row := Line{{Text: fact, Role: role, Bold: i == 0}}
 		if width >= drawn+beside {
-			row = append(Line{{Text: art[kind][i] + " ", Role: artRole[kind]}}, row...)
+			row = append(Line{{Text: art[kind][i] + strings.Repeat(" ", render.ColumnGap), Role: artRole[kind]}}, row...)
 		}
 		out = append(out, row)
 	}
@@ -316,8 +323,24 @@ func Sparkline(series []float64, width int) string {
 	return string(out)
 }
 
-// A quote as alpha's ticker shows one, for a widget the width wide: the symbol, the price and its change since the last close,
-// up green and down red, then the day's prices as a sparkline, left out where spark is false
+// Apart returns the blocks of lines one after the other, space.Gap blank lines apart, leaving out an empty block.
+func Apart(blocks ...[]Line) []Line {
+	var out []Line
+	for _, block := range blocks {
+		if len(block) == 0 {
+			continue
+		}
+		if len(out) > 0 {
+			out = append(out, make([]Line, space.Gap)...)
+		}
+		out = append(out, block...)
+	}
+	return out
+}
+
+// Lines returns a quote in alpha's ticker layout, for a widget the width wide: the symbol, the price and its change since the last
+// close, up green and down red, then the day's prices as a sparkline space.Gap lines under them, so the sparkline's blocks never touch
+// the words. The sparkline is left out where spark is false.
 func (q Quote) Lines(width int, spark bool) []Line {
 	change := q.Price - q.Previous
 	role, arrow := "ok", "▲"
@@ -335,7 +358,7 @@ func (q Quote) Lines(width int, spark bool) []Line {
 	head := Line{{Text: q.Symbol + " ", Role: "label", Bold: true}, {Text: price + " ", Role: "text"},
 		{Text: fmt.Sprintf("%s%.2f %+.2f%%", arrow, math.Abs(change), percent), Role: role}}
 	if blocks := Sparkline(q.Series, width); spark && blocks != "" {
-		return []Line{head, line(role, blocks)}
+		return Apart([]Line{head}, []Line{line(role, blocks)})
 	}
 	return []Line{head}
 }

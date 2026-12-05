@@ -327,7 +327,7 @@ func (p program) transcribe(ctx context.Context, job *speech.Job, path string, h
 		text = strings.TrimSpace(stdout)
 	}
 	if text == "" {
-		return r.Failure(fmt.Sprintf("Command STT provider wrote no output file at %s and produced no stdout", output))
+		return r.Failure(fmt.Sprintf("The command STT provider did not write an output file at %s or print anything to stdout", output))
 	}
 	log.Info().Msgf("Transcribed %s via command STT provider '%s' (%d chars)", filepath.Base(audio), p.name, utf8.RuneCountInString(text))
 	return r.Heard(text)

@@ -225,7 +225,7 @@ func TestEveryPointIsFired(t *testing.T) {
 			continue
 		}
 		if event.Point() != point {
-			t.Errorf("the example of the point %s is an event of %s", point, event.Point())
+			t.Errorf("the example for point %s is an event for point %s", point, event.Point())
 		}
 		if payload, ok := Example(point); !ok || len(payload) == 0 {
 			t.Errorf("the example of the point %s does not write as a payload", point)
@@ -238,7 +238,7 @@ func TestEveryPointIsFired(t *testing.T) {
 	}
 	for point := range declared {
 		if _, known := points[point]; !known {
-			t.Errorf("an example is declared of %s, which is no point", point)
+			t.Errorf("an example is declared for %s, which is not a hook point", point)
 		}
 	}
 	// Every point is fired: some package builds its event inside a function and declares a site of it, which something registers
@@ -255,7 +255,7 @@ func TestEveryPointIsFired(t *testing.T) {
 	for _, dir := range slices.Sorted(maps.Keys(found.sited)) {
 		for _, point := range slices.Sorted(maps.Keys(found.sited[dir])) {
 			if !found.built[dir][point] {
-				t.Errorf("%s declares a site of %s and builds no event of it", dir, point)
+				t.Errorf("%s declares a hooks.Site for %s but does not build its event", dir, point)
 			}
 		}
 		if !found.read[modulePath+"/"+dir] {
@@ -265,7 +265,7 @@ func TestEveryPointIsFired(t *testing.T) {
 	for _, dir := range slices.Sorted(maps.Keys(found.built)) {
 		for _, point := range slices.Sorted(maps.Keys(found.built[dir])) {
 			if !found.sited[dir][point] {
-				t.Errorf("%s builds an event of %s and declares no hooks.Site of it", dir, point)
+				t.Errorf("%s builds an event for %s but does not declare its hooks.Site", dir, point)
 			}
 		}
 	}

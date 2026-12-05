@@ -43,7 +43,7 @@ func (c checks) stores(ctx context.Context, cfg *config.Config) ([]doctor.Findin
 		}
 		switch reported, broke := failed[spec.Name]; {
 		case state.Lacks != "" || state.Needs != "":
-			out = append(out, doctor.Finding{Status: doctor.Fail, Text: spec.Label + " fills no variable", Detail: state.Needs,
+			out = append(out, doctor.Finding{Status: doctor.Fail, Text: spec.Label + " does not fill any variables", Detail: state.Needs,
 				Fix: strs.Full(strs.Filled(state.Lacks, "Set it up in /secrets.")), Key: "needs:" + spec.Name})
 		case broke:
 			out = append(out, doctor.Finding{Status: doctor.Fail, Text: "The last fetch from " + spec.Label + " failed",

@@ -741,7 +741,7 @@ func (s *Shell) FetchFile(ctx context.Context, remote, local string, max int) er
 	}
 	data, err := base64.StdEncoding.DecodeString(strings.Join(strings.Fields(result.Output[first+len(marker):last]), ""))
 	if err != nil {
-		return &FetchError{Reason: fmt.Sprintf("transfer of %q was corrupted in transit: %v", remote, err)}
+		return &FetchError{Reason: fmt.Sprintf("the transfer for %q was corrupted in transit: %v", remote, err)}
 	}
 	if len(data) > max {
 		return &FetchError{Reason: fmt.Sprintf("%q exceeds the %d MB delivery limit", remote, max/(1024*1024))}

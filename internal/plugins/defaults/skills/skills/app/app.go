@@ -83,7 +83,7 @@ func (screens) Screens(conn *connect.Client) []tui.Screen {
 		Actions: []keys.Action{
 			{ID: "skills.turn", Context: context, Label: "toggle", Doc: "Turn the selected skill on or off", Default: []string{"t"}},
 			// The list of the skill hub types into its filter, which uses ctrl+f
-			{ID: "skills.search", Context: context, Label: "search", Doc: "Search the registries of the skill hub", Default: []string{"ctrl+o"}},
+			{ID: "skills.search", Context: context, Label: "search", Doc: "Search the skill hub registries", Default: []string{"ctrl+o"}},
 		},
 		Pages: func(kit *tui.Kit, name string) []tui.Page { return skillPages(kit, service, name) },
 		Open: func(kit *tui.Kit, argument string) tea.Cmd {
@@ -205,7 +205,7 @@ func (s *screen) open(argument string) tea.Cmd {
 		Context: cards.HubContext,
 		Primary: "hub.use",
 		Pick:    true,
-		Intro:   s.intro,
+		Status:  s.status,
 		Columns: configapp.Columns,
 		Rows:    func() [][]string { return s.pageCells(s.root.Query() != "") },
 		Group:   func(i int) string { return s.group(s.rows[i]) },
@@ -214,7 +214,13 @@ func (s *screen) open(argument string) tea.Cmd {
 			if i < 0 || i >= len(s.rows) {
 				return nil
 			}
-			return s.detail(s.rows[i], s.root.Cut(i, 2))
+			return s.detail(s.rows[i])
+		},
+		Facts: func(i int) []render.Fact {
+			if i < 0 || i >= len(s.rows) {
+				return nil
+			}
+			return s.options.Facts(s.rows[i].setting)
 		},
 		Empty: func() string {
 			if q := s.root.Query(); q != "" {
@@ -289,12 +295,12 @@ func (s *screen) slash(argument string) tea.Cmd {
 	case word == "install":
 		identifier, name, category := installArgs(rest)
 		if identifier == "" {
-			return tea.Batch(s.findSkills(), s.hub.Fail("Name the skill to install, such as /skills install pdf-tools."))
+			return tea.Batch(s.findSkills(), s.hub.Fail("Give the skill to install, such as /skills install pdf-tools."))
 		}
 		return tea.Batch(s.findSkills(), s.install(identifier, name, category, s.reload))
 	case word == "inspect":
 		if rest == "" {
-			return s.hub.Fail("Name the skill to read, such as /skills inspect pdf-tools.")
+			return s.hub.Fail("Give the skill to read, such as /skills inspect pdf-tools.")
 		}
 		return s.inspect(rest)
 	case strings.HasPrefix(word, categoryOf):
@@ -314,21 +320,20 @@ func (s *screen) slash(argument string) tea.Cmd {
 	return nil
 }
 
-// First line of the page: what the area is
-func (s *screen) intro() []string {
-	lines := []string{"Instructions the agent loads for certain kinds of work."}
-	// Where a skill the agent writes, or one you add by hand, goes
+// status returns the frame's trailer: the folder new skills go in, whether the agent writes them or you add them by hand.
+func (s *screen) status() string {
 	if folder := s.state.GetCreateDir(); folder != "" {
-		lines = append(lines, render.Dim("New skills are made in "+folder+".", s.kit.Env.Theme))
+		return "New skills go in " + folder
 	}
-	return lines
+	return ""
 }
 
 // Reads the skills, the bundles and the sources again
 func (s *screen) reload() tea.Cmd { return s.read(nil) }
 
-// Reads the skills, the bundles and the sources again, then runs then. Readings asked for while one is under way can end in any order, so
-// only the last asked for is shown, and what the others were to run after them runs after it
+// read reads the skills, the bundles and the sources again, then runs then. Reads asked for while one is in flight can end in any order, so
+// only the last read asked for is shown, and the other reads' thens run after it. A failed read raises its reason as a toast when a then
+// waits on it and on the first failure after a good read, so the reads on focus do not repeat it.
 func (s *screen) read(then func() tea.Cmd) tea.Cmd {
 	scope := s.scope()
 	s.reading++
@@ -355,6 +360,7 @@ func (s *screen) read(then func() tea.Cmd) tea.Cmd {
 			if !s.loaded && s.hub.Waiting() {
 				s.hub.Quiet()
 			}
+			told := err != nil && (s.err == nil || len(s.thens) > 0)
 			s.err, s.loaded, s.landed = err, true, mine
 			if err == nil {
 				s.state = response
@@ -370,9 +376,12 @@ func (s *screen) read(then func() tea.Cmd) tea.Cmd {
 			s.refresh()
 			thens := s.thens
 			s.thens = nil
-			cmds := make([]tea.Cmd, len(thens))
-			for i, then := range thens {
-				cmds[i] = then()
+			cmds := make([]tea.Cmd, 0, len(thens)+1)
+			if told {
+				cmds = append(cmds, s.hub.Fail(tui.Reason(err)))
+			}
+			for _, then := range thens {
+				cmds = append(cmds, then())
 			}
 			return tea.Batch(cmds...)
 		}
@@ -531,7 +540,7 @@ func (s *screen) holds(key string) bool {
 // of the session while it is not, and the skills you changed
 func (s *screen) acts() []*act {
 	out := []*act{
-		{title: "Find skills", about: "Browse, search and install skills from the registries of the skill hub.", verb: "open", opens: true,
+		{title: "Find skills", about: "Browse, search and install skills from the skill hub registries.", verb: "open", opens: true,
 			run: func(*cards.List) tea.Cmd { return s.findSkills() }},
 		{title: "Bundles", value: strs.Count(len(s.bundled), "bundle"), about: "Several skills loaded at once with one slash command.", verb: "open",
 			opens: true, run: func(*cards.List) tea.Cmd { return s.bundles() }},
@@ -557,9 +566,9 @@ func (s *screen) trustThis() *act {
 	if project == "" || s.state.GetProjectTrusted() {
 		return nil
 	}
-	about := "Lets the skills " + project + " keeps in its own folder load. It keeps none yet."
+	about := "Loads the skills that " + project + " keeps in its own folder. It doesn't have any yet."
 	if n := int(s.state.GetProjectSkills()); n > 0 {
-		about = "Lets the " + strs.Count(n, "skill") + " " + project + " keeps in its own folder load."
+		about = "Loads the " + strs.Count(n, "skill") + " that " + project + " keeps in its own folder."
 	}
 	return &act{title: "Trust this project", about: about, verb: "trust", run: func(l *cards.List) tea.Cmd {
 		l.Confirm(cards.Question{Text: "Trust " + project + "? Its own skills then load for sessions working in it, and they can tell the agent what to do.",
@@ -635,7 +644,7 @@ func (s *screen) inside(key string) string {
 }
 
 // Lines under the list about the row in hand, never what the row or the first line says
-func (s *screen) detail(r row, cut bool) []string {
+func (s *screen) detail(r row) []string {
 	switch {
 	case r.category != nil:
 		names := s.named[r.category.GetName()]
@@ -648,7 +657,7 @@ func (s *screen) detail(r row, cut bool) []string {
 	case r.act != nil:
 		return []string{r.act.about}
 	case r.setting != nil:
-		return s.options.Detail(r.setting, cut)
+		return s.options.Detail(r.setting)
 	case r.section != "":
 		return []string{described(s.options.Info(r.section).GetDescription())}
 	}

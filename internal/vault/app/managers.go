@@ -120,15 +120,18 @@ func (p *page) managerPage(name string) tea.Cmd {
 			case r.act == lockRow:
 				return []string{"Forget the unlock, so the agent asks you again when it needs to sign in."}
 			case r.act == turnRow && now.GetState() == "on":
-				return []string{"Stop the agent from filling in the accounts of " + now.GetDisplayName() + "."}
+				return []string{"Stop the agent from filling in your " + now.GetDisplayName() + " accounts."}
 			case r.act == turnRow:
-				return []string{"Let the agent fill in the accounts of " + now.GetDisplayName() + "."}
+				return []string{"Let the agent fill in your " + now.GetDisplayName() + " accounts."}
 			case r.setting != nil:
-				return p.options.Detail(r.setting, view.Cut(i, 2))
+				return p.options.Detail(r.setting)
 			}
 			return []string{"Advanced " + now.GetDisplayName() + " settings."}
 		},
-		Empty: func() string { return tui.Waiting(p.loaded, p.err, source.GetDisplayName()+" is no longer there.") },
+		Facts: func(i int) []render.Fact { return p.options.Facts(shown[i].setting) },
+		Empty: func() string {
+			return tui.Waiting(p.loaded, p.err, "There is no password manager "+source.GetDisplayName()+".")
+		},
 		Hints: func(_ *cards.List, i int) []wm.Hint {
 			if i < 0 || i >= len(shown) {
 				return nil
@@ -222,7 +225,7 @@ func (p *page) managerState(name string) []string {
 	case source.GetState() == "off":
 		return []string{"Off. The agent does not fill in its accounts."}
 	case source.GetReady():
-		return []string{render.Good("In use.", t) + " It needs no unlock."}
+		return []string{render.Good("In use.", t) + " No unlock needed."}
 	case source.GetLocked():
 		return []string{render.Good("In use.", t) + " Locked: the agent asks you to unlock it when it needs to sign in."}
 	}
@@ -233,7 +236,7 @@ func (p *page) managerState(name string) []string {
 func (p *page) unlock(source *vaultv1.Source) tea.Cmd {
 	name, title := source.GetName(), source.GetDisplayName()
 	field := cards.Field{Label: "Password", Kind: cards.FieldSecret,
-		Help: "The master password of " + title + ". icebath keeps it for this run only, until it sits idle."}
+		Help: "Your " + title + " master password. It stays in memory only until icebath exits or the unlock times out."}
 	return p.kit.Ask(p.hub, "Unlock "+title, field, "Unlock", func(master string) tea.Cmd {
 		return p.change("Unlocking "+title+"...", func() (string, error) {
 			_, err := p.service.Unlock(p.kit.Env.Ctx, &vaultv1.UnlockRequest{Profile: p.profile, Name: name, MasterPassword: master})

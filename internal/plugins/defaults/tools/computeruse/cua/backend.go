@@ -320,12 +320,12 @@ var (
 )
 
 const (
-	noDesktopWindow = "<no desktop or shell window found for app=%s. cua-driver captures one window at a time and exposes no whole-virtual-desktop " +
+	noDesktopWindow = "<no desktop or shell window found for app=%s. cua-driver captures one window at a time and has no whole-virtual-desktop " +
 		"or per-monitor capture. Call list_apps or capture(app='<AppName>') to target a specific window instead. On Windows the taskbar is " +
 		"'Shell_TrayWnd' and the desktop is 'Progman'.>"
 	noAppMatch = "<no on-screen window matched app=%s. Call list_apps to see available app names or bundle IDs (macOS reports localized names, such as " +
 		"'計算機' instead of 'Calculator', and some Linux or Qt apps only resolve via list_apps metadata)>"
-	noDesktopImage = "<get_desktop_state returned no image. The driver may predate the desktop capture lane, so try capture(app='<AppName>') for a " +
+	noDesktopImage = "<get_desktop_state did not return an image. The driver may predate the desktop capture lane, so try capture(app='<AppName>') for a " +
 		"specific window>"
 	fullScreenNote = "full-screen capture has no interactable elements. To act on what you see, call capture(app='<AppName>') for that app's " +
 		"clickable element list, or capture(app='desktop') for the desktop shell (wallpaper icons and taskbar) with elements"
@@ -534,7 +534,7 @@ func cmpFloat(a, b float64) int {
 // Windows on screen, front first, fetched through the CLI when MCP gives none
 func (b *Backend) ListWindows(ctx context.Context) ([]map[string]any, error) {
 	out, err := b.fetch(ctx, "list_windows", map[string]any{"on_screen_only": true, "session": b.label}, 20*time.Second, "list_windows",
-		func(e *envelope) bool { return len(sortedWindows(e)) == 0 }, "cua-driver list_windows returned no windows over MCP, so they are fetched again over the CLI transport")
+		func(e *envelope) bool { return len(sortedWindows(e)) == 0 }, "cua-driver list_windows did not return any windows over MCP, so they are fetched again over the CLI transport")
 	if err != nil {
 		return nil, err
 	}
@@ -713,7 +713,7 @@ func (b *Backend) vision(ctx context.Context) (string, string, string, error) {
 	}
 	if image == "" {
 		if out := b.refetch(ctx, "get_window_state", b.stateArgs(), 30*time.Second, "vision screenshot",
-			fmt.Sprintf("cua-driver vision capture returned no image over MCP (window_id=%s), so it is fetched again over the CLI transport",
+			fmt.Sprintf("cua-driver vision capture did not return an image over MCP (window_id=%s), so it is fetched again over the CLI transport",
 				show(deref(b.window)))); out != nil &&
 			len(out.Images) > 0 {
 			image, mime = out.Images[0], "image/png"

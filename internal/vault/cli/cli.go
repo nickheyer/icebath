@@ -101,8 +101,7 @@ func (v vaultCLI) insist(c *cli.Console, prompt string, hidden bool) (string, er
 func (v vaultCLI) add() *cobra.Command {
 	var kind string
 	command := &cobra.Command{Use: "add", Short: "Save an account, card or address",
-		Long: "Asks for an account, card or address and saves it in the vault. You do not have to, because the agent asks you on the page when it " +
-			"needs one. The password is encrypted and the agent never sees it.",
+		Long:    "Saves an account, card or address in the vault. The password is encrypted, and the agent never sees it.",
 		Example: "  icebath vault add --kind login",
 		Args:    cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -226,7 +225,7 @@ func (v vaultCLI) list(cmd *cobra.Command) error {
 
 func (v vaultCLI) remove() *cobra.Command {
 	return &cobra.Command{Use: "remove <handle>", Aliases: []string{"rm"}, Short: "Remove an item from the vault",
-		Long: "Removes the item with this handle, as vault list shows it. What it holds is gone for good.", Args: cobra.ExactArgs(1),
+		Long: "Removes the item with this handle permanently. vault list shows each item's handle.", Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			c := cli.NewConsole(cmd)
 			removed, err := v.service.Remove(cmd.Context(), &vaultv1.RemoveRequest{Handle: args[0]})
@@ -442,7 +441,7 @@ func (v vaultCLI) key(cmd *cobra.Command) error {
 		if key.GetConfigured() == "keychain" {
 			place = "the keychain"
 		}
-		c.Say("There is no vault key yet. icebath makes one in " + place + " when you save the first item.")
+		c.Say("There is no vault key yet. icebath creates the key in " + place + " when you save the first item.")
 	}
 	c.Say("icebath vault key move --to keychain or --to file moves it.", cli.Dim)
 	c.Say("System keychain: " + key.GetKeychain())
@@ -471,7 +470,7 @@ func (v vaultCLI) move() *cobra.Command {
 				if to == "keychain" {
 					place = "the keychain"
 				}
-				c.Say("There is no vault key yet. icebath makes one in " + place + " when you save the first item.")
+				c.Say("There is no vault key yet. icebath creates the key in " + place + " when you save the first item.")
 			case to == "keychain":
 				c.Say(c.Tick() + " The vault key is now in " + key.GetKeychain() + ". vault.key was deleted once the copy in the keychain opened the vault.")
 				c.Say("Backups of this profile now hold the encrypted vault without its key. Before you move the profile to another computer, run "+

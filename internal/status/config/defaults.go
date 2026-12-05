@@ -10,7 +10,7 @@ func Register(cfg *config.Config) {
 	cfg.Register(config.Sections{{
 		Key:   Key,
 		Title: "System report",
-		About: "Timeouts for system reports",
+		About: "Section and service timeouts",
 		Group: config.GroupApp,
 		Order: 61,
 		Settings: []config.Setting{

@@ -23,7 +23,7 @@ var literals = map[string]bool{"const": true, "default": true, "enum": true, "ex
 // Name of an argument a path names after a dot, any other in brackets
 var identifier = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
-// Longest detail of a violation the model is told
+// mostDetail is the context budget for a violation's detail in the model's error: a longer one is cut and ends with "...".
 const mostDetail = 600
 
 // Messages of the validator in English

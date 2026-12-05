@@ -6,7 +6,6 @@ import (
 	tea "charm.land/bubbletea/v2"
 
 	secretsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/secrets/v1"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
 	"github.com/nickheyer/icebath/v2/pkg/tui"
 	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
 	"github.com/nickheyer/icebath/v2/pkg/ui/render"
@@ -44,8 +43,7 @@ func (p *page) orderPage() tea.Cmd {
 		Context: cards.HubContext,
 		Primary: "hub.use",
 		Intro: func() []string {
-			return []string{"The order the stores are asked in. The first store to give a variable wins it, and stores that fill named variables come " +
-				"before the others."}
+			return []string{"The first store to give a variable wins it. Stores that fill named variables come first."}
 		},
 		Columns: []render.Column{{}, {}, {Flex: 1}},
 		Rows: func() [][]string {
@@ -56,13 +54,7 @@ func (p *page) orderPage() tea.Cmd {
 			}
 			return rows
 		},
-		Detail: func(i int) []string {
-			if i < 0 || i >= len(sources) {
-				return nil
-			}
-			return []string{strs.Capital(strs.Place(i+1)) + " of " + strconv.Itoa(len(sources)) + "."}
-		},
-		Empty: func() string { return tui.Waiting(p.loaded, p.err, "No secret store is installed.") },
+		Empty: func() string { return tui.Waiting(p.loaded, p.err, "No secret stores yet.") },
 		Hints: func(_ *cards.List, i int) []wm.Hint {
 			if i < 0 || i >= len(sources) {
 				return nil

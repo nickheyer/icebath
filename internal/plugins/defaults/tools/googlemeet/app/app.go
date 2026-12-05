@@ -43,7 +43,7 @@ const shownLines = 8
 
 var pageKeys = []keys.Action{
 	{ID: "meet.join", Context: pageContext, Label: "join", Doc: "Have the bot join a Google Meet call", Default: []string{"j"}},
-	{ID: "meet.say", Context: pageContext, Label: "say", Doc: "Have the bot say something in its call", Default: []string{"y"}},
+	{ID: "meet.say", Context: pageContext, Label: "say", Doc: "Have the bot say something in its call"},
 	{ID: "meet.leave", Context: pageContext, Label: "leave", Doc: "Have the bot leave its call", Default: []string{"l"}},
 	{ID: "meet.transcript", Context: pageContext, Label: "transcript", Doc: "Read the call's full transcript", Default: []string{"t"}},
 	{ID: "meet.calls", Context: pageContext, Label: "calls", Doc: "List the calls kept", Default: []string{"c"}},
@@ -95,12 +95,10 @@ type page struct {
 	lines    []string
 	err      error
 	loaded   bool
-	asked    time.Time
 	watching bool
 }
 
 func (p *page) open(line string) tea.Cmd {
-	p.asked = time.Now()
 	p.card = cards.NewPage(p.kit.Env, cards.PageSpec{
 		Title:   "Google Meet",
 		Key:     Screen,
@@ -118,15 +116,10 @@ func (p *page) open(line string) tea.Cmd {
 			"meet.settings":   func(*cards.Page) tea.Cmd { return p.settings() },
 		},
 		Hints: p.hints,
-		Frame: func() (int, bool) {
-			if p.loaded {
-				return -1, false
-			}
-			return cards.SpinFrame(p.asked), true
-		},
 	})
 	hub, cmd := p.kit.Show(Screen, p.card)
 	p.hub = hub
+	p.hub.Busy("Reading the bot's call status...")
 	cmds := []tea.Cmd{cmd, p.load(), p.watch()}
 	if line != "" {
 		cmds = append(cmds, p.command(line))
@@ -197,50 +190,46 @@ func stateOf(call *googlemeetv1.Call) string {
 	return call.GetState()
 }
 
-// Lines of the page at the width given: the call and how it stands, the last lines said, and how the bot stands on this computer
+// view returns the page's lines at width w: the call and its state with its facts, the last lines said, and the bot on this computer, each
+// a block of kit facts or a section. The page is blank while the hub's foot shows the first read's spinner, and shows the kit's static
+// failed text when no read has succeeded. After a failed read it keeps the last good read.
 func (p *page) view(w int) []string {
 	t := p.kit.Env.Theme
-	width := max(w, 1)
-	wrap := func(text string) []string { return strings.Split(render.Wrap(text, width), "\n") }
 	switch {
 	case !p.loaded:
-		return []string{cards.Spinning("Reading the bot's call status...", p.asked, t)}
-	case p.err != nil && p.status == nil:
-		return wrap(render.Bad("The bot's call status could not be read. "+tui.Reason(p.err), t))
+		return nil
+	case p.status == nil:
+		return []string{render.Dim(tui.Waiting(p.loaded, p.err, ""), t)}
 	}
-	var lines []string
-	// What the page shows below was read before, such as of a peer that no longer answers
-	if p.err != nil {
-		lines = append(lines, wrap(render.Warm("The bot's call status could not be refreshed. "+tui.Reason(p.err), t))...)
-	}
+	var head []string
+	var facts []render.Fact
+	var after, said []string
 	call := p.call()
 	if call == nil {
-		lines = append(lines, render.Dim(t.Glyphs.Hollow+" No call yet", t))
-		lines = append(lines, wrap(render.Dim("Press j and give a Google Meet call address. The bot joins it, transcribes it "+
-			"from the call's captions, and introduces itself in the call's chat when it is admitted.", t))...)
+		head = append(head, render.Dim(t.Glyphs.Hollow+" No call yet", t))
 	} else {
-		head := stateOf(call) + ": " + call.GetUrl()
+		top := stateOf(call) + ": " + call.GetUrl()
 		switch call.GetState() {
 		case "in_call":
-			lines = append(lines, wrap(render.Good(t.Glyphs.Live+" "+head, t))...)
+			head = append(head, render.Good(t.Glyphs.Live+" "+top, t))
 		case "left":
-			lines = append(lines, wrap(render.Dim(t.Glyphs.Hollow+" "+head, t))...)
+			head = append(head, render.Dim(t.Glyphs.Hollow+" "+top, t))
 		default:
-			lines = append(lines, wrap(render.Warm(t.Glyphs.Warn+" "+head, t))...)
+			head = append(head, render.Warm(t.Glyphs.Warn+" "+top, t))
 		}
-		facts := [][2]string{{"Name", call.GetName()}}
+		facts = append(facts, render.Fact{Label: "Name", Value: call.GetName()})
 		switch state := call.GetState(); {
 		case p.status.GetNode() != "":
-			facts = append(facts, [2]string{"Peer", p.status.GetNode()})
+			facts = append(facts, render.Fact{Label: "Peer", Value: p.status.GetNode()})
 		case state != "left" && state != "waiting" && !p.status.GetStanding().GetDriving() && call.GetPid() > 0:
-			// A call another icebath of the server's computer runs, as the call's own file names it
+			// Another icebath on the server's computer runs the call, which the call's own file records
 			runner := "another icebath"
 			if call.GetServer() {
 				runner = "icebath server"
 			}
-			facts = append(facts, [2]string{"Run by", runner + ", process " + strconv.Itoa(int(call.GetPid()))})
+			facts = append(facts, render.Fact{Label: "Run by", Value: runner + ", process " + strconv.Itoa(int(call.GetPid()))})
 		}
-		mode := "Listens, its microphone off"
+		mode := "Listens, with its microphone off"
 		if call.GetMode() == meetconfig.Speak {
 			mode = "Listens and speaks"
 			switch call.GetRoute() {
@@ -254,112 +243,99 @@ func (p *page) view(w int) []string {
 				mode += ", the last " + render.Relative(last)
 			}
 			if call.GetState() == "in_call" && !call.GetSpeakReady() {
-				mode += ", its voice not ready yet"
+				mode += ", voice not ready yet"
 			}
 		}
-		facts = append(facts, [2]string{"Mode", mode})
+		facts = append(facts, render.Fact{Label: "Mode", Value: mode})
 		if joined := timeOf(call.GetJoined()); !joined.IsZero() && call.GetState() == "in_call" {
-			facts = append(facts, [2]string{"Let in", render.Relative(joined)})
+			facts = append(facts, render.Fact{Label: "Admitted", Value: render.Relative(joined)})
 		}
-		// What the bot did as it was let in: the captions it writes down from turned on, and who it is said in the call's chat
+		// After admission the bot turns on the captions it transcribes, and introduces itself in the call's chat
 		if call.GetState() == "in_call" {
 			captions := "On"
 			if !call.GetCaptioning() {
-				captions = "Not on yet, so nothing is written down"
+				captions = "Not on yet, so nothing is transcribed"
 			}
-			introduced := "Said who the bot is"
+			introduced := "Introduced the bot"
 			if !call.GetAnnounced() {
-				introduced = "Not yet said who the bot is"
+				introduced = "Has not introduced the bot yet"
 			}
-			facts = append(facts, [2]string{"Captions", captions}, [2]string{"In the chat", introduced})
-			if call.GetMode() == meetconfig.Speak && call.GetMic() != "" {
-				facts = append(facts, [2]string{"Microphone", call.GetMic()})
+			facts = append(facts, render.Fact{Label: "Captions", Value: captions}, render.Fact{Label: "In the chat", Value: introduced})
+			if call.GetMode() == meetconfig.Speak {
+				facts = append(facts, render.Fact{Label: "Microphone", Value: call.GetMic()})
 			}
 		}
-		facts = append(facts, [2]string{"Written down", strs.Count(int(call.GetLines()), "line")})
+		facts = append(facts, render.Fact{Label: "Transcribed", Value: strs.Count(int(call.GetLines()), "line")})
 		if last := timeOf(call.GetLastCaption()); !last.IsZero() {
-			facts = append(facts, [2]string{"Last caption", render.Relative(last)})
+			facts = append(facts, render.Fact{Label: "Last caption", Value: render.Relative(last)})
 		}
 		if cut := timeOf(call.GetBargedIn()); !cut.IsZero() {
-			facts = append(facts, [2]string{"Cut short", "by a person speaking over it, " + render.Relative(cut)})
+			facts = append(facts, render.Fact{Label: "Cut short", Value: "By a person speaking over it, " + render.Relative(cut)})
 		}
 		if call.GetResumed() > 0 {
-			facts = append(facts, [2]string{"Taken over", "by another icebath " + strs.Count(int(call.GetResumed()), "time")})
+			facts = append(facts, render.Fact{Label: "Taken over", Value: "By another icebath " + strs.Count(int(call.GetResumed()), "time")})
 		}
 		if ended := timeOf(call.GetEnded()); !ended.IsZero() && call.GetState() == "left" {
-			facts = append(facts, [2]string{"Ended", render.Relative(ended)})
+			facts = append(facts, render.Fact{Label: "Ended", Value: render.Relative(ended)})
 		}
 		if call.GetReason() != "" {
-			facts = append(facts, [2]string{"Why it ended", strs.Capital(words.Reason(call.GetReason()))})
+			facts = append(facts, render.Fact{Label: "End reason", Value: strs.Capital(words.Reason(call.GetReason()))})
 		}
 		if call.GetSummaryOwed() {
-			facts = append(facts, [2]string{"Summary", "Being written"})
-		} else if call.GetSummarySaid() != "" {
-			facts = append(facts, [2]string{"Summary", call.GetSummarySaid()})
+			facts = append(facts, render.Fact{Label: "Summary", Value: "Being written"})
+		} else {
+			facts = append(facts, render.Fact{Label: "Summary", Value: call.GetSummarySaid()})
 		}
-		if call.GetTranscriptPath() != "" {
-			facts = append(facts, [2]string{"Transcript", call.GetTranscriptPath()})
-		}
-		for _, fact := range facts {
-			lines = append(lines, wrap(render.Dim(fact[0]+": ", t)+fact[1])...)
-		}
+		facts = append(facts, render.Fact{Label: "Transcript", Value: call.GetTranscriptPath()})
 		if call.GetError() != "" {
-			lines = append(lines, wrap(render.Warm(call.GetError(), t))...)
+			after = append(after, render.Warm(call.GetError(), t))
 		}
 		if p.status.GetSaid() != "" {
-			lines = append(lines, wrap(render.Warm(p.status.GetSaid(), t))...)
+			after = append(after, render.Warm(p.status.GetSaid(), t))
 		}
-		if len(p.lines) > 0 {
-			lines = append(lines, "", render.Dim("Last said", t))
-			for _, said := range p.lines {
-				lines = append(lines, wrap(said)...)
-			}
-		}
+		said = p.lines
 	}
 	standing := p.status.GetStanding()
-	lines = append(lines, "", render.Dim("The bot here", t))
 	identity := "Joins as a guest"
 	switch {
 	case standing.GetSigning():
-		identity = "A browser is open to sign in to Google. Press d once you are done"
+		identity = "A browser is open to sign in to Google"
 	case standing.GetSignedIn() && standing.GetIdentity() == "signed_in":
-		identity = "Joins as the Google account its browser is signed in to"
+		identity = "Joins as its browser's Google account"
 	case standing.GetSignedIn():
 		identity = "Signed in to Google, and set to join as a guest"
 	}
 	if at := timeOf(standing.GetSignedAt()); standing.GetSignedIn() && !standing.GetSigning() && !at.IsZero() {
 		identity += ", signed in " + render.Relative(at)
 	}
-	lines = append(lines, wrap(render.Dim("Account: ", t)+identity)...)
-	if !standing.GetLaunches() {
-		lines = append(lines, wrap(render.Warm("No browser can be started here, so the bot can only join calls on a peer. Turn the browser tools "+
-			"on to run it here.", t))...)
-	}
+	speaking := "A virtual microphone is ready"
 	if standing.GetDeviceMissing() != "" {
-		lines = append(lines, wrap(render.Dim("Speaking: through the call page. ", t)+standing.GetDeviceMissing())...)
-	} else {
-		lines = append(lines, render.Dim("Speaking: ", t)+"a virtual microphone is ready")
+		speaking = "Through the call page. " + standing.GetDeviceMissing()
 	}
-	if len(standing.GetPeers()) > 0 {
-		lines = append(lines, wrap(render.Dim("Peers: ", t)+strs.And(standing.GetPeers()))...)
+	bot := render.Facts([]render.Fact{{Label: "Account", Value: identity}, {Label: "Speaking", Value: speaking},
+		{Label: "Peers", Value: strs.And(standing.GetPeers())}}, w, t)
+	if !standing.GetLaunches() {
+		bot = append(bot, render.Warm("No browser can be started here, so the bot can only join calls on a peer. Turn the browser tools on to "+
+			"run it here.", t))
 	}
 	for _, followed := range standing.GetFollowed() {
 		line := "Following " + followed.GetUrl() + " on " + followed.GetPeer() + " for its summary"
 		if followed.GetProblem() != "" {
 			line += ". " + followed.GetProblem()
 		}
-		lines = append(lines, wrap(render.Dim(line, t))...)
+		bot = append(bot, render.Dim(line, t))
 	}
 	if standing.GetUnserved() != "" {
-		lines = append(lines, wrap(render.Warm(standing.GetUnserved(), t))...)
+		bot = append(bot, render.Warm(standing.GetUnserved(), t))
 	}
 	if !standing.GetFromChats() {
-		lines = append(lines, wrap(render.Dim("Chat apps can only read the call status.", t))...)
+		bot = append(bot, render.Dim("Chat apps can only read the call status.", t))
 	}
-	return lines
+	return render.Blocks(head, render.Facts(facts, w, t), after, render.Section("Last said", said, t), render.Section("The bot here", bot, t))
 }
 
-// Reads how the call and the bot stand, and the last lines said in the call, on the peer the call runs on where it runs on one
+// load reads the call and bot status and the call's last transcribed lines, on the peer the call runs on when it runs on one. A failed read
+// raises its reason as a toast on the first read and on the first failure after a good read, so the watch's reads do not repeat it.
 func (p *page) load() tea.Cmd {
 	node := p.node
 	return tui.AsyncTo(p.hub, func() func() tea.Cmd {
@@ -372,6 +348,10 @@ func (p *page) load() tea.Cmd {
 			}
 		}
 		return func() tea.Cmd {
+			if !p.loaded {
+				p.hub.Quiet()
+			}
+			told := err != nil && p.err == nil
 			p.loaded, p.err = true, err
 			if err == nil {
 				p.status, p.lines = got, said
@@ -379,6 +359,9 @@ func (p *page) load() tea.Cmd {
 				if p.node == node {
 					p.node = got.GetNode()
 				}
+			}
+			if told {
+				return p.hub.Fail(tui.Reason(err))
 			}
 			return nil
 		}
@@ -427,15 +410,9 @@ func (p *page) command(line string) tea.Cmd {
 	})
 }
 
-// A page of lines, each wrapped to the width
+// text returns a page of lines, which the page wraps to its width.
 func (p *page) text(title string, lines []string) *cards.Page {
-	return cards.NewPage(p.kit.Env, cards.PageSpec{Title: title, Key: Screen + ":said", Lines: func(w int) []string {
-		var out []string
-		for _, line := range lines {
-			out = append(out, strings.Split(render.Wrap(line, max(w, 8)), "\n")...)
-		}
-		return out
-	}})
+	return cards.NewPage(p.kit.Env, cards.PageSpec{Title: title, Key: Screen + ":said", Lines: func(int) []string { return lines }})
 }
 
 // join reads the profile's mode, longest call and summary places, then asks for the call to join.
@@ -600,23 +577,25 @@ func (p *page) calls() tea.Cmd {
 	return tui.Call(p.hub, func() (*googlemeetv1.CallsResponse, error) {
 		return p.service.Calls(p.kit.Env.Ctx, request)
 	}, func(kept *googlemeetv1.CallsResponse) tea.Cmd {
-		var lines []string
-		for _, call := range kept.GetCalls() {
-			state := stateOf(call)
-			if call.GetState() == "left" && call.GetReason() != "" {
-				state += ": " + words.Reason(call.GetReason())
+		calls := kept.GetCalls()
+		return p.hub.Push(cards.NewPage(p.kit.Env, cards.PageSpec{Title: "Bot calls", Key: Screen + ":calls", Lines: func(w int) []string {
+			t := p.kit.Env.Theme
+			if len(calls) == 0 {
+				return []string{"The bot has not been in a call yet."}
 			}
-			line := timeOf(call.GetAsked()).Local().Format("2006-01-02 15:04") + "  " + call.GetUrl() + "  " + state + ", " +
-				strs.Count(int(call.GetLines()), "line")
-			if call.GetSummarySaid() != "" {
-				line += ". Summary: " + strings.TrimSuffix(call.GetSummarySaid(), ".")
+			var blocks [][]string
+			for _, call := range calls {
+				state := stateOf(call)
+				if call.GetState() == "left" && call.GetReason() != "" {
+					state += ": " + words.Reason(call.GetReason())
+				}
+				blocks = append(blocks, append([]string{render.Heading(call.GetUrl(), t)}, render.Facts([]render.Fact{
+					{Label: "Asked", Value: timeOf(call.GetAsked()).Local().Format("2006-01-02 15:04")}, {Label: "State", Value: state},
+					{Label: "Transcribed", Value: strs.Count(int(call.GetLines()), "line")},
+					{Label: "Summary", Value: call.GetSummarySaid()}}, w, t)...))
 			}
-			lines = append(lines, line)
-		}
-		if len(lines) == 0 {
-			lines = []string{"The bot has not been in a call yet."}
-		}
-		return p.hub.Push(p.text("Bot calls", lines))
+			return render.Blocks(blocks...)
+		}}))
 	})
 }
 

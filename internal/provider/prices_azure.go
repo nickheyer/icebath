@@ -54,12 +54,13 @@ var AzurePrices = map[string]Price{
 	"gpt-6.2-astra":      azureLonger(azure("8.00", "40.00", "0.40", "10.00"), azure("16.00", "60.00", "0.80", "20.00")),
 }
 
-// Prices of the requests a tier other than the standard one served on Foundry, by the tier as the answer's service_tier names it and then
-// by model id. Priority processing: the meters with "PP" or "pp" in their names, of a Global standard deployment, read from the Azure
-// Retail Prices API on Dec 1, 2026; every model Microsoft meters it for, since a deployment set to priority serves it to a request that
-// asks for none. Microsoft meters no long context priority for GPT-5.5, so one of its requests past the threshold costs what is not known;
-// GPT-5.4 and GPT-4.1 send a request past 128K tokens on at standard, "charged at the standard tier rate" (learn.microsoft.com/en-us/azure/
-// foundry/openai/concepts/priority-processing, fetched the same day), which the answer then names
+// AzureTierPrices lists Foundry prices for requests served on a non-standard tier, by the answer's service_tier value and then by model
+// id. Priority processing uses the meters with "PP" or "pp" in their names for a Global standard deployment, read from the Azure Retail
+// Prices API on Dec 1, 2026. It covers every model that Microsoft meters priority processing for, because a deployment set to priority
+// serves every request at that tier, even a request that does not ask for a tier. Microsoft does not meter long context priority for
+// GPT-5.5, so a GPT-5.5 request past the threshold has an unknown cost. GPT-5.4 and GPT-4.1 serve a request past 128K tokens at the
+// standard tier, "charged at the standard tier rate" (learn.microsoft.com/en-us/azure/foundry/openai/concepts/priority-processing, fetched
+// the same day), and the answer then reports the standard tier.
 var AzureTierPrices = map[string]map[string]Price{
 	"priority": {
 		"gpt-4.1":       azure("3.50", "14.00", "0.875", ""),

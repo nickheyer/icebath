@@ -75,7 +75,7 @@ type extensions struct {
 	closing bool
 }
 
-// Row of the page: an extension, the row that installs one, something done to every extension, an option or the row of the advanced options
+// row is one row on the page: an extension, the install row, an action on every extension, an option, or the advanced options row
 type row struct {
 	extension *extensionsv1.Extension
 	install   bool
@@ -100,12 +100,7 @@ func (s *extensions) open(argument string) tea.Cmd {
 		Shared:  []string{extensionsContext},
 		Primary: "hub.use",
 		Pick:    true,
-		Intro: func() []string {
-			if s.safe {
-				return []string{intro, render.Warm("Safe mode is on, so no extension loads.", s.kit.Env.Theme)}
-			}
-			return []string{intro}
-		},
+		Intro:   func() []string { return []string{intro} },
 		Columns: configapp.Columns,
 		Rows: func() [][]string {
 			s.shown = s.order()
@@ -126,7 +121,16 @@ func (s *extensions) open(argument string) tea.Cmd {
 			if i < 0 || i >= len(s.shown) {
 				return nil
 			}
-			return s.explain(s.shown[i], s.list.Cut(i, 2))
+			return s.explain(s.shown[i])
+		},
+		Facts: func(i int) []render.Fact {
+			if i < 0 || i >= len(s.shown) {
+				return nil
+			}
+			if e := s.shown[i].extension; e != nil {
+				return []render.Fact{{Label: "Adds", Value: adds(e)}, {Label: "Source", Value: origin(e)}}
+			}
+			return s.options.Facts(s.shown[i].setting)
 		},
 		Empty:   func() string { return tui.Waiting(s.loaded, s.failed, "") },
 		OnFocus: func(*cards.List) tea.Cmd { return s.back() },
@@ -263,7 +267,7 @@ func (s *extensions) cells(r row) []string {
 	return cells
 }
 
-// State word of an extension in the color of its tone
+// painted returns an extension's state word in its tone's color.
 func painted(e *extensionsv1.Extension, safe bool, t theme.Theme) string {
 	word, tone := host.Stands(e, safe)
 	switch tone {
@@ -277,23 +281,24 @@ func painted(e *extensionsv1.Extension, safe bool, t theme.Theme) string {
 	return render.Good(word, t)
 }
 
-// Lines under the list about the row in hand
-func (s *extensions) explain(r row, cut bool) []string {
+// explain returns the lines under the list about the selected row.
+func (s *extensions) explain(r row) []string {
 	switch {
 	case r.extension != nil:
-		return s.detail(r.extension, cut)
+		return s.detail(r.extension)
 	case r.install:
 		return []string{"From the catalog, GitHub, a git URL or a local folder. You review its permissions first."}
 	case r.act != nil:
 		return []string{r.act.about}
 	case r.setting != nil:
-		return s.options.Detail(r.setting, cut)
+		return s.options.Detail(r.setting)
 	}
 	return nil
 }
 
-// Lines of an extension's detail: what went wrong, what it is, what it still needs, its update, what it adds and where it came from
-func (s *extensions) detail(e *extensionsv1.Extension, cut bool) []string {
+// detail returns the lines of an extension's detail: what went wrong, what it is, what it still needs and its ready update. Its facts give
+// what it adds and its source.
+func (s *extensions) detail(e *extensionsv1.Extension) []string {
 	t := s.kit.Env.Theme
 	var out []string
 	for _, problem := range []string{e.GetProblem(), e.GetFailed()} {
@@ -308,32 +313,20 @@ func (s *extensions) detail(e *extensionsv1.Extension, cut bool) []string {
 		out = append(out, render.Warm("Needs "+strs.And(missing)+" set.", t))
 	}
 	if update := e.GetUpdate(); update != nil {
-		out = append(out, render.Warm(strings.TrimSpace(newer(update)+" "+s.press("extensions.update", "updates it")), t))
+		out = append(out, render.Warm(newer(update), t))
 	}
-	if added := adds(e); added != "" && !cut {
-		out = append(out, added)
-	}
-	return append(out, render.Dim(strs.Sentence(origin(e)), t))
+	return out
 }
 
-// Update a check found, as a sentence
+// newer returns an update that a check found, as a sentence.
 func newer(update *extensionsv1.Available) string {
 	if from := update.GetFrom(); from != "" {
-		return "Update ready, " + host.Short(from) + " to " + host.Short(update.GetTo()) + "."
+		return "Update ready, " + from + " to " + update.GetTo() + "."
 	}
-	return "Update ready, " + host.Short(update.GetTo()) + "."
+	return "Update ready, " + update.GetTo() + "."
 }
 
-// Sentence saying what the key the action is bound to now does, empty while the action has no key
-func (s *extensions) press(action, does string) string {
-	key := s.kit.Env.Keys.Display(action)
-	if key == "" {
-		return ""
-	}
-	return key + " " + does + "."
-}
-
-// What an extension adds, counted by kind, as a sentence, empty when it adds nothing
+// adds returns what an extension adds, counted by kind, and empty text when it adds nothing.
 func adds(e *extensionsv1.Extension) string {
 	var parts []string
 	for _, kind := range e.GetAdds() {
@@ -341,10 +334,7 @@ func adds(e *extensionsv1.Extension) string {
 			parts = append(parts, strs.Count(n, kind.GetNoun()))
 		}
 	}
-	if len(parts) == 0 {
-		return ""
-	}
-	return "Adds " + strs.And(parts) + "."
+	return strs.Capital(strs.And(parts))
 }
 
 // Words a search of the page reads for an extension besides its cells
@@ -373,7 +363,7 @@ func origin(e *extensionsv1.Extension) string {
 		return "Put in the extensions folder by hand"
 	}
 	if commit := e.GetCommit(); commit != "" {
-		from += " at " + host.Short(commit)
+		from += " at " + commit
 	}
 	return from
 }
@@ -485,8 +475,8 @@ func (s *extensions) back() tea.Cmd {
 	return s.load("")
 }
 
-// Reads the extensions again, the named one put in hand, then runs then. An answer taken meanwhile, such as from the watch, is newer than
-// what the read answers, which then leaves it in place
+// read reads the extensions again, selects the named one, then runs then. A newer answer that arrived in the meantime, such as from the
+// watch, stays in place over the read's answer.
 func (s *extensions) read(focus string, then func() tea.Cmd) tea.Cmd {
 	if focus != "" {
 		s.focus = focus
@@ -501,6 +491,9 @@ func (s *extensions) read(focus string, then func() tea.Cmd) tea.Cmd {
 			var cmds []tea.Cmd
 			if taken == s.taken {
 				cmds = append(cmds, s.take(response, err))
+			}
+			if err != nil {
+				cmds = append(cmds, s.hub.Fail(tui.Reason(err)))
 			}
 			if then != nil {
 				cmds = append(cmds, then())
@@ -614,9 +607,9 @@ func (s *extensions) toggle(e *extensionsv1.Extension) tea.Cmd {
 	return tui.Call(s.hub, func() (*extensionsv1.TurnResponse, error) {
 		return s.service.Turn(s.kit.Env.Ctx, &extensionsv1.TurnRequest{Profile: s.profile, Name: name, On: on})
 	}, func(*extensionsv1.TurnResponse) tea.Cmd {
-		told := title + " is off. Sessions go without what it adds from now on."
+		told := "Turned " + title + " off."
 		if on {
-			told = title + " is on. Sessions get what it adds from their next reply."
+			told = "Turned " + title + " on, effective from each session's next reply."
 		}
 		cmds := []tea.Cmd{s.hub.Done(told), s.load("")}
 		if s.inUse() {
@@ -626,7 +619,7 @@ func (s *extensions) toggle(e *extensionsv1.Extension) tea.Cmd {
 	})
 }
 
-// Checks that an extension's files are those it was installed with
+// verify checks that an extension's files match its installed files.
 func (s *extensions) verify(e *extensionsv1.Extension) tea.Cmd {
 	name, title := e.GetName(), e.GetTitle()
 	s.hub.Busy("Checking " + title + "...")
@@ -634,7 +627,8 @@ func (s *extensions) verify(e *extensionsv1.Extension) tea.Cmd {
 		return s.service.Verify(s.kit.Env.Ctx, &extensionsv1.VerifyRequest{Profile: s.profile, Name: name})
 	}, func(r *extensionsv1.VerifyResponse) tea.Cmd {
 		if !r.GetOk() {
-			return s.hub.Fail(title + ": " + strs.Full(r.GetReason()) + " Update it to install its files again.")
+			return s.hub.Fail(title + " does not match its installed files: " + strings.TrimSuffix(strs.Full(r.GetReason()), ".") +
+				". Update it to install its files again.")
 		}
 		return s.hub.Done(title + " matches its installed files.")
 	})
@@ -676,13 +670,13 @@ func (s *extensions) checkUpdates() tea.Cmd {
 		for _, update := range r.GetUpdates() {
 			title := s.title(update.GetName())
 			if to := update.GetAvailable().GetTo(); to != "" {
-				title += " (to " + host.Short(to) + ")"
+				title += " (to " + to + ")"
 			}
 			titles = append(titles, title)
 		}
 		told := "Every extension is up to date."
 		if len(titles) > 0 {
-			told = strs.AndMore(titles, 4) + " can be updated."
+			told = strs.And(titles) + " can be updated."
 		}
 		if e := r.GetError(); e != "" {
 			if len(titles) == 0 {
@@ -702,7 +696,7 @@ func (s *extensions) remove(e *extensionsv1.Extension) tea.Cmd {
 		{ID: "keep", Title: "Keep data", Detail: "Keep settings and files for reinstalling later", Verb: "Remove"},
 		{ID: "purge", Title: "Delete its data", Detail: "Delete its settings and stored files too", Verb: "Remove"},
 	}
-	return f.PickVerb("Remove "+title+"? What it adds goes with it.", choices, "keep", "Remove", func(choice tui.Choice) tea.Cmd {
+	return f.PickVerb("Remove "+title+"? Everything it adds is removed too.", choices, "keep", "Remove", func(choice tui.Choice) tea.Cmd {
 		s.hub.Busy("Removing " + title + "...")
 		return tui.Call(s.hub, func() (*extensionsv1.RemoveResponse, error) {
 			return s.service.Remove(s.kit.Env.Ctx, &extensionsv1.RemoveRequest{Profile: s.profile, Name: name, Purge: choice.ID == "purge"})

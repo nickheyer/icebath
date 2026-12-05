@@ -20,7 +20,8 @@ type wire struct {
 	name, operation string
 }
 
-// Wires the transports speak over HTTP, each with Relay's codec where nemo_relay has one. Converse has none and its bodies go as they are
+// wires maps each HTTP transport to its Relay wire, which uses Relay's codec when nemo_relay has a codec for it. nemo_relay has no
+// Converse codec, so Converse bodies are sent unchanged
 var wires = map[provider.APIMode]wire{
 	provider.ModeChatCompletions:   {"openai_chat", "openai.chat_completions"},
 	provider.ModeCodexResponses:    {"openai_responses", "openai.responses"},

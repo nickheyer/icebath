@@ -28,7 +28,7 @@ func (r registrant) Move(old, renamed string) ([]string, error) {
 	migrated, err := checkpoints.Open(r.config.In(renamed)).Rekey(r.config.ProfileDir(old), r.config.ProfileDir(renamed))
 	var lines []string
 	if migrated > 0 {
-		lines = append(lines, "Moved the checkpoints of "+strs.Count(migrated, "project")+" to the new name.")
+		lines = append(lines, "Moved the checkpoints for "+strs.Count(migrated, "project")+" to the new name.")
 	}
 	if err == nil {
 		return lines, nil
@@ -37,5 +37,5 @@ func (r registrant) Move(old, renamed string) ([]string, error) {
 	if joined, ok := err.(interface{ Unwrap() []error }); ok {
 		failed = len(joined.Unwrap())
 	}
-	return lines, profile.Worded("The checkpoints of " + strs.Count(failed, "project") + " could not move with it.")
+	return lines, profile.Worded("The checkpoints for " + strs.Count(failed, "project") + " could not be moved to the new name.")
 }

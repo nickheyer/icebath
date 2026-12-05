@@ -466,11 +466,12 @@ func (p *Pipeline) fromRecording(ctx context.Context, cfg *config.Config, client
 	return strings.TrimSpace(heard.Text), []Artifact{recording}, nil
 }
 
-// What a dry run found of a meeting: the meeting, whether it has a transcript and its start, its recordings and its call record
+// Fetched is a dry run's findings for a meeting: the meeting, its transcript and the transcript's full text when a transcript exists,
+// its recordings and its call record.
 type Fetched struct {
 	Meeting    Meeting
 	Transcript *Artifact
-	Preview    string
+	Text       string
 	Recordings []Artifact
 	CallRecord *Artifact
 }
@@ -496,8 +497,7 @@ func (p *Pipeline) Fetch(ctx context.Context, cfg *config.Config, ref Meeting) (
 		return out, err
 	}
 	out.Transcript = artifact
-	runes := []rune(text)
-	out.Preview = string(runes[:min(len(runes), 240)])
+	out.Text = text
 	if out.Recordings, err = Recordings(ctx, client, meeting); err != nil {
 		return out, err
 	}

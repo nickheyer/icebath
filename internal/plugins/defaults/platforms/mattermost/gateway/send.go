@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/nickheyer/icebath/v2/internal/gateway"
 	"github.com/nickheyer/icebath/v2/internal/gateway/wire"
@@ -19,10 +20,11 @@ import (
 // Most threads remembered as gone, past which the memory starts over
 const goneKept = 512
 
-// Posts the message into the chat's thread when it has one, with its files uploaded and attached five to a post, as the server takes no
-// more on one, the text and the choices going with the first. The people the text calls are called by their names on the server, and any
-// other name written in it calls nobody, as what the agent writes is no call to whoever it names. A message for one person alone is shown
-// to them alone where the server lets the bot, and posted in the chat where it does not
+// Send posts the message in the chat's thread when the chat has a thread. Its files are uploaded and attached five per post, because the
+// server accepts at most five files per post, and the text and the choices go with the first post. The users that the text mentions are
+// mentioned by their server names, and any other name in the text does not mention anyone, because names in the agent's text are not
+// mentions. A message for a single user is shown only to that user when the server allows the bot to do that, and is posted in the chat
+// otherwise
 func (b *bot) Send(ctx context.Context, place gateway.Chat, out gateway.Outgoing) (gateway.Sent, error) {
 	text, calls := b.called(out.Text, out.Mentions)
 	if out.Private && len(out.Files) == 0 && b.private(ctx, place, out, text) {
@@ -38,6 +40,18 @@ func (b *bot) Send(ctx context.Context, place gateway.Chat, out gateway.Outgoing
 	}
 	var sent gateway.Sent
 	text, props := linked(text, out.Buttons), b.props(out, calls)
+	// Names and links can take the text past the server's limit, so it is split into several posts, and the choices and files go with
+	// the last
+	if parts := b.split(text); len(parts) > 1 {
+		for _, part := range parts[:len(parts)-1] {
+			id, err := b.post(ctx, place, map[string]any{"channel_id": place.ID, "message": part}, out.Role == gateway.Answer)
+			if err != nil {
+				return sent, err
+			}
+			sent.IDs = append(sent.IDs, id)
+		}
+		text = parts[len(parts)-1]
+	}
 	for first := true; first || len(files) > 0; first = false {
 		batch := files[:min(len(files), filesPerPost)]
 		files = files[len(batch):]
@@ -135,10 +149,10 @@ func (b *bot) private(ctx context.Context, place gateway.Chat, out gateway.Outgo
 	return true
 }
 
-// Posts into the chat's thread when it has one. The thread of an answer can be gone, its first post taken out: the answer then goes into
-// the channel, the first post of it with a line that says so, as the user waits for it, and so does every later post of it, a reply
-// that grows being the answer from its first post. Anything else written in a thread that is gone, such as the lines of what the reply
-// does, is given up for good, as no later try mends it
+// post posts in the chat's thread when the chat has a thread. An answer's thread can be missing because its first post was deleted. The
+// answer then goes to the channel, and its first post there starts with a line that explains the move, because the user is waiting for
+// the answer. Every later answer post goes to the channel too, because a growing reply counts as the answer from its first post. Any other
+// post for a missing thread, such as the reply's status lines, is dropped permanently, because a retry can't fix it
 func (b *bot) post(ctx context.Context, place gateway.Chat, body map[string]any, answer bool) (string, error) {
 	var posted post
 	if place.Thread != "" && b.lost(place.Thread) {
@@ -230,11 +244,29 @@ func (b *bot) uploadOnce(ctx context.Context, place gateway.Chat, file gateway.F
 	return uploaded.Files[0].ID, nil
 }
 
-// Changes the text of a post the bot wrote and the choices under it, the names in it calling only the people it calls on purpose
-func (b *bot) Edit(ctx context.Context, _ gateway.Chat, id string, out gateway.Outgoing) error {
+// Edit changes the text of a post the bot wrote and the choices under it, the names in it calling only the people it calls on purpose.
+// When names and links take the text past the server's limit, the post takes the first part and the rest goes in new posts after it.
+func (b *bot) Edit(ctx context.Context, place gateway.Chat, id string, out gateway.Outgoing) error {
 	text, calls := b.called(out.Text, out.Mentions)
-	return b.call(ctx, http.MethodPut, "/posts/"+url.PathEscape(id)+"/patch", map[string]any{"message": linked(text, out.Buttons),
-		"props": b.props(out, calls)}, nil)
+	parts := b.split(linked(text, out.Buttons))
+	if len(parts) == 0 {
+		parts = []string{""}
+	}
+	if err := b.call(ctx, http.MethodPut, "/posts/"+url.PathEscape(id)+"/patch", map[string]any{"message": parts[0],
+		"props": b.props(out, calls)}, nil); err != nil {
+		return err
+	}
+	for _, part := range parts[1:] {
+		if _, err := b.post(ctx, place, map[string]any{"channel_id": place.ID, "message": part}, false); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// split gives the text in parts within the server's post limit, the way the host splits a reply, so no character is lost.
+func (b *bot) split(text string) []string {
+	return gateway.Split(text, limitOf(b.link.Config), func(part string) string { return part }, utf8.RuneCountInString)
 }
 
 func (b *bot) Delete(ctx context.Context, _ gateway.Chat, id string) error {

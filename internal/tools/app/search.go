@@ -74,20 +74,22 @@ func (c *catalog) searchSettings() tea.Cmd {
 
 // Shows over the page what tool search finds for the words, as the agent's tool_search answers them
 func (c *catalog) search(words string) tea.Cmd {
-	c.hub.Busy("Searching the tools...")
+	note := c.hub.Busy("Searching the tools...")
 	return tui.Call(c.hub, func() (*toolsv1.SearchResponse, error) {
 		return c.service.Search(c.kit.Env.Ctx, &toolsv1.SearchRequest{Profile: c.profile, Queries: []string{words}})
 	}, func(r *toolsv1.SearchResponse) tea.Cmd {
+		c.hub.Over(note)
 		var found []*toolsv1.Found
 		for _, answer := range r.GetAnswers() {
 			found = append(found, answer.GetTools()...)
 		}
-		return tea.Batch(c.hub.Done("Searched "+strs.Count(int(r.GetTotal()), "tool")+" for “"+words+"”."), c.hub.Push(c.results(words, found)))
+		return c.hub.Push(c.results(words, found, int(r.GetTotal())))
 	})
 }
 
-// List of the tools a search found, the best first, each with its group and its description under it
-func (c *catalog) results(words string, found []*toolsv1.Found) *cards.List {
+// results returns the list of the tools a search found, the best first, each with its group and its description under it, and how many
+// tools the search read in the frame's trailer.
+func (c *catalog) results(words string, found []*toolsv1.Found, total int) *cards.List {
 	t := c.kit.Env.Theme
 	cells := make([][]string, len(found))
 	for i, tool := range found {
@@ -100,14 +102,13 @@ func (c *catalog) results(words string, found []*toolsv1.Found) *cards.List {
 		Context: cards.HubContext,
 		Columns: configapp.Columns,
 		Intro: func() []string {
-			return []string{"What the agent's tool search finds for “" + words + "”, the best first."}
+			return []string{"Tool search results for “" + words + "”, best match first."}
 		},
-		Rows: func() [][]string { return cells },
+		Status: func() string { return "Searched " + strs.Count(total, "tool") },
+		Rows:   func() [][]string { return cells },
 		Detail: func(i int) []string {
 			return []string{strs.Full(strings.Join(strings.Fields(found[i].GetDescription()), " "))}
 		},
-		Empty: func() string {
-			return "Tool search found nothing for “" + words + "”. Try the service name and an action."
-		},
+		Empty: func() string { return "No matches yet." },
 	})
 }

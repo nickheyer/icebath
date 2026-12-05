@@ -401,11 +401,11 @@ func (r *Registry) unconnected(instance provider.Instance) error {
 	if !instance.Pinned {
 		if instance.Rotate {
 			return &Unready{Text: fmt.Sprintf("None of the accounts that %s takes turns between can sign in. Connect them again, or let others take "+
-				"turns.", label), Short: "None of the accounts that take turns can sign in. Connect one again.",
+				"turns.", label), Short: "None of the accounts that take turns can sign in. Connect an account again.",
 				Instead: "Every account in order would also try the accounts that don't take turns.", Of: providerconfig.Account}
 		}
 		return &Unready{Text: fmt.Sprintf("No %s account can sign in, and %s has no other API key or sign-in. Connect an "+
-			"account again.", label, label), Short: "None of the accounts can sign in. Connect one again."}
+			"account again.", label, label), Short: "None of the accounts can sign in. Connect an account again."}
 	}
 	account, title := Of(instance, instance.Account), instance.AccountTitle(instance.Account)
 	unready := &Unready{Text: fmt.Sprintf("%s always uses the account %s, which %s.", label, title, lacks(account)), Short: short(instance, account, title)}
@@ -434,7 +434,7 @@ func short(instance provider.Instance, account Account, title string) string {
 	case linked != "":
 		return title + " reads its API key from " + linked + ", which is not set. Set " + linked + "."
 	case account.Program() != "":
-		return "icebath can't find the sign-in of " + program + " that " + title + " uses. Sign in to " + program + " again."
+		return "icebath can't find the " + program + " sign-in that " + title + " uses. Sign in to " + program + " again."
 	case account.Holds():
 		return title + " keeps nothing that can sign in. Connect it again."
 	case instance.Spec.SignIn:
@@ -454,8 +454,8 @@ func lacks(account Account) string {
 	case linked != "":
 		return "reads its API key from " + linked + ", and " + linked + " is not set"
 	case account.Program() != "":
-		return "uses the sign-in of " + cmp.Or(strings.TrimSpace(account.Fields.WrittenString(providerconfig.Program)), account.Program()) +
-			" on this computer, and icebath can't find it"
+		return "uses the " + cmp.Or(strings.TrimSpace(account.Fields.WrittenString(providerconfig.Program)), account.Program()) +
+			" sign-in on this computer, and icebath can't find it"
 	case account.Holds():
 		return "keeps nothing that can sign in"
 	}
@@ -468,13 +468,14 @@ func Words(credential Credential) string {
 	case Environment:
 		return "the API key in " + credential.Source
 	case External:
-		return "the sign-in of " + credential.Source + " on this computer"
+		return "the " + credential.Source + " sign-in on this computer"
 	}
 	return "the credential it finds"
 }
 
-// Why the account has no credential to use now, in sentences about it, empty while it has one: the program or service it signs in with
-// as its registrant says, the variable it reads its key from unset, what it keeps unusable, or nothing kept at all
+// Missing explains in sentences why the account has no usable credential now: the program or service it uses to sign in, according to its
+// registrant, an unset variable for its key, an unusable stored credential, or no stored credential. It is empty when the account has a
+// usable credential.
 func (r *Registry) Missing(account Account) string {
 	if credential, ok := r.Credential(account); ok && (credential.APIKey != "" || credential.Sign != nil) {
 		return ""
@@ -603,12 +604,12 @@ func refusal(instance provider.Instance, stopped []blocked, reason string) error
 	if len(stopped) == 1 && instance.Pinned {
 		b := stopped[0]
 		if b.status.State == Dead {
-			return &Unready{Text: fmt.Sprintf("The account %s of %s can't sign in any more: %s. Connect it again.", b.account, label,
+			return &Unready{Text: fmt.Sprintf("The %s account %s can't sign in any more: %s. Connect it again.", label, b.account,
 				strings.TrimSuffix(why(b), ".")), Short: b.account + " can't sign in any more. Connect it again."}
 		}
 		until := b.until.Local().Format("15:04")
-		return &Unready{Text: fmt.Sprintf("The account %s of %s has reached its limit until %s: %s. Pick another account, or set When an account "+
-			"runs out to Move on.", b.account, label, until, strings.TrimSuffix(why(b), ".")),
+		return &Unready{Text: fmt.Sprintf("The %s account %s has reached its limit until %s: %s. Pick another account, or set When an account "+
+			"runs out to Move on.", label, b.account, until, strings.TrimSuffix(why(b), ".")),
 			Short:   b.account + " reached its limit until " + until + ". Pick another account to continue.",
 			Instead: "Move on would switch to the next account automatically.", Of: providerconfig.OnExhausted, Frees: b.until}
 	}
@@ -620,7 +621,7 @@ func refusal(instance provider.Instance, stopped []blocked, reason string) error
 	}
 	if next.IsZero() {
 		return &Unready{Text: fmt.Sprintf("No %s account can be used because every sign-in was permanently refused. Connect one of them "+
-			"again.", label), Short: "Every account's sign-in was refused. Connect one again."}
+			"again.", label), Short: "Every account's sign-in was refused. Connect an account again."}
 	}
 	until := next.Local().Format("15:04")
 	return &Unready{Text: fmt.Sprintf("Every %s account is at its limit, and the first frees up at %s. Add another account, or clear "+

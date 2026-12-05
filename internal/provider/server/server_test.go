@@ -308,7 +308,7 @@ models:
 			t.Fatalf("%s renamed to %s", refused.key, refused.to)
 		}
 		if got := reread(t, path); got != before {
-			t.Fatalf("refused, the rename of %s changed the file:\n%s", refused.key, got)
+			t.Fatalf("refused, renaming %s changed the file:\n%s", refused.key, got)
 		}
 	}
 }

@@ -1,64 +1,72 @@
-// Removing icebath from the computer it runs on: what installing and running it put there, the data of its profiles, or both. Each
-// feature says what it left outside the folders of the profiles through a registrant, and the host stops, removes and accounts for it
+// Package uninstall removes icebath from the computer it runs on: the program and everything installing and running it created, profile
+// data, or both. Each feature reports what it created outside the profile folders through a registrant, and the host stops, removes and
+// reports each item.
 package uninstall
 
 import (
 	"context"
 	"os"
 	"sync"
+	"time"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/profile"
 	uninstallconfig "github.com/nickheyer/icebath/v2/internal/uninstall/config"
 )
 
-// Part of icebath a leftover belongs to, which decides the uninstalls that remove it. A leftover may belong to both
+// Part is the part of icebath a leftover belongs to, which decides the uninstalls that remove it. A leftover can belong to both parts.
 type Part uint8
 
 const (
-	// What installing and running icebath put on the computer, which goes when the program goes
+	// Program covers the program and everything installing and running it created. It is removed when the program is removed.
 	Program Part = 1 << iota
-	// What icebath keeps of a profile, or of every profile when the leftover names none, which goes with that data
+	// Data covers a profile's data, or every profile's data when the leftover has no profile. It is removed with that data.
 	Data
 )
 
-// One thing a feature left on the computer outside the folders of the profiles, which an uninstall stops or removes, or says why it stays
+// Leftover is one item a feature created outside the profile folders. An uninstall stops it, removes it, or reports why it stays.
 type Leftover struct {
-	// What it is and where, as a user reads them, such as Sandbox container and its name, or Line adding icebath to PATH and the file
+	// Title is a short noun phrase for what the item is, such as Sandbox container. Where is only its path, name or address.
 	Title, Where string
 	Part         Part
-	// Profile it is of, empty for one of the whole installation
+	// Profile is the item's profile. It is empty when the item belongs to the whole installation.
 	Profile string
-	// It runs, such as a process, a container or a sandbox in the cloud: stopped before anything is removed
+	// Runs marks an item that runs, such as a process, a container or a cloud sandbox. It is stopped before anything is removed.
 	Runs bool
-	// Why it stays whatever the uninstall, empty when it goes, such as a program a package manager owns with the command that removes it
+	// Kept is one statement of 5 to 10 words saying why the item stays in every uninstall. It ends with the command that removes the item
+	// when one exists. It is empty when the item can be removed.
 	Kept string
-	// Files and folders the host removes once Remove ran, never through a link at their root. One a running program holds is removed once
-	// this process ended. Empty folders of icebath above them go too
+	// Paths lists the files and folders the host removes after Remove succeeds, never through a link at their root. A path a running
+	// program locks is removed after this process exits. Empty folders named for icebath above a path are removed too.
 	Paths []string
-	// Stops or removes it, nil for one whose Paths are all there is
+	// Again marks Paths that a running icebath can create again, such as a shared cache folder. They are removed once more after every
+	// icebath has closed.
+	Again bool
+	// Remove stops or removes the item. It is nil when removing Paths is all the item needs.
 	Remove func(ctx context.Context) error
 }
 
+// Registrant reports what one feature left on this computer.
 type Registrant interface {
-	// What the registrant left on this computer, read without changing anything and quickly, a command it asks kept to a few seconds.
-	// What could not be looked at is a leftover whose Kept says so
+	// Leftovers reads what the feature left without changing anything. It returns quickly and limits any command it runs to a few seconds.
+	// An item that could not be checked is returned with a Kept reason that explains why.
 	Leftovers(ctx context.Context, cfg *config.Config) []Leftover
 }
 
-// Registrant with words for the user once an uninstall of the scope ended, such as how to install icebath again
+// Teller is a registrant with notes for the user after an uninstall ends, such as how to install icebath again.
 type Teller interface {
 	Told(scope Scope) []string
 }
 
-// Leftovers fixed once they are registered
+// Leftovers is a fixed list of items that never changes after registration.
 type Leftovers []Leftover
 
 func (l Leftovers) Leftovers(context.Context, *config.Config) []Leftover { return l }
 
+// Registry collects registrants. A plugin registry is nested in the host's registry.
 type Registry struct {
 	registrants []Registrant
-	// Host the registry is nested in, nil for the host's own
+	// host is the uninstall that contains this nested registry. It is nil when this is the host's own registry.
 	host *Uninstall
 }
 
@@ -66,12 +74,12 @@ func (r *Registry) Register(registrant Registrant) {
 	r.registrants = append(r.registrants, registrant)
 }
 
-// Host the registry is nested in, through which plugins reach the uninstall of this process
+// Host returns the uninstall that contains this registry, which plugins use to reach this process's uninstall.
 func (r *Registry) Host() *Uninstall {
 	return r.host
 }
 
-// What every registrant left, in the order they were registered, each registrant read beside the others
+// Leftovers reads every registrant at the same time and returns their items in registration order.
 func (r *Registry) Leftovers(ctx context.Context, cfg *config.Config) []Leftover {
 	registrants := r.all()
 	found := make([][]Leftover, len(registrants))
@@ -87,7 +95,7 @@ func (r *Registry) Leftovers(ctx context.Context, cfg *config.Config) []Leftover
 	return out
 }
 
-// Words every registrant that has some says once an uninstall of the scope ended, in the order they were registered
+// told collects every teller's notes for an uninstall with the scope, in registration order.
 func (r *Registry) told(scope Scope) []string {
 	var out []string
 	for _, registrant := range r.all() {
@@ -98,7 +106,7 @@ func (r *Registry) told(scope Scope) []string {
 	return out
 }
 
-// Every registrant, those of nested registries in their place
+// all returns every registrant, with each nested registry's registrants in its place.
 func (r *Registry) all() []Registrant {
 	var out []Registrant
 	for _, registrant := range r.registrants {
@@ -111,8 +119,8 @@ func (r *Registry) all() []Registrant {
 	return out
 }
 
-// Window that asked for an uninstall: its id, and its process with the start time that proves it when that process runs on this computer.
-// Its process is spared until the user leaves the account, and what waits for this process to end waits for it too
+// Asker identifies the window that asked for an uninstall: its id, and its process with the start time that proves it when that process
+// runs on this computer. The uninstall spares that process, and the cleanup after icebath closes waits for it to exit.
 type Asker struct {
 	Window string
 	Pid    int
@@ -121,12 +129,12 @@ type Asker struct {
 
 type askerKey struct{}
 
-// Context of the work of an uninstall the window asked for
+// Asking returns a context that carries the asking window for uninstall work.
 func Asking(ctx context.Context, asker Asker) context.Context {
 	return context.WithValue(ctx, askerKey{}, asker)
 }
 
-// Window that asked for the uninstall the context is of, none for an uninstall nobody asked from a window
+// AskerOf returns the window that asked for the context's uninstall. It is empty when no window asked.
 func AskerOf(ctx context.Context) Asker {
 	asker, _ := ctx.Value(askerKey{}).(Asker)
 	return asker
@@ -134,34 +142,45 @@ func AskerOf(ctx context.Context) Asker {
 
 type scopeKey struct{}
 
-// Scope of the uninstall whose leftovers are read with the context, which a registrant that stops several things at once reads to stop
-// only those the scope takes. None outside an uninstall
+// ScopeOf returns the context's uninstall scope. A registrant that stops several processes at once reads it to stop only the processes in
+// the scope. It is empty outside an uninstall.
 func ScopeOf(ctx context.Context) Scope {
 	scope, _ := ctx.Value(scopeKey{}).(Scope)
 	return scope
 }
 
-// The removal of icebath from this computer, and what each feature left on it
+// reviewKeep is how long a reviewed plan stays available for the run that confirms it.
+const reviewKeep = time.Hour
+
+// review is a plan a window showed the user, kept so the run can prove it removes what the user reviewed.
+type review struct {
+	plan Plan
+	at   time.Time
+}
+
+// Uninstall removes icebath from this computer and collects what each feature left on it.
 type Uninstall struct {
 	Registry
 	config   *config.Config
 	profiles *profile.Profiles
 
 	mu sync.Mutex
-	// An uninstall runs in this process now
+	// running is true while an uninstall runs in this process.
 	running bool
-	// Ends this process, nil until Ending hands it over
+	// reviews holds the latest plan each window reviewed for each scope, by window id and scope.
+	reviews map[string]review
+	// end ends this process. It is nil until Ending sets it.
 	end func()
-	// Write ends of the pipes of what finishes once this process ended, held open until it ends
+	// held keeps the write ends of the cleanup pipes open until this process exits.
 	held []*os.File
 }
 
 func New(cfg *config.Config, profiles *profile.Profiles) *Uninstall {
 	uninstallconfig.Register(cfg)
-	return &Uninstall{config: cfg, profiles: profiles}
+	return &Uninstall{config: cfg, profiles: profiles, reviews: map[string]review{}}
 }
 
-// Adds a registrant. A registry nested in the host reaches it through Host
+// Register adds a registrant. A registry nested in the host reaches the host through Host.
 func (u *Uninstall) Register(registrant Registrant) {
 	if nested, ok := registrant.(*Registry); ok {
 		nested.host = u
@@ -169,8 +188,8 @@ func (u *Uninstall) Register(registrant Registrant) {
 	u.Registry.Register(registrant)
 }
 
-// Hands over how this process ends itself, which it does once an uninstall that took the program or every profile's data told its account
-// to a window of another process
+// Ending sets how this process ends itself. It ends after an uninstall that removed the program or every profile's data sent its account
+// to a window in another process.
 func (u *Uninstall) Ending(end func()) {
 	u.mu.Lock()
 	defer u.mu.Unlock()

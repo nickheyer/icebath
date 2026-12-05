@@ -96,7 +96,7 @@ func (c *chat) pages(path, spec, echo string) tea.Cmd {
 					if page < last {
 						reading = c.await(fmt.Sprintf("Rendering page %d of %s, %d of %d...", page+1, name, page+2-first, last-first+1))
 					} else {
-						reading = c.await("Attaching the pages of " + name + "...")
+						reading = c.await("Attaching pages from " + name + "...")
 					}
 					return nil
 				})

@@ -1,6 +1,7 @@
 package app
 
 import (
+	"cmp"
 	"slices"
 	"strconv"
 	"strings"
@@ -130,14 +131,6 @@ func outsideName(source string) string {
 	return source + " on this computer"
 }
 
-// A credential from outside the accounts as a sentence names it
-func outsideWords(source string) string {
-	if isVariable(source) {
-		return "the API key in " + credentials.SourceName(source)
-	}
-	return "the sign-in of " + source + " on this computer"
-}
-
 // Opens the page of the provider over the list: who it is connected as or what it needs, its accounts, its options, then what opens and
 // removing it. Before the providers are first read it opens at once under the name the last listing gave, saying it is loading
 func (p *providers) show(name string) tea.Cmd {
@@ -156,25 +149,25 @@ func (p *providers) show(name string) tea.Cmd {
 	var made pageKey
 	var madeOf []*configv1.Setting
 	madeOK := false
-	list := cards.NewList(p.kit.Env, cards.ListSpec{
+	var list *cards.List
+	list = cards.NewList(p.kit.Env, cards.ListSpec{
 		Title:   title,
 		Glyph:   t.Glyphs.Models,
 		Key:     "providers:" + name,
 		Context: loginsContext,
 		Shared:  []string{cards.HubContext},
 		Primary: "hub.use",
+		// The intro is the provider's standing, one line in every state, and what it signs in with shows under its credential rows, so no
+		// row moves when the sign-in is read or checked
 		Intro: func() []string {
-			entry := current()
-			var lines []string
-			switch {
+			switch entry := current(); {
 			case entry == nil:
 				return nil
 			case Ready(entry):
-				lines = []string{entry.GetStanding()}
+				return []string{entry.GetStanding()}
 			default:
-				lines = []string{render.Warm(entry.GetStanding(), p.kit.Env.Theme)}
+				return []string{render.Warm(entry.GetStanding(), p.kit.Env.Theme)}
 			}
-			return append(lines, p.signedLines(name)...)
 		},
 		Columns: pageColumns,
 		Rows: func() [][]string {
@@ -214,7 +207,22 @@ func (p *providers) show(name string) tea.Cmd {
 			}
 			return nil
 		},
-		Empty: func() string { return tui.Waiting(p.loaded, p.err, "This provider is no longer in this profile.") },
+		Facts: func(i int) []render.Fact {
+			entry := current()
+			switch {
+			case entry == nil || i < 0 || i >= len(rows):
+				return nil
+			case rows[i].account != nil:
+				return append(accountFacts(entry, rows[i].account), p.signedFacts(name)...)
+			case rows[i].outside != "", i == 0 && !slices.ContainsFunc(rows, func(row pageRow) bool {
+				return row.account != nil || row.outside != ""
+			}):
+				// A provider without a credential row shows its sign-in under its first row
+				return append(p.signedFacts(name), p.options.Facts(p.rowSetting(entry, rows[i]))...)
+			}
+			return p.options.Facts(p.rowSetting(entry, rows[i]))
+		},
+		Empty: func() string { return tui.Waiting(p.loaded, p.err, "There is no provider "+name+" in this profile.") },
 		Free:  map[string]bool{"hub.add": true, "hub.refresh": true, "providers.check": true},
 		Hints: func(_ *cards.List, i int) []wm.Hint {
 			entry := current()
@@ -289,9 +297,9 @@ func (p *providers) show(name string) tea.Cmd {
 	return tea.Batch(p.hub.Push(list), p.readSigned(name))
 }
 
-// What a provider signs in with and as whom, as its page says it under the first line: read as its page opens and again each time the
-// providers are read while the page is open, such as after an account is picked, removed or renewed. What a check the user asked for
-// found besides, such as who the sign-in is, stays until the sign-in is read again, as it is of the sign-in that was checked
+// signedIn is a provider's sign-in and identity, which its page shows under its credential rows. It is read when the page opens and again
+// each time the providers are read while the page is open, such as after an account is picked, removed or renewed. A requested check's
+// extra findings, such as the signed-in identity, stay until the sign-in is read again, because they describe the checked sign-in.
 type signedIn struct {
 	details []*providerv1.Detail
 	checked []*providerv1.Detail
@@ -302,20 +310,16 @@ type signedIn struct {
 	checking bool
 	// Readings asked for so far, so a check that one started after keeps nothing of a sign-in that may have changed since
 	reads int
+	// note is the number of the busy note that shows while the sign-in is read the first time
+	note int
 }
 
-// Lines of the page of the provider about its sign-in: a quiet line while it is read the first time, then what it signs in with and as
-// whom, what the last check found that a look doesn't say, or why the sign-in could not be read
-func (p *providers) signedLines(name string) []string {
-	t := p.kit.Env.Theme
+// signedFacts returns the provider's sign-in as labeled values: its credential and identity, and the last check's findings that a look
+// doesn't report. A sign-in that could not be read has no facts, because its toast said why.
+func (p *providers) signedFacts(name string) []render.Fact {
 	signed := p.signed[name]
-	switch {
-	case signed == nil:
+	if signed == nil || signed.err != nil {
 		return nil
-	case signed.err != nil:
-		return []string{render.Warm("The sign-in could not be read. "+strs.Sentence(tui.Reason(signed.err)), t)}
-	case signed.reading && len(signed.details) == 0:
-		return []string{render.Dim("Reading the sign-in...", t)}
 	}
 	shown := map[string]string{}
 	var order []string
@@ -325,15 +329,15 @@ func (p *providers) signedLines(name string) []string {
 		}
 		shown[detail.GetName()] = detail.GetValue()
 	}
-	lines := make([]string, 0, len(order))
-	for _, name := range order {
-		lines = append(lines, render.Dim(name+": ", t)+shown[name])
+	facts := make([]render.Fact, 0, len(order))
+	for _, label := range order {
+		facts = append(facts, render.Fact{Label: label, Value: shown[label]})
 	}
-	return lines
+	return facts
 }
 
-// Checks the provider's sign-in as the user asked, off the UI thread: who it signs in as and whether it gives a token now, which a look
-// never asks the provider. What it found stays under the page's first line until the sign-in is read again
+// checkSigned checks the provider's sign-in on the user's request, off the UI thread: its identity and whether it gives a token now,
+// which a look never asks the provider. The findings show under the credential rows until the sign-in is read again.
 func (p *providers) checkSigned(name string) tea.Cmd {
 	if p.signed == nil {
 		p.signed = map[string]*signedIn{}
@@ -386,20 +390,32 @@ func (p *providers) readSigned(name string) tea.Cmd {
 		return nil
 	}
 	signed.reading = true
+	if len(signed.details) == 0 && p.hub != nil {
+		signed.note = p.hub.Busy("Reading the sign-in...")
+	}
 	p.views.Refresh()
 	return tui.Async(func() func() tea.Cmd {
 		response, err := p.service.Status(p.kit.Env.Ctx, &providerv1.StatusRequest{Provider: name, Profile: p.profile})
 		return func() tea.Cmd {
+			// A failure raises a toast when it is new, and a reading again that fails the same way stays quiet
+			fresh := err != nil && (signed.err == nil || tui.Reason(err) != tui.Reason(signed.err))
 			signed.reading, signed.err = false, err
+			if p.hub != nil {
+				p.hub.Over(signed.note)
+			}
 			if err == nil {
 				signed.details = response.GetDetails()
 			}
 			p.views.Refresh()
+			var cmds []tea.Cmd
+			if fresh && p.hub != nil {
+				cmds = append(cmds, p.hub.Fail("The sign-in could not be read. "+strs.Sentence(tui.Reason(err))))
+			}
 			if signed.again {
 				signed.again = false
-				return p.readSigned(name)
+				cmds = append(cmds, p.readSigned(name))
 			}
-			return nil
+			return tea.Batch(cmds...)
 		}
 	})
 }
@@ -418,13 +434,12 @@ func (p *providers) rereadSigned() tea.Cmd {
 // Keymap context of the accounts on a provider's page
 const loginsContext = "providers.logins"
 
-// Keys of an account on a provider's page, beside opening its page
+// loginKeys are the keys for an account row on a provider's page, besides enter, which opens the account's page.
 var loginKeys = []keys.Action{
-	{ID: "providers.logins.rotate", Context: loginsContext, Label: "rotate", Doc: "Make the highlighted account take turns, or stop", Default: []string{"t"}},
-	{ID: "providers.logins.reset", Context: loginsContext, Label: "forget", Doc: "Clear the highlighted account's reached limit",
+	{ID: "providers.logins.rotate", Context: loginsContext, Label: "rotate", Doc: "Turn the highlighted account's rotation on or off", Default: []string{"t"}},
+	{ID: "providers.logins.reset", Context: loginsContext, Label: "clear limit", Doc: "Clear the highlighted account's reached limit",
 		Default: []string{"R"}},
-	{ID: "providers.check", Context: loginsContext, Label: "check", Doc: "Ask the provider who the sign-in is and whether it gives a token now",
-		Default: []string{"c"}},
+	{ID: "providers.check", Context: loginsContext, Label: "check", Doc: "Verify the sign-in with the provider", Default: []string{"c"}},
 }
 
 // Columns of a page's rows, those Settings draws its options in: the name, the mark, the value or state
@@ -494,38 +509,26 @@ func (p *providers) accountWords(account *providerv1.Account) string {
 	return render.Warm(account.GetState(), t)
 }
 
-// Lines under the list about a row of a provider's page, never what the row or the first line says
+// entryDetail returns the lines under a provider page row. They never repeat the row or the page's first line, so the detail is empty for
+// most rows.
 func (p *providers) entryDetail(entry *providerv1.Provider, row pageRow) []string {
-	name := entry.GetDisplayName()
 	switch {
 	case row.account != nil:
-		return p.accountFacts(entry, row.account)
-	case row.outside != "" && row.off:
-		return []string{name + " leaves out " + outsideWords(row.outside) + "."}
-	case row.outside != "" && !entry.GetOutsideUsed():
-		return []string{unusedOutside(entry, row.outside)}
-	case row.outside != "":
-		return []string{"The agent uses " + outsideWords(row.outside) + ", which you keep outside icebath."}
-	case row.adds:
-		return []string{"Sign in to another account, or add another API key."}
+		return p.accountDetail(entry, row.account)
+	case row.outside != "" && !row.off && !entry.GetOutsideUsed():
+		return []string{unusedOutside(entry)}
+	case row.outside != "", row.adds:
+		return nil
 	case row.setting != nil:
-		return p.options.Detail(row.setting, false)
-	}
-	switch row.option {
-	case optionOffered:
-		return []string{"Whether the model list, and so the model picker, offers the models of " + name + "."}
-	case optionUsage:
-		return []string{"What " + name + " says the account in use may still spend."}
-	case optionAdvanced:
-		return []string{"Advanced " + name + " settings."}
-	case optionRemove:
-		return []string{"Take " + name + " out of icebath, with its accounts."}
+		return p.options.Detail(row.setting)
+	case row.option == optionOffered:
+		return []string{"Show " + entry.GetDisplayName() + " models in the model list."}
 	}
 	setting := p.settingOf(entry, row.option)
 	if setting == nil {
 		return nil
 	}
-	lines := p.options.Detail(setting, false)
+	lines := p.options.Detail(setting)
 	// The other way out than the one the first line of the page names, under what the option is
 	if instead := entry.GetInstead(); instead != "" && optionKeys[row.option] == entry.GetInsteadOf() && len(lines) > 0 {
 		lines = slices.Insert(lines, 1, render.Warm(instead, p.kit.Env.Theme))
@@ -533,27 +536,42 @@ func (p *providers) entryDetail(entry *providerv1.Provider, row pageRow) []strin
 	return lines
 }
 
-// Why the provider leaves the credential found outside its accounts unused now
-func unusedOutside(entry *providerv1.Provider, source string) string {
-	name, found := entry.GetDisplayName(), outsideWords(source)
+// rowSetting returns the setting that a provider page row changes. It is nil when the row does not change a setting.
+func (p *providers) rowSetting(entry *providerv1.Provider, row pageRow) *configv1.Setting {
 	switch {
-	case entry.GetPinned():
-		return name + " finds " + found + ", but uses the account " + accountTitle(entry, entry.GetAccount()) + " alone."
-	case entry.GetRotate():
-		return name + " finds " + found + ", but its accounts take turns."
-	case !Ready(entry):
-		return name + " finds " + found + ", but can't send requests yet."
+	case row.setting != nil:
+		return row.setting
+	case row.account != nil, row.outside != "", row.adds:
+		return nil
 	}
-	return name + " finds " + found + ", and takes it once none of its accounts can sign in."
+	switch row.option {
+	case optionOffered, optionUsage, optionAdvanced, optionRemove:
+		return nil
+	}
+	return p.settingOf(entry, row.option)
 }
 
-// Buttons for a row of a provider's page: what enter does, then the other keys that apply to it
+// unusedOutside returns the reason the provider does not use the credential found outside its accounts.
+func unusedOutside(entry *providerv1.Provider) string {
+	name := entry.GetDisplayName()
+	switch {
+	case entry.GetPinned():
+		return "Not used because " + name + " uses only the account " + accountTitle(entry, entry.GetAccount()) + "."
+	case entry.GetRotate():
+		return "Not used because " + name + " uses account rotation."
+	case !Ready(entry):
+		return "Not used because " + name + " can't send requests yet."
+	}
+	return "Used only when every account fails to sign in."
+}
+
+// entryHints returns a provider page row's buttons: the enter action first, then the row's other keys.
 func (p *providers) entryHints(entry *providerv1.Provider, row pageRow) []wm.Hint {
 	switch {
 	case row.account != nil:
 		hints := []wm.Hint{{Action: "hub.use", Label: "open"}}
 		if len(entry.GetAccounts()) > 1 {
-			hints = append(hints, wm.Hint{Action: "providers.logins.rotate", Label: map[bool]string{true: "exclude", false: "rotate"}[row.account.GetRotate()]})
+			hints = append(hints, wm.Hint{Action: "providers.logins.rotate", Label: map[bool]string{true: "stop rotating", false: "rotate"}[row.account.GetRotate()]})
 		}
 		if limited(row.account) {
 			hints = append(hints, wm.Hint{Action: "providers.logins.reset"})
@@ -665,11 +683,10 @@ func (p *providers) unname(l *cards.List, entry *providerv1.Provider) tea.Cmd {
 	return nil
 }
 
-// Picks the default model of the provider from its own models
+// pickDefault picks the provider's default model from its own models.
 func (p *providers) pickDefault(entry *providerv1.Provider) tea.Cmd {
 	key := entry.GetSection() + "." + providerconfig.DefaultModel
-	ask := tui.Ask{Title: "Default model", Intro: []string{"The model " + entry.GetDisplayName() + " uses when no other is picked."}, Key: key,
-		Values: map[string]string{key: p.options.Setting(key).GetValue()}, Profile: p.profile}
+	ask := tui.Ask{Title: "Default model", Key: key, Values: map[string]string{key: p.options.Setting(key).GetValue()}, Profile: p.profile}
 	ask.Done = func(values map[string]string) tea.Cmd { return p.save(entry, key, values[key]) }
 	cmd, _ := p.kit.Choose(p.hub, providerconfig.PickModel, ask)
 	return cmd
@@ -709,7 +726,8 @@ func (p *providers) address(entry *providerv1.Provider) tea.Cmd {
 	})
 }
 
-// Picks how the provider chooses among its accounts: every account in order, taking turns, or one account by name
+// pickUsed picks how the provider chooses among its accounts: each account in order, rotation, or one account. The picker and the page's
+// row both show the Account setting's title.
 func (p *providers) pickUsed(entry *providerv1.Provider) tea.Cmd {
 	current := providerconfig.Sequential
 	switch {
@@ -718,20 +736,20 @@ func (p *providers) pickUsed(entry *providerv1.Provider) tea.Cmd {
 	case entry.GetPinned():
 		current = entry.GetAccount()
 	}
-	choices := []tui.Choice{{ID: providerconfig.Sequential, Title: "Sequential", Detail: "Try accounts in order and switch when one reaches its limit"},
-		{ID: providerconfig.Rotation, Title: "Rotation", Detail: "Rotate requests across participating accounts"}}
+	choices := []tui.Choice{{ID: providerconfig.Sequential, Title: "Sequential", Detail: "Use each account in order until it reaches its limit"},
+		{ID: providerconfig.Rotation, Title: "Rotation", Detail: "Spread sessions across the accounts in rotation"}}
 	for _, account := range entry.GetAccounts() {
-		choices = append(choices, tui.Choice{ID: account.GetName(), Title: account.GetTitle(), Detail: "Every request goes to this account"})
+		choices = append(choices, tui.Choice{ID: account.GetName(), Title: account.GetTitle(), Detail: account.GetState()})
 	}
-	return p.kit.PickFrom(p.hub, "Account used", []string{"Which account requests to " + entry.GetDisplayName() + " are made with."}, "choose", choices,
-		current, func(choice tui.Choice) tea.Cmd {
-			p.hub.Busy("Saving...")
-			return tui.Call(p.hub, func() (*providerv1.UseAccountResponse, error) {
-				return p.service.UseAccount(p.kit.Env.Ctx, &providerv1.UseAccountRequest{Profile: p.profile, Provider: entry.GetName(), Account: choice.ID})
-			}, func(*providerv1.UseAccountResponse) tea.Cmd {
-				return tea.Batch(p.hub.Done("Account used is now "+choice.Title+"."), p.load(entry.GetName()), p.options.Load(nil))
-			})
+	title := cmp.Or(p.settingOf(entry, optionUsed).GetTitle(), "Account")
+	return p.kit.PickFrom(p.hub, title, nil, "choose", choices, current, func(choice tui.Choice) tea.Cmd {
+		p.hub.Busy("Saving...")
+		return tui.Call(p.hub, func() (*providerv1.UseAccountResponse, error) {
+			return p.service.UseAccount(p.kit.Env.Ctx, &providerv1.UseAccountRequest{Profile: p.profile, Provider: entry.GetName(), Account: choice.ID})
+		}, func(*providerv1.UseAccountResponse) tea.Cmd {
+			return tea.Batch(p.hub.Done(title+" is now "+choice.Title+"."), p.load(entry.GetName()), p.options.Load(nil))
 		})
+	})
 }
 
 // Picks one of the values of a choice of the provider, saved through the server
@@ -751,7 +769,7 @@ func (p *providers) pickChoice(entry *providerv1.Provider, setting *configv1.Set
 
 // Asks before an account is removed, then removes it and says what was cleared with it
 func (p *providers) removeAccount(l *cards.List, entry *providerv1.Provider, account *providerv1.Account) tea.Cmd {
-	text := "Remove the account " + account.GetTitle() + "? Every setting and session that names it is cleared."
+	text := "Remove the account " + account.GetTitle() + "? It is cleared from every setting and session that uses it."
 	if len(entry.GetAccounts()) == 1 {
 		text = "Remove the account " + account.GetTitle() + "? " + entry.GetDisplayName() + " then has no accounts."
 	}

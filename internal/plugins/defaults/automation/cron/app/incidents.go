@@ -29,10 +29,10 @@ type incidentsRead struct {
 	failed    []*runnerv1.Attempt
 }
 
-// The incidents of a job on a page, newest activity first, each with its last error, under what the one ledger of the runner keeps of its
-// failed attempts. One picked that is open is acknowledged
+// incidents lists a job's incidents on a page, newest activity first, each with its last error, above the runner's ledger entries for its
+// failed attempts. Picking an open incident acknowledges it
 func (j *jobs) incidents(job *cronv1.Job) tea.Cmd {
-	j.hub.Busy("Reading the incidents of " + job.GetTitle() + "...")
+	j.hub.Busy("Reading incidents for " + job.GetTitle() + "...")
 	return tui.Call(j.hub, func() (incidentsRead, error) {
 		listed, err := j.service.Incidents(j.kit.Env.Ctx, &cronv1.IncidentsRequest{Profile: j.profile, Job: job.GetId()})
 		if err != nil {
@@ -55,16 +55,15 @@ func (j *jobs) incidents(job *cronv1.Job) tea.Cmd {
 		if len(found) == 0 {
 			return j.hub.Done(job.GetTitle() + " has no incidents.")
 		}
-		notes := []string{"Pick an open one to stop telling its failures."}
+		var notes []string
 		if n := len(read.failed); n > 0 {
-			notes = append(notes, "The ledger keeps "+strs.Count(n, "failed attempt")+" of its runs, the last "+
-				render.Relative(read.failed[0].GetClaimed().AsTime())+".")
+			notes = []string{"The ledger has " + strs.Count(n, "failed run") + ". Newest: " + render.Relative(read.failed[0].GetClaimed().AsTime()) + "."}
 		}
 		choices := make([]tui.Choice, len(found))
 		for i, incident := range found {
 			choices[i] = tui.Choice{ID: incident.GetId(), Title: incident.GetId() + " · " + incident.GetState(),
 				Detail: strs.Count(int(incident.GetFailures()), "failure") + ", last " + render.Relative(incident.GetLast().AsTime()) + ": " +
-					strs.Clip(strs.Line(incident.GetError()), 160)}
+					strs.Line(incident.GetError())}
 		}
 		return j.kit.PickFrom(j.hub, job.GetTitle()+" incidents", notes, "Acknowledge", choices, "", func(choice tui.Choice) tea.Cmd {
 			for _, incident := range found {

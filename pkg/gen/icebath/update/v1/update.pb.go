@@ -25,7 +25,7 @@ const (
 // What a program of icebath was built from
 type Build struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// As a person reads it, such as 1.4.2 or 1.4.3-dev.abcdef1, and as the build names it, such as v1.4.2
+	// As a user reads it, such as 1.4.2 or 1.4.3-dev.abcdef1, and as the build names it, such as v1.4.2
 	Shown   string                 `protobuf:"bytes,1,opt,name=shown,proto3" json:"shown,omitempty"`
 	Version string                 `protobuf:"bytes,2,opt,name=version,proto3" json:"version,omitempty"`
 	Commit  string                 `protobuf:"bytes,3,opt,name=commit,proto3" json:"commit,omitempty"`
@@ -149,7 +149,7 @@ type Install struct {
 	Program string                 `protobuf:"bytes,1,opt,name=program,proto3" json:"program,omitempty"`
 	// script, homebrew, dpkg, image, checkout, pinned, ... and empty for a program nothing placed
 	Method string `protobuf:"bytes,2,opt,name=method,proto3" json:"method,omitempty"`
-	// Who owns the program when icebath does not, as a person names them
+	// Who owns the program when icebath does not, as a user names them
 	Steward string `protobuf:"bytes,3,opt,name=steward,proto3" json:"steward,omitempty"`
 	// Source checkout it was built in, empty for none
 	Checkout string `protobuf:"bytes,4,opt,name=checkout,proto3" json:"checkout,omitempty"`
@@ -465,7 +465,7 @@ func (x *Step) GetAt() *timestamppb.Timestamp {
 	return nil
 }
 
-// Something an update owes after its change, or what the person has to do
+// Something an update owes after its change, or what the user has to do
 type Followup struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Step          string                 `protobuf:"bytes,1,opt,name=step,proto3" json:"step,omitempty"`
@@ -543,7 +543,7 @@ type Process struct {
 	Profile string `protobuf:"bytes,3,opt,name=profile,proto3" json:"profile,omitempty"`
 	// Service manager that runs it, in words, empty for none
 	Supervisor string `protobuf:"bytes,4,opt,name=supervisor,proto3" json:"supervisor,omitempty"`
-	// end, notice or spare; how it answered; what came of it
+	// end, notice or spare. How it answered. What came of it
 	Want          string `protobuf:"bytes,5,opt,name=want,proto3" json:"want,omitempty"`
 	Answer        string `protobuf:"bytes,6,opt,name=answer,proto3" json:"answer,omitempty"`
 	Outcome       string `protobuf:"bytes,7,opt,name=outcome,proto3" json:"outcome,omitempty"`
@@ -1136,7 +1136,7 @@ type Options struct {
 	// Channel, or branch, for this update alone
 	Channel string `protobuf:"bytes,1,opt,name=channel,proto3" json:"channel,omitempty"`
 	Branch  string `protobuf:"bytes,2,opt,name=branch,proto3" json:"branch,omitempty"`
-	// off, snapshot or full; empty for what the settings of backups say
+	// off, snapshot or full. Empty for what the settings of backups say
 	Backup string `protobuf:"bytes,3,opt,name=backup,proto3" json:"backup,omitempty"`
 	// Go ahead without asking first
 	Yes bool `protobuf:"varint,4,opt,name=yes,proto3" json:"yes,omitempty"`
@@ -1146,7 +1146,7 @@ type Options struct {
 	SwitchBranch bool `protobuf:"varint,6,opt,name=switch_branch,json=switchBranch,proto3" json:"switch_branch,omitempty"`
 	// Changes set aside in a checkout stay set aside
 	KeepStash bool `protobuf:"varint,7,opt,name=keep_stash,json=keepStash,proto3" json:"keep_stash,omitempty"`
-	// How it was asked for, such as screen; empty for a program over the service
+	// How it was asked for, such as screen. Empty for a program over the service
 	By            string `protobuf:"bytes,8,opt,name=by,proto3" json:"by,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1544,7 +1544,7 @@ type ApplyResponse_Status struct {
 }
 
 type ApplyResponse_Question struct {
-	// What the person must agree to before the update goes ahead, which Apply again with yes gives
+	// What the user must agree to before the update goes ahead, which Apply again with yes gives
 	Question string `protobuf:"bytes,3,opt,name=question,proto3,oneof"`
 }
 
@@ -1767,7 +1767,7 @@ func (x *Channel) GetCurrent() bool {
 type ChannelsResponse struct {
 	state    protoimpl.MessageState `protogen:"open.v1"`
 	Channels []*Channel             `protobuf:"bytes,1,rep,name=channels,proto3" json:"channels,omitempty"`
-	// Why the channel archive could not be read, its channels left out; empty when it was
+	// Why the channel archive could not be read, its channels left out. Empty when it was
 	Problem       string `protobuf:"bytes,2,opt,name=problem,proto3" json:"problem,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

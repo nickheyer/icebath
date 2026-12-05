@@ -17,17 +17,19 @@ func Register(registry *uninstall.Registry, pk *packages.Packages) {
 	registry.Register(left{packages: pk})
 }
 
-// The ways the computer use driver icebath's package manager installed starts on its own: systemd user units, XDG autostart entries and
-// the Windows logon task, which would start a program that is gone once the program goes
+// Leftovers returns the ways the computer use driver from icebath's package manager starts automatically: systemd user services, XDG
+// autostart entries and the Windows logon task. Each would start a removed program once the program is removed.
 func (l left) Leftovers(context.Context, *config.Config) []uninstall.Leftover {
 	var out []uninstall.Leftover
 	for _, start := range cua.Autostarts(l.packages.Fetched()) {
-		where := start.Name
-		if start.Path != "" {
-			where = start.Path
+		title, where := "Computer use autostart entry", start.Path
+		switch {
+		case start.Path == "":
+			title, where = "Computer use logon task", start.Name
+		case start.Systemd:
+			title = "Computer use service"
 		}
-		out = append(out, uninstall.Leftover{Title: "Computer use driver started on its own, by a " + start.Kind, Where: where,
-			Part: uninstall.Program, Runs: start.Systemd, Remove: start.Remove})
+		out = append(out, uninstall.Leftover{Title: title, Where: where, Part: uninstall.Program, Runs: start.Systemd, Remove: start.Remove})
 	}
 	return out
 }

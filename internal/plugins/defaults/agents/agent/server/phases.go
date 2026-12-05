@@ -194,9 +194,9 @@ func (r *run) measured(history []*sessionsv1.Message, at transcriptMark) (int, b
 	return tokens, estimated
 }
 
-// Size of the session's context kept from when it was last worked out, given again when the transcript stands where it stood then and the
-// size would rest on the same count: the run holds the count it rested on, and no count is to be taken up from the record, which a dial
-// does only while the run holds none and the record, when it was read, keeps one. False otherwise, or when the store told no mark
+// unmoved returns the context size saved at the last calculation while the transcript mark is unchanged and the size rests on the same
+// usage count. A restoring run without a usage count takes its count from the record, so the saved size is not reused then. An estimated
+// size is not reused when the model's tokenizer is available. It returns false in those cases and when the store did not report a mark.
 func (r *run) unmoved(at transcriptMark, restoring bool) (int, bool, bool) {
 	if !at.known {
 		return 0, false, false

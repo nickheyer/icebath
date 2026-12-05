@@ -21,6 +21,7 @@ import (
 	"connectrpc.com/connect/v2"
 	"github.com/spf13/cast"
 	"go.yaml.in/yaml/v3"
+	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/nickheyer/icebath/v2/internal/app"
 	configapp "github.com/nickheyer/icebath/v2/internal/config/app"
@@ -55,9 +56,10 @@ const (
 	completions   = 50
 )
 
-// What an empty window says while no provider of its profile is ready
-const noProvider = "No provider is ready, so the agent can't answer. Type /providers to connect one."
+// noProvider is the empty window's text while none of the profile's providers is ready.
+const noProvider = "No provider is ready. Connect a provider in /providers."
 
+// chat is a session window: the session's transcript, its docks and its composer.
 type chat struct {
 	desk     *desk
 	kit      *tui.Kit
@@ -73,7 +75,9 @@ type chat struct {
 	timedText string
 	// Number of the window's last turn in front among the windows of the terminal, the last highest (voice.go)
 	frontSeen int
-	// Session whose docks the window reads, moved on as a compression continues the conversation in another. Read off the UI loop
+	// lineage has every session the window's conversation went through as the window followed it, oldest first and the one it shows now
+	// last, and docksOf a copy of it as a []string, which the docks are read for off the UI loop
+	lineage []string
 	docksOf atomic.Value
 	// Folders read off the UI loop for completing paths in the prompt, and the prompt a completion waits on a folder for, empty for none
 	folders   cards.Folders
@@ -103,6 +107,12 @@ type chat struct {
 	title   string
 	// Title asked for with /new before the session is made
 	named string
+	// number is the window's number among this terminal's windows, which names it "Session N" until its session has a title or a first
+	// message. first is the text of the session's first message once the transcript had it, kept for the life of the window, and scanned the
+	// number of transcript entries looked through for it.
+	number  int
+	first   string
+	scanned int
 	// Folder the session worked in as its state last said, empty before its first state
 	folder string
 	// Session the window that this one replaced with /new showed, named with the first message so the session hooks hear of it
@@ -128,8 +138,9 @@ type chat struct {
 	agentsTold bool
 	// Why the agent can't answer in this window yet, by the one test of whether a provider is ready. Empty while it can
 	stranded string
-	// redials counts the tries to watch the session again since its stream last answered.
-	redials int
+	// redials counts the tries to watch the session again since its stream last answered, and dialing counts the streams the window opened,
+	// so a wait to reopen the stream does nothing when another stream opened in the meantime.
+	redials, dialing int
 	// How often the window asked for each thing it reads off the UI loop, so an answer a later asking overtook is dropped as it comes: the
 	// marks its empty prompt names, what it shows of its profile, whether the agent can answer and whether a new window shows the splash
 	asked struct{ hint, profile, ready, splash int }
@@ -145,15 +156,17 @@ type chat struct {
 	// Set while an edit rewinds the session, whose taken back text is not put back in the prompt
 	quiet bool
 
-	log      transcript
-	folds    map[string]bool
-	expanded bool
+	log   transcript
+	folds map[string]bool
+	// keptFiles has each file that keeps a tool's full output, read once a fold over it opened, by its path
+	keptFiles map[string]*keptFile
+	expanded  bool
 	// The pastes of the messages the user sent show open, as the paste key over a prompt with no chip turns them (pastes.go)
 	pastesOpen bool
 	thinking   string
 	// Markdown of each text the transcript shows as drawn at the width and look in use, and the drawing of the whole of it that read each
 	// last, so a rewind lets go of what it took away
-	rendered map[string]*markdownLines
+	rendered map[markdownOf]*markdownLines
 	markGen  int
 	// Rows of the transcript as drawn, each part drawn again only once what it shows changed
 	painted painting
@@ -175,14 +188,28 @@ type chat struct {
 	follow    bool
 	prompt    int
 	// Scrollbar beside the transcript as last drawn, its column with what it was drawn for, the first column it takes, 0 while the
-	// transcript is too narrow for one, and one past the row of its thumb held through a drag, 0 between drags
+	// transcript is too narrow for one, and its grip, which holds its thumb through a drag and lights the part under the pointer
 	bar      cards.Scrollbar
 	barDrawn barDrawing
 	barX     int
-	held     int
+	grip     render.Grip
+	// wide is the number of columns that the transcript and its rail took in the last drawing, short of the boxes beside it. bandAt is the
+	// window row where the plugins' band under the transcript starts. aroundHeld is the region around the transcript with the ambient that
+	// has a drag, and it is empty between drags.
+	wide       int
+	bandAt     int
+	aroundHeld string
+	// popAt is the window row that shows the completion popup's first visible row, popCut the number of popup rows cut off above it, and
+	// popShown the number of popup rows shown, 0 while no popup shows.
+	popAt, popCut, popShown int
+	// selecting is true while the mouse button pressed on the prompt's text stays down, so the drag selects text in the prompt.
+	selecting bool
 	// What the docks show of the session and whether they are folded to a line, whether a reply runs as the docks are read, and the
 	// nudge that reads them at once
-	docked []toolsapp.Docked
+	docked []dockedNow
+	// panes has each dock's scrolling by the dock's key, and laid the panes laid in the last drawing, in their order from the top
+	panes map[string]*dockPane
+	laid  []*dockPane
 	// Rows above the transcript that what plugins show there takes
 	above   int
 	folded  bool
@@ -191,8 +218,10 @@ type chat struct {
 	// What plugins show beside the transcript, as last drawn, and what happened last in the session, which what reacts to the window reads
 	flanked flanking
 	did     doings
-	// Subagents the session's turn runs and the spawn trees that finished, which /agents and /replay show
-	spawn spawnState
+	// Subagents the session's turn runs and the spawn trees that finished, which /agents and /replay show, and whether the ticker that keeps
+	// their running times current runs (ticking)
+	spawn    spawnState
+	counting bool
 	// Spawn tree screen while it is open, repainted as events come
 	tree *spawnScreen
 	// How delegation stands for the session, its caps and its pause, which the status line measures the fan-out against. Read as a fan-out
@@ -211,6 +240,8 @@ type chat struct {
 	factsSaid saidFacts
 	accounts  int32
 	counted   string
+	// inside is where the window's facts sit, on its top edge or in its content, and their rows there (display.go)
+	inside factsInside
 	// Page of the queued messages while it is open, kept to the queue as it changes
 	board *queueBoard
 	// What the window waits on that it started itself, oldest first, each said beside a turning spinner at the foot of the transcript and on
@@ -263,6 +294,13 @@ type watched struct {
 	replay   bool
 }
 
+// openingQuiet is the pause that ends a stream's opening, and openingMost is the time after the opening's first event when the opening is
+// passed on even while events keep coming, such as a running reply's words.
+const (
+	openingQuiet = 120 * time.Millisecond
+	openingMost  = 2 * time.Second
+)
+
 // Events of one stream of the session that the UI loop has not taken in yet, gathered as they come, and how the stream ended once it did;
 // handed to the loop at most once a frame. The end of the wait the window shows until the stream answers is the loop's alone
 type inbox struct {
@@ -273,12 +311,33 @@ type inbox struct {
 	err    error
 	// Ends the wait the window shows until the stream's first events come, nil once it ended
 	reading func()
+	// opening is true until the stream's opening was handed over. The server sends the opening's events back to back, so the inbox keeps
+	// them until the stream pauses for openingQuiet, or for openingMost after the first event, and hands them over as one batch. The window
+	// then never shows a half-read session with its transcript, approvals or reply missing for a frame (I3). settle is the timer that hands
+	// the opening over, and began is the first event's arrival.
+	opening bool
+	settle  *time.Timer
+	began   time.Time
+	// cut is true when the opening was passed on at openingMost while events still came, so part of the opening may follow it
+	cut bool
 }
 
-// Keeps an event of the stream, the loop handed what was kept a frame after the first of it
+// keep stores a stream event. The loop receives the stored events a frame after the first one, and the opening once it is
+// complete.
 func (b *inbox) keep(event watched, send func()) {
 	b.mu.Lock()
 	b.events = append(b.events, event)
+	if b.opening {
+		switch {
+		case b.settle == nil:
+			b.began = time.Now()
+			b.settle = time.AfterFunc(openingQuiet, func() { b.opened(send) })
+		case time.Since(b.began) < openingMost:
+			b.settle.Reset(openingQuiet)
+		}
+		b.mu.Unlock()
+		return
+	}
 	queue := !b.queued
 	b.queued = true
 	b.mu.Unlock()
@@ -287,10 +346,39 @@ func (b *inbox) keep(event watched, send func()) {
 	}
 }
 
+// opened passes the stream's opening to the loop, once.
+func (b *inbox) opened(send func()) {
+	b.mu.Lock()
+	if !b.opening {
+		b.mu.Unlock()
+		return
+	}
+	b.opening = false
+	b.cut = time.Since(b.began) >= openingMost
+	queue := !b.queued
+	b.queued = true
+	b.mu.Unlock()
+	if queue {
+		send()
+	}
+}
+
+// whole reports whether the stream's opening was passed on complete: the stream paused or ended after it, rather than openingMost passing
+// while its events still came.
+func (b *inbox) whole() bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return !b.cut
+}
+
 // Keeps the end of the stream and the error it ended on, which the loop takes in after every event kept before it, at once when none waits
 func (b *inbox) end(err error, send func()) {
 	b.mu.Lock()
 	b.ended, b.err = true, err
+	b.opening = false
+	if b.settle != nil {
+		b.settle.Stop()
+	}
 	queue := !b.queued
 	b.queued = true
 	b.mu.Unlock()
@@ -328,6 +416,7 @@ var _ interface {
 	wm.Kinded
 	wm.Answerer
 	wm.Grabber
+	wm.Hoverer
 	wm.SheetHolder
 	wm.Animator
 	wm.Waker
@@ -344,7 +433,7 @@ func newChat(desk *desk, key string, session *sessionsv1.Session, profile string
 		wheel:    wheel.New(),
 		key:      key,
 		id:       session.GetId(),
-		// A session continues no other until its store says it does
+		// A session does not continue another session until its store says so
 		conversation: cmp.Or(session.GetConversationId(), session.GetId()),
 		profile:      cmp.Or(session.GetProfile(), profile),
 		title:        session.GetTitle(),
@@ -373,7 +462,7 @@ func newChat(desk *desk, key string, session *sessionsv1.Session, profile string
 
 // Text the empty prompt shows: what typing does, and what a line after the mark of a liner runs in, such as the shell after !, once read
 func (c *chat) hint() string {
-	hint := "Message the agent · / lists commands"
+	hint := "Message the agent · / for commands"
 	for _, said := range c.hinted {
 		hint += " · " + said
 	}
@@ -410,8 +499,64 @@ func (c *chat) readHint() tea.Cmd {
 	})
 }
 
-// Title is the session's title or given name, or empty.
-func (c *chat) Title() string { return cmp.Or(c.title, c.named) }
+// Title returns the window's name for its session (nameWith). It is never empty, so the window's top edge, its bar entry and the
+// terminal's tab always show a name.
+func (c *chat) Title() string { return c.nameWith("") }
+
+// nameWith returns what this terminal calls the window's session (sessionTitle): its title, the title asked for with /new, the title
+// given (the server's title before the window hears it), its first message's first words, or the window's plain name "Session N".
+func (c *chat) nameWith(title string) string {
+	return sessionTitle(cmp.Or(c.title, c.named, title), c.opening(), c.number)
+}
+
+// opening returns the session's first message: the first user message that the transcript shows, in the form the user typed. Once found it
+// stays for the window's lifetime, so a replay, a rewind or a compression never renames the window. Each entry is checked once, so a
+// transcript without a user message costs nothing per frame.
+func (c *chat) opening() string {
+	if c.first != "" {
+		return c.first
+	}
+	entries := c.log.entries
+	if c.scanned > len(entries) {
+		c.scanned = 0
+	}
+	for ; c.scanned < len(entries); c.scanned++ {
+		m := entries[c.scanned].message
+		if m.GetRole() == sessionsv1.Role_ROLE_USER && !m.GetSummary() && !m.GetRemoved() && m.GetDisplay() != "hidden" {
+			if text := strs.Line(cmp.Or(m.GetShown(), m.GetText())); text != "" {
+				c.first = text
+				break
+			}
+		}
+	}
+	return c.first
+}
+
+// live returns the window's session in the server's list format, built from the window's own state, for a session that the server's
+// list leaves out (desk.mine): its marks, holder, family, title, start, profile, model and activity.
+func (c *chat) live() *agentv1.LiveSession {
+	state := c.log.state
+	started := state.GetStarted()
+	if _, known := knownTime(started); !known {
+		started = timestamppb.New(c.tookUp)
+	}
+	return &agentv1.LiveSession{SessionId: c.id, Busy: c.log.busy, Waiting: len(c.log.approvals) > 0 || c.log.questions != nil,
+		Holder: state.GetHolder(), Mine: !c.readOnly(), ParentId: state.GetParentId(), Relation: state.GetRelation(), Title: c.title,
+		Started: started, Profile: c.on(), Model: state.GetModel(), ProviderTitle: state.GetProviderTitle(), Failed: c.failedLast(),
+		Activity: c.log.activity, ConversationId: c.conversation}
+}
+
+// failedLast reports whether the session's last reply failed by the window's stream, while no reply runs.
+func (c *chat) failedLast() bool { return !c.log.busy && c.did.failed.After(c.did.began) }
+
+// knownTime returns a timestamp's moment and whether the timestamp is set. The server sends an unset timestamp when it does not know the
+// moment.
+func knownTime(stamp *timestamppb.Timestamp) (time.Time, bool) {
+	if stamp == nil || stamp.GetSeconds() == 0 && stamp.GetNanos() == 0 || !stamp.IsValid() {
+		return time.Time{}, false
+	}
+	return stamp.AsTime(), true
+}
 
 // Profile the session runs on, empty for the terminal's own before the session is made
 func (c *chat) on() string { return c.profile }
@@ -422,6 +567,12 @@ func (c *chat) Key() string {
 		return "session:" + c.conversation
 	}
 	return c.key
+}
+
+// typedHere reports whether a prompt line came from this window's prompt. The prompt stamps each line with the window's key when the line
+// is entered, which is the window's first key until its session exists and the session's key after that.
+func (c *chat) typedHere(session string) bool {
+	return session == c.key || session == c.Key()
 }
 
 func (c *chat) Kind() string        { return "Session" }
@@ -520,16 +671,42 @@ func (c *chat) Answers(action string) bool {
 var readOnlyActions = []string{"session.clone", "session.facts", "session.expand", "session.collapse", "session.thinking", "agent.dock",
 	agentsAction}
 
-// A press on a fold or on the track of the scrollbar takes hold, the drag then moving the thumb rather than sweeping text
+// Grabs reports whether a press on a cell grabs the cell rather than sweeping text, by the window's last drawing: a press on the completion
+// popup, on the prompt's text, which places the cursor and selects text while dragged, on a fold, or on a scrollbar track, which moves the
+// thumb with the drag. The scrollbars are the transcript's bar, each dock's bar, the bar beside the plugins' boxes, and the bars in those
+// boxes.
 func (c *chat) Grabs(x, y int) bool {
+	if c.onPopup(y) || !c.readOnly() && c.composer.Holds(x, y-c.prompt) {
+		return true
+	}
+	if region, rx, ry := c.aroundAt(x, y); region != "" {
+		return c.desk.around.Grabs(region, rx, ry)
+	}
+	if p := c.dockAt(x, y); p != nil {
+		return p.scroll.Grabs(x, y)
+	}
+	if c.flanked.scroll.On(x, y) {
+		return c.flanked.scroll.Grabs(x, y)
+	}
 	y -= c.above
 	switch {
-	case y < 0 || y >= c.shown:
+	case y < 0 || y >= c.shown || x >= c.wide:
 		return false
-	case c.barX > 0 && x >= c.barX:
+	case c.onBar(x):
 		return c.bar.OnTrack(y)
 	}
 	return c.top+y < len(c.lines) && c.lines[c.top+y].fold != ""
+}
+
+// onBar reports whether the column x lies on the transcript's rail in the last drawing, which ends where the boxes beside the transcript
+// start.
+func (c *chat) onBar(x int) bool {
+	return c.barX > 0 && x >= c.barX && x < c.barX+space.Rail
+}
+
+// onPopup reports whether a window row showed a completion popup row in the window's last drawing.
+func (c *chat) onPopup(y int) bool {
+	return c.popShown > 0 && y >= c.popAt && y < c.popAt+c.popShown
 }
 
 // A window holds the window now: the desk knows it from here on, and it reads what it shows
@@ -871,11 +1048,19 @@ func (c *chat) Update(msg tea.Msg) (wm.Card, tea.Cmd) {
 		if !msg.Focused {
 			return c, c.composer.SetFocus(false)
 		}
+		was := c.desk.front
 		c.unseen, c.desk.front = false, c
 		delete(c.desk.fresh, c.id)
 		c.desk.terminal()
 		c.desk.restatus()
 		cmds := []tea.Cmd{c.composer.SetFocus(true), c.desk.voice.focused(c), c.relocated(), c.desk.remember(c)}
+		// While the facts sit on the bar, the focused window shows the facts that the bar leaves out, so both windows draw their facts again
+		if was != c && c.desk.display.at == toggle.StatusTop {
+			cmds = append(cmds, c.factsChanged())
+			if was != nil {
+				cmds = append(cmds, was.factsChanged())
+			}
+		}
 		if c.stranded != "" {
 			cmds = append(cmds, c.check())
 		}
@@ -904,6 +1089,40 @@ func (c *chat) Update(msg tea.Msg) (wm.Card, tea.Cmd) {
 		c.pathsFrom = ""
 		return c, nil
 	case tea.MouseWheelMsg:
+		// A turn over the completion popup moves its highlight
+		if c.onPopup(msg.Y) && (msg.Button == tea.MouseWheelUp || msg.Button == tea.MouseWheelDown) {
+			step := 1
+			if msg.Button == tea.MouseWheelUp {
+				step = -1
+			}
+			if cmd, took := c.composer.PopupWheel(step); took {
+				return c, cmd
+			}
+		}
+		// A turn over the prompt scrolls its rows while it has more than it shows
+		if step := wheelStep(msg.Button); step != 0 && !c.readOnly() && msg.Y >= c.prompt && c.composer.Wheel(msg.X, msg.Y-c.prompt, step) {
+			return c, nil
+		}
+		// A turn over what plugins show around the transcript goes to it, and a turn over a dock or over the boxes beside the transcript
+		// scrolls them a row
+		if c.aroundMouse(msg) {
+			return c, nil
+		}
+		var under *toolsapp.Scroller
+		if p := c.dockAt(msg.X, msg.Y); p != nil {
+			under = &p.scroll
+		} else if c.flanked.scroll.On(msg.X, msg.Y) {
+			under = &c.flanked.scroll
+		}
+		if under != nil {
+			switch msg.Button {
+			case tea.MouseWheelUp:
+				under.Scroll(-1)
+			case tea.MouseWheelDown:
+				under.Scroll(1)
+			}
+			return c, nil
+		}
 		// As far as Scroll speed and how fast the wheel turns say, a row a frame with a modifier held
 		fine := msg.Mod&(tea.ModCtrl|tea.ModShift|tea.ModAlt) != 0
 		switch msg.Button {
@@ -914,24 +1133,72 @@ func (c *chat) Update(msg tea.Msg) (wm.Card, tea.Cmd) {
 		}
 	case tea.MouseClickMsg:
 		switch y := msg.Y - c.above; {
-		case msg.Button == tea.MouseLeft && !c.readOnly() && msg.Y >= c.prompt:
-			// The send button on the prompt's first row sends, or stops the reply while nothing is typed
+		case msg.Button != tea.MouseLeft:
+		case c.onPopup(msg.Y):
+			// A click on the popup picks the row under it, and never reaches the transcript the popup covers
+			before := c.composer.Value()
+			cmd, _ := c.composer.PopupClick(msg.X, msg.Y-c.popAt+c.popCut)
+			if c.composer.Value() != before {
+				return c, tea.Batch(cmd, c.complete(), c.mention())
+			}
+			return c, cmd
+		case c.onFacts(msg.Y):
+			// A click on the facts in the window opens every fact, as a click on them on the top edge does
+			return c, c.toggleFacts()
+		case !c.readOnly() && msg.Y >= c.prompt:
+			// The send button on the prompt's first row sends, or stops the reply while nothing is typed. A press on the prompt's text
+			// places the cursor there and starts a selection that the drag extends
 			if cmd, took := c.composer.Click(msg.X, msg.Y-c.prompt); took {
 				return c, cmd
 			}
-		case msg.Button != tea.MouseLeft || y < 0 || y >= c.shown:
-		case c.barX > 0 && msg.X >= c.barX:
+			if c.composer.Holds(msg.X, msg.Y-c.prompt) {
+				c.composer.Press(msg.X, msg.Y-c.prompt)
+				c.selecting = true
+			}
+		case c.aroundMouse(msg):
+		case c.dockAt(msg.X, msg.Y) != nil:
+			// A press on a dock's rail scrolls the dock, and one on its head opens the page that lists all it shows
+			p := c.dockAt(msg.X, msg.Y)
+			if !p.scroll.Press(msg.X, msg.Y) && p.onDockHead(msg.Y) && p.open != nil {
+				return c, p.open()
+			}
+		case c.flanked.scroll.On(msg.X, msg.Y):
+			c.flanked.scroll.Press(msg.X, msg.Y)
+		case y < 0 || y >= c.shown:
+		case c.onBar(msg.X):
 			c.pressBar(y)
 		case c.Grabs(msg.X, msg.Y):
 			c.toggle(c.lines[c.top+y].fold)
 			c.follow = false
 		}
 	case tea.MouseMotionMsg:
-		if c.held > 0 {
-			c.scrollTo(c.bar.DragTo(msg.Y-c.above, c.held-1))
+		switch {
+		case c.aroundMouse(msg):
+		case c.composer.PopupHeld():
+			c.composer.PopupDrag(msg.Y-c.popAt+c.popCut, msg.Button != tea.MouseNone)
+		case c.selecting:
+			c.composer.Drag(msg.X, msg.Y-c.prompt)
+		case c.grip.Holding():
+			if at, held := c.grip.Drag(c.bar, msg.Y-c.above, msg.Button != tea.MouseNone); held {
+				c.scrollTo(at)
+			}
+		default:
+			pressed := msg.Button != tea.MouseNone
+			c.flanked.scroll.Drag(msg.Y, pressed)
+			for _, p := range c.laid {
+				p.scroll.Drag(msg.Y, pressed)
+			}
 		}
 	case tea.MouseReleaseMsg:
-		c.held = 0
+		c.aroundMouse(msg)
+		// The prompt releases a grabbed thumb beside its rows or beside the popup, and ends a selection
+		c.composer.Release()
+		c.grip.Release()
+		c.selecting = false
+		c.flanked.scroll.Release()
+		for _, p := range c.panes {
+			p.scroll.Release()
+		}
 	case tui.ThemeMsg:
 		// What the transcript drew is kept by the look it was drawn in, so it draws again in the one worn now on its own
 		c.composer.SetTheme(c.kit.Env.Theme)
@@ -963,11 +1230,11 @@ func (c *chat) Update(msg tea.Msg) (wm.Card, tea.Cmd) {
 	case cards.SubmitMsg:
 		// A message for a session this window may not write, such as one spoken or sent from a list, is not sent, and the window says who
 		// runs the session
-		if msg.Session == c.key && c.readOnly() {
+		if c.typedHere(msg.Session) && c.readOnly() {
 			c.log.note(c.runBy())
 			return c, c.kit.WM.Touch(c)
 		}
-		if msg.Session == c.key {
+		if c.typedHere(msg.Session) {
 			// The images of the line go with the message it sends, and with no later one
 			c.images, c.typedAs = mediaOf(msg.Attachments), msg.Shown
 			cmd := c.submit(msg.Text)
@@ -1164,33 +1431,81 @@ func (c *chat) scrollTo(top int) {
 	c.follow = c.top == last
 }
 
-// Pages for a click on a cap of the scrollbar, and takes hold of its thumb for one on its track, the transcript moving to where it is
+// pressBar pages for a press on a scrollbar cap and grabs the thumb for a press on the track. A press beside the thumb moves the thumb
+// under the pointer.
 func (c *chat) pressBar(y int) {
 	page := max(c.shown-2, 1)
-	switch hit, _ := c.bar.Hit(y); hit {
+	switch hit, at := c.grip.Press(c.bar, y); hit {
 	case cards.ScrollPageUp:
 		c.scroll(-page)
 	case cards.ScrollPageDown:
 		c.scroll(page)
 	case cards.ScrollJump:
-		c.held = c.bar.Grab(y) + 1
-		c.scrollTo(c.bar.DragTo(y, c.held-1))
+		c.scrollTo(at)
 	}
 }
 
+// Hover lights the scrollbar part under the pointer on the transcript's bar, a dock's bar, the bar beside the plugins' boxes, a bar in
+// those boxes, the prompt's bar or the popup's bar. It reports whether a lit part changed, which is the only case in which the window is
+// drawn again.
+func (c *chat) Hover(x, y int) bool {
+	row := y - c.above
+	changed := c.grip.Hover(c.bar, row, row >= 0 && row < c.shown && c.onBar(x))
+	if !c.readOnly() {
+		popRow, promptX, promptY := -1, -1, -1
+		switch {
+		case x < 0:
+		case c.onPopup(y):
+			popRow = y - c.popAt + c.popCut
+		case y >= c.prompt:
+			promptX, promptY = x, y-c.prompt
+		}
+		changed = c.composer.PopupHover(x, popRow) || changed
+		changed = c.composer.Hover(promptX, promptY) || changed
+	}
+	for _, p := range c.laid {
+		changed = p.scroll.Hover(x, y) || changed
+	}
+	changed = c.flanked.scroll.Hover(x, y) || changed
+	if c.desk.front == c && !c.desk.around.Empty() {
+		region, rx, ry := c.aroundAt(x, y)
+		changed = c.desk.around.Hover(region, rx, ry) || changed
+	}
+	return changed
+}
+
+// View lays the window out from the top: the band that plugins show above the transcript, then the transcript beside its scrollbar's rail,
+// then the docks, then the composer, each block space.Gap rows apart from the next. The bands and the docks end at the transcript's last
+// text column, short of the rail. The completion popup is painted over the rows above the composer, a gap above it.
 func (c *chat) View(w, h int) string {
-	// A window that may not write its session shows no prompt, nor the row above it
+	// A window that may not write its session has no prompt and no gap above it
 	readOnly := c.readOnly()
 	c.composer.Fit(w)
 	c.composer.SetBusy(c.log.busy)
-	prompt, gap := min(c.composer.Height(), max(h-3, 1)), space.Gap
+	prompt, gap := min(c.composer.Height(), max(h-leastRows, 1)), space.Gap
 	if readOnly {
 		prompt, gap = 0, 0
 	}
-	top, bottom := c.around(w)
-	// The bands are kept as drawn by what shows them, so the rows laid after and over them go into rows of the window's own
+	line := lineWidth(w)
+	top, bottom := c.around(line)
+	// The plugins keep their band rows as drawn, so the window lays its own rows after them in a fresh slice
 	top, bottom = slices.Clip(top), slices.Clip(bottom)
-	dock := append(bottom, c.dock(w, h)...)
+	if len(top) > 0 {
+		top = append(top, make([]string, space.Gap)...)
+	}
+	docks := c.dock(w, h)
+	dock := stacked(bottom, docks)
+	docksEnd := len(dock)
+	// The facts that do not fit on the top edge are the last block above the prompt, on the rows they keep at this width
+	factsAt := -1
+	facts := c.factsBlock(w)
+	if len(facts) > 0 {
+		if len(dock) > 0 {
+			dock = append(dock, make([]string, space.Gap)...)
+		}
+		factsAt = len(dock)
+		dock = append(dock, facts...)
+	}
 	// The docks are a block apart from the transcript above them
 	if len(dock) > 0 {
 		dock = append(make([]string, space.Gap), dock...)
@@ -1198,9 +1513,16 @@ func (c *chat) View(w, h int) string {
 	c.rows = max(h-prompt-gap-len(dock)-len(top), 1)
 	c.above = len(top)
 	c.prompt = c.above + c.rows + len(dock) + gap
+	c.placeDocks(c.above + c.rows + space.Gap + docksEnd - len(docks))
+	c.inside.at, c.inside.shown = -1, 0
+	if factsAt >= 0 {
+		c.inside.at, c.inside.shown = c.above+c.rows+space.Gap+factsAt, len(facts)
+	}
+	c.bandAt = c.above + c.rows + space.Gap
 	// What plugins show beside the transcript takes a gutter at its right or a band under it, the transcript keeping the rest
 	c.flank(w, c.rows)
 	wide, tall := w-c.flanked.gutter, c.rows-c.flanked.band
+	c.wide = wide
 	// The visible sheet covers the bottom of the transcript, and the transcript keeps its last rows visible above the sheet
 	c.shown = max(tall-c.kit.WM.SheetRows(c, w, h), 1)
 	c.intro.drawn = false
@@ -1232,25 +1554,79 @@ func (c *chat) View(w, h int) string {
 		c.barX = inner
 		t := c.kit.Env.Theme
 		for i, cell := range c.gutter(t) {
-			body[i] = render.Fit(body[i], inner+space.Rail-1, t) + cell
+			body[i] = railed(body[i], inner, cell)
 		}
+	} else {
+		// A transcript without a rail has no thumb to hold or light
+		c.grip.Drop()
 	}
 	body = c.besides(body, wide, tall)
+	rows := append(append(top, body...), dock...)
+	c.popShown = 0
 	if readOnly {
-		return strings.Join(append(append(top, body...), dock...), "\n")
+		return strings.Join(rows, "\n")
 	}
-	above := cards.OverlayPopup(append(append(append(top, body...), dock...), ""), c.composer.Popup(w))
-	return strings.Join(append(above, c.composer.View(w, prompt)), "\n")
+	if popup := c.composer.Popup(w, len(rows)); len(popup) > 0 {
+		c.popShown = min(len(popup), len(rows))
+		c.popCut, c.popAt = len(popup)-c.popShown, len(rows)-c.popShown
+		rows = cards.OverlayPopup(rows, popup)
+	}
+	rows = append(rows, make([]string, gap)...)
+	return strings.Join(append(rows, c.composer.View(w, prompt)), "\n")
+}
+
+// wheelStep returns the rows that a wheel button scrolls: -1 up, 1 down, and 0 when the wheel turns sideways.
+func wheelStep(button tea.MouseButton) int {
+	switch button {
+	case tea.MouseWheelUp:
+		return -1
+	case tea.MouseWheelDown:
+		return 1
+	}
+	return 0
+}
+
+// leastRows is the number of rows the composer leaves at least for the rest of a window.
+const leastRows = 3
+
+// lineWidth returns the columns from the mark column to the last text column in a pane w columns wide: the pane less the scrollbar's rail
+// in a pane wide enough for a scrollbar, and the full pane in a narrower pane, the same way the transcript lays itself out.
+func lineWidth(w int) int {
+	if w >= cards.ScrollbarWidth {
+		return w - space.Rail
+	}
+	return w
+}
+
+// railed returns a scrollbar pane's row: its text in the inner columns up to the last text column, the rail's blank columns, then the bar's
+// cell. The blank is written on its own, so no text ever reaches the bar.
+func railed(row string, inner int, cell string) string {
+	return render.Fit(row, inner) + strings.Repeat(" ", space.Rail-render.BarWidth) + cell
+}
+
+// stacked joins blocks of rows, each space.Gap rows apart from the next, leaving out an empty block.
+func stacked(blocks ...[]string) []string {
+	var rows []string
+	for _, block := range blocks {
+		if len(block) == 0 {
+			continue
+		}
+		if len(rows) > 0 {
+			rows = append(rows, make([]string, space.Gap)...)
+		}
+		rows = append(rows, block...)
+	}
+	return rows
 }
 
 // Column of the scrollbar beside the rows of the transcript in view, its turns ticked along the track: drawn again only once where the
 // transcript stands, how long it is, its turns, the look or the paging keys changed
 func (c *chat) gutter(t theme.Theme) []string {
 	km := c.kit.Env.Keys
-	c.bar = cards.Scrollbar{Height: c.shown, Total: len(c.lines), Offset: c.top, Visible: c.shown, Marks: c.painted.view.turns,
-		Up: km.First("session.scroll.up"), Down: km.First("session.scroll.down")}
+	c.bar = c.grip.On(cards.Scrollbar{Height: c.shown, Total: len(c.lines), Offset: c.top, Visible: c.shown, Marks: c.painted.view.turns,
+		Up: km.First("session.scroll.up"), Down: km.First("session.scroll.down")})
 	now := barDrawing{barAt: barAt{height: c.shown, total: len(c.lines), offset: c.top, laid: c.painted.laid, look: t.ID(), up: c.bar.Up,
-		down: c.bar.Down}}
+		down: c.bar.Down, lit: c.bar.Lit()}}
 	if kept := c.barDrawn; kept.column != nil && kept.barAt == now.barAt {
 		return kept.column
 	}
@@ -1259,11 +1635,13 @@ func (c *chat) gutter(t theme.Theme) []string {
 	return now.column
 }
 
-// What the column of the scrollbar was drawn for
+// barAt keys the scrollbar's last drawn column: its size, the transcript's length, the first visible row, the layout that gave the turn
+// ticks, the look, the paging chords and the part lit under the pointer.
 type barAt struct {
 	height, total, offset, laid int
 	look                        theme.ID
 	up, down                    string
+	lit                         render.ScrollPart
 }
 
 // Column of the scrollbar as last drawn, with what it was drawn for
@@ -1510,11 +1888,12 @@ func (c *chat) watch(reading string) tea.Cmd {
 	}
 	ctx, stop := context.WithCancel(c.kit.Env.Ctx)
 	c.stop = stop
+	c.dialing++
 	id, epoch, on := c.id, c.epoch, c.on()
-	c.docksOf.Store(id)
-	go c.docking(ctx, id, on, epoch)
+	c.followed(id)
+	go c.docking(ctx, on, epoch)
 	c.box.answered()
-	box := &inbox{reading: c.await(reading)}
+	box := &inbox{reading: c.await(reading), opening: true}
 	c.box = box
 	// The window alone is drawn again for what the stream brings, however many windows are open
 	send := func() { c.kit.ApplyTo(c, func() tea.Cmd { return c.intake(epoch, box) }) }
@@ -1539,8 +1918,9 @@ func (c *chat) watch(reading string) tea.Cmd {
 	})
 }
 
-// Takes in the events of the stream that came since the last frame, each in turn as it came, then the end of the stream once it ended; the
-// first of them end the wait the window says it is in until the stream answers
+// intake takes in the stream's events since the last frame, in their order, then the stream's end once it ended. The first events end the
+// wait that the window shows until the stream answers. The stream's opening arrives as one batch (inbox.keep), and then the window updates
+// what the opening leaves out (opened).
 func (c *chat) intake(epoch int, box *inbox) tea.Cmd {
 	events, ended, err := box.take()
 	if len(events) > 0 || ended {
@@ -1549,11 +1929,20 @@ func (c *chat) intake(epoch int, box *inbox) tea.Cmd {
 	if len(events) > 0 {
 		c.redials = 0
 	}
-	cmds := make([]tea.Cmd, 0, len(events)+1)
+	cmds := make([]tea.Cmd, 0, len(events)+2)
 	inward := true
+	opening := len(events) > 0 && events[0].replay
+	heardBusy := false
 	for _, event := range events {
-		cmds = append(cmds, c.received(epoch, event.response, event.replay))
+		cmds = append(cmds, c.received(epoch, event.response, event.replay, opening))
 		inward = inward && within(event.response)
+		if _, ok := event.response.GetEvent().(*agentv1.WatchResponse_Busy); ok {
+			heardBusy = true
+		}
+	}
+	if opening && epoch == c.epoch {
+		cmds = append(cmds, c.opened(epoch, heardBusy, box.whole()))
+		inward = false
 	}
 	// An idle session's event may come with a new process, so its docks are read again.
 	if len(events) > 0 && !c.log.busy {
@@ -1581,7 +1970,32 @@ func within(response *agentv1.WatchResponse) bool {
 	return false
 }
 
-func (c *chat) received(epoch int, response *agentv1.WatchResponse, replay bool) tea.Cmd {
+// opened updates the window after its stream's opening, for what the opening leaves out. A reply that ran when the stream last answered
+// and that a complete opening (whole) does not report has ended in the meantime, so the window takes in the reply's end just like a live
+// event. The session's activity besides its reply comes from the server's list. A wait that the window has not called the user for calls
+// now. The subagents are brought up to date with the server (reconcile).
+func (c *chat) opened(epoch int, heardBusy, whole bool) tea.Cmd {
+	var cmds []tea.Cmd
+	// An opening cut short may tell the reply after the batch, so then the server's list decides: a session it does not list or lists as
+	// idle runs no reply
+	live := c.desk.registry.of(c.id)
+	if !heardBusy && c.log.busy && (whole || !live.GetBusy()) {
+		cmds = append(cmds, c.received(epoch, &agentv1.WatchResponse{Event: &agentv1.WatchResponse_Busy{Busy: false}}, false, false))
+	}
+	if live != nil && c.log.busy {
+		c.log.activity = live.GetActivity()
+	}
+	if (len(c.log.approvals) > 0 || c.log.questions != nil) && c.freshWait() {
+		cmds = append(cmds, c.kit.Attend(c.attention(tui.WaitsOnYou, c.desk.works.bellQuestion)))
+	}
+	c.desk.restatus()
+	return tea.Batch(append(cmds, c.reconcile(), c.ticking())...)
+}
+
+// received takes in a single event from the session's stream. replay marks a stream's first event, which restarts the transcript, and
+// opening marks every event in the stream's opening, which reports the session's current state rather than new activity. Opening
+// events never ring a bell, read text aloud, count the reply's tokens or start a reply in the window.
+func (c *chat) received(epoch int, response *agentv1.WatchResponse, replay, opening bool) tea.Cmd {
 	if epoch != c.epoch {
 		return nil
 	}
@@ -1593,8 +2007,9 @@ func (c *chat) received(epoch int, response *agentv1.WatchResponse, replay bool)
 	busy := c.log.busy
 	waited := len(c.log.approvals) > 0 || c.log.questions != nil
 	mine := !c.readOnly()
+	name := c.Title()
 	taken := c.log.apply(response)
-	c.noted(response, replay, busy)
+	c.noted(response, replay || opening, busy)
 	var cmds []tea.Cmd
 	if state := response.GetState(); state != nil {
 		// The window follows its session to the profile the server says it runs on, such as after /profile moved it, and keeps its
@@ -1612,7 +2027,7 @@ func (c *chat) received(epoch int, response *agentv1.WatchResponse, replay bool)
 			c.desk.restatus()
 		}
 	}
-	if !replay {
+	if !replay && !opening {
 		// Voice reads the reply to a message sent from this window aloud as it is written, by its own rule
 		c.desk.voice.reply(c, response, busy, c.log.busy)
 	}
@@ -1622,14 +2037,11 @@ func (c *chat) received(epoch int, response *agentv1.WatchResponse, replay bool)
 	}
 	if title := response.GetTitle(); title != "" && title != c.title {
 		c.title = title
-		if c.desk.front == c {
-			c.desk.terminal()
-		}
 	}
 	// The conversation went on in a new session after its context was compressed: the window stays on the same conversation
 	if next := response.GetContinued(); next != "" && next != c.id {
 		c.id = next
-		c.docksOf.Store(next)
+		c.followed(next)
 		c.rekeyed()
 		cmds = append(cmds, c.desk.remember(c))
 	}
@@ -1637,7 +2049,7 @@ func (c *chat) received(epoch int, response *agentv1.WatchResponse, replay bool)
 		c.quiet, taken = false, ""
 	}
 	// The bells, the tokens of the reply and the hint of the agents view (working.go), and the tip of a long tool (tips.go)
-	cmds = append(cmds, c.worked(response, replay, busy, waited), c.tipLongTool(response, replay))
+	cmds = append(cmds, c.worked(response, replay || opening, busy, waited), c.tipLongTool(response, replay || opening))
 	if response.GetRewind() != nil {
 		c.folds = map[string]bool{}
 	}
@@ -1649,6 +2061,7 @@ func (c *chat) received(epoch int, response *agentv1.WatchResponse, replay bool)
 			cmds = append(cmds, c.saveTree(tree))
 		}
 		c.tree.refresh()
+		cmds = append(cmds, c.ticking())
 	}
 	if event := response.GetExhausted(); event != nil && !replay {
 		cmds = append(cmds, c.exhausted(event))
@@ -1671,8 +2084,14 @@ func (c *chat) received(epoch int, response *agentv1.WatchResponse, replay bool)
 			c.tree.refresh()
 		}
 	}
-	// The terminal's title and status follow what the session in front does
-	if c.desk.front == c && (busy != c.log.busy || waited != (len(c.log.approvals) > 0 || c.log.questions != nil)) {
+	// The bar follows the window's name and whether it waits on the user, and the terminal's title and status follow what the session in
+	// front does
+	waits := len(c.log.approvals) > 0 || c.log.questions != nil
+	named := c.Title() != name
+	if waited != waits || named {
+		c.desk.restatus()
+	}
+	if c.desk.front == c && (busy != c.log.busy || waited != waits || named) {
 		c.desk.terminal()
 	}
 	// A window that may no longer write its session lets go of what it was answering, and of the prompt
@@ -1687,11 +2106,13 @@ func (c *chat) received(epoch int, response *agentv1.WatchResponse, replay bool)
 	return tea.Batch(append(cmds, kept, c.ask(), c.inquire(), c.moved(), c.relocated())...)
 }
 
+// dropped takes in the end of the session's stream and asks for the stream again after a wait. The window keeps every detail it showed
+// while it connects again, and a running reply still shows as running. The next stream's opening reports the session's current state
+// (opened), so after a dropped stream, a server restart or a sleeping computer the same details show again without any user action (I3).
 func (c *chat) dropped(epoch int, err error) tea.Cmd {
 	if epoch != c.epoch {
 		return nil
 	}
-	c.log.idle()
 	// The session is not found: a window of a new session takes this one's place, saying so. A window that never heard of its session on
 	// this connection, such as one reopened on another server, says it is not there rather than deleted
 	if connect.CodeOf(err) == connect.CodeNotFound {
@@ -1709,21 +2130,51 @@ func (c *chat) dropped(epoch int, err error) tea.Cmd {
 		c.box.answered()
 		c.box.reading = c.await(reconnectWords)
 	}
-	// A server that stays away is asked less and less often, from the first wait up to the longest
+	// A server that stays away is asked less and less often, from the first wait up to the longest. A computer that wakes from sleep asks
+	// again at once, from the first wait on
 	wait := min(reconnect<<min(c.redials, 5), reconnectMost)
 	c.redials++
+	dial := c.dialing
 	return tui.Async(func() func() tea.Cmd {
-		select {
-		case <-time.After(wait):
-		case <-c.kit.Env.Ctx.Done():
-		}
+		woke := waitAwake(c.kit.Env.Ctx, wait, time.Second)
 		return func() tea.Cmd {
-			if epoch != c.epoch || c.kit.Env.Ctx.Err() != nil {
+			// A window that connected again meanwhile, such as on a wake, has its stream already
+			if epoch != c.epoch || dial != c.dialing || c.kit.Env.Ctx.Err() != nil {
 				return nil
+			}
+			if woke {
+				c.redials = 0
 			}
 			return c.watch(reconnectWords)
 		}
 	})
+}
+
+// sleptBy is how far the wall clock may run ahead of the time that passed while awake before the wait counts the computer as asleep.
+const sleptBy = 2 * time.Second
+
+// waitAwake waits off the UI loop for the duration, or until the context ends, and returns early and true once the computer woke from
+// sleep in the meantime: the wall clock then ran ahead of the time that passed while the computer was awake. So a window or a list that
+// connects again after a sleep does so one check after the wake rather than at the end of a long wait. It checks every interval.
+func waitAwake(ctx context.Context, wait, every time.Duration) bool {
+	start := time.Now()
+	wall := start.Round(0)
+	tick := time.NewTicker(every)
+	defer tick.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return false
+		case <-tick.C:
+		}
+		passed := time.Since(start)
+		if time.Now().Round(0).Sub(wall)-passed > sleptBy {
+			return true
+		}
+		if passed >= wait {
+			return false
+		}
+	}
 }
 
 // Variables of this shell a new session of the profile takes as its client's, with the name of this machine: the behaviour variables,

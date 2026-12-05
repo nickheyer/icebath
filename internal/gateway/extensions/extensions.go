@@ -75,7 +75,7 @@ func (a answers) chat(ctx context.Context, asker extensions.Asker, aim string) (
 		return place, nil, err
 	}
 	if !allowed(asker.Allowed(word), place) {
-		return place, nil, wire.Denied("%s may not act in %s of %s. Allow it under Allowed in the extension's settings in /extensions.",
+		return place, nil, wire.Denied("%s may not act in %s on %s. Allow it under Allowed in the extension's settings in /extensions.",
 			asker.Title(), placeName(place), place.AppTitle)
 	}
 	return place, can, nil
@@ -187,6 +187,6 @@ func (a answers) lacks(cfg *config.Config, e *extensions.Extension) string {
 	if len(missing) == 0 {
 		return ""
 	}
-	return fmt.Sprintf("%s may act in chats of %s, which this profile has not set up or has turned off.", e.Title(),
+	return fmt.Sprintf("%s may act in chats on %s, which this profile has not set up or has turned off.", e.Title(),
 		strings.Join(missing, ", "))
 }

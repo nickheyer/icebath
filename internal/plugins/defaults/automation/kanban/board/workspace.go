@@ -117,8 +117,8 @@ func (s *Store) worktree(ctx context.Context, cfg *config.Config, task Task) (Wo
 		workdir := strings.TrimSpace(board.Workdir)
 		if workdir == "" {
 			return Workspace{}, fmt.Errorf("The task %s uses a git worktree but has no repository, and the board %s has no default "+
-				"repository. Set one with /kanban boards workdir %s <git repository path>, or point the task at one with /kanban "+
-				"workspace %s worktree:<absolute repository path>.", task.ID, s.slug, s.slug, task.ID)
+				"repository. Set the board's repository with /kanban boards workdir %s <git repository path>, or set the task's repository "+
+				"with /kanban workspace %s worktree:<absolute repository path>.", task.ID, s.slug, s.slug, task.ID)
 		}
 		anchor := fsx.ExpandHome(workdir)
 		if !filepath.IsAbs(anchor) {
@@ -240,7 +240,7 @@ func (s *Store) unmade(ctx context.Context, cfg *config.Config, repo, target, br
 		s.repoGit(ctx, cfg, repo, time.Minute, "worktree", "remove", "--force", target)
 		if fsx.Lexists(target) {
 			if err := os.RemoveAll(target); err != nil {
-				log.Debug().Str("workspace", target).Err(err).Msg("What a failed worktree add left was not wholly removed")
+				log.Debug().Str("workspace", target).Err(err).Msg("A failed worktree's leftover folder could not be fully removed")
 			}
 		}
 	}

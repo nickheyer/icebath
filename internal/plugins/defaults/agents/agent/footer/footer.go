@@ -15,12 +15,6 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
-// Failed edits the footer lists at most, the rest counted
-const listed = 10
-
-// Characters of an error the footer shows of each failed edit
-const previewChars = 180
-
 // What a file was on disk: its version (fsx.Version), which its time, size, file and time of change make. A file changed again within the
 // same tick of its clock may keep it, which leaves its failure in the footer: the user is told of an edit that may have been made good,
 // never left unaware of one that was not
@@ -130,7 +124,8 @@ func Identity(path, folder, home string) string {
 	return path
 }
 
-// One line of a failed result for the footer: the error a JSON result names, otherwise its text, its spaces folded, cut at 180 characters
+// Preview returns one complete line of a failed result for the footer: the error a JSON result gives, otherwise its text, with its spaces
+// folded.
 func Preview(result string) string {
 	text := result
 	if trimmed := strings.TrimSpace(result); strings.HasPrefix(trimmed, "{") {
@@ -143,11 +138,7 @@ func Preview(result string) string {
 			}
 		}
 	}
-	text = strings.Join(strings.Fields(text), " ")
-	if runes := []rune(text); len(runes) > previewChars {
-		text = string(runes[:previewChars-3]) + "..."
-	}
-	return text
+	return strings.Join(strings.Fields(text), " ")
 }
 
 // A path in text that a chat app could take for a file to send: a Unix, home or Windows path to a file with an extension, not already in
@@ -166,8 +157,8 @@ func Neutral(text string) string {
 	return out
 }
 
-// The footer of the failed edits, alpha's words: how many failed despite any wording above, then each file with the tool and its error, ten
-// at most and how many more. Empty when none failed
+// Text returns the failed-edit footer in alpha's words: how many failed despite any wording above, then every file with its tool and full
+// error. It is empty when none failed.
 func Text(failed *Record) string {
 	if failed == nil || failed.Len() == 0 {
 		return ""
@@ -175,7 +166,7 @@ func Text(failed *Record) string {
 	lines := []string{fmt.Sprintf("⚠️ File-mutation verifier: %d file edit(s) FAILED this turn despite any wording above that may suggest "+
 		"otherwise. Run `git status` or `read_file` to confirm what actually landed.", failed.Len())}
 	paths := failed.Paths()
-	for _, path := range paths[:min(len(paths), listed)] {
+	for _, path := range paths {
 		failure, _ := failed.Get(path)
 		tool, preview := failure.Tool, strings.TrimSpace(failure.Preview)
 		if tool == "" {
@@ -185,9 +176,6 @@ func Text(failed *Record) string {
 			preview = "failed"
 		}
 		lines = append(lines, fmt.Sprintf("  • `%s` — [%s] %s", path, tool, preview))
-	}
-	if more := len(paths) - listed; more > 0 {
-		lines = append(lines, fmt.Sprintf("  • ... and %d more", more))
 	}
 	return Neutral(strings.Join(lines, "\n"))
 }

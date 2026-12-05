@@ -96,7 +96,8 @@ type page struct {
 	// Count of the reads asked and the newest one shown, and of the times what was read changed
 	asked, heard, gen int
 	watching          bool
-	reading           bool
+	// reading is the number of the busy note that shows while the user waits for a read, and zero while no one waits
+	reading int
 }
 
 func (p *page) open(argument string) tea.Cmd {
@@ -109,15 +110,6 @@ func (p *page) open(argument string) tea.Cmd {
 		Shared:  []string{trajectoriesContext},
 		Primary: "hub.use",
 		Columns: []render.Column{{}, {}, {}},
-		Banner: func() string {
-			if p.files == nil {
-				return ""
-			}
-			if p.files.GetSaving() {
-				return render.Good(t.Glyphs.Active+" Every session is saved as each reply ends", t)
-			}
-			return render.Dim(t.Glyphs.Hollow+" Sessions are not saved, "+p.kit.Env.Keys.Display("trajectories.save")+" saves them", t)
-		},
 		Rows: func() [][]string {
 			rows := make([][]string, len(p.items))
 			for i, it := range p.items {
@@ -137,12 +129,17 @@ func (p *page) open(argument string) tea.Cmd {
 			}
 			return p.detail(p.items[i])
 		},
+		Facts: func(i int) []render.Fact {
+			if i < 0 || i >= len(p.items) {
+				return nil
+			}
+			return itemFacts(p.items[i])
+		},
 		Empty: func() string {
 			if !p.loaded {
 				return ""
 			}
-			return tui.Waiting(p.loaded, p.err, "No trajectories yet. Press "+p.kit.Env.Keys.Display("trajectories.save")+" to save every "+
-				"session as one, save a session with /save trajectory, or run a batch.")
+			return tui.Waiting(p.loaded, p.err, "No trajectories yet.")
 		},
 		OnFocus: func(*cards.List) tea.Cmd { return p.watch() },
 		Free:    map[string]bool{"hub.add": true, "hub.refresh": true, "trajectories.save": true},
@@ -195,13 +192,12 @@ func (p *page) open(argument string) tea.Cmd {
 					return nil
 				}
 				id := p.items[i].job.GetId()
-				l.Confirm(cards.Question{Text: "Forget the compression " + id + "? What it wrote stays where it is.", Verb: "Forget"},
+				l.Confirm(cards.Question{Text: "Forget the compression " + id + "? Its output files are kept.", Verb: "Forget"},
 					func() tea.Cmd { return p.forget(id) })
 				return nil
 			},
 			"hub.refresh": func(*cards.List, int) tea.Cmd {
-				p.hub.Busy("Reading the trajectories...")
-				p.reading = true
+				p.reading = p.hub.Busy("Reading the trajectories...")
 				return p.load(nil)
 			},
 		},
@@ -209,8 +205,7 @@ func (p *page) open(argument string) tea.Cmd {
 	p.list.ToggleDetail()
 	hub, cmd := p.kit.Show(Screen, p.list)
 	p.hub = hub
-	p.hub.Busy("Reading the trajectories...")
-	p.reading = true
+	p.reading = p.hub.Busy("Reading the trajectories...")
 	var then func() tea.Cmd
 	if argument == argCompress {
 		then = func() tea.Cmd { return p.compress("") }
@@ -265,23 +260,30 @@ func shortPath(path string) string {
 	return strings.Join(parts, "/")
 }
 
+// detail returns the line under the list about a compression that stopped early: why. Every other fact is laid out by itemFacts.
 func (p *page) detail(it item) []string {
-	t := p.kit.Env.Theme
+	if j := it.job; j != nil && j.GetReason() != "" {
+		return []string{render.Warm(strs.Full(j.GetReason()), p.kit.Env.Theme)}
+	}
+	return nil
+}
+
+// itemFacts returns a row's labeled values: a file's path, change time and upload name, or a compression's start, input, output and
+// counts.
+func itemFacts(it item) []render.Fact {
 	if f := it.file; f != nil {
-		return []string{render.Dim("changed "+render.Relative(timeOf(f.GetModified())), t), f.GetPath(),
-			render.Dim("An upload puts it at "+f.GetName()+" in your dataset of trajectories.", t)}
+		return []render.Fact{{Label: "Path", Value: f.GetPath()}, {Label: "Changed", Value: render.Relative(timeOf(f.GetModified()))},
+			{Label: "Uploads as", Value: f.GetName()}}
 	}
 	j := it.job
-	lines := []string{render.Dim("started "+render.Relative(timeOf(j.GetStarted())), t), "From " + j.GetOptions().GetInput()}
+	into := ""
 	if !j.GetOptions().GetDry() {
-		lines = append(lines, "Into "+j.GetOutput())
+		into = j.GetOutput()
 	}
-	lines = append(lines, fmt.Sprintf("%d compressed, %d under the budget, %d failed, %d summaries.", j.GetCompressed(), j.GetSkipped(),
-		j.GetFailed(), j.GetSummaries()))
-	if j.GetReason() != "" {
-		lines = append(lines, render.Warm(strs.Full(j.GetReason()), t))
-	}
-	return lines
+	return []render.Fact{{Label: "Started", Value: render.Relative(timeOf(j.GetStarted()))}, {Label: "From", Value: j.GetOptions().GetInput()},
+		{Label: "Into", Value: into}, {Label: "Compressed", Value: strconv.Itoa(int(j.GetCompressed()))},
+		{Label: "Under the budget", Value: strconv.Itoa(int(j.GetSkipped()))}, {Label: "Failed", Value: strconv.Itoa(int(j.GetFailed()))},
+		{Label: "Summaries", Value: strconv.Itoa(int(j.GetSummaries()))}}
 }
 
 // Reads the files and the compressions again, then runs then. A read that answers after one asked later is dropped
@@ -300,13 +302,12 @@ func (p *page) load(then func() tea.Cmd) tea.Cmd {
 			var cmds []tea.Cmd
 			if at > p.heard {
 				p.heard = at
-				if p.reading {
-					p.reading = false
-					p.hub.Quiet()
-					if err != nil && len(p.items) > 0 {
-						cmds = append(cmds, p.hub.Fail(tui.Reason(err)))
-					}
+				// A failed read raises a toast when the failure is new or the user waits on the read
+				if err != nil && (p.reading != 0 || p.err == nil || tui.Reason(err) != tui.Reason(p.err)) {
+					cmds = append(cmds, p.hub.Fail(tui.Reason(err)))
 				}
+				p.hub.Over(p.reading)
+				p.reading = 0
 				p.loaded, p.err = true, err
 				if err == nil && !same {
 					p.files, p.jobs = readFiles, readJobs
@@ -536,48 +537,56 @@ func (p *page) forget(id string) tea.Cmd {
 	})
 }
 
-// Lines of a compression as its page shows them: how far it got and, once it ended, its metrics
-func metrics(j *trajectoriesv1.Job, t theme.Theme) []string {
+// metrics returns a compression page's lines at width w: its state and progress, then once it ended its metrics, each group a section of
+// kit facts.
+func metrics(j *trajectoriesv1.Job, w int, t theme.Theme) []string {
 	o := j.GetOptions()
-	lines := []string{render.Group("Compression "+j.GetId(), t), stateWords(j.GetState(), t), "From " + o.GetInput()}
-	if !o.GetDry() {
-		lines = append(lines, "Into "+j.GetOutput(), "Summaries by "+cmp.Or(o.GetModel(), "the Trajectory summaries helper model")+".")
-	}
-	lines = append(lines, fmt.Sprintf("%d of %d done: %d compressed, %d under the budget, %d failed, %d took too long; %d going now, %d "+
-		"summaries asked.", j.GetDone(), j.GetTotal(), j.GetCompressed(), j.GetSkipped(), j.GetFailed(), j.GetTimeouts(), j.GetInFlight(),
-		j.GetSummaries()))
+	head := []string{stateWords(j.GetState(), t)}
 	if j.GetReason() != "" {
-		lines = append(lines, render.Warm(strs.Full(j.GetReason()), t))
+		head = append(head, render.Warm(strs.Full(j.GetReason()), t))
 	}
+	into, model := "", ""
+	if !o.GetDry() {
+		into, model = j.GetOutput(), cmp.Or(o.GetModel(), "The Trajectory summaries helper model")
+	}
+	n := func(v int32) string { return strconv.Itoa(int(v)) }
+	run := render.Facts([]render.Fact{{Label: "From", Value: o.GetInput()}, {Label: "Into", Value: into}, {Label: "Summaries by", Value: model},
+		{Label: "Done", Value: fmt.Sprintf("%d of %d", j.GetDone(), j.GetTotal())}, {Label: "Compressed", Value: n(j.GetCompressed())},
+		{Label: "Under the budget", Value: n(j.GetSkipped())}, {Label: "Failed", Value: n(j.GetFailed())},
+		{Label: "Took too long", Value: n(j.GetTimeouts())}, {Label: "Running now", Value: n(j.GetInFlight())},
+		{Label: "Summaries asked", Value: n(j.GetSummaries())}, {Label: "Metrics file", Value: j.GetMetricsFile()}}, w, t)
 	m := j.GetMetrics()
 	if m == nil {
-		return lines
+		return render.Blocks(head, run)
 	}
 	percent := func(f float64) string { return strconv.FormatFloat(f*100, 'f', 1, 64) + "%" }
-	lines = append(lines, "", render.Group("Tokens", t),
-		fmt.Sprintf("%s before, %s after, %s saved, %s of what they were.", strs.Thousands(m.GetTokensBefore()),
-			strs.Thousands(m.GetTokensAfter()), strs.Thousands(m.GetTokensSaved()), percent(m.GetRatio())),
-		"", render.Group("Turns", t),
-		fmt.Sprintf("%s before, %s after, %s removed.", strs.Thousands(m.GetTurnsBefore()), strs.Thousands(m.GetTurnsAfter()),
-			strs.Thousands(m.GetTurnsRemoved())),
-		"", render.Group("Trajectories", t),
-		fmt.Sprintf("%d in all: %d compressed, %d under the budget, %d still over it, %d failed.", m.GetTotal(), m.GetCompressed(),
-			m.GetSkipped(), m.GetOverLimit(), m.GetFailed()))
+	section := func(title string, facts ...render.Fact) []string {
+		return render.Section(title, render.Facts(facts, w, t), t)
+	}
+	var compressed []string
 	if m.GetCompressed() > 0 {
-		lines = append(lines, "", render.Group("Compressed", t),
-			fmt.Sprintf("Average: %s tokens kept, %s tokens saved and %s turns removed.", percent(m.GetAverageRatio()),
-				strs.Number(m.GetAverageSaved()), strs.Number(m.GetAverageRemoved())),
-			fmt.Sprintf("Ratios from %s to %s, median %s. Tokens saved from %s to %s, median %s.", percent(m.GetRatioMin()),
-				percent(m.GetRatioMax()), percent(m.GetRatioMedian()), strs.Thousands(m.GetSavedMin()), strs.Thousands(m.GetSavedMax()),
-				strs.Thousands(m.GetSavedMedian())))
+		compressed = section("Compressed",
+			render.Fact{Label: "Tokens kept", Value: percent(m.GetAverageRatio()) + " on average"},
+			render.Fact{Label: "Tokens saved", Value: strs.Number(m.GetAverageSaved()) + " on average"},
+			render.Fact{Label: "Turns removed", Value: strs.Number(m.GetAverageRemoved()) + " on average"},
+			render.Fact{Label: "Ratios", Value: fmt.Sprintf("%s to %s, median %s", percent(m.GetRatioMin()), percent(m.GetRatioMax()),
+				percent(m.GetRatioMedian()))},
+			render.Fact{Label: "Tokens saved range", Value: fmt.Sprintf("%s to %s, median %s", strs.Thousands(m.GetSavedMin()),
+				strs.Thousands(m.GetSavedMax()), strs.Thousands(m.GetSavedMedian()))})
 	}
-	lines = append(lines, "", render.Group("Summaries", t),
-		fmt.Sprintf("%d asked, %d failed, %s came.", m.GetSummaries(), m.GetSummaryErrors(), percent(m.GetSuccessRate())),
-		"Took "+strs.Span(time.Duration(m.GetDurationSeconds()*float64(time.Second)).Round(time.Second))+".")
-	if j.GetMetricsFile() != "" {
-		lines = append(lines, render.Dim("The metrics are in "+j.GetMetricsFile()+".", t))
-	}
-	return lines
+	return render.Blocks(head, run,
+		section("Tokens", render.Fact{Label: "Before", Value: strs.Thousands(m.GetTokensBefore())},
+			render.Fact{Label: "After", Value: strs.Thousands(m.GetTokensAfter())}, render.Fact{Label: "Saved", Value: strs.Thousands(m.GetTokensSaved())},
+			render.Fact{Label: "Ratio", Value: percent(m.GetRatio())}),
+		section("Turns", render.Fact{Label: "Before", Value: strs.Thousands(m.GetTurnsBefore())},
+			render.Fact{Label: "After", Value: strs.Thousands(m.GetTurnsAfter())}, render.Fact{Label: "Removed", Value: strs.Thousands(m.GetTurnsRemoved())}),
+		section("Trajectories", render.Fact{Label: "Total", Value: n(m.GetTotal())}, render.Fact{Label: "Compressed", Value: n(m.GetCompressed())},
+			render.Fact{Label: "Under the budget", Value: n(m.GetSkipped())}, render.Fact{Label: "Still over", Value: n(m.GetOverLimit())},
+			render.Fact{Label: "Failed", Value: n(m.GetFailed())}),
+		compressed,
+		section("Summaries", render.Fact{Label: "Asked", Value: n(m.GetSummaries())}, render.Fact{Label: "Failed", Value: n(m.GetSummaryErrors())},
+			render.Fact{Label: "Succeeded", Value: percent(m.GetSuccessRate())},
+			render.Fact{Label: "Took", Value: strs.Span(time.Duration(m.GetDurationSeconds() * float64(time.Second)).Round(time.Second))}))
 }
 
 // One compression with its metrics, read again while it goes on and the page is shown
@@ -608,11 +617,7 @@ func (p *page) sheet(id string) tea.Cmd {
 			if job == nil {
 				return []string{render.Dim("Reading the compression...", p.kit.Env.Theme)}
 			}
-			var out []string
-			for _, line := range metrics(job, p.kit.Env.Theme) {
-				out = append(out, strings.Split(render.Wrap(line, max(w, 20)), "\n")...)
-			}
-			return out
+			return metrics(job, w, p.kit.Env.Theme)
 		}})
 	return tea.Batch(p.hub.Push(sheet), read())
 }

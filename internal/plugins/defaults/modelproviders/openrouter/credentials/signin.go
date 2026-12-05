@@ -16,8 +16,6 @@ const (
 	authorize = "https://openrouter.ai/auth"
 	keys      = "https://openrouter.ai/api/v1/auth/keys"
 	docs      = "https://openrouter.ai/docs/guides/overview/auth/oauth"
-	// Most of a refusal shown
-	errorLimit = 2048
 )
 
 // Sign-in at OpenRouter that gives the account an API key: the browser sent back to this computer, or the code it shows pasted on a
@@ -80,7 +78,7 @@ func signIn(p *credentials.Prompter) (credentials.Signed, error) {
 			"openrouter_token_exchange_denied", true)
 	case reply.Status >= 400:
 		suffix := ""
-		if detail := reply.Text(errorLimit); detail != "" {
+		if detail := reply.Text(); detail != "" {
 			suffix = " OpenRouter said: " + strs.Sentence(detail)
 		}
 		return credentials.Signed{}, failed(fmt.Sprintf("OpenRouter refused to finish the sign-in, with HTTP status %d.%s", reply.Status, suffix),

@@ -116,8 +116,7 @@ func termuxFindings() []Finding {
 			Detail: resolv, Key: "resolv", Fix: "Install them with pkg install resolv-conf."})
 	}
 	out = append(out, Finding{Status: Note, Text: "Android stops what runs in Termux in the background, the icebath server too", Key: "background",
-		Fix: "Keep the phone awake for Termux with termux-wake-lock, and start the server at boot with Termux:Boot or as a service of " +
-			"termux-services."},
+		Fix: "Keep the phone awake for Termux with termux-wake-lock, and start the server at boot with Termux:Boot or termux-services."},
 		Finding{Status: Note, Text: "Docker sandboxes do not run on Android", Key: "docker",
 			Fix: "Run commands on this phone, over SSH on another computer, or in a sandbox in the cloud such as Daytona, Modal or Vercel."})
 	return out

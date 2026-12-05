@@ -119,7 +119,7 @@ func (x *Checkpoint) GetDeletions() int32 {
 type ListRequest struct {
 	state     protoimpl.MessageState `protogen:"open.v1"`
 	SessionId string                 `protobuf:"bytes,1,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
-	// Profile the session runs on, the one in use when empty; a session of another profile is not found
+	// Profile the session runs on, the one in use when empty. A session of another profile is not found
 	Profile       string `protobuf:"bytes,2,opt,name=profile,proto3" json:"profile,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -254,7 +254,7 @@ type DiffRequest struct {
 	SessionId string                 `protobuf:"bytes,1,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
 	// Number of the snapshot in the listing, counted from one, or its hash
 	Checkpoint string `protobuf:"bytes,2,opt,name=checkpoint,proto3" json:"checkpoint,omitempty"`
-	// Profile the session runs on, the one in use when empty; a session of another profile is not found
+	// Profile the session runs on, the one in use when empty. A session of another profile is not found
 	Profile       string `protobuf:"bytes,3,opt,name=profile,proto3" json:"profile,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -376,11 +376,11 @@ type RestoreRequest struct {
 	SessionId string                 `protobuf:"bytes,1,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
 	// Number of the snapshot in the listing, counted from one, or its hash
 	Checkpoint string `protobuf:"bytes,2,opt,name=checkpoint,proto3" json:"checkpoint,omitempty"`
-	// File of the project to put back alone, relative to it; empty for all of them
+	// File of the project to put back alone, relative to it. Empty for all of them
 	File string `protobuf:"bytes,3,opt,name=file,proto3" json:"file,omitempty"`
 	// Put back the files the user changed since too
 	All bool `protobuf:"varint,4,opt,name=all,proto3" json:"all,omitempty"`
-	// Profile the session runs on, the one in use when empty; a session of another profile is not found
+	// Profile the session runs on, the one in use when empty. A session of another profile is not found
 	Profile       string `protobuf:"bytes,5,opt,name=profile,proto3" json:"profile,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

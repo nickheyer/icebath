@@ -260,7 +260,7 @@ func (r *run) move(ctx context.Context, st *checkoutState) error {
 				return fmt.Errorf("The commits from %s don't merge into %s without conflicts, so the checkout was not changed: %w", target,
 					st.branch, err)
 			}
-			r.step("checkout", true, "Brought the commits of "+target+" into "+st.branch+".")
+			r.step("checkout", true, "Merged the commits from "+target+" into "+st.branch+".")
 			return nil
 		}
 	}
@@ -315,8 +315,7 @@ func (r *run) restore(ctx context.Context, st *checkoutState) error {
 		return nil
 	}
 	if r.opts.KeepStash {
-		r.receipt.ask("changes", "Your changes not committed are set aside in the stash of "+st.root+" as "+st.stash[:7]+": git stash pop "+
-			"puts them back.")
+		r.receipt.ask("changes", "Your uncommitted changes are stashed in "+st.root+" as "+st.stash[:7]+": git stash pop restores them.")
 		return nil
 	}
 	if _, err := gitIn(ctx, st.root, "stash", "pop", "--index", "-q"); err != nil {
@@ -324,9 +323,9 @@ func (r *run) restore(ctx context.Context, st *checkoutState) error {
 		// still holds and which would stop git stash pop from putting the changes back later
 		gitIn(ctx, st.root, "reset", "--hard", "-q")
 		gitIn(ctx, st.root, "clean", "-f", "-d", "-q")
-		r.receipt.ask("changes", "Your changes not committed don't fit the new code, so they stay in the stash of "+st.root+" as "+
-			st.stash[:7]+": put them back with git stash pop and settle the conflicts.")
-		r.say("Your changes not committed don't fit the new code, so they stay in the stash: git stash pop puts them back.")
+		r.receipt.ask("changes", "Your uncommitted changes conflict with the new code, so they stay stashed in "+st.root+" as "+
+			st.stash[:7]+": restore them with git stash pop and resolve the conflicts.")
+		r.say("Your uncommitted changes conflict with the new code, so they stay stashed: git stash pop restores them.")
 		return nil
 	}
 	st.stash = ""
@@ -351,8 +350,7 @@ func (r *run) build(ctx context.Context, root string) (string, error) {
 	if b.Tags != "" {
 		args = append(args, "-tags", b.Tags)
 	}
-	// A build with -trimpath records no linker flags, and the builds of a checkout that have it are the Makefile's, which strip the
-	// debug tables
+	// A -trimpath build does not record linker flags, and a checkout's trimmed builds come from the Makefile, which strips the debug tables
 	flags := b.Flags
 	if flags == "" && b.Trimmed {
 		flags = "-s -w"

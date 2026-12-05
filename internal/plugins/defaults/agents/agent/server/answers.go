@@ -22,7 +22,7 @@ func (a *Agent) Answers() Answers {
 	return Answers{Agent: a}
 }
 
-// Serves no routes of its own, the API's answering through it
+// Routes returns nil: Answers does not serve any routes, and the API answers through it.
 func (Answers) Routes() []api.Route { return nil }
 
 // Answers the approval prompt of the id with one of the choices it takes

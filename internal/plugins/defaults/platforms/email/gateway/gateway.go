@@ -176,8 +176,8 @@ func (m *mailbox) open(ctx context.Context) (*imap, error) {
 	inbox, err := dialIMAP(ctx, host, cfg.GetInt(emailconfig.IMAPPort), cfg.GetString(emailconfig.IMAPSecurity),
 		m.secure(host, cfg.GetBool(emailconfig.IMAPVerify)), m.address, m.password, m.largest())
 	if _, refused := errors.AsType[*refusedLogin](err); refused {
-		return nil, &wire.Fatal{Err: fmt.Errorf("The mail server does not take the password of %s: %v. Put the right one, or an app "+
-			"password, into Password in /settings email.", m.address, err)}
+		return nil, &wire.Fatal{Err: fmt.Errorf("The mail server rejected the password for %s: %v. Set Password in /settings email to "+
+			"the correct password or an app password.", m.address, err)}
 	}
 	if err != nil {
 		return nil, fmt.Errorf("The mail server %s can't be reached: %w. Check Incoming server, its port and its encryption in "+

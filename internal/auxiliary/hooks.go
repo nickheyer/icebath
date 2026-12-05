@@ -11,7 +11,6 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/hooks"
 	"github.com/nickheyer/icebath/v2/internal/provider"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // One attempt of a call as the auxiliary hooks know it, nil when none watches the calls: the route it went on, which its cost is priced by
@@ -85,7 +84,7 @@ func (c *Client) postCall(ctx context.Context, w *watched, call *provider.Reques
 	event := hooks.AuxResponse{Auxiliary: w.base, Finished: float64(ended.UnixNano()) / 1e9, Duration: max(ended.Sub(w.started).Seconds(), 0)}
 	if err != nil {
 		kind := failureType(err)
-		event.Error, event.ErrorType = hooks.Optional(strs.Head(kind+": "+err.Error(), 2000)), &kind
+		event.Error, event.ErrorType = hooks.Optional(kind+": "+err.Error()), &kind
 	} else if response != nil {
 		message := response.Message
 		event.Finish, event.Answering = hooks.Optional(response.FinishReason), hooks.Optional(cmp.Or(response.Model, call.Model))

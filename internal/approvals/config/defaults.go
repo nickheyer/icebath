@@ -24,7 +24,7 @@ func Register(cfg *config.Config, transports func(values *config.Config) []confi
 	cfg.Register(config.Sections{{
 		Key:   Key,
 		Title: "Approvals",
-		About: "When the agent must ask before it runs a command",
+		About: "Allowed, blocked and risky commands",
 		Group: config.GroupSafety,
 		Order: 10,
 		Settings: []config.Setting{

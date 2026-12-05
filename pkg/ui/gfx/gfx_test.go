@@ -540,8 +540,8 @@ func TestKittyBytes(t *testing.T) {
 	if got, ok := idOf(&cells[0]); !ok || got != uint32(id)&0xffffff || pictured != 3 {
 		t.Fatalf("placeholder cells name %d, want %d, %d of them, want 3", got, id, pictured)
 	}
-	if spots := kit.Spots(linesOf(rows, 0, 0, 6, 1)); len(spots) != 0 {
-		t.Fatalf("kitty cells placed by position: %v", spots)
+	if placed := kit.Pictures(kit.Scan(linesOf(rows, 0, 0, 6, 1))).Placed; len(placed) != 0 {
+		t.Fatalf("kitty cells placed by position: %v", placed)
 	}
 	kit.Release()
 	if !strings.Contains(out.String(), "\x1b_Ga=d,d=I,i="+keys["i"]+",q=2\x1b\\") {
@@ -549,8 +549,8 @@ func TestKittyBytes(t *testing.T) {
 	}
 }
 
-// Sixel's bytes: alpha's images that cover the box at the native cell size from the cursor, beside which the cursor stays. The palette of a
-// picture's own colors and its bands. Tiles no larger than the largest image the terminal takes
+// TestSixelBytes checks Sixel's bytes: alpha's images that cover the box at the native cell size from the cursor, with the cursor staying
+// beside them, a palette from the picture's own colors and its bands, and tiles at most as large as the largest image the terminal accepts
 func TestSixelBytes(t *testing.T) {
 	term, c := sixelTerm(0, 0, 0)
 	s := term.NewSurface(term.Protocol())
@@ -640,8 +640,8 @@ func TestITermBytes(t *testing.T) {
 	}
 }
 
-// A picture drawn by position: its rows are blank cells marked for it, found back where the frame shows them whole, and placed there; a
-// cell anything covers keeps it from being placed
+// A picture drawn by position: its rows are blank cells marked for it, found back where the frame shows them and drawn there in whole
+// bands of sixel. A cell that anything covers keeps sixel from drawing it
 func TestThePictureIsPlacedWhereItsCellsSurvived(t *testing.T) {
 	term, _ := sixelTerm(0, 0, 0)
 	out := &lockedBuffer{}
@@ -654,17 +654,16 @@ func TestThePictureIsPlacedWhereItsCellsSurvived(t *testing.T) {
 		t.Fatalf("%d rows, ready %v", len(rows), ready)
 	}
 	lines := linesOf(rows, 2, 1, 12, 3)
-	spots := term.Spots(lines)
-	if len(spots) != 1 || spots[0].X != 2 || spots[0].Y != 1 || spots[0].Cols != 3 || spots[0].Rows != 1 {
-		t.Fatalf("spots %+v", spots)
+	placed := term.Pictures(term.Scan(lines)).Placed
+	if len(placed) != 1 || placed[0].X != 2 || placed[0].Y != 1 || placed[0].W != 3 || placed[0].H != 1 {
+		t.Fatalf("placed %+v", placed)
 	}
-	term.Place(spots[0])
-	if !strings.Contains(out.String(), "\x1b[2;3H\x1bP0;1;q\"1;1;30;20") {
-		t.Fatalf("placed %q", out.String())
+	if drawn := string(placed[0].Draw(nil)); !strings.Contains(drawn, "\x1b[2;3H\x1bP0;1;q\"1;1;30;18") {
+		t.Fatalf("drawn %q", drawn)
 	}
 	lines[1][3] = uv.Cell{Content: "x", Width: 1}
-	if spots := term.Spots(lines); len(spots) != 0 {
-		t.Fatalf("a covered picture is placed at %+v", spots)
+	if placed := term.Pictures(term.Scan(lines)).Placed; len(placed) != 0 {
+		t.Fatalf("a covered picture is placed at %+v", placed)
 	}
 	blocks := term.Picture(pngOf(t, 30, 20, color.NRGBA{B: 180, A: 255}))
 	blocks.Draw(ModeBlocks)

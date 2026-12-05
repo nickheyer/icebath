@@ -517,8 +517,8 @@ func nearby(section, key string) bool {
 	return key == "" || same(section, key, spelled) || below(section, key, spelled) || below(key, section, spelled)
 }
 
-// Form of a key that every spelling of it in any case shares, as strings.EqualFold matches spellings: each letter as the least of the letters
-// simple case folding makes one with it, K for k as for the Kelvin sign
+// folded returns the key's case-folded form, the same for every spelling in any case, matching strings.EqualFold: each letter becomes
+// the smallest letter in its simple case folding orbit, such as K for both k and the Kelvin sign
 func folded(key string) string {
 	ascii, lower := true, false
 	for i := range len(key) {

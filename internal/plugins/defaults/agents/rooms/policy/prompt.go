@@ -31,8 +31,8 @@ const (
 		"\"(pass)\": if you can't continue, say why and what you need from the user."
 )
 
-// What the member is sent for one reply: the messages of the window, the newest of them a prompt holds, and what it is asked of the
-// reply. Members are named by handle and name, never by profile, so a renamed profile changes no prompt
+// prompt returns the text sent to a member for one reply: the newest window messages that fit in the prompt, then the reply
+// instructions. Members are named by handle and name, never by profile, so renaming a profile does not change any prompt
 func prompt(found room.Room, member room.Member, window []room.Event, answer bool) (string, error) {
 	ask := mayPass
 	if answer {

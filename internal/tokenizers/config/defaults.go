@@ -8,7 +8,7 @@ func Register(cfg *config.Config) {
 	cfg.Register(config.Sections{{
 		Key:   Key,
 		Title: "Tokenizers",
-		About: "Token counting and tokenizer downloads",
+		About: "Token counting and downloads",
 		Group: config.GroupModels,
 		Order: 60,
 		Settings: []config.Setting{

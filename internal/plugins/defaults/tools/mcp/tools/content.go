@@ -169,6 +169,7 @@ func resourceName(uri, mimeType string) string {
 		}
 	}
 	name = strings.TrimSpace(regexp.MustCompile(`[\x00-\x1f\x7f/\\]`).ReplaceAllString(name, ""))
+	// A file name keeps 150 characters and its extension, well under the 255-byte limit file systems put on a name
 	if utf8.RuneCountInString(name) > 150 {
 		ext := filepath.Ext(name)
 		if n := utf8.RuneCountInString(ext); n > 0 && n <= 13 {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"slices"
 	"strings"
 
@@ -11,7 +12,6 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/credentials"
 	"github.com/nickheyer/icebath/v2/internal/migrate"
 	"github.com/nickheyer/icebath/v2/internal/tools/redact"
-	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
@@ -20,8 +20,8 @@ type landers struct {
 	life credentials.Lifecycle
 }
 
-// Settings another agent's setup holds, through the guard and the check of each, and the variables of the profile's .env its keys and
-// tokens go into, with what a key changes of the providers that read it
+// Register registers the importers for another agent's settings, each through its guard and check, and for the profile's .env variables
+// that its keys and tokens go into, with the effect a key has on the providers that read it.
 func Register(host *migrate.Migrate, life credentials.Lifecycle) {
 	l := landers{host: host, life: life}
 	host.Register(migrate.Landers{
@@ -30,12 +30,12 @@ func Register(host *migrate.Migrate, life credentials.Lifecycle) {
 	})
 }
 
-// A value as a user reads it, short
+// shown returns the whole value in words.
 func shown(value any) string {
 	if value == nil {
 		return "unset"
 	}
-	return strs.Clip(fmt.Sprint(value), 60)
+	return fmt.Sprint(value)
 }
 
 // Finds the setting of the key and checks the value against it. Refused for a key icebath has no setting of, a value it does not take, a
@@ -207,7 +207,7 @@ func (l landers) undoSetting(_ context.Context, cfg *config.Config, landed migra
 			kept = append(kept, item)
 		}
 		if len(removed) == 0 {
-			return "What the import added to " + landed.Name + " was gone already.", nil
+			return "The import's additions to " + landed.Name + " were already removed.", nil
 		}
 		if kept == nil {
 			kept = []any{}
@@ -246,18 +246,18 @@ func (l landers) reader(cfg *config.Config, name string) string {
 	}
 	for _, spec := range l.life.Providers.Specs() {
 		if slices.Contains(spec.KeyEnvNames(), name) {
-			return "providers of " + strs.Filled(spec.DisplayName, spec.Name)
+			return strs.Filled(spec.DisplayName, spec.Name) + " providers"
 		}
 	}
 	return l.host.Reads(cfg, name)
 }
 
-// A value of a variable as a user reads it, a secret by its ends alone
+// valued returns a variable's whole value in words, or for a secret, only its ends.
 func valued(v migrate.Variable, value string) string {
 	if v.Secret || config.Credential(v.Name) || redact.SecretName(v.Name) {
 		return redact.Short(value)
 	}
-	return strs.Clip(value, 60)
+	return value
 }
 
 func (l landers) planVariable(_ context.Context, cfg *config.Config, thing migrate.Thing) migrate.Fit {
@@ -270,7 +270,7 @@ func (l landers) planVariable(_ context.Context, cfg *config.Config, thing migra
 		return migrate.Fit{State: migrate.Refused, Why: "icebath never reads " + v.Name + ", so it would sit unused in the .env."}
 	}
 	held := cfg.Dotenv()[v.Name]
-	fit := migrate.Fit{To: fsx.Tilde(cfg.EnvPath()) + ", read by " + reader, Digest: migrate.Digest(held),
+	fit := migrate.Fit{To: filepath.Clean(cfg.EnvPath()) + ", read by " + reader, Digest: migrate.Digest(held),
 		Does: "Puts " + v.Name + " into the profile's .env"}
 	switch {
 	case held == v.Value:
@@ -301,7 +301,7 @@ func (l landers) landVariable(_ context.Context, cfg *config.Config, thing migra
 		}
 	}
 	landed := migrate.Landed{Did: migrate.Added, Name: v.Name, Digest: migrate.Digest(cfg.Dotenv()[v.Name]),
-		Said: "Put " + v.Name + " into " + fsx.Tilde(cfg.EnvPath()) + "."}
+		Said: "Put " + v.Name + " into " + filepath.Clean(cfg.EnvPath()) + "."}
 	if old != "" {
 		landed.Did = migrate.Replaced
 		if !v.Secret && !config.Credential(v.Name) && !redact.SecretName(v.Name) {

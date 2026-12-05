@@ -96,8 +96,8 @@ type page struct {
 	asked, heard int
 }
 
-// Row of the page: the switch of code checking or another option, a server, the row that adds one, something done to the servers, or the
-// row of the advanced options
+// row is a page row: the code checking switch or another option, a server, the add server row, an action on the servers, or the
+// advanced options row
 type row struct {
 	setting  *configv1.Setting
 	server   *lspv1.Server
@@ -122,7 +122,6 @@ func (p *page) open(argument string) tea.Cmd {
 		Context: cards.HubContext,
 		Primary: "hub.use",
 		Pick:    true,
-		Intro:   p.intro,
 		Columns: configapp.Columns,
 		Rows: func() [][]string {
 			var advanced []string
@@ -136,7 +135,16 @@ func (p *page) open(argument string) tea.Cmd {
 		Group: func(i int) string { return p.group(p.rows[i]) },
 		Words: func(i int) string { return p.words(p.rows[i]) },
 		Detail: func(i int) []string {
-			return p.detail(p.rows[i], p.list.Cut(i, 2))
+			return p.detail(p.rows[i])
+		},
+		Facts: func(i int) []render.Fact {
+			if i < 0 || i >= len(p.rows) {
+				return nil
+			}
+			if srv := p.rows[i].server; srv != nil {
+				return serverFacts(srv, p.kit.Env.Theme)
+			}
+			return p.options.Facts(p.rows[i].setting)
 		},
 		Empty: func() string { return tui.Waiting(p.loaded, p.err, "") },
 		// Back in view, such as once a view over it closed, the list reads the servers again and follows them from then on. While the read
@@ -189,32 +197,24 @@ func (p *page) open(argument string) tea.Cmd {
 	return tea.Batch(cmd, p.options.Load(nil), p.read(then), p.watch())
 }
 
-// First line of the page, what the area is, then in the warm colour what is wrong and what to do about it
-func (p *page) intro() []string {
-	t := p.kit.Env.Theme
-	lines := []string{"Programs that check the code the agent writes for errors."}
-	switch {
-	case p.status.GetExcludeRootsInvalid():
-		lines = append(lines, render.Warm("Skipped folders must be a list. Fix it below to resume code checks.", t))
-	case len(p.status.GetWarnings()) > 0:
-		lines = append(lines, render.Warm(p.status.GetWarnings()[0], t))
-	}
-	return lines
-}
-
 // Reads how the servers stand
 func (p *page) load() tea.Cmd { return p.read(nil) }
 
-// Reads how the servers stand, then runs then. A read that answers after a later one is dropped, then running with what the later one
-// read
+// read reads the servers' status, then runs then. A read that answers after a later read is dropped, and then runs with the later read's
+// results. A failed read raises its reason as a toast when a then waits on it and on the first failure after a good read, so the watch's
+// reads do not repeat it.
 func (p *page) read(then func() tea.Cmd) tea.Cmd {
 	p.asked++
 	at := p.asked
 	return tui.AsyncTo(p.hub, func() func() tea.Cmd {
 		response, err := p.service.Status(p.kit.Env.Ctx, &lspv1.StatusRequest{Profile: p.profile})
 		return func() tea.Cmd {
+			var failed tea.Cmd
 			if at > p.heard {
 				p.heard = at
+				if err != nil && (p.err == nil || then != nil) {
+					failed = p.hub.Fail(tui.Reason(err))
+				}
 				p.err, p.loaded = err, true
 				if err == nil {
 					p.take(response)
@@ -230,9 +230,9 @@ func (p *page) read(then func() tea.Cmd) tea.Cmd {
 				}
 			}
 			if then != nil {
-				return then()
+				return tea.Batch(failed, then())
 			}
-			return nil
+			return failed
 		}
 	})
 }
@@ -288,8 +288,9 @@ func (p *page) server(id string) *lspv1.Server {
 	return p.byID[id]
 }
 
-// Rows of the page once the servers are read: Checks first, the servers by their state and name, the row that adds one, what is done
-// to the servers, then the options and the row of the advanced ones. And the cells of that row when there is one
+// order returns the page rows after the servers are read: Checks first, the servers by state and name, the add server row, the actions on
+// the servers, then the options and the advanced options row. It also returns the advanced options row's cells when the page has that
+// row
 func (p *page) order() ([]row, []string) {
 	if p.status == nil {
 		return nil, nil
@@ -397,12 +398,12 @@ func (p *page) words(r row) string {
 
 // Lines under the list about the row in hand, never what the row or the first line says: an option as Settings explains it, the facts
 // of a server, what the other rows do
-func (p *page) detail(r row, cut bool) []string {
+func (p *page) detail(r row) []string {
 	switch {
 	case r.setting != nil:
-		return p.options.Detail(r.setting, cut)
+		return p.options.Detail(r.setting)
 	case r.server != nil:
-		return p.facts(r.server)
+		return p.about(r.server)
 	case r.add:
 		return []string{"Add a custom language server command."}
 	case r.act != nil:
@@ -411,40 +412,39 @@ func (p *page) detail(r row, cut bool) []string {
 	return nil
 }
 
-// Facts of a server: what it is, the files it checks, where it runs from or how it gets installed, where it runs, failed or was kept out,
-// and whether it runs in a folder you have not trusted
-func (p *page) facts(srv *lspv1.Server) []string {
+// about returns the lines under the list about a server: what it is, where it failed or was blocked, and whether it runs only in trusted
+// folders. Its facts follow.
+func (p *page) about(srv *lspv1.Server) []string {
 	t := p.kit.Env.Theme
-	lines := []string{strs.Full(srv.GetDescription()), render.Dim(checked(srv), t)}
-	if command := srv.GetCommand(); command != "" {
-		lines = append(lines, render.Dim("Starts with "+command, t))
-	}
-	if path := srv.GetPath(); path != "" {
-		lines = append(lines, "Runs from "+path+".")
-	} else if install := srv.GetInstall(); install != "" && srv.GetState() != lspconfig.Off {
-		lines = append(lines, install)
-	}
-	if len(srv.GetRunning()) > 0 && srv.GetState() == lspconfig.Running {
-		lines = append(lines, render.Good("Runs in "+strings.Join(srv.GetRunning(), ", ")+".", t))
-	}
+	lines := []string{strs.Full(srv.GetDescription())}
 	if failed := srv.GetFailed(); len(failed) > 0 {
 		lines = append(lines, render.Bad("Failed in "+strings.Join(failed, ", ")+". "+retry(srv), t))
 	}
 	for _, root := range srv.GetSkipped() {
-		lines = append(lines, render.Warm("Kept out of "+root+", which is not trusted.", t))
+		lines = append(lines, render.Warm("Blocked in "+root+", because that folder is not trusted.", t))
 	}
 	if !srv.GetUntrustedSafe() {
-		lines = append(lines, render.Dim("Runs only in folders you trust, since it runs the project's own programs.", t))
+		lines = append(lines, render.Dim("Runs only in folders you trust, because it runs the project's own programs.", t))
 	}
 	return lines
 }
 
-// The files a server checks, as a sentence. One you added by hand with no file types yet checks none
-func checked(srv *lspv1.Server) string {
-	if len(srv.GetExtensions()) == 0 {
-		return "Checks no files until it has file types."
+// serverFacts returns a server's labeled values: the file types it checks, its command, where it runs from or how it is installed, and
+// the folders it runs in.
+func serverFacts(srv *lspv1.Server, t theme.Theme) []render.Fact {
+	files := "None until it has file types"
+	if len(srv.GetExtensions()) > 0 {
+		files = strs.And(srv.GetExtensions())
 	}
-	return "Checks " + strs.And(srv.GetExtensions()) + " files."
+	install, running := "", ""
+	if srv.GetPath() == "" && srv.GetState() != lspconfig.Off {
+		install = srv.GetInstall()
+	}
+	if len(srv.GetRunning()) > 0 && srv.GetState() == lspconfig.Running {
+		running = render.Good(strings.Join(srv.GetRunning(), ", "), t)
+	}
+	return []render.Fact{{Label: "Files", Value: files}, {Label: "Command", Value: srv.GetCommand()}, {Label: "Path", Value: srv.GetPath()},
+		{Label: "Install", Value: install}, {Label: "Running in", Value: running}}
 }
 
 // When a server that failed is tried again

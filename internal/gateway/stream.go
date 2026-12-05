@@ -154,7 +154,7 @@ func (g *Gateway) show(ctx context.Context, f *follow, s *stream, written int, n
 }
 
 // Why a reply can't grow in a message of an app
-var errFixed = errors.New("the app returns no message id, or does not support edits")
+var errFixed = errors.New("the app does not return a message id or support edits")
 
 // Brings the messages that show the reply in line with its parts: a message whose part changed is changed, a part with no message yet is
 // posted, the first as an answer to the message asked, and a message past the last part goes where the app takes messages back. Each

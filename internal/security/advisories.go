@@ -123,7 +123,7 @@ func (s *Security) advisories(ctx context.Context, cfg *config.Config) ([]Findin
 	return out, nil
 }
 
-// The finding of an advisory of a package
+// flawed returns the finding for a package advisory, with every fixed version.
 func flawed(h *asked, advisory osv.Advisory) Finding {
 	c := h.component
 	named := c.Name + " " + c.Version
@@ -158,12 +158,12 @@ func flawed(h *asked, advisory osv.Advisory) Finding {
 	case c.Fix != "":
 		finding.Fix = strs.Full(c.Fix)
 	case len(advisory.Fixed) > 0:
-		finding.Fix = "Update it to " + strs.Or(advisory.Fixed[:min(3, len(advisory.Fixed))]) + " or later."
+		finding.Fix = "Update it to " + strs.Or(advisory.Fixed) + " or later."
 	default:
 		finding.Fix = "No version fixes it yet. Remove it, or replace it with something else, if the flaw reaches what you use it for."
 	}
 	if c.Fix != "" && len(advisory.Fixed) > 0 {
-		finding.Fix += " The flaw is fixed in " + strs.Or(advisory.Fixed[:min(3, len(advisory.Fixed))]) + "."
+		finding.Fix += " The flaw is fixed in " + strs.Or(advisory.Fixed) + "."
 	}
 	return finding
 }

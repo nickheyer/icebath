@@ -18,8 +18,8 @@ func Register(host *status.Status, tk *tokenizers.Tokenizers) {
 	host.Register(report{tokenizers: tk})
 }
 
-// The tokenizers kept in icebath's folder, their count and size, and whether more are downloaded when a model needs one. Each with its
-// size and when it was downloaded in the full report
+// Sections reports the tokenizers stored in icebath's folder, their count and size, and whether more are downloaded when a model needs a
+// tokenizer. The full report adds each tokenizer's size and download time
 func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 	kept := r.tokenizers.Kept()
 	fetching := ask.Config.GetBool(tokenizersconfig.Fetch)

@@ -162,8 +162,7 @@ func (o onepassword) status() *cobra.Command {
 				}
 			}
 			if len(state.GetReferences()) == 0 {
-				c.Say("\n  " + c.Paint("No variable is set from 1Password yet.", cli.Yellow) + " Add one with " +
-					c.Paint("icebath secrets onepassword set <env_var> <reference>", cli.Cyan) + ".")
+				c.Say("\n  " + c.Paint("No 1Password variables yet.", cli.Yellow))
 			}
 			return nil
 		}}
@@ -289,7 +288,7 @@ func (o onepassword) sync() *cobra.Command {
 				return c.Fail("✗ " + strs.Sentence(tui.Reason(err)))
 			}
 			if len(synced.GetOutcomes()) == 0 && len(synced.GetWarnings()) == 0 {
-				c.Say("No variable is set from 1Password yet. Add one with icebath secrets onepassword set <env_var> <reference>.", cli.Yellow)
+				c.Say("No 1Password variables yet.", cli.Yellow)
 				return nil
 			}
 			var rows [][]string
@@ -300,7 +299,7 @@ func (o onepassword) sync() *cobra.Command {
 					set++
 				}
 			}
-			c.Table([]string{"Variable", "What happens"}, rows)
+			c.Table([]string{"Variable", "Action"}, rows)
 			for _, warning := range synced.GetWarnings() {
 				c.Warning(strs.Sentence(warning))
 			}

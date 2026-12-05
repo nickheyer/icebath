@@ -3,6 +3,7 @@ package migrate
 import (
 	"context"
 	"fmt"
+	"path/filepath"
 	"slices"
 	"strings"
 	"unicode/utf8"
@@ -10,7 +11,6 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/memory"
 	"github.com/nickheyer/icebath/v2/internal/migrate"
-	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
@@ -68,7 +68,7 @@ func (landers) plan(_ context.Context, cfg *config.Config, thing migrate.Thing) 
 	v, _ := thing.Value.(migrate.Memory)
 	store := memory.StoreOf(cfg)
 	at := target(v)
-	fit := migrate.Fit{To: memory.Title(at) + ", " + fsx.Tilde(store.Path(at))}
+	fit := migrate.Fit{To: memory.Title(at) + ", " + filepath.Clean(store.Path(at))}
 	if !store.Enabled(at) {
 		fit.Note = memory.Title(at) + " is off for agent writes. Imported entries are still stored and read."
 	}

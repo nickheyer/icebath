@@ -26,7 +26,8 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Most a message holds
+// messageLimit keeps a message under Google Chat's documented 4,096 character limit for a message's text. The host splits a longer
+// reply into several messages.
 const messageLimit = 4000
 
 // Longest a call of Google's may take, and how long one read of the subscription waits for something to arrive

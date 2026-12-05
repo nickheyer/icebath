@@ -35,7 +35,7 @@ type form struct {
 }
 
 var (
-	commandForm = form{optCommands, "Command", "Do as the slash command /%s of Claude Code did. What the user asked with it stands for " +
+	commandForm = form{optCommands, "Command", "Do as the slash command /%s of Claude Code did. The user's input to it stands for " +
 		"$ARGUMENTS below, and its words one by one for $1, $2 and on."}
 	agentForm = form{optAgents, "Subagent", "Take on the role of the subagent %s of Claude Code for the task at hand, as it is " +
 		"written below."}
@@ -74,7 +74,7 @@ func (r *reading) skillText(text, name, described, from string, kind form, plugi
 	thing := migrate.Thing{Key: "skill/" + slug, Title: kind.noun + " " + name, From: from, Option: kind.option,
 		Value: migrate.Skill{Name: slug, Description: description, Files: files, Category: category}, Digest: migrate.FilesDigest(files)}
 	if plugin != "" {
-		thing.Option, thing.Title = optPlugins, thing.Title+" of the plugin "+plugin
+		thing.Option, thing.Title = optPlugins, thing.Title+" from the plugin "+plugin
 	}
 	if len(migrate.Texts(fields["allowed-tools"]))+len(migrate.Texts(fields["tools"])) > 0 {
 		thing.Note = "Claude Code let it use only some tools; here it may use every tool the agent has."
@@ -105,7 +105,7 @@ func (r *reading) skillFolder(dir, name, option, plugin string) {
 		if name != plugin {
 			slug = migrate.Slug(plugin+"-"+name, "skill")
 		}
-		title += " of the plugin " + plugin
+		title += " from the plugin " + plugin
 	}
 	r.add(migrate.Thing{Key: "skill/" + slug, Title: title, From: fsx.Tilde(dir), Option: option,
 		Value: migrate.Skill{Name: slug, Folder: dir, Category: category}, Digest: migrate.TreeDigest(dir, ".git", "node_modules", "__pycache__",

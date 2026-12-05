@@ -14,7 +14,7 @@ func Register(cfg *config.Config) {
 		{
 			Key:   Key,
 			Title: "Extensions",
-			About: "Install and manage extensions",
+			About: "Updates, scans and catalog",
 			Group: config.GroupAbilities,
 			Order: 65,
 			Settings: []config.Setting{

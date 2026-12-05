@@ -16,6 +16,7 @@ import (
 	"strings"
 	"time"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/rs/zerolog/log"
 
@@ -38,8 +39,12 @@ func scanAttachment(row scanner) (Attachment, error) {
 	return a, nil
 }
 
-// Name an attachment is kept under: the last part of the name given, its unprintable characters and leading dots taken out, at most 200
-// characters. Empty when nothing is left of it
+// nameBytes keeps an attachment's file name under the 255 byte file name limit of most file systems, with room for the number freeName
+// adds to a later copy. A file name can't be split, so a longer one is cut at the limit.
+const nameBytes = 200
+
+// safeName gives an attachment's stored name: the last part of the given name, without unprintable characters and leading dots, cut to
+// nameBytes on a character boundary. It is empty when the name has no printable characters.
 func safeName(raw string) string {
 	parts := strings.Split(strings.ReplaceAll(raw, `\`, "/"), "/")
 	var kept strings.Builder
@@ -48,7 +53,12 @@ func safeName(raw string) string {
 			kept.WriteRune(r)
 		}
 	}
-	return strings.TrimSpace(strs.Head(strings.TrimLeft(strings.TrimSpace(kept.String()), "."), 200))
+	name := strings.TrimLeft(strings.TrimSpace(kept.String()), ".")
+	for len(name) > nameBytes {
+		_, size := utf8.DecodeLastRuneInString(name)
+		name = name[:len(name)-size]
+	}
+	return strings.TrimSpace(name)
 }
 
 // The name, or for a later try the name numbered before its first dot, such as notes (2).tar.gz

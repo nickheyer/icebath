@@ -148,7 +148,7 @@ func (b *builtin) commits(ctx context.Context, ask references.Ask, typed string,
 		if i > 0 {
 			meta = "The last " + strs.Count(i+1, "commit") + ", back to " + line
 		}
-		out = append(out, references.Offer{Text: "@git:" + n, Meta: strs.Clip(meta, 80)})
+		out = append(out, references.Offer{Text: "@git:" + n, Meta: meta})
 	}
 	return out
 }

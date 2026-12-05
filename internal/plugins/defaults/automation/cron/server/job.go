@@ -173,9 +173,9 @@ func (j *Job) clone() *Job {
 	return &out
 }
 
-// What a user calls the job: its name, otherwise the start of its prompt, its first skill or its id
+// Title is what a user calls the job: its name, otherwise its full prompt on one line, its first skill or its id.
 func (j *Job) Title() string {
-	return cmp.Or(j.Name, strs.Clip(strs.Line(j.Prompt), 50), strs.First(j.Skills), j.ID)
+	return cmp.Or(j.Name, strs.Line(j.Prompt), strs.First(j.Skills), j.ID)
 }
 
 // Whether the job runs on its own: enabled and not finished

@@ -1,6 +1,6 @@
-// Helper tasks the code of the extensions of a profile brings, each with its settings under Helper models as icebath's own tasks have
-// them, and the request that runs one: the extension hands its messages and gets the answer, never a key of a provider, and what the call
-// took is counted to the task and to the session it names
+// Package auxiliary registers helper tasks from a profile's extensions, each with settings under Helper models like icebath's built-in
+// tasks, and runs their requests. The extension sends its messages and receives the answer, never a provider key, and the call's usage
+// is counted toward the task and its session
 package auxiliary
 
 import (
@@ -125,15 +125,15 @@ func (t *tasks) resolve(asker extensions.Asker, asked string) (string, error) {
 		task, ok := t.registry.TaskOf(asker.Config, name)
 		switch {
 		case !ok:
-			return "", fmt.Errorf("The helper task %s of %s can't be used: its name can't be part of a setting's key. Name it with lower "+
-				"case letters, digits, - and _.", asked, asker.Title())
+			return "", fmt.Errorf("The helper task %s from %s can't be used: its name can't be part of a setting's key. Use only lower "+
+				"case letters, digits, - and _ in its name.", asked, asker.Title())
 		case task.From != from(asker.Extension):
-			return "", fmt.Errorf("The helper task %s of %s can't run: %s has a task of that name already. Give the task another name.",
+			return "", fmt.Errorf("The helper task %s from %s can't run: %s already has a task with that name. Give the task another name.",
 				name, asker.Title(), cmp.Or(task.From, "icebath"))
 		}
 		return name, nil
 	}
-	return "", wire.Unknown("%s registered no helper task %s.", asker.Title(), asked)
+	return "", wire.Unknown("%s has no helper task %s.", asker.Title(), asked)
 }
 
 // Messages of a call as the model takes them, refused when there are none or too many, and their pictures as the helper models take

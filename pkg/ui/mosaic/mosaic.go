@@ -183,8 +183,8 @@ type block struct {
 	count int
 }
 
-// The glyphs a cell is drawn with: the halves, the quarters and the eighths from the bottom and from the left. Each also stands for the
-// shape left when its two colors change places, so the eighths from the top and from the right need no glyph of their own
+// blocks lists the glyphs for drawing a cell: the halves, the quarters and the eighths from the bottom and from the left. Each glyph also
+// stands for the shape left when its two colors swap, so the eighths from the top and from the right do not need their own glyphs
 var blocks = func() []block {
 	of := func(glyph string, in func(x, y int) bool) block {
 		b := block{glyph: glyph}

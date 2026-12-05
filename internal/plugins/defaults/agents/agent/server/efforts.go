@@ -75,8 +75,9 @@ func (a *Agent) effortModel(r *run, turn bool) string {
 	return route.Model
 }
 
-// Effort a subagent takes where neither its route nor the setting of subagents names one: what Reasoning by model gives the model it runs
-// on, otherwise the effort the session that delegated is set to, never the voice mode's, a mixture's or what a run asks of the turn running
+// inheritedEffort returns a subagent's effort when neither its route nor the subagent settings set an effort: the Reasoning by model
+// effort for the subagent's model, otherwise the delegating session's effort. It never uses the voice mode effort, a mixture's effort or a
+// run's effort for the running turn.
 func (a *Agent) inheritedEffort(parent *run, model string) string {
 	if effort, ok := a.providers.Overridden(a.ownSettings(parent), model); ok && model != "" {
 		return effort
@@ -126,7 +127,7 @@ func (a *Agent) SetModelEffort(ctx context.Context, id, effort string, clear boo
 	}
 	model := a.effortModel(r, false)
 	if model == "" {
-		return "", errors.New("This session has no model yet, so there is no model to set the effort of. Pick one with /model.")
+		return "", errors.New("This session has no model yet, so its reasoning effort can't be set. Pick a model with /model.")
 	}
 	var value string
 	if !clear {

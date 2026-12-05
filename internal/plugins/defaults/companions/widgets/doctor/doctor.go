@@ -37,7 +37,7 @@ func (c checks) weather(ctx context.Context, cfg *config.Config) ([]doctor.Findi
 	place := strings.TrimSpace(cfg.GetString(widgetsconfig.Place))
 	if place == "" && !cfg.GetBool(widgetsconfig.Locate) {
 		return []doctor.Finding{{Status: doctor.Note, Text: "The weather widget shows the place each /weather names", Key: "named",
-			Fix: "Set Weather place in /settings, under Widgets, for a bare /weather to show one."}}, nil
+			Fix: "Set Weather place in /settings, under Widgets, to give /weather a default place."}}, nil
 	}
 	weather, err := c.fetcher.Weather(ctx, cfg, "", true)
 	if err != nil {
@@ -53,7 +53,7 @@ func (c checks) weather(ctx context.Context, cfg *config.Config) ([]doctor.Findi
 		}
 		return []doctor.Finding{finding}, nil
 	}
-	return []doctor.Finding{{Status: doctor.Good, Text: "Open-Meteo gives the weather of " + weather.Place, Detail: weather.Condition()}}, nil
+	return []doctor.Finding{{Status: doctor.Good, Text: "Open-Meteo returns weather for " + weather.Place, Detail: weather.Condition()}}, nil
 }
 
 // Whether a source of the ticker gives the prices of each of Ticker symbols, asked again: a source that turns icebath away is told apart,
@@ -105,12 +105,12 @@ func (c checks) ticker(ctx context.Context, cfg *config.Config) ([]doctor.Findin
 				Detail: doctor.Said(why), Key: "uncovered/" + symbol.Symbol,
 				Fix: "Set a key of Twelve Data, Finnhub or Alpha Vantage in /settings, under Widgets, each free, for prices of stocks."})
 		case unknown:
-			out = append(out, doctor.Finding{Status: doctor.Warn, Text: "No source of the ticker has prices of " + symbol.Symbol,
+			out = append(out, doctor.Finding{Status: doctor.Warn, Text: "No ticker source has prices for " + symbol.Symbol,
 				Detail: doctor.Said(why), Key: "symbol/" + symbol.Symbol, Repair: c.drop(cfg, symbol.Symbol),
 				Fix: "Take " + symbol.Symbol + " out of Ticker symbols in /settings, under Widgets, or write it as Yahoo Finance does, such " +
 					"as BRK-B, VOD.L or BTC-USD."})
 		default:
-			out = append(out, doctor.Finding{Status: doctor.Fail, Text: "No source of the ticker gives the prices of " + symbol.Symbol,
+			out = append(out, doctor.Finding{Status: doctor.Fail, Text: "No ticker source returned prices for " + symbol.Symbol,
 				Detail: doctor.Said(why), Key: "fetch/" + symbol.Symbol, Fix: "Check this computer reaches the sources of Ticker sources, " +
 					"and that the blocklist of websites in /settings lets them through."})
 		}

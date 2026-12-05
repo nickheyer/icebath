@@ -14,6 +14,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/tui"
 	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
 	"github.com/nickheyer/icebath/v2/pkg/ui/render"
+	"github.com/nickheyer/icebath/v2/pkg/ui/space"
 )
 
 // How the room reaches a member of another icebath when it does not, as the service names it
@@ -121,13 +122,13 @@ func (s *sheet) shareWith() tea.Cmd {
 			keyless[peer.GetName()] = !peer.GetKeyed()
 			detail := "The icebath at " + peer.GetUrl()
 			if !peer.GetKeyed() {
-				detail = "Keeps no key, so the room can't sync with it. Give it one in /peers set " + peer.GetName() + " --key."
+				detail = "Has no key, so the room can't sync with it. Add a key with /peers set " + peer.GetName() + " --key."
 			}
 			choices = append(choices, tui.Choice{ID: peer.GetName(), Title: peer.GetName(), Detail: detail, Group: "Peers", Verb: "Share"})
 		}
 		if len(choices) == 0 {
 			if len(known.GetPeers()) == 0 {
-				return hub.Fail("This profile has no peers to share the room with. Add one in /peers add.")
+				return hub.Fail("The room was not shared because this profile has no peers. Add a peer with /peers add.")
 			}
 			return hub.Fail("The room is already shared with every peer in this profile.")
 		}
@@ -136,7 +137,7 @@ func (s *sheet) shareWith() tea.Cmd {
 		intro := "Share " + name + " with one of this profile's peers. The peer keeps a copy for its users."
 		return flow.PickVerb(intro, choices, "", "Share", func(choice tui.Choice) tea.Cmd {
 			if keyless[choice.ID] {
-				return hub.Fail(choice.ID + " has no key, so the room can't sync with it. Set one with /peers set " + choice.ID + " --key.")
+				return hub.Fail(choice.ID + " has no key, so the room can't sync with it. Add a key with /peers set " + choice.ID + " --key.")
 			}
 			return act(r.d, hub, "Sharing...", func(ctx context.Context) (*roomsv1.ShareResponse, error) {
 				return r.d.service.Share(ctx, &roomsv1.ShareRequest{Room: r.id, Peer: choice.ID})
@@ -194,8 +195,8 @@ func (s *sheet) promote() tea.Cmd {
 	})
 }
 
-// Opens a page of the copy: its home and where it is reached, what it keeps, the changes queued for the home and what the home was
-// doing in the room as it last told
+// replica opens a page about the copy: its home and its address, its saved events, the changes queued for the home and the home's last
+// reported work in the room.
 func (s *sheet) replica() tea.Cmd {
 	r := s.r
 	hub := s.hub
@@ -206,14 +207,14 @@ func (s *sheet) replica() tea.Cmd {
 		hub.Quiet()
 		t := r.d.kit.Env.Theme
 		field := func(name, value string) string { return render.Dim(name+": ", t) + value }
-		lines := []string{render.Heading("A copy of "+r.Title(), t), "",
+		lines := append(append([]string{render.Heading("A copy of "+r.Title(), t)}, make([]string, space.Gap)...),
 			field("Home", cmp.Or(got.GetHome(), got.GetAuthority())+render.Dim(" "+got.GetAuthority(), t)),
 			field("Reached at", cmp.Or(got.GetUrl(), "an address not told yet")),
 			field("Shared through", "the profile "+got.GetThrough()),
 			field("Kept", strs.Count(int(got.GetKept()), "event")+" of "+strs.Count(int(got.GetKnown()), "event")),
-			field("Synced", cmp.Or(render.Relative(timeOf(got.GetSynced())), "never"))}
+			field("Synced", cmp.Or(render.Relative(timeOf(got.GetSynced())), "never")))
 		if queued := got.GetQueued(); len(queued) > 0 {
-			lines = append(lines, "", render.Heading("Queued for the home", t))
+			lines = append(append(lines, make([]string, space.Gap)...), render.Heading("Queued for the home", t))
 			for _, op := range queued {
 				what := cmp.Or(queuedOps[op.GetOp()], op.GetOp())
 				line := strs.Sentence(what) + render.Dim(" · "+cmp.Or(ago(op.GetQueued()), "now"), t)
@@ -224,7 +225,7 @@ func (s *sheet) replica() tea.Cmd {
 			}
 		}
 		if work := got.GetWork(); work != nil {
-			lines = append(lines, "")
+			lines = append(lines, make([]string, space.Gap)...)
 			lines = append(lines, r.evidence(work)...)
 		}
 		page := cards.NewPage(r.d.kit.Env, cards.PageSpec{Title: "Copy of " + r.Title(), Key: "rooms.copy",
@@ -233,7 +234,7 @@ func (s *sheet) replica() tea.Cmd {
 	})
 }
 
-// Opens a page of who hosted the room from its start and what each host was doing in it as it last told, the host now first
+// work opens a page with the room's hosts from its start and each host's last reported work in the room, the current host first.
 func (s *sheet) work() tea.Cmd {
 	r := s.r
 	hub := s.hub
@@ -252,11 +253,11 @@ func (s *sheet) work() tea.Cmd {
 			lines = append(lines, span.GetAuthority()+render.Dim(" · epoch "+strconv.FormatInt(span.GetEpoch(), 10)+" · "+from, t))
 		}
 		for _, record := range got.GetRecords() {
-			lines = append(lines, "")
+			lines = append(lines, make([]string, space.Gap)...)
 			lines = append(lines, r.evidence(record)...)
 		}
 		if len(got.GetRecords()) == 0 {
-			lines = append(lines, "", render.Dim("No host told what it was doing in the room yet.", t))
+			lines = append(append(lines, make([]string, space.Gap)...), render.Dim("No host told what it was doing in the room yet.", t))
 		}
 		page := cards.NewPage(r.d.kit.Env, cards.PageSpec{Title: "Hosts of " + r.Title(), Key: "rooms.work",
 			Lines: func(int) []string { return lines }})

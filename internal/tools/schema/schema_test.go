@@ -83,7 +83,7 @@ func TestSanitizeAsAlpha(t *testing.T) {
 	for _, text := range []string{`{"type":"object","properties":{},"required":[]}`,
 		`{"type":"object","properties":{"name":{"type":"string"}},"required":["missing_field"]}`} {
 		if got := Sanitize(read(t, text)); !reflect.DeepEqual(back(t, got["required"]), []any{}) {
-			t.Errorf("an empty required of %s: %v", text, got["required"])
+			t.Errorf("Sanitize(%s) required = %v, want an empty list", text, got["required"])
 		}
 	}
 	whole := read(t, `{"type":"object","properties":{"path":{"type":"string","description":"File path"},"offset":{"type":"integer","minimum":1}},`+

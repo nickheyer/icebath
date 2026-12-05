@@ -1,6 +1,7 @@
 package app
 
 import (
+	"cmp"
 	"strconv"
 	"strings"
 	"time"
@@ -35,7 +36,7 @@ var pageKeys = []keys.Action{
 	{ID: "langfuse.switch", Context: pageContext, Label: "toggle", Doc: "Turn sending the traces to Langfuse on or off", Default: []string{"o"}},
 	{ID: "langfuse.test", Context: pageContext, Label: "test", Doc: "Send a test trace to Langfuse", Default: []string{"t"}},
 	{ID: "langfuse.flush", Context: pageContext, Label: "send", Doc: "Send the traces that wait now", Default: []string{"f"}},
-	{ID: "langfuse.settings", Context: pageContext, Label: "settings", Doc: "Open the settings of Langfuse", Default: []string{"s"}},
+	{ID: "langfuse.settings", Context: pageContext, Label: "settings", Doc: "Open the Langfuse settings", Default: []string{"s"}},
 }
 
 type screens struct{}
@@ -71,19 +72,14 @@ type page struct {
 	profile string
 	hub     *cards.Hub
 	card    *cards.Page
-	// How the traces stood as last read, why they could not be read, and when the first read was asked
+	// standing is the trace status as last read, and err is the last read's failure
 	standing *langfusev1.Standing
 	err      error
 	loaded   bool
-	asked    time.Time
-	// What the last test or send said, and whether it went
-	said     string
-	saidWell bool
 	watching bool
 }
 
 func (p *page) open() tea.Cmd {
-	p.asked = time.Now()
 	p.card = cards.NewPage(p.kit.Env, cards.PageSpec{
 		Title:   "Langfuse",
 		Key:     Screen,
@@ -103,15 +99,10 @@ func (p *page) open() tea.Cmd {
 			return []wm.Hint{{Action: "langfuse.switch", Label: turn}, {Action: "langfuse.test", Label: "test"},
 				{Action: "langfuse.flush", Label: "send"}, {Action: "langfuse.settings", Label: "settings"}}
 		},
-		Frame: func() (int, bool) {
-			if p.loaded {
-				return -1, false
-			}
-			return cards.SpinFrame(p.asked), true
-		},
 	})
 	hub, cmd := p.kit.Show(Screen, p.card)
 	p.hub = hub
+	p.hub.Busy("Reading the trace status...")
 	return tea.Batch(cmd, p.load(), p.watch())
 }
 
@@ -131,105 +122,98 @@ func yes(on bool) string {
 	return "No"
 }
 
-// Lines of the page at the width given: how sending stands, what leaves and to where, what is set, how sending went, and what the last
-// test or send said
+// lines returns the page's lines at width w: the sending state on one line, what leaves and its destination, the settings, the sending
+// counts and what keeps sending from working, each a block of text or kit facts. The page is blank while the hub's foot shows the first
+// read's spinner, and shows the kit's static failed text when no read has succeeded.
 func (p *page) lines(w int) []string {
 	t := p.kit.Env.Theme
-	width := max(w, 1)
-	wrap := func(text string) []string { return strings.Split(render.Wrap(text, width), "\n") }
 	switch {
 	case !p.loaded:
-		return []string{cards.Spinning("Reading how the traces stand...", p.asked, t)}
-	case p.err != nil && p.standing == nil:
-		return wrap(render.Bad("How the traces stand could not be read. "+tui.Reason(p.err), t))
+		return nil
+	case p.standing == nil:
+		return []string{render.Dim(tui.Waiting(p.loaded, p.err, ""), t)}
 	}
 	s := p.standing
-	var lines []string
+	state := ""
 	switch {
 	case s.GetOn() && s.GetKeysRefused():
-		lines = append(lines, render.Bad(t.Glyphs.Fail+" On, and Langfuse refused the keys", t))
+		state = render.Bad(t.Glyphs.Fail+" On, and Langfuse refused the keys", t)
 	case s.GetOn() && s.GetFailure() != "":
-		lines = append(lines, render.Warm(t.Glyphs.Warn+" On, and sending fails", t))
+		state = render.Warm(t.Glyphs.Warn+" On, and sending fails", t)
 	case s.GetOn():
-		lines = append(lines, render.Good(t.Glyphs.Live+" On, sending to "+s.GetAddress(), t))
+		state = render.Good(t.Glyphs.Live+" On, sending to "+s.GetAddress(), t)
 	case s.GetEnabled():
-		lines = append(lines, render.Warm(t.Glyphs.Warn+" On, and nothing is sent", t))
+		state = render.Warm(t.Glyphs.Warn+" On, and nothing is sent", t)
 	default:
-		lines = append(lines, render.Dim(t.Glyphs.Hollow+" Off", t))
+		state = render.Dim(t.Glyphs.Hollow+" Off", t)
 	}
 	if !s.GetOn() && s.GetOff() != "" {
-		lines = append(lines, wrap(render.Dim(s.GetOff(), t))...)
+		state += render.Dim(" · "+s.GetOff(), t)
 	}
-	lines = append(lines, "")
-	if s.GetEnabled() {
-		lines = append(lines, wrap(s.GetLeaves())...)
-	} else {
-		lines = append(lines, wrap("Once it is on, the prompts, replies, tool calls and their results of the sessions of this profile leave this "+
-			"computer for "+s.GetAddress()+", carrying "+s.GetCarried()+".")...)
+	lines := []string{state}
+	leaves := s.GetLeaves()
+	if !s.GetEnabled() {
+		leaves = "Once it is on, this profile's session prompts, replies, tool calls and tool results leave this computer for " +
+			s.GetAddress() + ", with " + s.GetCarried() + "."
 	}
-	lines = append(lines, "")
-	// A secret kept shows dots, as every secret does
+	// A stored secret shows dots, like every secret
 	secret := ""
 	if s.GetSecretKeySet() {
 		secret = "••••••••"
 	}
-	share := strconv.FormatFloat(s.GetSampleRate()*100, 'f', -1, 64) + "%"
-	facts := [][2]string{{"Address", s.GetAddress()}, {"Public key", strings.TrimSpace(s.GetPublicKey())}, {"Secret key", secret},
-		{"Content", strs.Full(s.GetCarried())}, {"Share traced", share}, {"Sender named", yes(s.GetEndUser())}, {"Images", yes(s.GetMedia())}}
-	if s.GetEnvironment() != "" {
-		facts = append(facts, [2]string{"Environment", s.GetEnvironment()})
+	settings := render.Facts([]render.Fact{{Label: "Address", Value: s.GetAddress()},
+		{Label: "Public key", Value: strings.TrimSpace(s.GetPublicKey())}, {Label: "Secret key", Value: secret},
+		{Label: "Content", Value: strs.Full(s.GetCarried())},
+		{Label: "Share traced", Value: strconv.FormatFloat(s.GetSampleRate()*100, 'f', -1, 64) + "%"},
+		{Label: "Sender named", Value: yes(s.GetEndUser())}, {Label: "Images", Value: yes(s.GetMedia())},
+		{Label: "Environment", Value: s.GetEnvironment()}, {Label: "Release", Value: s.GetRelease()}}, w, t)
+	last, waiting, spooled := "", "", ""
+	if at := timeOf(s.GetLast()); !at.IsZero() {
+		last = render.Relative(at)
 	}
-	if s.GetRelease() != "" {
-		facts = append(facts, [2]string{"Release", s.GetRelease()})
-	}
-	for _, fact := range facts {
-		lines = append(lines, wrap(render.Dim(fact[0]+": ", t)+fact[1])...)
-	}
-	lines = append(lines, "")
-	sent := strs.Count(int(s.GetSent()), "observation") + " taken, " + strs.Number(float64(s.GetRefused())) + " refused, " +
-		strs.Number(float64(s.GetDropped())) + " dropped unsent"
-	lines = append(lines, wrap(render.Dim("Since icebath started: ", t)+sent)...)
-	if last := timeOf(s.GetLast()); !last.IsZero() {
-		lines = append(lines, render.Dim("Last taken: ", t)+render.Relative(last))
-	}
-	if waiting := s.GetWaiting() + s.GetRetrying(); waiting > 0 {
-		lines = append(lines, render.Dim("Waiting: ", t)+strs.Count(int(waiting), "observation"))
+	if n := s.GetWaiting() + s.GetRetrying(); n > 0 {
+		waiting = strs.Count(int(n), "observation")
 	}
 	if s.GetSpooled() > 0 {
-		lines = append(lines, render.Warm("Kept on disk for the next start: "+strs.Count(int(s.GetSpooled()), "batch"), t))
+		spooled = render.Warm(strs.Count(int(s.GetSpooled()), "batch"), t)
 	}
+	// The counts run from icebath's start
+	counts := render.Facts([]render.Fact{{Label: "Taken", Value: strs.Count(int(s.GetSent()), "observation")},
+		{Label: "Refused", Value: strs.Number(float64(s.GetRefused()))}, {Label: "Dropped unsent", Value: strs.Number(float64(s.GetDropped()))},
+		{Label: "Last taken", Value: last}, {Label: "Waiting", Value: waiting}, {Label: "Stored for the next start", Value: spooled}}, w, t)
+	var trouble []string
 	if s.GetFailure() != "" {
-		lines = append(lines, wrap(render.Warm("The last try failed: "+s.GetFailure(), t))...)
+		trouble = append(trouble, render.Warm("The last try failed: "+s.GetFailure(), t))
 	}
 	for _, problem := range s.GetProblems() {
-		lines = append(lines, wrap(render.Bad(problem, t))...)
+		trouble = append(trouble, render.Bad(problem, t))
 	}
 	for _, warning := range s.GetWarnings() {
-		lines = append(lines, wrap(render.Warm(warning, t))...)
+		trouble = append(trouble, render.Warm(warning, t))
 	}
 	if s.GetOn() && !s.GetRunning() {
-		lines = append(lines, wrap(render.Warm("The service that sends the traces does not run in this icebath. Bring it up with /services up "+
-			"langfuse.", t))...)
+		trouble = append(trouble, render.Warm("The service that sends the traces does not run in this icebath. Bring it up with /services up "+
+			"langfuse.", t))
 	}
-	if p.said != "" {
-		said := render.Good(p.said, t)
-		if !p.saidWell {
-			said = render.Bad(p.said, t)
-		}
-		lines = append(lines, "")
-		lines = append(lines, wrap(said)...)
-	}
-	return lines
+	return render.Blocks(lines, []string{leaves}, settings, counts, trouble)
 }
 
-// Reads how the traces stand
+// load reads the trace status. A failed read raises its reason as a toast on the first read and on the first failure after a good read,
+// so the watch's reads do not repeat it.
 func (p *page) load() tea.Cmd {
 	return tui.AsyncTo(p.hub, func() func() tea.Cmd {
 		got, err := p.service.Status(p.kit.Env.Ctx, &langfusev1.ProfileRequest{Profile: p.profile})
 		return func() tea.Cmd {
+			if !p.loaded {
+				p.hub.Quiet()
+			}
+			told := err != nil && p.err == nil
 			p.loaded, p.err = true, err
 			if err == nil {
 				p.standing = got.GetStanding()
+			}
+			if told {
+				return p.hub.Fail(tui.Reason(err))
 			}
 			return nil
 		}
@@ -280,24 +264,22 @@ func (p *page) toggle(card *cards.Page) tea.Cmd {
 			return p.service.Switch(p.kit.Env.Ctx, &langfusev1.SwitchRequest{Profile: p.profile, On: on})
 		}, func(changed *langfusev1.ChangeResponse) tea.Cmd {
 			p.standing = changed.GetStanding()
-			p.said, p.saidWell = changed.GetMessage(), true
-			return p.hub.Done(strings.SplitN(changed.GetMessage(), ". ", 2)[0] + ".")
+			return p.hub.Done(changed.GetMessage())
 		})
 	})
 	return nil
 }
 
-// Sends a test trace and says how it went
+// test sends a test trace and reports the outcome in a toast.
 func (p *page) test(*cards.Page) tea.Cmd {
 	p.hub.Busy("Sending a test trace...")
 	return tui.Call(p.hub, func() (*langfusev1.TestResponse, error) {
 		return p.service.Test(p.kit.Env.Ctx, &langfusev1.ProfileRequest{Profile: p.profile})
 	}, func(tested *langfusev1.TestResponse) tea.Cmd {
-		p.said, p.saidWell = tested.GetMessage(), tested.GetOk()
 		if !tested.GetOk() {
-			return tea.Batch(p.hub.Fail("Langfuse did not take the test trace."), p.load())
+			return tea.Batch(p.hub.Fail(strings.TrimSpace("Langfuse did not accept the test trace. "+tested.GetMessage())), p.load())
 		}
-		return tea.Batch(p.hub.Done("Langfuse took the test trace."), p.load())
+		return tea.Batch(p.hub.Done(cmp.Or(tested.GetMessage(), "Langfuse accepted the test trace.")), p.load())
 	})
 }
 
@@ -308,7 +290,9 @@ func (p *page) flush(*cards.Page) tea.Cmd {
 		return p.service.Flush(p.kit.Env.Ctx, &langfusev1.ProfileRequest{Profile: p.profile})
 	}, func(flushed *langfusev1.ChangeResponse) tea.Cmd {
 		p.standing = flushed.GetStanding()
-		p.said, p.saidWell = flushed.GetMessage(), flushed.GetStanding().GetFailure() == ""
+		if flushed.GetStanding().GetFailure() != "" {
+			return p.hub.Fail(flushed.GetMessage())
+		}
 		return p.hub.Done(flushed.GetMessage())
 	})
 }

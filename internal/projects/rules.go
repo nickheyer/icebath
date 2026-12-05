@@ -154,9 +154,9 @@ type Taken struct {
 func (e *Taken) Error() string {
 	if e.Project.Archived {
 		return fmt.Sprintf("The folder %s belongs to the archived project %s. Delete that project, or restore it to work in it.",
-			fsx.Tilde(e.Folder), e.Project.Title())
+			filepath.Clean(e.Folder), e.Project.Title())
 	}
-	return fmt.Sprintf("The folder %s already belongs to the project %s.", fsx.Tilde(e.Folder), e.Project.Title())
+	return fmt.Sprintf("The folder %s already belongs to the project %s.", filepath.Clean(e.Folder), e.Project.Title())
 }
 
 // Slugs of the projects, in their order
@@ -186,21 +186,21 @@ func named(text string) (string, error) {
 	case name == "":
 		return "", errors.New("A project needs a name.")
 	case utf8.RuneCountInString(name) > 80:
-		return "", errors.New("The name of a project is at most 80 characters.")
+		return "", errors.New("The name is over the 80 character limit for project names.")
 	case controls(name, false):
-		return "", errors.New("The name of a project can't hold control characters.")
+		return "", errors.New("A project name can't contain control characters.")
 	}
 	return name, nil
 }
 
-// What a project is for as typed, trimmed, its line breaks kept, empty for nothing said
+// about returns the project's purpose as typed, trimmed, with its line breaks kept. It is empty when no purpose is given
 func about(text string) (string, error) {
 	text = strings.TrimSpace(strings.NewReplacer("\r\n", "\n", "\r", "\n").Replace(text))
 	switch {
 	case utf8.RuneCountInString(text) > 1000:
-		return "", errors.New("What a project is for is at most 1000 characters.")
+		return "", errors.New("The purpose is over the 1000 character limit for project purposes.")
 	case controls(text, true):
-		return "", errors.New("What a project is for can't hold control characters.")
+		return "", errors.New("A project purpose can't contain control characters.")
 	}
 	return text, nil
 }
@@ -264,8 +264,8 @@ func expanded(text string) string {
 	return text
 }
 
-// Folder a project can hold as typed: a whole path, a leading ~ standing for a home folder, cleaned and its links resolved, which must be a
-// folder of this computer other than the top of a disk, the home folder and a folder that holds it
+// folderOf returns the typed folder for a project: an absolute path, or one starting with ~ for a home folder, cleaned and with its links
+// resolved. It must be a folder on this computer, and not a disk's top folder, the home folder or a folder that contains it.
 func folderOf(text string) (string, error) {
 	text = strings.TrimSpace(text)
 	if text == "" {
@@ -280,14 +280,14 @@ func folderOf(text string) (string, error) {
 	if err == nil {
 		var info os.FileInfo
 		if info, err = os.Stat(folder); err == nil && !info.IsDir() {
-			return "", fmt.Errorf("%s is a file, not a folder.", fsx.Tilde(path))
+			return "", fmt.Errorf("%s is a file, not a folder.", filepath.Clean(path))
 		}
 	}
 	switch {
 	case errors.Is(err, fs.ErrPermission):
-		return "", fmt.Errorf("The folder %s can't be opened because you have no read access. Give a folder you can open.", fsx.Tilde(path))
+		return "", fmt.Errorf("The folder %s can't be opened because you have no read access. Give a folder you can open.", filepath.Clean(path))
 	case err != nil:
-		return "", fmt.Errorf("There is no folder %s on this computer.", fsx.Tilde(path))
+		return "", fmt.Errorf("There is no folder %s on this computer.", filepath.Clean(path))
 	case filepath.Dir(folder) == folder:
 		return "", fmt.Errorf("%s is a disk root, which can't be a project folder. Give the actual work folder.", folder)
 	}

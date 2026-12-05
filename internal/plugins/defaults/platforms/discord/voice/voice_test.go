@@ -14,7 +14,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/discord/voice/voicetest"
 )
 
-// A codec that needs no library
+// plainCodec is a codec that does not need a library
 var plainCodec = &Codec{
 	Encoder: func() (Encoder, error) { return voicetest.Codec{}, nil },
 	Decoder: func() (Decoder, error) { return voicetest.Codec{}, nil },
@@ -471,7 +471,7 @@ func TestCallsThatNeverJoin(t *testing.T) {
 	if ended != 1 || call.Connected() {
 		t.Fatalf("the call ended %d times", ended)
 	}
-	// A computer without the codec joins no call
+	// A computer without the codec can't join a call
 	if _, err := Join(context.Background(), Options{Main: main, Codec: &Codec{Encoder: func() (Encoder, error) {
 		return nil, &Missing{Library: "libopus", Detail: "it is not installed"}
 	}}}, "300"); err == nil || !strings.Contains(err.Error(), "libopus") {

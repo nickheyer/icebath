@@ -38,7 +38,7 @@ const refresh = 5 * time.Second
 
 var spotifyKeys = []keys.Action{
 	{ID: "spotify.toggle", Context: spotifyContext, Label: "play/pause", Doc: "Play or pause what plays on Spotify", Default: []string{"p"}},
-	{ID: "spotify.next", Context: spotifyContext, Label: "next", Doc: "Skip to the next track", Default: []string{"n"}},
+	{ID: "spotify.next", Context: spotifyContext, Label: "next", Doc: "Skip to the next track", Default: []string{"f"}},
 	{ID: "spotify.previous", Context: spotifyContext, Label: "previous", Doc: "Go back to the track before", Default: []string{"b"}},
 	{ID: "spotify.louder", Context: spotifyContext, Label: "louder", Doc: "Turn the volume up by ten", Default: []string{"]"}},
 	{ID: "spotify.quieter", Context: spotifyContext, Label: "quieter", Doc: "Turn the volume down by ten", Default: []string{"["}},
@@ -133,7 +133,6 @@ func (p *page) open(words string) tea.Cmd {
 		Shared:  []string{spotifyContext},
 		Primary: "hub.use",
 		Columns: configapp.Columns,
-		Intro:   p.intro,
 		Rows: func() [][]string {
 			p.rows = p.order()
 			cells := make([][]string, len(p.rows))
@@ -157,11 +156,18 @@ func (p *page) open(words string) tea.Cmd {
 			if i < 0 || i >= len(p.rows) {
 				return nil
 			}
-			return p.detail(p.rows[i], p.list.Cut(i, 2))
+			return p.detail(p.rows[i])
 		},
-		Empty: func() string {
-			return tui.Waiting(p.loaded, p.err, "Spotify can't be read here.")
+		Facts: func(i int) []render.Fact {
+			if i < 0 || i >= len(p.rows) {
+				return nil
+			}
+			if p.rows[i].kind == rowAccount && p.signed() {
+				return []render.Fact{{Label: "Permissions", Value: strings.Join(p.status.GetScopes(), ", ")}}
+			}
+			return p.options.Facts(p.rows[i].setting)
 		},
+		Empty:   func() string { return tui.Waiting(p.loaded, p.err, "") },
 		OnFocus: func(*cards.List) tea.Cmd { return p.watch() },
 		Free: map[string]bool{"hub.refresh": true, "spotify.toggle": true, "spotify.next": true, "spotify.previous": true, "spotify.louder": true,
 			"spotify.quieter": true, "spotify.shuffle": true, "spotify.repeat": true},
@@ -213,19 +219,6 @@ func (p *page) order() []row {
 	return rows
 }
 
-// What Spotify is, and while it can't be read or a sign-in can't start, why
-func (p *page) intro() []string {
-	t := p.kit.Env.Theme
-	lines := []string{"The agent plays, finds and keeps music on your Spotify account once this profile is signed in."}
-	if unready := p.status.GetUnready(); unready != "" && !p.signed() {
-		lines = append(lines, render.Warm(unready, t))
-	}
-	if p.problem != "" {
-		lines = append(lines, render.Warm(p.problem, t))
-	}
-	return lines
-}
-
 // Cells of a row: what it is, a mark, and how it stands
 func (p *page) cells(r row) []string {
 	t := p.kit.Env.Theme
@@ -246,12 +239,12 @@ func (p *page) cells(r row) []string {
 		case !p.player.GetActive() || item == nil:
 			return []string{"Now playing", "", ""}
 		case p.player.GetPlaying():
-			return []string{"Now playing", render.Good(t.Glyphs.Live, t), itemLine(item) + render.Dim("  "+progress(p.player), t)}
+			return []string{"Now playing", render.Good(t.Glyphs.Live, t), itemLine(item) + render.Dim(" · "+progress(p.player), t)}
 		}
-		return []string{"Now playing", render.Dim(t.Glyphs.Hollow, t), itemLine(item) + render.Dim("  paused, "+progress(p.player), t)}
+		return []string{"Now playing", render.Dim(t.Glyphs.Hollow, t), itemLine(item) + render.Dim(" · paused, "+progress(p.player), t)}
 	case rowVolume:
 		volume := p.player.GetDevice().GetVolume()
-		// A device that reports no volume shows none
+		// A device that does not report a volume shows an empty value
 		if volume < 0 {
 			return []string{"Volume", "", ""}
 		}
@@ -293,30 +286,27 @@ func progress(player *spotifyv1.PlayerResponse) string {
 	return clock(player.GetProgressMs()) + " of " + clock(player.GetItem().GetDurationMs())
 }
 
-// Lines under the list about the row in hand
-func (p *page) detail(r row, cut bool) []string {
+// detail returns the lines under the list about the selected row. The hint bar shows its keys.
+func (p *page) detail(r row) []string {
 	t := p.kit.Env.Theme
 	switch r.kind {
 	case rowAccount:
 		if !p.signed() {
-			lines := []string{"Enter signs this profile in to Spotify in your browser."}
+			lines := []string{"Signs this profile in to Spotify in your browser."}
 			if refused := p.status.GetRefused(); refused != "" {
 				lines = append(lines, render.Warm(strs.Full(refused), t))
 			}
-			return append(lines, render.Dim("Spotify signs you in through your own app. Create one at "+spotifyconfig.Dashboard+
-				" with the Redirect address below and Web API checked, and give its Client ID below.", t))
+			return append(lines, render.Dim("Spotify signs you in through your own app. Create an app at "+spotifyconfig.Dashboard+
+				" with the Redirect address below and Web API checked, and enter its Client ID below.", t))
 		}
-		var lines []string
-		if scopes := p.status.GetScopes(); len(scopes) > 0 {
-			lines = append(lines, "Permissions: "+strings.Join(scopes, ", "))
-		}
+		lines := []string{"This profile is signed in to Spotify."}
 		if missing := p.status.GetMissing(); len(missing) > 0 {
-			lines = append(lines, render.Warm("Lacks what the tools use: "+strings.Join(missing, ", ")+". Enter signs in again to ask for it.", t))
+			lines = append(lines, render.Warm("The tools need permissions it lacks: "+strings.Join(missing, ", ")+". Reconnect to grant them.", t))
 		}
 		if !p.status.GetRenews() {
 			lines = append(lines, render.Warm("Sign-in cannot renew automatically.", t))
 		}
-		return append(lines, render.Dim("Enter signs in again, and the remove key signs out.", t))
+		return lines
 	case rowPlaying:
 		item := p.player.GetItem()
 		if item == nil {
@@ -329,20 +319,20 @@ func (p *page) detail(r row, cut bool) []string {
 		if context := p.player.GetContext(); context != "" {
 			lines = append(lines, render.Dim("Playing from "+context, t))
 		}
-		return append(lines, render.Dim("Enter plays or pauses; n, b, [ and ] skip and set the volume.", t))
+		return lines
 	case rowVolume:
-		return []string{"Enter sets the volume; [ and ] turn it down and up by ten."}
+		return []string{"The volume of the device that is playing, in steps of ten."}
 	case rowShuffle:
-		return []string{"Enter turns shuffle on or off."}
+		return []string{"Plays the album or playlist in random order."}
 	case rowRepeat:
-		return []string{"Enter repeats nothing, the album or playlist, or the track, by turns."}
+		return []string{"Cycles between off, the album or playlist, and the track."}
 	case rowDevice:
 		if r.device.GetActive() {
 			return []string{"Playback is on " + r.device.GetName() + "."}
 		}
-		return []string{"Enter moves playback to " + r.device.GetName() + "."}
+		return []string{"Moves playback to " + r.device.GetName() + "."}
 	case rowSetting:
-		return p.options.Detail(r.setting, cut)
+		return p.options.Detail(r.setting)
 	}
 	return nil
 }
@@ -436,7 +426,8 @@ func (p *page) actions() map[string]func(*cards.List, int) tea.Cmd {
 	}
 }
 
-// Reads how the account stands, then what plays and the devices while it is signed in. A read that answers after a later one is dropped
+// load reads the account's status, then what plays and the devices while it is signed in. A read that answers after a later read is
+// dropped. A failed read raises its reason as a toast on the first failure after a good read, so the watch's reads do not repeat it.
 func (p *page) load() tea.Cmd {
 	p.asked++
 	at := p.asked
@@ -463,14 +454,23 @@ func (p *page) load() tea.Cmd {
 				return nil
 			}
 			p.heard = at
-			p.hub.Quiet()
+			if !p.loaded {
+				p.hub.Quiet()
+			}
+			var told string
+			switch {
+			case err != nil && p.err == nil:
+				told = tui.Reason(err)
+			case err == nil && problem != "" && p.problem == "":
+				told = problem
+			}
 			p.loaded, p.err = true, err
 			if err == nil {
 				p.status, p.player, p.devices, p.problem = status, player, devices, problem
 			}
 			p.list.Refresh()
-			if err != nil {
-				return p.hub.Fail(tui.Reason(err))
+			if told != "" {
+				return p.hub.Fail(told)
 			}
 			return nil
 		}
@@ -582,14 +582,8 @@ func (p *page) command(words string) tea.Cmd {
 		if !strings.Contains(said, "\n") {
 			return tea.Batch(p.hub.Done(said), p.load())
 		}
-		lines := strings.Split(said, "\n")
-		answer := cards.NewPage(p.kit.Env, cards.PageSpec{Title: "/spotify " + words, Key: Screen + ":said", Lines: func(w int) []string {
-			var out []string
-			for _, line := range lines {
-				out = append(out, strings.Split(render.Wrap(line, max(w, 8)), "\n")...)
-			}
-			return out
-		}})
+		lines := strings.Split(render.Untab(said), "\n")
+		answer := cards.NewPage(p.kit.Env, cards.PageSpec{Title: "/spotify " + words, Key: Screen + ":said", Lines: func(int) []string { return lines }})
 		return tea.Batch(p.hub.Push(answer), p.load())
 	})
 }

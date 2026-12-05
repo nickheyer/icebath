@@ -21,7 +21,7 @@ func (specs) Specs() []provider.Spec {
 		Native:                    provider.Unprefixed,
 		DisplayName:               geminiconfig.Title,
 		Rank:                      4,
-		Description:               "Gemini models, with a Google AI Studio API key",
+		Description:               "Gemini models",
 		BaseURL:                   base,
 		BaseURLEnv:                geminiconfig.BaseURLEnv,
 		ModelsURL:                 provider.ModelsURL(base),

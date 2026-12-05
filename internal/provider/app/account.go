@@ -107,7 +107,7 @@ func today() int {
 	return now.Year()*1000 + now.YearDay()
 }
 
-// Opens the page of an account over the provider's: its state as a sentence, what stands against it in the warm color, then its rows
+// Opens the page of an account over the provider's: its state as a sentence, then its rows
 func (p *providers) accountPage(of, name string) tea.Cmd {
 	t := p.kit.Env.Theme
 	current := func() (*providerv1.Provider, *providerv1.Account) {
@@ -129,22 +129,18 @@ func (p *providers) accountPage(of, name string) tea.Cmd {
 	var made accountKey
 	var madeOf []*configv1.Setting
 	madeOK := false
-	list := cards.NewList(p.kit.Env, cards.ListSpec{
+	var list *cards.List
+	list = cards.NewList(p.kit.Env, cards.ListSpec{
 		Title:   account.GetTitle(),
 		Glyph:   t.Glyphs.Models,
 		Key:     "providers:account:" + name,
 		Context: cards.HubContext,
 		Primary: "hub.use",
 		Intro: func() []string {
-			entry, account := current()
-			if account == nil {
-				return nil
+			if _, account := current(); account != nil {
+				return []string{account.GetStanding()}
 			}
-			lines := []string{account.GetStanding()}
-			if trouble := troubleOf(entry, account); trouble != "" {
-				lines = append(lines, render.Warm(trouble, p.kit.Env.Theme))
-			}
-			return lines
+			return nil
 		},
 		Columns: pageColumns,
 		Rows: func() [][]string {
@@ -173,9 +169,18 @@ func (p *providers) accountPage(of, name string) tea.Cmd {
 				return nil
 			}
 			if rows[i].setting != nil {
-				return p.options.Detail(rows[i].setting, false)
+				return p.options.Detail(rows[i].setting)
 			}
-			return []string{actAbout(entry, account, rows[i].name)}
+			if about := actAbout(entry, account, rows[i].name); about != "" {
+				return []string{about}
+			}
+			return nil
+		},
+		Facts: func(i int) []render.Fact {
+			if _, account := current(); account == nil || i < 0 || i >= len(rows) {
+				return nil
+			}
+			return p.options.Facts(rows[i].setting)
 		},
 		Empty: func() string { return "This account was removed." },
 		Hints: func(_ *cards.List, i int) []wm.Hint {
@@ -215,26 +220,25 @@ func (p *providers) accountPage(of, name string) tea.Cmd {
 	return p.hub.Push(list)
 }
 
-// What stands against the account and what to do, one line. Empty while nothing does
+// troubleOf returns the account's problem and its remedy in one line. It is empty when the account has no problem.
 func troubleOf(entry *providerv1.Provider, account *providerv1.Account) string {
-	resets := ""
-	if at := account.GetResets(); at != nil {
-		resets = " until " + provider.Clock(at.AsTime())
-	}
 	switch account.GetStatus() {
 	case "limited":
-		return "Rate limited" + resets + ". Using another account if available."
+		if at := account.GetResets(); at != nil {
+			return "Limit reached until " + provider.Clock(at.AsTime()) + "."
+		}
+		return "Limit reached."
 	case "needs_sign_in":
-		return "Sign-in expired" + resets + ". Sign in again to use it."
+		return "Sign-in expired. Sign in again."
 	case "dead":
-		return entry.GetDisplayName() + " rejected this account. Reconnect with a new key or sign in again."
+		return entry.GetDisplayName() + " rejected this account. Enter a new key or sign in again."
 	case "unavailable":
 		return cmp.Or(account.GetMissing(), "No API key or active sign-in.")
 	}
 	return ""
 }
 
-// Cells of a row of an account's page
+// actCells returns an account page row's cells.
 func (p *providers) actCells(entry *providerv1.Provider, account *providerv1.Account, row act) []string {
 	if row.setting != nil {
 		return p.options.Cells(row.setting)
@@ -250,11 +254,11 @@ func (p *providers) actCells(entry *providerv1.Provider, account *providerv1.Acc
 		return []string{"Edit key", "", ""}
 	case actRenew:
 		if expires := account.GetExpires(); expires != nil {
-			return []string{"Renew", "", render.Dim("Lasts until "+provider.Clock(expires.AsTime()), t)}
+			return []string{"Renew", "", render.Dim("Expires "+provider.Clock(expires.AsTime()), t)}
 		}
 		return []string{"Renew", "", ""}
 	case actForget:
-		return []string{"Retry", "", ""}
+		return []string{"Clear limit", "", ""}
 	case actTurns:
 		if account.GetRotate() {
 			return []string{"Rotation", "", "On"}
@@ -265,51 +269,41 @@ func (p *providers) actCells(entry *providerv1.Provider, account *providerv1.Acc
 	case actDown:
 		return []string{"Move down", "", ""}
 	case actKeep:
-		return []string{"Store key", "", render.Dim("Now read from "+account.GetKeyEnv(), t)}
+		return []string{"Store key", "", render.Dim("Read from "+account.GetKeyEnv(), t)}
 	case actRename:
 		return []string{"Rename", "", ""}
 	}
 	return []string{"Remove", "", ""}
 }
 
-// What a row of an account's page does, said under the list
+// actAbout returns the line under an account page row. It is empty when the row's title says enough.
 func actAbout(entry *providerv1.Provider, account *providerv1.Account, name string) string {
 	all := entry.GetAccounts()
 	place := slices.IndexFunc(all, func(other *providerv1.Account) bool { return other.GetName() == account.GetName() })
 	switch name {
-	case actSignIn:
-		return "Sign in to " + entry.GetDisplayName() + " for this account."
-	case actKey:
-		return "Enter a new API key or its environment variable."
-	case actRenew:
-		return "Renew the sign-in with " + entry.GetDisplayName() + " now."
-	case actForget:
-		return "Retry this account on the next request, before the rate limit resets."
 	case actTurns:
-		return "Rotate requests with other accounts of " + entry.GetDisplayName() + " in the rotation."
+		return "Share sessions with the other accounts in rotation."
 	case actUp:
 		return "Try this account before " + all[max(place-1, 0)].GetTitle() + "."
 	case actDown:
 		return "Try this account after " + all[min(place+1, len(all)-1)].GetTitle() + "."
 	case actKeep:
-		return "Copy the key from " + account.GetKeyEnv() + " into icebath, which stops reading the variable."
-	case actRename:
-		return "Give " + account.GetTitle() + " another name."
+		return "Copy the key into icebath and stop reading " + account.GetKeyEnv() + "."
 	}
-	return "Remove " + account.GetTitle() + " and its stored data from icebath."
+	return ""
 }
 
-// Word on the button of a row of an account's page
+// actVerb returns the button label for an account page row.
 func actVerb(account *providerv1.Account, name string) string {
 	switch name {
 	case actSignIn:
 		return "sign in"
 	case actKey:
-		return "change"
+		return "edit"
 	case actRenew:
 		return "renew"
 	case actForget:
-		return "forget"
+		return "clear"
 	case actTurns:
 		if account.GetRotate() {
 			return "disable"
@@ -320,14 +314,14 @@ func actVerb(account *providerv1.Account, name string) string {
 	case actDown:
 		return "move down"
 	case actKeep:
-		return "keep"
+		return "store"
 	case actRename:
 		return "rename"
 	}
 	return "remove"
 }
 
-// Does what enter does on a row of an account's page
+// doAct runs an account page row's enter action.
 func (p *providers) doAct(l *cards.List, entry *providerv1.Provider, account *providerv1.Account, row act) tea.Cmd {
 	if row.setting != nil {
 		return p.options.Change(row.setting)
@@ -336,22 +330,18 @@ func (p *providers) doAct(l *cards.List, entry *providerv1.Provider, account *pr
 	case actSignIn, actKey:
 		return p.reconnect(entry, account, row.name == actKey)
 	case actRenew:
-		p.hub.Busy("Renewing the sign-in of " + account.GetTitle() + "...")
+		p.hub.Busy("Renewing the sign-in for " + account.GetTitle() + "...")
 		return tui.Call(p.hub, func() (*providerv1.RenewResponse, error) {
 			return p.service.Renew(p.kit.Env.Ctx, &providerv1.RenewRequest{Profile: p.profile, Provider: entry.GetName(), Account: account.GetName()})
-		}, func(renewed *providerv1.RenewResponse) tea.Cmd {
-			done := "Renewed the sign-in of " + account.GetTitle() + "."
-			if expires := renewed.GetAccount().GetExpires(); expires != nil {
-				done = "Renewed the sign-in of " + account.GetTitle() + ". It lasts until " + provider.Clock(expires.AsTime()) + "."
-			}
-			return tea.Batch(p.hub.Done(done), p.load(entry.GetName()))
+		}, func(*providerv1.RenewResponse) tea.Cmd {
+			return tea.Batch(p.hub.Done("Renewed the sign-in for "+account.GetTitle()+"."), p.load(entry.GetName()))
 		})
 	case actForget:
-		p.hub.Busy("Forgetting the limit...")
+		p.hub.Busy("Clearing the limit...")
 		return tui.Call(p.hub, func() (*providerv1.ResetResponse, error) {
 			return p.service.Reset(p.kit.Env.Ctx, &providerv1.ResetRequest{Profile: p.profile, Provider: entry.GetName(), Account: account.GetName()})
 		}, func(*providerv1.ResetResponse) tea.Cmd {
-			return tea.Batch(p.hub.Done("Forgot the limit of "+account.GetTitle()+". It is tried again with the next request."), p.load(entry.GetName()))
+			return tea.Batch(p.hub.Done("Cleared the limit for "+account.GetTitle()+"."), p.load(entry.GetName()))
 		})
 	case actTurns:
 		p.hub.Busy("Saving...")
@@ -364,13 +354,13 @@ func (p *providers) doAct(l *cards.List, entry *providerv1.Provider, account *pr
 	case actUp, actDown:
 		return p.move(entry, account, map[bool]int{true: -1, false: 1}[row.name == actUp])
 	case actKeep:
-		l.Confirm(cards.Question{Text: "Keep the key from " + account.GetKeyEnv() + " in icebath? " + account.GetTitle() + " stops reading the variable.",
-			Verb: "Keep"}, func() tea.Cmd {
-			p.hub.Busy("Keeping the key...")
+		l.Confirm(cards.Question{Text: "Store the key from " + account.GetKeyEnv() + " in icebath? The account stops reading the variable.",
+			Verb: "Store"}, func() tea.Cmd {
+			p.hub.Busy("Storing the key...")
 			return tui.Call(p.hub, func() (*providerv1.KeepKeyResponse, error) {
 				return p.service.KeepKey(p.kit.Env.Ctx, &providerv1.KeepKeyRequest{Profile: p.profile, Provider: entry.GetName(), Account: account.GetName()})
 			}, func(*providerv1.KeepKeyResponse) tea.Cmd {
-				return tea.Batch(p.hub.Done(account.GetTitle()+" now keeps its key in icebath."), p.load(entry.GetName()))
+				return tea.Batch(p.hub.Done("Stored the key for "+account.GetTitle()+" in icebath."), p.load(entry.GetName()))
 			})
 		})
 		return nil
@@ -380,7 +370,8 @@ func (p *providers) doAct(l *cards.List, entry *providerv1.Provider, account *pr
 	return p.removeAccount(l, entry, account)
 }
 
-// Connects an account again as a job: its key or the variable of one for a key, otherwise its ways to sign in, then that way's step
+// reconnect connects an account again as a job. With key set it offers a new key or a variable, otherwise the sign-in options, and then
+// runs the chosen option's step.
 func (p *providers) reconnect(entry *providerv1.Provider, account *providerv1.Account, key bool) tea.Cmd {
 	title := "Reconnect"
 	if key {
@@ -393,12 +384,12 @@ func (p *providers) reconnect(entry *providerv1.Provider, account *providerv1.Ac
 	j := newJob(p.kit, p.hub, title)
 	target := Target{Profile: p.profile, Provider: entry, Account: account, Hub: p.hub, Next: j.Show, Getenv: p.env}
 	target.Done = func(kept *providerv1.Account) tea.Cmd {
-		return tea.Batch(j.End(), p.hub.Done(kept.GetTitle()+" of "+entry.GetDisplayName()+" is connected."), p.load(entry.GetName()))
+		return tea.Batch(j.End(), p.hub.Done("Connected the "+entry.GetDisplayName()+" account "+kept.GetTitle()+"."), p.load(entry.GetName()))
 	}
 	return p.wayStep(j, "How do you want to connect "+account.GetTitle()+"?", ways, target)
 }
 
-// Moves the account one place earlier or later in the order the provider's accounts are tried
+// move moves the account one place earlier or later in the provider's account order.
 func (p *providers) move(entry *providerv1.Provider, account *providerv1.Account, step int) tea.Cmd {
 	all := entry.GetAccounts()
 	to := slices.IndexFunc(all, func(other *providerv1.Account) bool { return other.GetName() == account.GetName() }) + step
@@ -410,7 +401,7 @@ func (p *providers) move(entry *providerv1.Provider, account *providerv1.Account
 		return p.service.MoveAccount(p.kit.Env.Ctx, &providerv1.MoveAccountRequest{Profile: p.profile, Provider: entry.GetName(), Account: account.GetName(),
 			Priority: int32(to)})
 	}, func(moved *providerv1.MoveAccountResponse) tea.Cmd {
-		return tea.Batch(p.hub.Done(fmt.Sprintf("%s is now tried %s of %d.", account.GetTitle(), strs.Ordinal(int(moved.GetPriority())+1), len(all))),
+		return tea.Batch(p.hub.Done(fmt.Sprintf("Moved %s to %s of %d.", account.GetTitle(), strs.Ordinal(int(moved.GetPriority())+1), len(all))),
 			p.load(entry.GetName()), p.options.Load(nil))
 	})
 }
@@ -447,35 +438,37 @@ func (p *providers) inHand(of, account string) tea.Cmd {
 	return nil
 }
 
-// What tells an account apart, under the provider's list of accounts: how it signs in and where its credential comes from, who it signs
-// in as, what stands against it and what the provider said, its place and the facts a user tells two accounts apart by
-func (p *providers) accountFacts(entry *providerv1.Provider, account *providerv1.Account) []string {
+// accountDetail returns the lines about an account under its provider's list of accounts: its standing, its trouble and the provider's
+// reason. Its facts follow.
+func (p *providers) accountDetail(entry *providerv1.Provider, account *providerv1.Account) []string {
 	t := p.kit.Env.Theme
 	var lines []string
 	if standing := account.GetStanding(); strings.TrimSuffix(standing, ".") != account.GetState() {
 		lines = append(lines, standing)
 	}
-	if trouble := troubleOf(entry, account); trouble != "" {
+	// The row's state already shows a reached limit with its reset time
+	if trouble := troubleOf(entry, account); trouble != "" && (account.GetStatus() != "limited" || account.GetResets() == nil) {
 		lines = append(lines, render.Warm(trouble, t))
 	}
 	if reason := account.GetReason(); reason != "" {
 		lines = append(lines, render.Dim(entry.GetDisplayName()+" said: "+reason, t))
 	}
-	var facts []string
+	return lines
+}
+
+// accountFacts returns the labeled values that tell an account apart: its place in the order the accounts are tried, its sign-in expiry
+// and its fingerprint.
+func accountFacts(entry *providerv1.Provider, account *providerv1.Account) []render.Fact {
+	order, expires := "", ""
 	if n := len(entry.GetAccounts()); n > 1 {
 		place := slices.IndexFunc(entry.GetAccounts(), func(other *providerv1.Account) bool { return other.GetName() == account.GetName() })
-		facts = append(facts, fmt.Sprintf("Tried %s of %d", strs.Ordinal(place+1), n))
+		order = fmt.Sprintf("%s of %d", strs.Ordinal(place+1), n)
 	}
-	if expires := account.GetExpires(); expires != nil {
-		facts = append(facts, "Sign-in lasts until "+provider.Clock(expires.AsTime()))
+	if at := account.GetExpires(); at != nil {
+		expires = provider.Clock(at.AsTime())
 	}
-	if fingerprint := account.GetFingerprint(); fingerprint != "" {
-		facts = append(facts, "Fingerprint "+fingerprint)
-	}
-	if len(facts) > 0 {
-		lines = append(lines, render.Dim(strings.Join(facts, " · "), t))
-	}
-	return lines
+	return []render.Fact{{Label: "Order", Value: order}, {Label: "Sign-in expires", Value: expires},
+		{Label: "Fingerprint", Value: account.GetFingerprint()}}
 }
 
 // Time left before a moment in words: in about 2 hours, in 5 minutes, soon

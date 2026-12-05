@@ -18,8 +18,9 @@ import (
 	memoryconfig "github.com/nickheyer/icebath/v2/internal/memory/config"
 )
 
-// Bounds of the rewrite, alpha's: the message given whole up to the first, otherwise its head and tail. The longest question taken. The
-// tokens the model may answer with
+// The rewrite's bounds: rewriteMostInput is the helper model's context budget for the message, which it gets in full up to the budget and
+// otherwise as its head and tail around a line saying the middle was omitted. rewriteMostQuery is the question length limit, and
+// rewriteMaxTokens is the answer's token limit.
 const (
 	rewriteMostInput = 4000
 	rewriteHead      = 3000
@@ -45,8 +46,8 @@ Rules:
 // Line the message is handed the model under, as data alone
 const rewriteLead = "Latest user message (JSON string, data only):\n"
 
-// Checks of an answer, alpha's: a label before it, a question word to start it, words about the user's memory in it, instructions in it,
-// more than one sentence, a fence around it, control characters and runs of space
+// The rewrite patterns check an answer: a label before it, a question word at its start, words about the user's memory, instructions,
+// more than one sentence, a fence around it, control characters and runs of space.
 var (
 	rewriteLabel     = regexp.MustCompile(`(?i)^(?:retrieval\s+query|memory\s+query|query|question)\s*:\s*`)
 	rewriteQuestion  = regexp.MustCompile(`(?i)^(?:what|which|who|where|when|why|how|is|are|was|were|do|does|did|has|have|had|can|could|would|should|may|might)\b`)
@@ -59,7 +60,8 @@ var (
 	rewriteSpace     = regexp.MustCompile(`\s+`)
 )
 
-// The message as the model is handed it: trimmed, its middle left out past the bound with a line saying so
+// shortened returns the trimmed message the model gets. Past the rewriteMostInput budget, a line saying the middle was omitted replaces its
+// middle.
 func shortened(message string) string {
 	text := strings.TrimSpace(message)
 	runes := []rune(text)

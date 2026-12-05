@@ -147,10 +147,10 @@ type ListRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Profile whose commands are listed, the one in use when empty
 	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	// App the commands are listed for, such as tui, whose own turned off commands are left out; those of every app when empty
+	// App the commands are listed for, such as tui, whose own turned off commands are left out. Those of every app when empty
 	Surface string `protobuf:"bytes,2,opt,name=surface,proto3" json:"surface,omitempty"`
 	// Folder the session the commands are listed for works in: a command of a project, such as one an extension the project keeps brings,
-	// is listed only for a folder in that project; none of them when empty
+	// is listed only for a folder in that project. None of them when empty
 	Folder        string `protobuf:"bytes,3,opt,name=folder,proto3" json:"folder,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -396,7 +396,7 @@ func (x *CompleteResponse) GetFrom() int32 {
 // One row a slash line offers
 type Offer struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Text that replaces the line from the place given; none for a row that only tells, such as what a hole takes
+	// Text that replaces the line from the place given. None for a row that only tells, such as what a hole takes
 	Text string `protobuf:"bytes,1,opt,name=text,proto3" json:"text,omitempty"`
 	// What the row shows
 	Shown string `protobuf:"bytes,2,opt,name=shown,proto3" json:"shown,omitempty"`

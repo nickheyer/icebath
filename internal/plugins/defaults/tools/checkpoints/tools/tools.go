@@ -152,7 +152,7 @@ func (r *registrant) Dispatched(call *tools.Call) {
 			dir = r.resolve(call, ".")
 		}
 		project := store.Project(dir)
-		reason := "before terminal: " + strs.Head(text, 60)
+		reason := "before terminal: " + strs.Line(text)
 		if sha := r.take(call.SessionID, store, project, reason); sha != "" {
 			r.mu.Lock()
 			r.commands[call.ToolCallID] = command{project, sha}

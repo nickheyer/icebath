@@ -13,9 +13,6 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Rooms named in the sentence that keeps a profile from being deleted, the rest counted
-const named = 3
-
 // The rooms as profiles come and go: a profile a room seats is not deleted from under the room, a renamed one keeps its seats and its
 // place among the profiles a new room may seat under its new name, and a deleted one leaves that list. The rooms are shared by every
 // profile, so none of this lies in the profile's folder. The replies of a profile's members end through the runner host, whose registrant
@@ -53,7 +50,7 @@ func (r registrant) Needs(name string) string {
 			"profile.", name, names[0])
 	}
 	return fmt.Sprintf("The profile %s, or one of its peers, is a member in the rooms %s. Disband them in /rooms, then delete the profile.",
-		name, strs.AndMore(names, named))
+		name, strs.And(names))
 }
 
 // Names the rooms shared with peers through the profile, which its peers go with: the rooms would no longer reach them
@@ -73,7 +70,7 @@ func (r registrant) shared(ctx context.Context, name string) string {
 		return ""
 	}
 	return fmt.Sprintf("Rooms are shared through the profile %s with its peers: %s. Unshare them in /rooms, then delete the profile.", name,
-		strs.AndMore(rooms, named))
+		strs.And(rooms))
 }
 
 // Takes the profile out of the profiles a new room may seat, and hands back the seats it held in rooms of other icebaths, which have

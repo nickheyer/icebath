@@ -166,10 +166,10 @@ func (n *Notifier) rouse(ctx context.Context, cfg *config.Config, store *board.S
 	return session, nil
 }
 
-// Session a wake of the follow goes to, one of the follow's profile, where compression went on with it: for a follow of a session that
-// session. For a follow of a chat the session the chat talks in now, whose reply the chat is posted, the user's own first where the chat
-// keeps one for each person, otherwise the session the task was made from while that one is of the chat. Empty when there is none, so a
-// wake never goes to a session of another profile or of another chat
+// woken returns the session that a follow's wake goes to: always a session on the follow's profile, and its newest continuation after
+// compression. A session follow wakes that session. A chat follow wakes the chat's current session, which posts its reply in the chat:
+// first the user's own session when the chat has a session per user, otherwise the task's source session while it still belongs to the
+// chat. It returns an empty string when no session matches, so a wake never goes to another profile's session or another chat's session
 func (n *Notifier) woken(ctx context.Context, cfg *config.Config, sub board.Subscription, task board.Task) (string, error) {
 	kept, err := n.host.Store(cfg)
 	if err != nil {

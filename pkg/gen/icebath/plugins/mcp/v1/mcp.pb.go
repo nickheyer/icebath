@@ -86,7 +86,7 @@ type EventSubscription struct {
 	LastDelivery *timestamppb.Timestamp `protobuf:"bytes,9,opt,name=last_delivery,json=lastDelivery,proto3" json:"last_delivery,omitempty"`
 	Deliveries   int32                  `protobuf:"varint,10,opt,name=deliveries,proto3" json:"deliveries,omitempty"`
 	Failures     int32                  `protobuf:"varint,11,opt,name=failures,proto3" json:"failures,omitempty"`
-	// Why it is paused: person or failures; empty while it runs
+	// Why it is paused: person or failures. Empty while it runs
 	Paused string `protobuf:"bytes,12,opt,name=paused,proto3" json:"paused,omitempty"`
 	// Why its last refresh failed, the refreshes that failed in a row, and when it is tried again
 	Problem string                 `protobuf:"bytes,13,opt,name=problem,proto3" json:"problem,omitempty"`
@@ -249,7 +249,7 @@ func (x *EventSubscription) GetGranted() bool {
 	return false
 }
 
-// An event of a server a person allowed the agent to subscribe to for good, delivered to a place
+// An event of a server a user allowed the agent to subscribe to for good, delivered to a place
 type EventGrant struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Server        string                 `protobuf:"bytes,1,opt,name=server,proto3" json:"server,omitempty"`
@@ -610,7 +610,7 @@ type Server struct {
 	Env []string `protobuf:"bytes,13,rep,name=env,proto3" json:"env,omitempty"`
 	// Values its settings name that are not set
 	Missing []string `protobuf:"bytes,14,rep,name=missing,proto3" json:"missing,omitempty"`
-	// Tool filter: only the include names when included, else all but the exclude names
+	// Tool filter: only the include names when included, otherwise all but the exclude names
 	Included bool     `protobuf:"varint,15,opt,name=included,proto3" json:"included,omitempty"`
 	Include  []string `protobuf:"bytes,16,rep,name=include,proto3" json:"include,omitempty"`
 	Exclude  []string `protobuf:"bytes,17,rep,name=exclude,proto3" json:"exclude,omitempty"`

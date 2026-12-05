@@ -56,7 +56,7 @@ type Prompt struct {
 	Deadline time.Time
 	// Heading of a prompt that is no approval of a command, such as the confirmation of a slash command. Empty for the usual one
 	Title string
-	// Changes to files the action makes, which a surface that draws changes shows as such. None for an action that changes no file
+	// Edits lists the action's file changes, for surfaces that can draw them. It is empty when the action does not change any file
 	Edits []tools.Edit
 	// Asked of the user for a command of theirs, such as a slash command's confirmation, which the approval and human input hooks do not
 	// hear of
@@ -503,7 +503,7 @@ type Request struct {
 	Labels  []string
 	// The smart reviewer judged it dangerous, so allowing it overrides that verdict
 	SmartDenied bool
-	// Changes to files the action makes, none for an action that changes no file
+	// Edits lists the action's file changes. It is empty when the action does not change any file
 	Edits []tools.Edit
 	// Session it is asked in, its profile, and where the session runs, such as tui or telegram
 	Session string
@@ -636,7 +636,8 @@ type sent struct {
 	name string
 }
 
-// Shows the prompt through the transport approvals.transport names in place of the session, when it names one for an approval of the kind
+// send shows the prompt through the transport set in approvals.transport instead of the session, when that transport is set for this
+// approval kind
 func (a *Approvals) send(ctx context.Context, c Context, p Prompt, kind string) sent {
 	chosen, transport, written, fallback := a.picked(c, kind)
 	if !chosen {

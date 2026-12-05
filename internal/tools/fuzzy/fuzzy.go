@@ -499,6 +499,8 @@ func locations(content string, matches []span, limit int) string {
 		} else {
 			lineEnd += lineStart
 		}
+		// Each near match gives its line number and up to 80 characters of the line, "..." after a cut, for the model to find it and read it in
+		// full
 		snippet := strs.Fit(strings.TrimSpace(content[lineStart:lineEnd]), 80, "...")
 		rows = append(rows, fmt.Sprintf("  L%d: %s", strings.Count(content[:m.start], "\n")+1, snippet))
 	}

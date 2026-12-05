@@ -40,7 +40,7 @@ type Window struct {
 	yolo atomic.Bool
 	// How long its calls wait and who is asked about one its server did not answer in time. nil until the window says (bound.go)
 	waiting atomic.Pointer[waiting]
-	// What asks after the server of a stream gone quiet. nil for none, which watches no stream (bound.go)
+	// pinger checks on the server when a stream goes quiet. It is nil when no stream is watched (bound.go)
 	pinger atomic.Pointer[Pinger]
 }
 

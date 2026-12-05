@@ -59,7 +59,7 @@ func ParseKeys(data []byte) (Keys, error) {
 		keys[key.ID] = &rsa.PublicKey{N: new(big.Int).SetBytes(n), E: exponent}
 	}
 	if len(keys) == 0 {
-		return nil, errors.New("Microsoft published no RSA signing key")
+		return nil, errors.New("Microsoft did not publish an RSA signing key")
 	}
 	return keys, nil
 }

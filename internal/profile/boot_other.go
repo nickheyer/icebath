@@ -17,12 +17,12 @@ func (p *Profiles) Hand(boot Boot) server.Account {
 	return server.Account{}
 }
 
-// The start of the process that prepared the container this one runs in, which no container here has
+// Prepared returns false, because a start on this platform never prepares a container
 func (p *Profiles) Prepared() (Boot, bool) {
 	return Boot{}, false
 }
 
-// Keeps nothing of the start, which prepared no container here
+// record does nothing, because a start on this platform never prepares a container
 func (p *Profiles) record() {}
 
 // Whether the folder is a mount point of its own, which only Linux tells through a file: false here

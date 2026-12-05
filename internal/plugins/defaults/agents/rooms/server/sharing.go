@@ -24,7 +24,7 @@ func (v *Verbs) peered(c *call) (string, error) {
 	}
 	var lines []string
 	if len(listed) == 0 {
-		lines = append(lines, "No peers yet. Add one with /peers add.")
+		lines = append(lines, "No peers yet.")
 	} else {
 		lines = append(lines, "**Peers**")
 		for _, peer := range listed {
@@ -181,7 +181,7 @@ func (v *Verbs) worked(c *call) (string, error) {
 		lines = append(lines, fmt.Sprintf("• %s at epoch %d, from event %d", span.Authority, span.Epoch, span.From))
 	}
 	for _, record := range records {
-		lines = append(lines, "", fmt.Sprintf("**Work of %s at epoch %d**, as of event %d %s", record.Authority, record.Epoch, record.Through,
+		lines = append(lines, "", fmt.Sprintf("**Work by %s at epoch %d**, through event %d at %s", record.Authority, record.Epoch, record.Through,
 			when(record.Captured)))
 		if record.Partial != "" {
 			lines = append(lines, "The work list was too long and is truncated.")
@@ -190,7 +190,7 @@ func (v *Verbs) worked(c *call) (string, error) {
 			lines = append(lines, fmt.Sprintf("• %s: %s, try %d", task.Answers, task.Status, task.Generation))
 		}
 		for _, run := range record.Runs {
-			lines = append(lines, fmt.Sprintf("• run %s of %s at %s, try %d", run.Run, run.Profile, run.Installation, run.Generation))
+			lines = append(lines, fmt.Sprintf("• run %s by %s at %s, try %d", run.Run, run.Profile, run.Installation, run.Generation))
 		}
 		if record.Stop.Seq > 0 {
 			lines = append(lines, fmt.Sprintf("Stopped last at event %d.", record.Stop.Seq))

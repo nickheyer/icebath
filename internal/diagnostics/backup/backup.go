@@ -12,8 +12,8 @@ func Register(host *backup.Backup) {
 	host.Register(kept{})
 }
 
-// What of the diagnostics no backup holds: the memory dumps, which tell of a process at one moment and are large, never anything a
-// restore should bring back
+// Keeps excludes the diagnostics memory dumps from every backup: each dump captures a process at one moment, is large, and is never worth
+// restoring
 func (kept) Keeps(*config.Config) []backup.Kept {
 	return []backup.Kept{{Path: diagnosticsconfig.Heapdumps, Shared: true, Kind: backup.Never}}
 }

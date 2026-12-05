@@ -214,7 +214,7 @@ func TestRenameCarriesDottedModels(t *testing.T) {
 	}
 	thresholds, _ := cfg.Get(contextsconfig.ModelThresholds).(map[string]any)
 	if got := slices.Sorted(maps.Keys(thresholds)); !slices.Equal(got, []string{"other:a1", "work:a1", "work:a1.5"}) {
-		t.Fatalf("the thresholds are of %v", got)
+		t.Fatalf("the threshold keys are %v", got)
 	}
 	// The entry a key can name is renamed in place, comment and all. The one with a dot in its name goes with it in a write of the table
 	if text := reread(t, path); !strings.Contains(text, "# the first model\n      work:a1: 0.4\n") || strings.Contains(text, "acme:") {

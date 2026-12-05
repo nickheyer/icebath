@@ -364,7 +364,7 @@ func credentialFields(instance Instance, fields map[string]any, exists bool) (ma
 	for name, value := range fields {
 		field, ok := declared[name]
 		if !ok {
-			return nil, fmt.Errorf("An account of %s can't keep what this sign-in gave, so nothing was kept.", instance.Label())
+			return nil, fmt.Errorf("Nothing was saved because a %s account can't store a field from this sign-in.", instance.Label())
 		}
 		checked, err := field.Check(value)
 		if err != nil {
@@ -390,7 +390,7 @@ func credentialFields(instance Instance, fields map[string]any, exists bool) (ma
 	case exists:
 		return nil, fmt.Errorf("There is no API key or sign-in to save, so the %s account was not changed.", instance.Label())
 	}
-	return nil, fmt.Errorf("There is no API key or sign-in to keep, so no account of %s was made.", instance.Label())
+	return nil, fmt.Errorf("There is no API key or sign-in to save, so no %s account was created.", instance.Label())
 }
 
 // What a removal did besides removing the thing: the variables it cleared from the profile's .env, and what named the thing, a phrase each
@@ -847,7 +847,7 @@ func (s sections) Sections(values *config.Config) []config.Section {
 		for place, name := range tried(accounts, names) {
 			fields := accounts.View(name)
 			title, _ := fields.Stored(providerconfig.Title).(string)
-			out = append(out, config.Section{Key: fields.Prefix(), Parent: accounts.Prefix(), Title: cmp.Or(title, name), About: "What this account signs in with",
+			out = append(out, config.Section{Key: fields.Prefix(), Parent: accounts.Prefix(), Title: cmp.Or(title, name), About: "Credentials for this account.",
 				Order: (place + 1) * 10,
 				Settings: providerconfig.Under(fields.Prefix(), providerconfig.Arranged(slices.Concat([]config.Setting{providerconfig.AccountTitle(name)},
 					p.Spec.AccountFields(), providerconfig.Kept(p.Spec.Keyed()))))})

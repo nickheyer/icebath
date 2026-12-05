@@ -233,13 +233,19 @@ func RemoveBackground(img *image.NRGBA, chromaKey *[3]int, threshold float64) *i
 	return removeMasked(rgba, remove)
 }
 
-// Fills each transparent island shut in by the subject with the mean color of the subject's pixels around it, in place
+// repairInternalAlphaHoles fills each pinhole that the subject shuts in with the mean color of its surrounding subject pixels, in place: a
+// transparent island no larger than one ten-thousandth of the picture, which a service that returns transparent pictures leaves as noise.
+// Larger islands, such as the gap between an arm and the body, are meant to be transparent and stay transparent.
 func repairInternalAlphaHoles(rgba *image.NRGBA) *image.NRGBA {
 	w, h := size(rgba)
 	visited := make([]byte, w*h)
 	transparent := func(x, y int) bool { return int(rgba.Pix[pixOff(rgba, x, y)+3]) <= alphaFloor }
 	borderFlood(w, h, visited, transparent)
+	pinhole := max(4, w*h/10000)
 	for _, hole := range unvisitedComponents(w, h, visited, transparent) {
+		if len(hole) > pinhole {
+			continue
+		}
 		seen := make(map[[2]int]bool, len(hole))
 		for _, p := range hole {
 			seen[p] = true
@@ -524,20 +530,36 @@ func mergeRelatedBoxes(boxes []Box) []Box {
 	return boxes
 }
 
-// Frames of a strip as its subjects in reading order, each with room around it. nil when the strip has fewer subjects than frames, or
-// when padding is asked for and one lacks room around it. Lines drawn across the strip are cleared for a second try
+// componentCrops returns a strip's subjects in reading order as frames, each with room around it. It returns nil when the strip has fewer
+// subjects than frames, or when padding is required and a subject lacks room around it. Lines drawn across the strip are cleared for a
+// second try.
 func componentCrops(strip *image.NRGBA, frameCount int, requirePadding bool) []*image.NRGBA {
 	attempt := func(source *image.NRGBA) []*image.NRGBA {
 		subjects := significantSubjectBoxes(source, 64)
 		if len(subjects) < frameCount {
 			return nil
 		}
+		// A strip with more subjects than frames keeps its largest ones, so a loose speck never takes a pose's place
+		if len(subjects) > frameCount {
+			sort.SliceStable(subjects, func(i, j int) bool { return boxArea(subjects[i]) > boxArea(subjects[j]) })
+			subjects = subjects[:frameCount]
+		}
 		rows := groupComponentRows(subjects)
 		var ordered []Box
+		// baselines has each subject's row baseline, the lowest bottom in its row, and rise the tallest run from a row's top to its baseline
+		var baselines []int
+		rise := 0
 		for _, row := range rows {
+			top, base := row[0][1], row[0][3]
+			for _, b := range row {
+				top, base = min(top, b[1]), max(base, b[3])
+			}
+			rise = max(rise, base-top)
+			for range row {
+				baselines = append(baselines, base)
+			}
 			ordered = append(ordered, row...)
 		}
-		ordered = ordered[:frameCount]
 		sw, sh := size(source)
 		if requirePadding {
 			for _, b := range ordered {
@@ -546,19 +568,23 @@ func componentCrops(strip *image.NRGBA, frameCount int, requirePadding bool) []*
 				}
 			}
 		}
+		// A strip drawn on one row keeps every pose at its height in the strip. A strip drawn on several rows sets each pose over its own
+		// row's baseline in frames that share one height, so the feet line up across rows and a jump keeps its lift
 		multirow := len(rows) > 1
+		padY := max(8, roundHalfEven(float64(rise)*0.08))
 		var frames []*image.NRGBA
-		for _, b := range ordered {
-			padX, padY := max(8, roundHalfEven(float64(b[2]-b[0])*0.08)), max(8, roundHalfEven(float64(b[3]-b[1])*0.08))
+		for i, b := range ordered {
+			padX := max(8, roundHalfEven(float64(b[2]-b[0])*0.08))
 			cl, cr := 0, sw
 			if frameCount != 1 {
 				cl, cr = max(0, b[0]-padX), min(sw, b[2]+padX)
 			}
-			ct, cb := 0, sh
 			if multirow {
-				ct, cb = max(0, b[1]-padY), min(sh, b[3]+padY)
+				tall := rise + 2*padY
+				frames = append(frames, place(crop(source, b), cr-cl, tall, b[0]-cl, tall-padY-(baselines[i]-b[1])))
+				continue
 			}
-			frames = append(frames, place(crop(source, b), cr-cl, cb-ct, b[0]-cl, b[1]-ct))
+			frames = append(frames, place(crop(source, b), cr-cl, sh, b[0]-cl, b[1]))
 		}
 		return frames
 	}
@@ -691,19 +717,20 @@ func isMultiPoseOutlier(width, height, medW, medH int) bool {
 	return float64(width) > math.Max(float64(medW)*3.0, float64(medW+96)) && float64(height) <= float64(medH)*1.6
 }
 
-// Why the frames of a row are not its frames: the wrong count, a frame empty, holding subjects apart, or several poses wide
+// validateExtractedFrames returns why a row's cut frames can't be used: the wrong count, an empty frame, a frame with separate subjects,
+// or a frame several poses wide.
 func validateExtractedFrames(frames []*image.NRGBA, frameCount int) error {
 	if len(frames) != frameCount {
-		return fmt.Errorf("expected %d frames, got %d", frameCount, len(frames))
+		return fmt.Errorf("The strip has %d frames instead of %d", len(frames), frameCount)
 	}
 	var boxes []Box
 	for i, f := range frames {
 		b, ok := getbbox(f)
 		if !ok {
-			return fmt.Errorf("frame %d is empty", i)
+			return fmt.Errorf("Frame %d is empty", i+1)
 		}
 		if len(significantSubjectBoxes(f, 32)) >= 3 {
-			return fmt.Errorf("frame %d holds several subjects apart", i)
+			return fmt.Errorf("Frame %d shows several separate subjects", i+1)
 		}
 		boxes = append(boxes, b)
 	}
@@ -713,7 +740,7 @@ func validateExtractedFrames(frames []*image.NRGBA, frameCount int) error {
 	medW, medH := medianBoxSize(boxes)
 	for i, b := range boxes {
 		if isMultiPoseOutlier(b[2]-b[0], b[3]-b[1], medW, medH) {
-			return fmt.Errorf("frame %d is several poses wide", i)
+			return fmt.Errorf("Frame %d is several poses wide", i+1)
 		}
 	}
 	return nil
@@ -725,8 +752,9 @@ const (
 	Lenient = "auto"
 )
 
-// Frames of a drawn strip of one row: its background keyed out, then its subjects with room around them, otherwise equal slots with room;
-// a strict cut stops there, a lenient one goes on to subjects without room, then to the columns its gaps give. Fitted to cells when fit
+// ExtractStripFrames cuts a drawn strip into frames: its background keyed out, then its subjects with room around them, otherwise equal
+// slots with room. A strict cut stops there, and a lenient cut continues with subjects without room, then with the columns between its
+// gaps. The frames are fitted to cells when fit is set.
 func ExtractStripFrames(data []byte, frameCount int, method string, fit bool) ([]*image.NRGBA, error) {
 	loaded, err := decode(data)
 	if err != nil {
@@ -739,7 +767,7 @@ func ExtractStripFrames(data []byte, frameCount int, method string, fit bool) ([
 	}
 	if frames == nil {
 		if method == Strict {
-			return nil, fmt.Errorf("%d sprites with room around them could not be cut from the strip", frameCount)
+			return nil, fmt.Errorf("The strip does not have %d poses with room around each", frameCount)
 		}
 		frames = componentCrops(strip, frameCount, false)
 	}
@@ -833,13 +861,15 @@ func NormalizeCells(framesByState []StateFrames, pad int) map[string][]*image.NR
 			fw, fh := size(f)
 			w0, h0 = max(w0, fw), max(h0, fh)
 		}
+		// Smaller frames are centred across and set on the floor, so the column profiles start lined up and the feet share a baseline before
+		// the profiles are matched
 		canvas := make([]*image.NRGBA, len(sf.Frames))
 		profiles := make([][]int, len(sf.Frames))
 		for i, f := range sf.Frames {
 			if fw, fh := size(f); fw == w0 && fh == h0 {
 				canvas[i] = f
 			} else {
-				canvas[i] = place(f, w0, h0, 0, 0)
+				canvas[i] = place(f, w0, h0, (w0-fw)/2, h0-fh)
 			}
 			profiles[i] = columnProfile(canvas[i])
 		}
@@ -957,7 +987,7 @@ func ComposeAtlas(framesByState map[string][]*image.NRGBA, looking bool) *image.
 	return ClearTransparentRGB(atlas)
 }
 
-// What a check of a sheet found: whether it can be used, its size, what is wrong and what is worth knowing, and the states it fills
+// AtlasValidation is a sheet check's result: whether the sheet can be used, its size, its errors and warnings, and its filled states.
 type AtlasValidation struct {
 	OK               bool
 	Width, Height    int
@@ -965,21 +995,22 @@ type AtlasValidation struct {
 	FilledStates     []string
 }
 
-// Checks the size of a sheet, of the first layout or of the second, which states it fills, that no state collapsed or holds several poses,
-// and that no clear pixel keeps a color
+// ValidateAtlas checks a sheet: its size for the first or the second layout, its filled states, that no state shrank or has a frame with
+// several poses, and that no clear pixel kept a color.
 func ValidateAtlas(atlas *image.NRGBA) AtlasValidation {
 	w, h := size(atlas)
 	v := AtlasValidation{Width: w, Height: h, Errors: []string{}, Warnings: []string{}, FilledStates: []string{}}
 	if w == AtlasWidth && (h == AtlasHeight || h == LookingHeight) {
 		v.Errors, v.Warnings, v.FilledStates = checkAtlasCells(atlas, h == LookingHeight)
 	} else {
-		v.Errors = []string{fmt.Sprintf("expected %dx%d or %dx%d, got %dx%d", AtlasWidth, AtlasHeight, AtlasWidth, LookingHeight, w, h)}
+		v.Errors = []string{fmt.Sprintf("The sheet is %dx%d pixels instead of %dx%d or %dx%d.", w, h, AtlasWidth, AtlasHeight, AtlasWidth,
+			LookingHeight)}
 	}
 	v.OK = len(v.Errors) == 0
 	return v
 }
 
-// What a sheet of the right size holds: errors, warnings and the states it fills
+// checkAtlasCells returns a correctly sized sheet's errors, warnings and filled states.
 func checkAtlasCells(atlas *image.NRGBA, looking bool) ([]string, []string, []string) {
 	errs, warnings, filled := []string{}, []string{}, []string{}
 	type stateBoxes struct {
@@ -1001,11 +1032,11 @@ func checkAtlasCells(atlas *image.NRGBA, looking bool) ([]string, []string, []st
 			filled = append(filled, spec.State)
 			byState = append(byState, stateBoxes{spec.State, boxes})
 		} else {
-			warnings = append(warnings, fmt.Sprintf("state '%s' has no frames", spec.State))
+			warnings = append(warnings, fmt.Sprintf("The %s moves could not be drawn, so the pet rests there instead.", Words(spec.State)))
 		}
 	}
 	if len(filled) == 0 {
-		errs = append(errs, "the sheet is empty: no state has any frame")
+		errs = append(errs, "The sheet has no frames.")
 	}
 	var all []Box
 	for _, sb := range byState {
@@ -1015,7 +1046,7 @@ func checkAtlasCells(atlas *image.NRGBA, looking bool) ([]string, []string, []st
 	if len(all) > 0 {
 		globalW, globalH = medianBoxSize(all)
 		if globalH < max(56, roundHalfEven(float64(cellHeight)*0.28)) {
-			errs = append(errs, fmt.Sprintf("the sprites came out too small (a frame is %dpx high in the middle)", globalH))
+			errs = append(errs, fmt.Sprintf("The pet came out too small: a typical frame is %d pixels high.", globalH))
 		}
 	}
 	for _, sb := range byState {
@@ -1028,12 +1059,12 @@ func checkAtlasCells(atlas *image.NRGBA, looking bool) ([]string, []string, []st
 			maxW, maxH = max(maxW, b[2]-b[0]), max(maxH, b[3]-b[1])
 		}
 		if isMultiPoseOutlier(maxW, maxH, medW, medH) {
-			errs = append(errs, fmt.Sprintf("state '%s' has a frame with several poses", sb.state))
+			errs = append(errs, fmt.Sprintf("The %s moves have a frame with several poses.", Words(sb.state)))
 		}
 		collapsed := medW < max(32, roundHalfEven(float64(globalW)*0.42)) || medH < max(40, roundHalfEven(float64(globalH)*0.50))
 		if globalW != 0 && globalH != 0 && collapsed {
-			errs = append(errs, fmt.Sprintf("state '%s' came out shrunken (%dx%dpx where the others are %dx%dpx)", sb.state, medW, medH, globalW,
-				globalH))
+			errs = append(errs, fmt.Sprintf("The %s moves came out smaller than the rest: %dx%d pixels instead of %dx%d.", Words(sb.state), medW,
+				medH, globalW, globalH))
 		}
 	}
 	residue := 0
@@ -1043,7 +1074,7 @@ func checkAtlasCells(atlas *image.NRGBA, looking bool) ([]string, []string, []st
 		}
 	}
 	if residue > 0 {
-		errs = append(errs, fmt.Sprintf("%d clear pixels keep a color", residue))
+		errs = append(errs, fmt.Sprintf("%d clear pixels kept a color.", residue))
 	}
 	return errs, warnings, filled
 }

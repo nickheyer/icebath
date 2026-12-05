@@ -93,10 +93,11 @@ func (r *Registry) forgetCatalogs() {
 	st.generation++
 }
 
-// Folder, its version, its child folders and the version of its SKILL.md (fsx.Settled) for a root and every folder below it a scan walks,
-// as a SKILL.md changed in place moves no version of its folder. Whole asks for the version of every file of a skill, as the scan that
-// holds back a project's dangerous skill reads them all. While one changed a moment ago, as a change right after it may keep its version,
-// its line ends in the time of the look, so no two looks then are taken for the same folders and the catalog is scanned again
+// signature appends a line for the root and every folder below it that a scan walks: the folder, its version, its child folders and its
+// SKILL.md version (fsx.Settled), because editing a SKILL.md in place does not change the folder's version. With whole set, the line has
+// the version of every file in a skill, because the scan that blocks a project's dangerous skills reads every file. When a version
+// changed a moment ago, a change right after it may keep that version, so the line ends with the current time. Two scans then never
+// match, and the catalog is scanned again.
 func signature(root string, out *[]string, depth int, whole bool) {
 	version, settled := fsx.Settled(root)
 	if version == "" {
@@ -193,7 +194,8 @@ func category(skillMD string, dirs []string) string {
 	return ""
 }
 
-// Entry of one SKILL.md, its category read against the folders given, false when its name or description can't be listed
+// scan returns the entry for one SKILL.md, with its category read from the given folders. It returns false when the skill's name or
+// description can't be listed.
 func (s *Scope) scan(skillMD string, tier int, rootDir string, categoryDirs []string) (Entry, bool) {
 	file, ok := readSkill(skillMD)
 	if !ok {
@@ -228,8 +230,8 @@ func (s *Scope) scan(skillMD string, tier int, rootDir string, categoryDirs []st
 		rel = filepath.Dir(skillMD)
 	}
 	return Entry{
-		Name:        strs.Head(name, MaxName),
-		Description: strs.Fit(description, MaxDescription, "..."),
+		Name:        name,
+		Description: description,
 		Category:    category(skillMD, categoryDirs),
 		Tier:        tier,
 		Root:        rootDir,

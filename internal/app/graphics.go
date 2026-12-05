@@ -65,6 +65,6 @@ func (a *App) rememberGraphics(report gfx.Report) {
 		return nil
 	})
 	if err != nil {
-		log.Debug().Err(err).Msg("What the terminal draws was not kept for the doctor")
+		log.Debug().Err(err).Msg("A terminal's image support could not be saved for the doctor")
 	}
 }

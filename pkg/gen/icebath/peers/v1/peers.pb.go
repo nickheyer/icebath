@@ -33,7 +33,7 @@ type Peer struct {
 	// A key is kept for it, and the variable of the profile's .env it is kept in
 	Keyed    bool   `protobuf:"varint,5,opt,name=keyed,proto3" json:"keyed,omitempty"`
 	Variable string `protobuf:"bytes,6,opt,name=variable,proto3" json:"variable,omitempty"`
-	// What of icebath counts on it, each in words a person reads, such as a room shared with it
+	// What of icebath counts on it, each in words a user reads, such as a room shared with it
 	Needs         []string `protobuf:"bytes,7,rep,name=needs,proto3" json:"needs,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

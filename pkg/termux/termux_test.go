@@ -237,7 +237,7 @@ func TestTheClosureOfATermuxProgramComesFromTheRepositoryAndItsELFFiles(t *testi
 		for _, f := range scenario[p.Name] {
 			o, isELF, err := ReadObject(bytes.NewReader(object(f.machine, f.needed, f.runpath, "")))
 			if err != nil || !isELF {
-				return Files{}, errors.New("the scenario's ELF file of " + f.path + " does not read")
+				return Files{}, errors.New("the scenario's ELF file for " + f.path + " is unreadable")
 			}
 			files.Objects[f.path] = o
 		}

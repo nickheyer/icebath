@@ -399,7 +399,8 @@ func PromptsMarkdown(transcripts []*sessionsv1.Transcript) []byte {
 
 var slugUnsafe = regexp.MustCompile(`[^A-Za-z0-9._-]+`)
 
-// File name of a session's Markdown or QMD export: its id and a slug of its title
+// FileName returns a session's Markdown or QMD export file name: its id and its title's slug, the slug at most 60 bytes so the
+// name stays well under the 255-byte limit file systems put on a name.
 func FileName(s *sessionsv1.Session, format string) string {
 	slug := strs.Head(strings.ToLower(strings.Trim(slugUnsafe.ReplaceAllString(strings.TrimSpace(s.GetTitle()), "-"), ".-_")), 60)
 	return s.GetId() + "-" + cmp.Or(slug, "session") + "." + format

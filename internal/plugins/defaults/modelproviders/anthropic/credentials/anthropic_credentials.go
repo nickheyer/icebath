@@ -1096,7 +1096,8 @@ func (env PoolEnv) environ() map[string]string {
 	return out
 }
 
-// Value of a credential variable: the field of the account it stands for when the account keeps one, otherwise the environment's
+// secretStr returns a credential variable's value: the matching account field when it is set, otherwise the environment variable unless
+// the pool ignores that variable
 func (env PoolEnv) secretStr(name string) string {
 	field, bound := map[string]string{
 		anthropicconfig.APIKeyEnv:     anthropicconfig.APIKey,

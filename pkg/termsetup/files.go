@@ -92,12 +92,12 @@ func alacrittyPlan(t Terminal, sys System) Plan {
 		}
 	}
 	if len(clash) > 0 {
-		plan.Refused = "Your own bindings of " + strs.And(strs.Unique(clash)) + " in " + file + " are kept, so icebath wrote nothing. " +
+		plan.Refused = "Your own " + strs.And(strs.Unique(clash)) + " bindings in " + file + " are kept, so icebath wrote nothing. " +
 			"Remove them, then run /terminal-setup again."
 		return plan
 	}
 	if alacrittyList.Match(before) {
-		plan.Refused = "The bindings of " + file + " are one list, which a table can't join, so icebath wrote nothing. Add to that list: " +
+		plan.Refused = "The bindings in " + file + " are one list, which a table can't join, so icebath wrote nothing. Add to that list: " +
 			`{ key = "Return", mods = "Shift", chars = "\u001B[13;2u" } and { key = "Return", mods = "Control", chars = "\u001B[13;5u" }.`
 		return plan
 	}

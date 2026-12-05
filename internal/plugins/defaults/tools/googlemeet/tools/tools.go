@@ -75,7 +75,7 @@ func (r registrant) Tools() []tools.Def {
 	join.Subject = "url"
 	// What people said in a call is outside content, handed the model as data
 	read := def(Transcript, "Meet transcript", "Read what was said in the bot's Google Meet call", tools.IconRead, tools.ReadOnly,
-		tools.Schema("What was said in the bot's current Google Meet call, otherwise its last one: one line each, [HH:MM:SS] Speaker: text. "+
+		tools.Schema("The transcript of the bot's current Google Meet call, otherwise its last call: one line each, [HH:MM:SS] Speaker: text. "+
 			"The whole transcript unless last is set.", nil, map[string]any{
 			"last": map[string]any{"type": "integer", "minimum": 1, "description": "Only the last lines, this many: for following a call " +
 				"as it goes without reading it all again."},

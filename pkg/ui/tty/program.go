@@ -33,7 +33,7 @@ const endGrace = 5 * time.Second
 // Failure of a program whose terminal went away under it
 var ErrTerminalGone = errors.New("tty: the terminal is gone")
 
-// Bubble Tea program whose terminal bytes, modes, size, job control and restore tty owns
+// Program is a Bubble Tea program with terminal bytes, modes, size, job control and restore owned by tty.
 type Program struct {
 	ctx     context.Context
 	model   tea.Model
@@ -57,6 +57,8 @@ type Program struct {
 	onFrame func(FrameStat)
 	onPanic func(any)
 	line    func() string
+	forget  func() []byte
+	sweep   func() string
 	lost    sync.Once
 	// The answers of a color reach the model whole from the input read (tap.go), so Bubble Tea's reading of them is held back
 	colors bool
@@ -70,6 +72,23 @@ func NewProgram(ctx context.Context, model tea.Model) *Program {
 
 // Has fn told the timing of every frame written to the terminal, set before Run
 func (p *Program) OnFrame(fn func(FrameStat)) { p.onFrame = fn }
+
+// OnRelease sets the functions that delete the images the pictures gave the terminal. forget returns the exact bytes, which are written
+// before the session is given back, when the program is suspended, runs a command or ends. sweep returns bytes that delete the images
+// without knowing them, which the guard writes if the program dies. Set before Run.
+func (p *Program) OnRelease(forget func() []byte, sweep func() string) {
+	p.forget, p.sweep = forget, sweep
+}
+
+// Pictures passes the renderer the pictures that the view being composed shows by screen position, and the renderer draws them with that
+// view. Called from the model's View, on the event loop. Nothing is drawn before the program runs.
+func (p *Program) Pictures(pics Pictures) {
+	select {
+	case <-p.ready:
+		p.r.Show(pics)
+	default:
+	}
+}
 
 // Has fn told the value of a panic in the model before the program reports it and ends, set before Run
 func (p *Program) OnPanic(fn func(any)) { p.onPanic = fn }
@@ -198,7 +217,7 @@ func (h *host) settle() {
 	}
 }
 
-// Runs the program until it quits, the terminal restored before anything it wrote to stderr is shown
+// Run runs the program until it quits, with the terminal restored before anything it wrote to stderr is shown.
 func (p *Program) Run() (model tea.Model, err error) {
 	if err := p.open(); err != nil {
 		close(p.done)
@@ -211,6 +230,7 @@ func (p *Program) Run() (model tea.Model, err error) {
 	p.r.SetProfile(profile)
 	p.r.onRestore = p.guard.restore
 	p.r.onFrame, p.r.onDead = p.onFrame, p.gone
+	p.r.forget, p.r.sweep = p.forget, p.sweep
 	// The stop signals are tty's own, so the model always hears of one and ends the session itself. The answers of a color the terminal
 	// sends reach the model whole as well (tap.go), each handed over beside the reading so the reading never waits on the model
 	input, colors := tapped(p.in, func(msg tea.Msg) { go p.Send(msg) }, p.inputEnded)

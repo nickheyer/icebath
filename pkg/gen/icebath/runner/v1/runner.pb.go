@@ -26,7 +26,7 @@ const (
 // Work an icebath keeps going on its own while it runs, such as the chat apps or the scheduled jobs
 type Service struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Name a person controls it by, what a person calls it and what it does
+	// Name a user controls it by, what a user calls it and what it does
 	Name  string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
 	Title string `protobuf:"bytes,2,opt,name=title,proto3" json:"title,omitempty"`
 	About string `protobuf:"bytes,3,opt,name=about,proto3" json:"about,omitempty"`
@@ -34,7 +34,7 @@ type Service struct {
 	Pid       int32 `protobuf:"varint,4,opt,name=pid,proto3" json:"pid,omitempty"`
 	Server    bool  `protobuf:"varint,5,opt,name=server,proto3" json:"server,omitempty"`
 	Elsewhere bool  `protobuf:"varint,6,opt,name=elsewhere,proto3" json:"elsewhere,omitempty"`
-	// It is wanted up, and a person took it down, which every icebath of this computer keeps until they bring it up
+	// It is wanted up, and a user took it down, which every icebath of this computer keeps until they bring it up
 	Wanted bool `protobuf:"varint,7,opt,name=wanted,proto3" json:"wanted,omitempty"`
 	Held   bool `protobuf:"varint,8,opt,name=held,proto3" json:"held,omitempty"`
 	// A run of it goes on, and since when it is up or down
@@ -49,7 +49,7 @@ type Service struct {
 	Unready    string                 `protobuf:"bytes,15,opt,name=unready,proto3" json:"unready,omitempty"`
 	// It is not started again once its run ends
 	Once bool `protobuf:"varint,16,opt,name=once,proto3" json:"once,omitempty"`
-	// Why it stays down until a person brings it up, as it said; empty when it does not
+	// Why it stays down until a user brings it up, as it said. Empty when it does not
 	Gone string `protobuf:"bytes,17,opt,name=gone,proto3" json:"gone,omitempty"`
 	// Runs started in its icebath, runs that died, and how many in a row died before they lasted ten seconds
 	Starts  int32 `protobuf:"varint,18,opt,name=starts,proto3" json:"starts,omitempty"`
@@ -679,7 +679,7 @@ func (x *WaitResponse) GetServices() []*Service {
 type Run struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Id    string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
-	// What started it, and what a person calls that
+	// What started it, and what a user calls that
 	Source      string `protobuf:"bytes,2,opt,name=source,proto3" json:"source,omitempty"`
 	SourceTitle string `protobuf:"bytes,3,opt,name=source_title,json=sourceTitle,proto3" json:"source_title,omitempty"`
 	Title       string `protobuf:"bytes,4,opt,name=title,proto3" json:"title,omitempty"`
@@ -845,7 +845,7 @@ type Sending struct {
 	Id string `protobuf:"bytes,6,opt,name=id,proto3" json:"id,omitempty"`
 	// Whether it reached the place is not known: icebath ended while it was being sent, and it was not sent again
 	Unknown bool `protobuf:"varint,7,opt,name=unknown,proto3" json:"unknown,omitempty"`
-	// Why it waits without being tried, such as icebath being paused; empty when it does not
+	// Why it waits without being tried, such as icebath being paused. Empty when it does not
 	Held string `protobuf:"bytes,8,opt,name=held,proto3" json:"held,omitempty"`
 	// It tells why the run failed
 	Failure       bool `protobuf:"varint,9,opt,name=failure,proto3" json:"failure,omitempty"`
@@ -952,7 +952,7 @@ type Attempt struct {
 	Id    string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
 	// run or delivery
 	Kind string `protobuf:"bytes,2,opt,name=kind,proto3" json:"kind,omitempty"`
-	// Run it is of, empty for a delivery of no run, what started that, what of it, and what a person calls it
+	// Run it is of, empty for a delivery of no run, what started that, what of it, and what a user calls it
 	Run    string `protobuf:"bytes,3,opt,name=run,proto3" json:"run,omitempty"`
 	Source string `protobuf:"bytes,4,opt,name=source,proto3" json:"source,omitempty"`
 	Origin string `protobuf:"bytes,5,opt,name=origin,proto3" json:"origin,omitempty"`
@@ -984,7 +984,7 @@ type Attempt struct {
 	// Place a try was sent to, and the result it is a try of
 	Address  string `protobuf:"bytes,24,opt,name=address,proto3" json:"address,omitempty"`
 	Delivery string `protobuf:"bytes,25,opt,name=delivery,proto3" json:"delivery,omitempty"`
-	// delivered, waiting, given up or unknown; for a run, how its results came out
+	// delivered, waiting, given up or unknown. For a run, how its results came out
 	Outcome       string `protobuf:"bytes,26,opt,name=outcome,proto3" json:"outcome,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

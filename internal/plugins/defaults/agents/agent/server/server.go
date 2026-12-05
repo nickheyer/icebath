@@ -32,6 +32,7 @@ import (
 	agentv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/agent/v1"
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/agent/v1/agentv1connect"
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 type service struct {
@@ -93,6 +94,7 @@ func Register(
 		ended:        map[string]bool{},
 		commands:     map[string]*observing{},
 		left:         map[string][]queued{},
+		rechecks:     make(chan struct{}, 1),
 	}
 	agent.async = newDelegations(agent)
 	agent.guard(cfg)
@@ -102,13 +104,24 @@ func Register(
 	// A window writes through the sessions service only what it may write here, as the gate lets it: a session run here by another live
 	// window is refused
 	stores.Guarding(agent.writable)
-	// A session deleted lets go of its run here, and of the background subagents it started
-	stores.OnRelease(func(_ context.Context, session string) {
+	// A session that was closed or deleted releases its run here and the background subagents it started. A deleted session also releases
+	// the details its earlier run left
+	stores.OnRelease(func(ctx context.Context, session string) {
 		agent.async.stop(session)
 		if r := agent.here(session); r != nil {
 			agent.close(r, "")
 		}
+		if store, err := agent.store(); err == nil {
+			if _, err := store.Get(ctx, session); errors.Is(err, sessions.ErrNotFound) {
+				agent.mu.Lock()
+				delete(agent.life.remains, session)
+				agent.mu.Unlock()
+			}
+		}
 	})
+	// A write this process made to a session it runs was refused, or this process took a session or released one: the running sessions are
+	// looked at again in the store, and a session with lapsed ownership is taken back (reclaim)
+	stores.OnOwning(agent.recheckOwners)
 	registry.Register(&service{agent: agent})
 	providers.Follow(agent)
 	skillset.Register(runner{agent})
@@ -170,12 +183,13 @@ func (a *Agent) look(ctx context.Context, profile, id string) (*run, error) {
 	return a.detached(session), nil
 }
 
-// A run made from the session's record to read it by, which is never kept among those this process runs: what the session runs with
-// as its record says, nothing of a turn
+// detached returns a run made from the session's record to read the session by, which never joins the running sessions: it has the
+// settings that the record gives the session, and nothing from a turn. Its state falls back on that record while the store can't be read.
 func (a *Agent) detached(session *sessionsv1.Session) *run {
 	id := session.GetId()
-	r := &run{profile: session.GetProfile(), watchers: map[chan *agentv1.WatchResponse]struct{}{}, client: storedClient(session),
-		overrides: sessions.OverridesOf(session), skills: storedSkills(session), surface: surfaceOf(session), seat: a.seatOf(nil, session, nil)}
+	r := &run{profile: session.GetProfile(), watchers: map[chan *agentv1.WatchResponse]*backlog{}, client: storedClient(session),
+		overrides: sessions.OverridesOf(session), skills: storedSkills(session), surface: surfaceOf(session), seat: a.seatOf(nil, session, nil),
+		known: session, reading: true}
 	r.session.Store(&id)
 	return r
 }
@@ -307,7 +321,8 @@ func (s *service) Stop(ctx context.Context, request *agentv1.StopRequest) (*agen
 	return &agentv1.StopResponse{}, nil
 }
 
-// Watches the session, which never takes it: a session this process runs is joined, any other followed in the store
+// Watch shows the session to the window that asks (watchSession): a session run by this process is joined, a terminal's session not run
+// by any live process is taken up for the window, and any other session is followed in the store.
 func (s *service) Watch(ctx context.Context, request *agentv1.WatchRequest, stream agentv1connect.AgentServiceWatchServerStream) error {
 	session, err := s.agent.inScope(ctx, request.GetProfile(), request.GetSessionId())
 	if err != nil {
@@ -323,7 +338,7 @@ func (s *service) Watch(ctx context.Context, request *agentv1.WatchRequest, stre
 		}
 		session = moved
 	}
-	return s.agent.watchSession(ctx, session, server.WindowID(ctx), stream.Send)
+	return s.agent.watchSession(ctx, session, server.WindowID(ctx), err == nil, stream.Send)
 }
 
 func (s *service) Live(ctx context.Context, request *agentv1.LiveRequest) (*agentv1.LiveResponse, error) {
@@ -331,7 +346,12 @@ func (s *service) Live(ctx context.Context, request *agentv1.LiveRequest) (*agen
 	if err != nil {
 		return nil, err
 	}
-	return &agentv1.LiveResponse{Sessions: s.agent.liveIn(ctx, profile, server.WindowID(ctx), server.Own(ctx))}, nil
+	live, err := s.agent.liveIn(ctx, profile, server.WindowID(ctx), server.Own(ctx))
+	if err != nil {
+		// A list with a session that lacks its details is never sent, so the terminal keeps the list it has (I2)
+		return nil, connect.NewError(connect.CodeUnavailable, "The running sessions could not be listed: "+strs.Sentence(err.Error()))
+	}
+	return &agentv1.LiveResponse{Sessions: live}, nil
 }
 
 func (s *service) Ongoing(ctx context.Context, _ *agentv1.OngoingRequest, stream agentv1connect.AgentServiceOngoingServerStream) error {

@@ -113,13 +113,13 @@ func searchLine(call toolsapp.Call) string {
 	return line
 }
 
-// Lines of text with tabs made spaces
+// rows returns the lines of text with its tabs expanded to cell tab stops.
 func rows(text string) []string {
 	text = strings.TrimRight(text, "\n")
 	if text == "" {
 		return nil
 	}
-	return strings.Split(strings.ReplaceAll(text, "\t", "    "), "\n")
+	return strings.Split(render.Untab(text), "\n")
 }
 
 // A refusal of a call that repeats one already answered, which the model is told to stop and the user only that it was not run again
@@ -214,7 +214,7 @@ func lint(raw json.RawMessage, look theme.Theme) (string, []string) {
 }
 
 // What a write put in the file under a head with its size and how its checks went, folded
-func writeResult(call toolsapp.Call, _ int, look theme.Theme) *toolsapp.Shown {
+func writeResult(call toolsapp.Call, width int, look theme.Theme) *toolsapp.Shown {
 	var r struct {
 		BytesWritten int             `json:"bytes_written"`
 		Lint         json.RawMessage `json:"lint"`
@@ -234,17 +234,21 @@ func writeResult(call toolsapp.Call, _ int, look theme.Theme) *toolsapp.Shown {
 	shown := &toolsapp.Shown{Head: strings.Join(parts, render.Dim(" · ", look)), Open: len(found) > 0}
 	shown.Rows = append(toolsapp.Notes(look, r.Warning, r.Diagnostics), found...)
 	if call.Display != "" && inline(call) {
-		// What the write changed, as a diff against the file it replaced, open as a patch's is
-		shown.Open = true
-		shown.Rows = append(shown.Rows, toolsapp.Diff(call.Display, look)...)
+		// The write's changes show as a diff against the replaced file, open like a patch's while short, and otherwise folded under its first
+		// lines
+		changed := toolsapp.Diff(call.Display, width, look)
+		shown.Rows = append(shown.Rows, changed...)
+		shown.Open = len(found) > 0 || len(changed) <= toolsapp.DiffShown
+		shown.Keep = toolsapp.DiffShown
 		return shown
 	}
 	shown.Rows = append(shown.Rows, lines...)
 	return shown
 }
 
-// The diff of a patch, its file headers made one arrow line and its rows toned, shown open under a head counting what changed
-func patchResult(call toolsapp.Call, _ int, look theme.Theme) *toolsapp.Shown {
+// patchResult shows a patch's diff under a head counting what changed, with its file headers as one arrow line and its rows toned. With
+// Inline diffs on it is open while it is short, otherwise folded under its first lines with a row that counts the rest.
+func patchResult(call toolsapp.Call, width int, look theme.Theme) *toolsapp.Shown {
 	var r struct {
 		Success     bool            `json:"success"`
 		NoChange    bool            `json:"no_change"`
@@ -265,8 +269,13 @@ func patchResult(call toolsapp.Call, _ int, look theme.Theme) *toolsapp.Shown {
 	if tag != "" {
 		parts = append(parts, tag)
 	}
-	shown := &toolsapp.Shown{Head: strings.Join(parts, render.Dim(" · ", look)), Open: inline(call) || len(found) > 0}
-	shown.Rows = append(append(toolsapp.Notes(look, r.Warning, r.Note, r.Diagnostics), found...), toolsapp.Diff(r.Diff, look)...)
+	// With Inline diffs off the diff stays under its head. With it on, a long diff is folded under its first lines
+	changed := toolsapp.Diff(r.Diff, width, look)
+	shown := &toolsapp.Shown{Head: strings.Join(parts, render.Dim(" · ", look)), Open: inline(call) && len(changed) <= toolsapp.DiffShown || len(found) > 0}
+	if inline(call) {
+		shown.Keep = toolsapp.DiffShown
+	}
+	shown.Rows = append(append(toolsapp.Notes(look, r.Warning, r.Note, r.Diagnostics), found...), changed...)
 	return shown
 }
 
@@ -310,7 +319,7 @@ func searchResult(call toolsapp.Call, _ int, look theme.Theme) *toolsapp.Shown {
 				Content string `json:"content"`
 			}
 			json.Unmarshal(raw, &m)
-			shown.Rows = append(shown.Rows, fmt.Sprintf("%s:%d: %s", m.Path, m.Line, strings.ReplaceAll(m.Content, "\t", "    ")))
+			shown.Rows = append(shown.Rows, render.Untab(fmt.Sprintf("%s:%d: %s", m.Path, m.Line, m.Content)))
 		}
 	case len(r.Files) > 0:
 		shown.Head = strs.Count(r.Total, "file") + more + " found"

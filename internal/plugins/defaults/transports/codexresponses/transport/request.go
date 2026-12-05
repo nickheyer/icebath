@@ -363,9 +363,10 @@ func rejectsReasoning(model string) bool {
 	return strings.HasPrefix(name, "gpt-3.5") || strings.HasPrefix(name, "chatgpt-")
 }
 
-// Reasoning and include fields of the body: the effort with a summary and the encrypted reasoning back, every turn's reasoning on the models
-// of api.openai.com that keep it. On xAI the encrypted reasoning and the effort where its model takes one. The kind's own reasoning field
-// where it gives one; none, or effort none, when off
+// reasoningFields returns the body's reasoning and include fields. It asks for the effort with a summary and for the encrypted reasoning
+// back, and for every turn's reasoning on the api.openai.com models that keep reasoning. On xAI, it asks for the encrypted reasoning, and
+// for the effort when the model accepts an effort. For other kinds, it sets the kind's own reasoning field when the kind defines that
+// field, to none or to effort none when reasoning is off.
 func (c *client) reasoningFields(p *prepared, effort string, enabled, encrypted bool) map[string]any {
 	include := []any{}
 	if encrypted {

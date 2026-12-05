@@ -2,7 +2,6 @@ package app
 
 import (
 	"context"
-	"strconv"
 	"strings"
 
 	"connectrpc.com/connect/v2"
@@ -11,10 +10,8 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/terminal/v1/terminalv1connect"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 	"github.com/nickheyer/icebath/v2/pkg/tui"
+	"github.com/nickheyer/icebath/v2/pkg/ui/space"
 )
-
-// Commands of the background processes the summary as the app quits names at most, the rest counted
-const partingNamed = 5
 
 // What the window leaves running of the background processes of its profile as it quits, which the summary as the app quits tells of; it
 // brings no screens
@@ -27,8 +24,9 @@ func (l *leftover) Screens(conn *connect.Client) []tui.Screen {
 	return nil
 }
 
-// The background processes still running as the window quits, by their commands, and what becomes of them: on the window's own server
-// they end with icebath, on another they keep running and /processes shows them. Nothing when none runs or the list can't be read
+// Parting returns the background processes still running when the window quits, by their commands, and their outcome: on the window's own
+// server they end with icebath, and on another server they keep running and /processes shows them. It returns nothing when no process runs
+// or the list can't be read.
 func (l *leftover) Parting(ctx context.Context, own bool) []string {
 	if l.processes == nil {
 		return nil
@@ -40,19 +38,17 @@ func (l *leftover) Parting(ctx context.Context, own bool) []string {
 	var running []string
 	for _, p := range response.GetProcesses() {
 		if p.GetStatus() != "exited" {
-			running = append(running, strs.Clip(strings.Join(strings.Fields(p.GetCommand()), " "), 60))
+			running = append(running, strs.Line(p.GetCommand()))
 		}
 	}
 	if len(running) == 0 {
 		return nil
 	}
 	lines := []string{strs.Agreeing(len(running), "background process", "was", "were") + " still running as you quit:"}
-	for i, command := range running {
-		if i == partingNamed {
-			lines = append(lines, "  and "+strconv.Itoa(len(running)-partingNamed)+" more")
-			break
-		}
-		lines = append(lines, "  "+command)
+	// Each command sits one nest step in under the line over them
+	nest := strings.Repeat(" ", space.Lead)
+	for _, command := range running {
+		lines = append(lines, nest+command)
 	}
 	if own {
 		return append(lines, "They end when icebath quits because they ran on its own server.")

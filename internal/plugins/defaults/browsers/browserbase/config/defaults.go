@@ -15,7 +15,7 @@ func Register(cfg *config.Config) {
 		About:  "Cloud browsers with stealth, proxies and long sessions",
 		Order:  20,
 		Settings: []config.Setting{
-			{Key: APIKey, Title: "API key", About: "Your Browserbase API key.", Help: "Get one at browserbase.com. Set Project as well.", Default: "",
+			{Key: APIKey, Title: "API key", About: "Your Browserbase API key.", Help: "Get a key at browserbase.com. Set Project as well.", Default: "",
 				Env: []string{APIKeyEnv}, Secret: true},
 			{Key: ProjectID, Title: "Project", About: "Browserbase project ID for browser sessions.",
 				Help: "Find the ID in the project settings on browserbase.com.", Default: "", Env: []string{ProjectIDEnv}},

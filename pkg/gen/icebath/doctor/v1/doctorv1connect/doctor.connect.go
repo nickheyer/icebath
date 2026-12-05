@@ -62,7 +62,7 @@ type DoctorServiceClient interface {
 	Checks(context.Context, *v1.ChecksRequest) (*v1.ChecksResponse, error)
 	// Runs the checks: first the plan, then the result of each check as it finishes, then what the run came to
 	Run(context.Context, *v1.RunRequest) (DoctorServiceRunClientStream, error)
-	// Dismisses a finding the person accepts as it is, so no report counts it again, or takes the dismissal back
+	// Dismisses a finding the user accepts as it is, so no report counts it again, or takes the dismissal back
 	Dismiss(context.Context, *v1.DismissRequest) (*v1.DismissResponse, error)
 }
 
@@ -98,7 +98,7 @@ type DoctorServiceHandler interface {
 	Checks(context.Context, *v1.ChecksRequest) (*v1.ChecksResponse, error)
 	// Runs the checks: first the plan, then the result of each check as it finishes, then what the run came to
 	Run(context.Context, *v1.RunRequest, DoctorServiceRunServerStream) error
-	// Dismisses a finding the person accepts as it is, so no report counts it again, or takes the dismissal back
+	// Dismisses a finding the user accepts as it is, so no report counts it again, or takes the dismissal back
 	Dismiss(context.Context, *v1.DismissRequest) (*v1.DismissResponse, error)
 }
 

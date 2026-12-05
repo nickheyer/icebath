@@ -11,7 +11,7 @@ func Register(cfg *config.Config, checks func(values *config.Config) []config.Op
 	cfg.Register(config.Sections{{
 		Key:   Key,
 		Title: "Security audit",
-		About: "Security issues and recommended fixes",
+		About: "Schedule, alerts and skipped checks",
 		Group: config.GroupSafety,
 		Order: 30,
 		Settings: []config.Setting{

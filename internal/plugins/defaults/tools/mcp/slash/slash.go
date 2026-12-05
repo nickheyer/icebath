@@ -56,8 +56,7 @@ func (c commands) events(ctx context.Context, call *slash.Call) (string, error) 
 	if len(words) == 0 || words[0] == "list" {
 		lines := []string{strs.Count(len(subs), "event subscription") + ":", ""}
 		if len(subs) == 0 {
-			lines = []string{"No MCP server event subscriptions. The agent creates one with the subscribe_event tool on a server with " +
-				"events turned on in its settings."}
+			lines = []string{"No MCP server event subscriptions yet."}
 		}
 		for i, sub := range subs {
 			last := "nothing delivered yet"
@@ -81,7 +80,7 @@ func (c commands) events(ctx context.Context, call *slash.Call) (string, error) 
 			lines = append(lines, "", "⚠ "+why)
 		}
 		if len(subs) > 0 {
-			lines = append(lines, "", "Pause, resume or remove one with /mcp-events pause 1, and so on.")
+			lines = append(lines, "", "Pause, resume or remove a subscription with /mcp-events pause, resume or remove and its number.")
 		}
 		if len(lone) > 0 {
 			lines = append(lines, "", "Have the agent ask you again before it subscribes with /mcp-events forget and the number.")

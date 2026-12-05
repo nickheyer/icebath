@@ -38,15 +38,11 @@ func RegisterHubKeys(km *keys.Map) {
 	}
 	for _, a := range []keys.Action{
 		{ID: "hub.use", Context: HubContext, Label: "open", Doc: "Open or use the selected row", Default: []string{"enter"}, Quiet: true},
-		// These keys follow the leader, since a list's filter takes ctrl+e and ctrl+d.
+		// These actions have no default keys, because a dialog gives their buttons number keys.
 		{ID: "hub.add", Context: HubContext, Label: "add", Doc: "Add a new item", Quiet: true},
 		{ID: "hub.edit", Context: HubContext, Label: "edit", Doc: "Edit the selected row", Quiet: true},
 		{ID: "hub.rename", Context: HubContext, Label: "rename", Doc: "Rename the selected row", Quiet: true},
 		{ID: "hub.remove", Context: HubContext, Label: "remove", Doc: "Remove the selected row", Quiet: true},
-		keys.Leading("row", "hub.add", "add", "Add a new item", "N"),
-		keys.Leading("row", "hub.edit", "edit", "Edit the selected row", "ctrl+e"),
-		keys.Leading("row", "hub.rename", "rename", "Rename the selected row", "ctrl+r"),
-		keys.Leading("row", "hub.remove", "remove", "Remove the selected row", "D"),
 		{ID: "hub.up", Context: HubContext, Label: "move up", Doc: "Move the selected row up", Default: []string{"shift+up"},
 			Quiet: true},
 		{ID: "hub.down", Context: HubContext, Label: "move down", Doc: "Move the selected row down",
@@ -63,40 +59,34 @@ func RegisterHubKeys(km *keys.Map) {
 	registerFormKeys(km)
 }
 
-// NoteLevel is the weight of the line that a hub shows under its view.
+// NoteLevel is the kind of note that a screen gives its hub: work in flight, which the hub shows in its foot, or an action's outcome,
+// which the hub raises as a toast.
 type NoteLevel int
 
 const (
-	// A report from the screen, cleared after a while
+	// NoteInfo is a report, raised as an information toast.
 	NoteInfo NoteLevel = iota
-	// Work in flight, kept until the next note
+	// NoteBusy is work in flight, shown beside a spinner in the hub's foot until the work ends or an outcome arrives.
 	NoteBusy
-	// Work that finished, cleared after a while
+	// NoteDone is work that finished, raised as a success toast.
 	NoteDone
-	// Work that failed, kept until the next note or action
+	// NoteFailed is work that failed, raised as an error toast.
 	NoteFailed
 )
 
-// noteTTL is the time a hub keeps a report note before it clears it.
-const noteTTL = 6 * time.Second
+// noteToasts maps each outcome's note level to the level of the toast that the hub raises for it.
+var noteToasts = map[NoteLevel]wm.Level{NoteInfo: wm.Info, NoteDone: wm.Success, NoteFailed: wm.Error}
 
-// hubNoteExpired clears a hub's note when its time is up, unless a later note replaced it.
-type hubNoteExpired struct {
-	hub *Hub
-	gen int
-}
-
-func (m hubNoteExpired) Addressee() wm.Card { return m.hub }
-
-// Hub is a management screen: views stacked over one root list with the same keys on each, and a note line along the bottom for progress
-// and errors.
+// Hub is a management screen: views stacked over one root list with the same keys on each, and a foot along the bottom for work in flight
+// and questions.
 type Hub struct {
 	env   *Env
 	key   string
 	stack []wm.Card
-	note  string
-	level NoteLevel
-	gen   int
+	// note is the text beside the spinner while busy reports work in flight, and gen counts the notes so far, so Over clears only its own
+	note string
+	busy bool
+	gen  int
 	// busySince is the start time of the note's work in flight, and spun is the spinner's last drawn frame
 	busySince time.Time
 	spun      int
@@ -120,9 +110,15 @@ type Hub struct {
 	depth int
 	// emptying is the choice the empty key leaves unset, or nil.
 	emptying *emptying
-	// body has the top view's last drawing with its rows cut or padded to the body, and noted has the last wrapped note
+	// body has the top view's last drawing with its rows cut or padded to the body, and noted has the last wrapped note. sight is the
+	// number of body rows that the foot left in sight at the last drawing, because a foot taller than its kept rows covers the body's last
+	// rows, and the pointer reaches only the rows in sight.
 	body  bodyShot
 	noted hubNoteShot
+	sight int
+	// trailNames has the views' names behind the last title forms, and trailForms has those forms
+	trailNames []string
+	trailForms []string
 }
 
 // emptying is a choice that may be left unset while its view is on top.
@@ -131,20 +127,22 @@ type emptying struct {
 	then func() tea.Cmd
 }
 
-// bodyShot is the top view's last drawing, for its width and row count, with its rows cut or padded to that count.
+// bodyShot is the top view's last drawing, for its width and row count, with its rows cut or padded to that count. text has the first cut
+// rows joined, the rows that the foot left in sight.
 type bodyShot struct {
 	ok      bool
 	w, rows int
 	view    string
+	lines   []string
+	cut     int
 	text    string
 }
 
-// hubNoteShot is the note as last wrapped and painted, for the width, the hub's height and the theme. The line beside a spinner is painted
+// hubNoteShot is the note as last wrapped and painted, for the width, the hub's height and the theme. The line beside the spinner is painted
 // again for each spinner frame, and the others are kept.
 type hubNoteShot struct {
 	ok           bool
 	note         string
-	level        NoteLevel
 	w, h         int
 	look         look
 	lead         string
@@ -154,6 +152,7 @@ type hubNoteShot struct {
 // Window manager interfaces that the hub answers through its top view
 var _ interface {
 	wm.Card
+	wm.Titled
 	wm.Keyed
 	wm.Glypher
 	wm.Statuser
@@ -161,10 +160,13 @@ var _ interface {
 	wm.Hinter
 	wm.Contexter
 	wm.Raw
+	wm.Typer
 	wm.Selectable
 	wm.Sized
 	wm.Backer
 	wm.Grabber
+	wm.Hoverer
+	wm.Wheeler
 	wm.Answerer
 	wm.Animator
 	wm.Waker
@@ -274,6 +276,8 @@ func (h *Hub) emptied() tea.Cmd {
 // Push puts a view on top, and the view under it waits until it closes.
 func (h *Hub) Push(c wm.Card) tea.Cmd {
 	h.opened()
+	// The view under the new one puts out the light under the pointer, so it comes back unlit
+	hoverOf(h.Top(), -1, -1)
 	cmds := []tea.Cmd{h.send(h.Top(), wm.FocusMsg{})}
 	h.stack = append(h.stack, c)
 	cmds = append(cmds, c.Init(), h.send(c, wm.FocusMsg{Focused: true}))
@@ -346,30 +350,13 @@ func (h *Hub) Direct() {
 	}
 }
 
-// Leave closes the hub's dialog: the hub itself when it is standalone, otherwise its menu. A note that reports finished work repeats as a
-// toast, because the dialog closes with it.
+// Leave closes the hub's dialog: the hub itself when it is standalone, otherwise its menu.
 func (h *Hub) Leave() tea.Cmd {
 	var dialog wm.Card = h
 	if h.menu != nil {
 		dialog = h.menu
 	}
-	return tea.Batch(h.toast(), wm.RequestDismissOf(dialog))
-}
-
-// toast returns the note under the view as a toast, and nothing when there is no note or the work is still in flight.
-func (h *Hub) toast() tea.Cmd {
-	if h.note == "" {
-		return nil
-	}
-	switch h.level {
-	case NoteDone:
-		return wm.Notify(h.note, wm.Success)
-	case NoteFailed:
-		return wm.Notify(h.note, wm.Error)
-	case NoteInfo:
-		return wm.Notify(h.note, wm.Info)
-	}
-	return nil
+	return wm.RequestDismissOf(dialog)
 }
 
 // Closer is a hub view that is notified when it leaves the hub permanently, through its way back, through the code that closes it, or with
@@ -430,48 +417,50 @@ func (h *Hub) Close(c wm.Card) tea.Cmd {
 	return tea.Batch(h.send(c, wm.FocusMsg{}), closed(c))
 }
 
-// Say shows a note under the view. A report clears after a while, and work in flight shows beside a spinner while it lasts.
+// Say gives the hub a note. Work in flight shows beside a spinner in the hub's foot while it lasts. An outcome returns its toast, drawn
+// nowhere in the hub, and ends the work in flight.
 func (h *Hub) Say(text string, level NoteLevel) tea.Cmd {
-	h.gen++
-	if level == NoteBusy && (h.level != NoteBusy || h.note == "") {
-		h.busySince, h.spun = time.Now(), 0
-	}
-	h.note, h.level = text, level
-	if level != NoteInfo && level != NoteDone {
+	if level == NoteBusy {
+		h.Busy(text)
 		return nil
 	}
-	gen := h.gen
-	return tea.Tick(noteTTL, func(time.Time) tea.Msg { return hubNoteExpired{hub: h, gen: gen} })
+	h.Quiet()
+	return wm.Notify(text, noteToasts[level])
 }
 
-// Busy shows work in flight under the view and returns the note's number, which the work's starter later passes to Over.
+// Busy shows work in flight beside a spinner in the hub's foot and returns the note's number, which the work's starter later passes to
+// Over. The text may be empty, which shows the spinner alone.
 func (h *Hub) Busy(text string) int {
-	h.Say(text, NoteBusy)
+	if !h.busy {
+		h.busySince, h.spun = time.Now(), 0
+	}
+	h.gen++
+	h.note, h.busy = text, true
 	return h.gen
 }
 
 // Over says that a note's work ended. The note clears when it still has that number, and a later note stays unchanged, such as a note for
-// other work started in the meantime or for an outcome.
+// other work started in the meantime.
 func (h *Hub) Over(note int) {
 	if h.gen == note {
 		h.Quiet()
 	}
 }
 
-// Fail shows a failure reason under the view.
+// Fail returns a failure reason's error toast and ends the work in flight.
 func (h *Hub) Fail(text string) tea.Cmd { return h.Say(text, NoteFailed) }
 
-// Done shows finished work under the view.
+// Done returns finished work's success toast and ends the work in flight.
 func (h *Hub) Done(text string) tea.Cmd { return h.Say(text, NoteDone) }
 
-// Quiet clears the note under the view.
+// Quiet clears the work in flight from the hub's foot.
 func (h *Hub) Quiet() {
 	h.gen++
-	h.note = ""
+	h.note, h.busy = "", false
 }
 
 // Waiting reports whether the hub's work is still in flight.
-func (h *Hub) Waiting() bool { return h.note != "" && h.level == NoteBusy }
+func (h *Hub) Waiting() bool { return h.busy }
 
 // send passes a message to a hub view and keeps the card it returns in the view's place.
 func (h *Hub) send(c wm.Card, msg tea.Msg) tea.Cmd {
@@ -482,20 +471,25 @@ func (h *Hub) send(c wm.Card, msg tea.Msg) tea.Cmd {
 	return cmd
 }
 
-// trailLeast is the narrowest trail before its middle folds, and trailChrome is the width that the frame around the title takes.
-const trailLeast, trailChrome = 24, 28
-
 // Title returns the first view's title. From a view opened over it, it returns the back mark and the full trail to that view, each view
-// named once. A trail too long for the width folds its middle and keeps the first and the last name.
+// named once.
 func (h *Hub) Title() string {
+	if forms := h.Titles(); len(forms) > 0 {
+		return forms[0]
+	}
+	return ""
+}
+
+// Titles returns the hub's title forms, longest first (wm.Titled): the full trail, then the trail through its last views, one view fewer
+// each time down to the top view's name alone. Every form shows its views' names whole, so the frame shows the longest form that fits and
+// never a cut trail. The forms are made again only after the views' names changed.
+func (h *Hub) Titles() []string {
 	names := h.names(nil)
-	if len(names) == 0 {
-		return ""
+	if slices.Equal(names, h.trailNames) && h.trailForms != nil {
+		return h.trailForms
 	}
-	if len(h.stack) == 1 {
-		return names[0]
-	}
-	return trail(h.env.Theme.Glyphs, names, h.w)
+	h.trailNames, h.trailForms = names, trails(h.env.Theme.Glyphs, names)
+	return h.trailForms
 }
 
 // names returns the given names followed by every stacked view's name, each named once.
@@ -508,24 +502,21 @@ func (h *Hub) names(names []string) []string {
 	return names
 }
 
-// trail returns the back mark and the trail's names from the first view to the selected view. A trail too long for the width folds its
-// middle and keeps the first and the last name. Before the first paint the width is unknown and nothing folds.
-func trail(g theme.Glyphs, names []string, w int) string {
-	names = slices.Clone(names)
-	sep := " " + g.Forward + " "
-	said := func() string { return g.Back + " " + strings.Join(names, sep) }
-	room := max(w-trailChrome, trailLeast)
-	for w > 0 && len(names) > 2 && ansi.StringWidth(said()) > room {
-		if names[1] != g.Ellipsis {
-			names[1] = g.Ellipsis
-			continue
-		}
-		if len(names) == 3 {
-			break
-		}
-		names = slices.Delete(names, 2, 3)
+// trails returns a trail's forms, longest first: the first name alone for a trail with one name, otherwise the back mark and the names
+// from the first view to the top view, then the same without the first names, down to the back mark and the top view's name.
+func trails(g theme.Glyphs, names []string) []string {
+	switch len(names) {
+	case 0:
+		return []string{}
+	case 1:
+		return []string{names[0]}
 	}
-	return said()
+	sep := " " + g.Forward + " "
+	forms := make([]string, 0, len(names))
+	for from := range names {
+		forms = append(forms, g.Back+" "+strings.Join(names[from:], sep))
+	}
+	return forms
 }
 
 func (h *Hub) Glyph() string {
@@ -548,24 +539,36 @@ const hubWidth, hubHeight = 104, 30
 // float. With less, the dialog covers the screen on that axis, because a thin strip beneath it only adds noise.
 const dialogMarginX, dialogMarginY = 12, 3
 
-// dialogChromeX and dialogChromeY are the columns and rows that a dialog's frame adds around its content: the border and the inset on
-// each side.
-const dialogChromeX, dialogChromeY = 2 * (1 + space.InsetX), 2 * (1 + space.InsetY)
+// dialogChromeY is the number of rows that a dialog's frame adds around its content: the border and the inset above and below.
+const dialogChromeY = 2 * (1 + space.InsetY)
+
+// dialogChromeX returns the number of columns that a dialog's frame adds around its content on a terminal cols columns wide: the border
+// and the inset on each side, the same inset the window manager keeps there.
+func dialogChromeX(cols int) int { return 2 * (1 + space.InsetXAt(cols)) }
+
+// dialogScreenW and dialogScreenH are the screen columns and rows that a dialog assumes before the app has a screen.
+const dialogScreenW, dialogScreenH = 120, 40
 
 // dialogSize returns the content size for a dialog of w by h: w by h, centered on a screen with room around the frame, and the full screen
 // on an axis without that room. Hubs and menus both open at this size.
 func dialogSize(screen func() (int, int), w, h int) (int, int) {
-	sw, sh := 120, 40
+	sw, sh := dialogScreenW, dialogScreenH
 	if screen != nil {
 		sw, sh = screen()
 	}
-	if sw-w-dialogChromeX < 2*dialogMarginX {
+	if sw-w-dialogChromeX(sw) < 2*dialogMarginX {
 		w = sw
 	}
 	if sh-h-dialogChromeY < 2*dialogMarginY {
 		h = sh
 	}
 	return w, h
+}
+
+// DialogSize returns the opening content size for another dialog, such as an extension's modal widget, by the hub and menu rule: w by h
+// centered on a screen with room around its frame, and the full screen on an axis without that room. A zero w or h takes the hub size.
+func DialogSize(screen func() (int, int), w, h int) (int, int) {
+	return dialogSize(screen, cmp.Or(w, hubWidth), cmp.Or(h, hubHeight))
 }
 
 // Fitted is a hub view that knows its row count at a width, so the hub opens only as tall as its content.
@@ -577,7 +580,7 @@ type Fitted interface {
 const hubLeast = 7
 
 // MinSize opens the hub at a readable width, centered on a large screen and covering a small one. Its height fits its tallest view plus the
-// bottom rows it keeps for its note.
+// rows it keeps along its bottom for its foot.
 func (h *Hub) MinSize() (int, int) {
 	w, _ := dialogSize(h.screen, hubWidth, 0)
 	ht := hubLeast
@@ -589,7 +592,7 @@ func (h *Hub) MinSize() (int, int) {
 		}
 		ht = max(ht, min(rows, hubHeight))
 	}
-	return dialogSize(h.screen, w, ht+space.Gap+1)
+	return dialogSize(h.screen, w, ht+footRows)
 }
 
 // Raw reports whether the top view asks for every key as typed.
@@ -597,6 +600,10 @@ func (h *Hub) Raw() bool {
 	r, ok := h.Top().(wm.Raw)
 	return ok && r.Raw()
 }
+
+// Typing reports whether letters and numbers typed now go into the top view's text (wm.Typer), so a number types there instead of pressing
+// a numbered button.
+func (h *Hub) Typing() bool { return wm.TakesText(h.Top()) }
 
 // Contexts returns the top view's keymap contexts. Going back and reloading are added while the view ignores typing, or while its typing
 // only filters a pick list. A key capture, a question or an open cell keeps those keys out.
@@ -638,21 +645,27 @@ func takesTyping(ctxs []string) bool {
 	return false
 }
 
-// Hints returns the top view's buttons with the way out last: cancel on a form, back from a view opened over another, close from the first
-// view, and back from an area page's first view too, which gives the keys back to the areas. A view that asks a question or captures a key
-// shows its own way out.
+// Hints returns the top view's buttons with the way out last: cancel on a form, back from a view opened over another and from every job
+// step after the first, close from the first view, and back from an area page's first view too, which gives the keys back to the areas. A
+// view that asks a question or captures a key shows its own way out.
 func (h *Hub) Hints() []wm.Hint {
 	var hints []wm.Hint
 	if c, ok := h.Top().(wm.Hinter); ok {
 		hints = c.Hints()
 	}
 	out, label := "hub.back", lang.T("back")
-	if len(h.stack) == 1 && (h.menu == nil || h.menu.areas == h) {
+	// A job in steps goes back a step from every step after its first, so only its first step closes the dialog or cancels the job
+	steps, stepped := h.Top().(*Steps)
+	later := stepped && steps.Len() > 1
+	if len(h.stack) == 1 && (h.menu == nil || h.menu.areas == h) && !later {
 		label = lang.T("close")
 	}
 	switch top := h.face().(type) {
 	case *Form:
 		out, label = "form.cancel", lang.T("cancel")
+		if later {
+			label = lang.T("back")
+		}
 	case *Page:
 		if top.ask != nil {
 			return hints
@@ -669,7 +682,7 @@ func (h *Hub) Hints() []wm.Hint {
 			}
 		}
 	}
-	// A choice list has no empty row, so its button shows the key that empties it.
+	// A choice list has no empty row, so it shows a button that empties it.
 	if _, listed := h.face().(*List); listed && h.empties() {
 		hints = append(slices.Clone(hints), wm.Hint{Action: "hub.empty"})
 	}
@@ -686,25 +699,63 @@ func (h *Hub) Status() string {
 	return ""
 }
 
+// Cursor returns the top view's cursor while it sits in the body rows in sight, and none while the foot covers it.
 func (h *Hub) Cursor() *tea.Cursor {
 	if c, ok := h.Top().(wm.Cursorer); ok {
-		return c.Cursor()
+		if at := c.Cursor(); at != nil && at.Y < h.sight {
+			return at
+		}
 	}
 	return nil
 }
 
+// Grabs reports whether a press at the cell grabs a scrollbar in the top view. The rows that the foot covers grab nothing.
 func (h *Hub) Grabs(x, y int) bool {
 	g, ok := h.Top().(wm.Grabber)
-	return ok && g.Grabs(x, y)
+	return ok && y < h.sight && g.Grabs(x, y)
+}
+
+// Hover passes the pointer to the top view, which lights a scrollbar under it, and reports whether the view's look changed. The rows that
+// the foot covers light nothing.
+func (h *Hub) Hover(x, y int) bool {
+	if y >= h.sight {
+		x, y = -1, -1
+	}
+	return hoverOf(h.Top(), x, y)
+}
+
+// Wheels reports whether a wheel turn at the cell scrolls one of the top view's panes.
+func (h *Hub) Wheels(x, y int) bool { return y < h.sight && wheelsOf(h.Top(), x, y) }
+
+// Tracks reports whether the top view follows every pointer move, such as a terminal that reports the mouse to its program.
+func (h *Hub) Tracks() bool { return tracksAll(h.Top()) }
+
+// tracksAll reports whether a view follows every pointer move.
+func tracksAll(c wm.Card) bool {
+	t, ok := c.(wm.Tracker)
+	return ok && t.Tracks()
+}
+
+// hoverOf tells a view where the pointer is, -1, -1 once it left the view, and reports whether the view's look changed.
+func hoverOf(c wm.Card, x, y int) bool {
+	hv, ok := c.(wm.Hoverer)
+	return ok && hv.Hover(x, y)
+}
+
+// wheelsOf reports whether a wheel turn at the cell scrolls one of the view's own panes.
+func wheelsOf(c wm.Card, x, y int) bool {
+	w, ok := c.(wm.Wheeler)
+	return ok && w.Wheels(x, y)
 }
 
 // spin returns the current spinner frame beside work in flight.
 func (h *Hub) spin() int { return SpinFrame(h.busySince) }
 
-// Animate steps the top view's motion and the spinner beside work in flight, and draws again only when either changed.
+// Animate steps the top view's motion and the spinner beside work in flight, and draws again only when either changed. The spinner counts
+// only while the foot shows it, because a question or a key capture prompt takes the foot's place over the note.
 func (h *Hub) Animate(dt float64) bool {
 	moved := false
-	if h.Waiting() {
+	if h.Waiting() && !h.prompting() {
 		if frame := h.spin(); frame != h.spun {
 			h.spun, moved = frame, true
 		}
@@ -767,11 +818,6 @@ func (h *Hub) away() tea.Cmd {
 
 func (h *Hub) Update(msg tea.Msg) (wm.Card, tea.Cmd) {
 	switch msg := msg.(type) {
-	case hubNoteExpired:
-		if msg.gen == h.gen {
-			h.note = ""
-		}
-		return h, nil
 	case stackMsg:
 		if h.holder(msg.from) != nil {
 			return h, h.Push(msg.view)
@@ -831,35 +877,35 @@ func (h *Hub) Update(msg tea.Msg) (wm.Card, tea.Cmd) {
 				return h, h.away()
 			}
 		}
-		if h.level == NoteFailed {
-			h.Quiet()
-		}
 	case tea.MouseMsg:
-		if msg.Mouse().Y >= h.bodyRows() {
-			return h, nil
+		// The foot's rows, and the body rows that a tall foot covers, ignore presses and the wheel. A drag that a view took hold of follows
+		// the pointer there too, and ends wherever the button comes up
+		switch msg.(type) {
+		case tea.MouseClickMsg, tea.MouseWheelMsg:
+			if msg.Mouse().Y >= h.sight {
+				return h, nil
+			}
 		}
 	}
 	return h, h.send(h.Top(), msg)
 }
 
-// asking reports whether the face view asks a question along its bottom.
-func (h *Hub) asking() bool {
-	switch face := h.face().(type) {
-	case *List:
-		return face.ask != nil
-	case *Page:
-		return face.ask != nil
-	}
-	return false
+// prompting reports whether the face view shows a question or a key capture prompt in the hub's foot.
+func (h *Hub) prompting() bool {
+	g, ok := h.face().(guest)
+	return ok && g.prompting()
 }
 
-// guest is a view that leaves the rows along its bottom to the hub it is on. The hub shows the view's question or key capture prompt instead
-// of the hub's note, and the view's banner while there is no note.
+// guest is a view that leaves the rows along its bottom to its hub. The hub shows the view's question or key capture prompt instead of the
+// hub's note.
 type guest interface {
 	host()
+	prompting() bool
 	prompted(w int) []string
-	bannered(w int) ([]string, int)
 }
+
+// Every kit view that keeps its own foot leaves the foot to its hub.
+var _ = []guest{(*lister)(nil), (*Page)(nil)}
 
 // hostView marks the view, and each step in a job of steps, as on the hub when the view leaves its bottom rows to the hub.
 func hostView(c wm.Card) {
@@ -873,115 +919,115 @@ func hostView(c wm.Card) {
 	}
 }
 
-// footLines returns what the hub shows along its bottom, and the row count it keeps there. It shows the face's question or key capture
-// prompt first, then its own note, then the face's banner. It keeps one row at least, and as many as the face keeps for its banner.
-func (h *Hub) footLines(w int) ([]string, int) {
-	face := h.face()
-	hostView(face)
-	g, hosts := face.(guest)
-	var said []string
-	if hosts {
-		said = g.prompted(w)
-	}
-	if said == nil {
-		said = h.noteLines(w)
-	}
-	keep := 1
-	if hosts {
-		banner, rows := g.bannered(w)
-		keep = max(keep, rows)
-		if said == nil {
-			said = banner
+// footLines returns the text that the hub shows in its foot: the face's question or key capture prompt first, then the work in flight. It
+// returns nothing while there is neither.
+func (h *Hub) footLines(w int) []string {
+	if g, hosts := h.face().(guest); hosts {
+		if said := g.prompted(w); said != nil {
+			return said
 		}
 	}
-	return said, keep
+	return h.noteLines(w)
 }
 
-// footRows returns the row count along the hub's bottom: a gap, then the face's question, the note or the face's banner. The hub keeps a row
-// for them even without one, so nothing moves when one comes and goes, and it leaves the top view at least one row.
-func (h *Hub) footRows() int {
-	said, keep := h.footLines(h.w)
-	return min(space.Gap+max(len(said), keep), max(h.h-1, 0))
-}
-
-// bodyRows returns the top view's row count, above the rows along the bottom.
-func (h *Hub) bodyRows() int {
-	return max(h.h-h.footRows(), 0)
-}
-
-// View returns the top view over the rows along the bottom. A frame that only moves the note's spinner draws the spinner's line again and
-// keeps the top view's last drawing, cut and padded to the body once.
+// View returns the top view over the foot. The foot keeps a gap and one row of text (footRows), and the top view is laid out above them.
+// Text that is there for a moment, a question, a key capture prompt or a busy note, shows in the kept rows, and when it needs more it
+// covers the top view's last rows without moving any row above them. A top view that draws more rows than it is given, or a foot taller
+// than the hub, makes the hub taller than its rows, and the window around it scrolls them, so nothing is cut. A frame that only moves the
+// note's spinner draws the spinner's line again and keeps the top view's last drawing, padded once.
 func (h *Hub) View(w, ht int) string {
 	h.w, h.h = w, ht
-	// A question along the view's bottom replaces the note, which no longer relates to the selected item
-	if h.note != "" && h.asking() {
-		h.Quiet()
+	if narrow(w) {
+		// A pane too narrow for text shows neither the top view nor the foot, and sets the rows in sight to zero, so the pointer and the
+		// cursor reach nothing
+		h.sight, h.body.ok = 0, false
+		return blank(ht)
 	}
-	body := h.bodyRows()
+	// The face learns that it is on the hub first, so it leaves its foot to the hub. The top view is laid out above the rows kept for the
+	// foot, and a question, a key capture prompt or a busy note that needs more rows covers the view's last rows without laying the view out
+	// again
+	hostView(h.face())
+	foot := footOf(h.footLines(w), ht, footRows)
+	body := footBody(ht, footRows)
 	view := h.Top().View(w, body)
-	if b := &h.body; !b.ok || b.w != w || b.rows != body || b.view != view {
+	b := &h.body
+	if !b.ok || b.w != w || b.rows != body || b.view != view {
 		lines := strings.Split(view, "\n")
-		lines = lines[:min(len(lines), body)]
 		for len(lines) < body {
 			lines = append(lines, "")
 		}
-		*b = bodyShot{ok: true, w: w, rows: body, view: view, text: strings.Join(lines, "\n")}
+		*b = bodyShot{ok: true, w: w, rows: body, view: view, lines: lines, cut: -1}
 	}
-	said, _ := h.footLines(w)
-	foot := make([]string, max(ht-body, 0))
-	copy(foot[min(space.Gap, len(foot)):], said)
+	h.sight = footSight(ht, len(foot))
+	// A view that draws more rows than the body shows every row above the foot, and the hub comes out taller than its rows, which the window
+	// around it scrolls
+	if len(b.lines) > body {
+		h.sight = len(b.lines)
+	}
+	if b.cut != h.sight {
+		b.cut, b.text = h.sight, strings.Join(b.lines[:min(h.sight, len(b.lines))], "\n")
+	}
 	switch {
 	case len(foot) == 0:
-		return h.body.text
-	case body == 0:
+		return b.text
+	case h.sight == 0:
 		return strings.Join(foot, "\n")
 	}
-	return h.body.text + "\n" + strings.Join(foot, "\n")
+	return b.text + "\n" + strings.Join(foot, "\n")
 }
 
-// noteLines returns the note in its weight's colour, wrapped so it reads in full and set at the text column. It takes at most the hub's
-// height less a row for the top view. Work in flight has its spinner in the mark column. The note is wrapped and painted once, and the
-// spinner's line is painted again for each frame.
+// noteLines returns the work in flight beside its spinner, wrapped so it reads in full and set at the text column, and nothing while no
+// work is in flight. The spinner turns in the mark column, so the text starts at the text column. A spinner wider than the mark column,
+// such as the moon's phases, turns at the text column instead, with a blank after it, and every line of the note starts after that blank.
+// The note is wrapped and painted once, and the spinner's line is painted again for each frame.
 func (h *Hub) noteLines(w int) []string {
-	if h.note == "" {
+	if !h.busy {
 		return nil
 	}
 	t := h.env.Theme
-	paint := render.Dim
-	switch h.level {
-	case NoteBusy:
-		paint = render.Warm
-	case NoteDone:
-		paint = render.Good
-	case NoteFailed:
-		paint = render.Bad
+	cool := func(s string) string { return render.Cool(s, t) }
+	lead, indent := leadPad, ""
+	// A wide spinner shows only while the text keeps its narrowest column beside it, and the note goes without it otherwise
+	wide := spinnerWidth(t)
+	roomy := textWidth(w)-(wide+space.Lead-space.Mark) >= textLeast
+	if wide > space.Mark && roomy {
+		indent = strings.Repeat(" ", wide+space.Lead-space.Mark)
 	}
-	lead := leadPad
-	if h.level == NoteBusy {
-		if spinner := render.Spinner(h.spin(), t); spinner != "" {
-			lead = padRight(render.Cool(spinner, t), space.Lead)
-		}
+	switch spinner := render.Spinner(h.spin(), t); {
+	case spinner == "", wide > space.Mark && !roomy:
+	case indent == "":
+		lead = markLead(spinner, cool)
+	default:
+		lead = leadPad + cool(padRight(spinner, len(indent)))
 	}
 	look := lookOf(t)
 	n := &h.noted
-	if !n.ok || n.note != h.note || n.level != h.level || n.w != w || n.h != h.h || n.look != look {
-		parts := wrapWords(h.note, textWidth(w))
-		parts = parts[:min(len(parts), max(h.h-space.Gap-1, 1))]
+	if !n.ok || n.note != h.note || n.w != w || n.h != h.h || n.look != look {
+		parts := wrapWords(h.note, max(textWidth(w)-len(indent), 1))
 		lines := make([]string, len(parts))
 		for i, part := range parts {
-			start := leadPad
+			start := leadPad + indent
 			if i == 0 {
 				start = lead
 			}
-			lines[i] = render.Fit(start+paint(part, t), lineWidth(w), t)
+			lines[i] = render.Fit(start+render.Warm(part, t), lineWidth(w))
 		}
-		*n = hubNoteShot{ok: true, note: h.note, level: h.level, w: w, h: h.h, look: look, lead: lead, parts: parts, lines: lines}
+		*n = hubNoteShot{ok: true, note: h.note, w: w, h: h.h, look: look, lead: lead, parts: parts, lines: lines}
 		return lines
 	}
 	if lead != n.lead && len(n.lines) > 0 {
-		n.lines[0], n.lead = render.Fit(lead+paint(n.parts[0], t), lineWidth(w), t), lead
+		n.lines[0], n.lead = render.Fit(lead+render.Warm(n.parts[0], t), lineWidth(w)), lead
 	}
 	return n.lines
+}
+
+// spinnerWidth returns the width of the theme's widest spinner frame.
+func spinnerWidth(t theme.Theme) int {
+	n := 0
+	for _, frame := range t.Glyphs.Spinner {
+		n = max(n, ansi.StringWidth(frame))
+	}
+	return n
 }
 
 // padRight returns s padded with spaces to n cells.

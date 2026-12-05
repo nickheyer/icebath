@@ -82,16 +82,16 @@ func (p *page) updatesPage() tea.Cmd {
 	var failure error
 	var view *cards.List
 	lookup := func() tea.Cmd {
-		p.hub.Busy("Looking up newer versions...")
+		note := p.hub.Busy("Looking up newer versions...")
 		return tui.Async(func() func() tea.Cmd {
 			reply, err := p.service.Updates(p.kit.Env.Ctx, &packagesv1.UpdatesRequest{Profile: p.profile})
 			return func() tea.Cmd {
-				// The note that says how an update went, which replaced the spinner as its page closed, stays
-				if p.hub.Waiting() {
-					p.hub.Quiet()
-				}
+				p.hub.Over(note)
 				loaded, failure, plan = true, err, reply
 				view.Refresh()
+				if err != nil {
+					return p.hub.Fail(tui.Reason(err))
+				}
 				return nil
 			}
 		})
@@ -101,12 +101,6 @@ func (p *page) updatesPage() tea.Cmd {
 		Key:     Screen + ":updates",
 		Context: cards.HubContext,
 		Primary: "hub.use",
-		Intro: func() []string {
-			if !loaded || failure != nil || len(rows) == 0 {
-				return nil
-			}
-			return []string{"What an update of everything changes, looked up now."}
-		},
 		Columns: configapp.Columns,
 		Rows: func() [][]string {
 			rows = nil
@@ -120,7 +114,7 @@ func (p *page) updatesPage() tea.Cmd {
 			return cells
 		},
 		Group: func(i int) string { return rows[i].group },
-		Empty: func() string { return tui.Waiting(loaded, failure, "Every program is up to date.") },
+		Empty: func() string { return tui.Waiting(loaded, failure, "No updates yet.") },
 		Hints: func(_ *cards.List, i int) []wm.Hint {
 			if i < 0 || i >= len(rows) || !rows[i].update {
 				return []wm.Hint{}
