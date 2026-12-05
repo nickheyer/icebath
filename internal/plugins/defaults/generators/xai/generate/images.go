@@ -12,128 +12,27 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/generation"
-	"github.com/nickheyer/icebath/v2/internal/models"
-	modelsconfig "github.com/nickheyer/icebath/v2/internal/models/config"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/generators/openai/shaping"
 	xaiconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/generators/xai/config"
 	"github.com/nickheyer/icebath/v2/internal/web"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 const (
-	defaultImageModel = xaiconfig.DefaultImageModel
-	// Model edits take when the one chosen reads no pictures
-	editModel = "grok-imagine-image-quality"
-	// Most pictures one edit takes
-	maxSources = 3
-	liveLimit  = 10 * time.Second
 	imageLimit = 120 * time.Second
-	noKey      = "No xAI credentials found. Connect xAI or xAI Grok OAuth with /providers, or set XAI_API_KEY."
+	noKey      = "No xAI credentials found. Connect xAI or xAI OAuth (SuperGrok / Premium+) with /providers, or set XAI_API_KEY."
 )
 
-// One picture model of xAI and what it reads
-type picture struct {
-	id, title, speed, strengths string
-	inputs                      []string
-}
+// ratios maps each picture shape to the aspect ratio asked of xAI before its listing or a refusal states the ratios a model takes.
+var ratios = map[string]string{"landscape": "16:9", "square": "1:1", "portrait": "9:16"}
 
-// Picture models of xAI that are known, in the order the picker lists them
-var pictures = []picture{
-	{id: "grok-imagine-image", title: "Grok Imagine Image", speed: "5 to 10 seconds", strengths: "Fast and high quality"},
-	{id: "grok-imagine-image-2.0", title: "Grok Imagine Image 2.0", speed: "10 to 20 seconds", strengths: "Minds lettering and layout, readable small text, the best quality"},
-	{id: "grok-imagine-image-quality", title: "Grok Imagine Image Quality", speed: "10 to 20 seconds", strengths: "More faithful and detailed, slower than the standard model"},
-}
+// rawBody returns a failed reply's whole body, so that a refusal's fields are read.
+func rawBody(_ int, body []byte) string { return string(body) }
 
-var aspectRatios = map[string]string{"landscape": "16:9", "square": "1:1", "portrait": "9:16"}
-
-// Picture models as the live list gives them with the known ones' text, the known ones it leaves out after them. The known ones alone
-// when the list can't be read
-type catalog struct {
-	order  []string
-	models map[string]picture
-}
-
-// catalog returns xAI's picture models, kept for Keep lists for. A failed read returns the known models.
-func (s *Services) catalog(ctx context.Context, cfg *config.Config) catalog {
-	bearer, _ := s.bearer(ctx, cfg)
-	key := bearer.BaseURL + "#" + models.Identity(bearer.Key)
-	return s.live.Get(ctx, key, cfg.GetDuration(modelsconfig.KeptFor), func(ctx context.Context) (catalog, bool) {
-		fresh := catalog{models: map[string]picture{}}
-		var err error
-		if bearer.Key != "" {
-			var reply map[string]any
-			auth := map[string]string{"Authorization": "Bearer " + bearer.Key}
-			reply, err = generation.Get(ctx, cfg.Getenv, bearer.BaseURL+"/image-generation-models", auth, liveLimit)
-			if err != nil {
-				log.Debug().Err(err).Msg("xAI live image model catalog unavailable")
-			}
-			entries := generation.List(reply, "models")
-			if len(entries) == 0 {
-				entries = generation.List(reply, "data")
-			}
-			for _, entry := range entries {
-				id := generation.Text(entry, "id")
-				if id == "" {
-					id = generation.Text(entry, "name")
-				}
-				if id == "" {
-					continue
-				}
-				p := picture{id: id, title: id, strengths: "A new xAI Imagine model, from the current xAI list"}
-				if i := slices.IndexFunc(pictures, func(known picture) bool { return known.id == id }); i >= 0 {
-					p = pictures[i]
-				}
-				p.inputs = nil
-				for _, input := range generation.List(entry, "input_modalities") {
-					if text, ok := input.(string); ok {
-						p.inputs = append(p.inputs, text)
-					}
-				}
-				if _, seen := fresh.models[id]; !seen {
-					fresh.order = append(fresh.order, id)
-				}
-				fresh.models[id] = p
-			}
-		}
-		for _, known := range pictures {
-			if _, ok := fresh.models[known.id]; !ok {
-				fresh.order = append(fresh.order, known.id)
-				fresh.models[known.id] = known
-			}
-		}
-		return fresh, err == nil
-	})
-}
-
-func (s *Services) imageModels(ctx context.Context, cfg *config.Config) []generation.Model {
-	c := s.catalog(ctx, cfg)
-	out := make([]generation.Model, len(c.order))
-	for i, id := range c.order {
-		p := c.models[id]
-		out[i] = generation.Model{ID: id, Title: p.title, Speed: p.speed, Strengths: p.strengths}
-	}
-	return out
-}
-
-// Model the call draws with: the one image_gen.xai.model names when the catalog has it, otherwise the default
-func (s *Services) model(c catalog, name string) string {
-	if _, ok := c.models[strings.TrimSpace(name)]; ok && strings.TrimSpace(name) != "" {
-		return strings.TrimSpace(name)
-	}
-	return defaultImageModel
-}
-
-// Model an edit takes: the one image_gen.xai.model names when it reads pictures, otherwise the quality model
-func (s *Services) editing(c catalog, name string) string {
-	chosen := strings.TrimSpace(name)
-	if p, ok := c.models[chosen]; ok && slices.Contains(p.inputs, "image") {
-		return chosen
-	}
-	return editModel
-}
-
-// Posts to xAI, renewing a Grok sign-in xAI refused and posting once more with it
+// post posts to xAI. A refused Grok sign-in is renewed, and the request is posted again with it.
 func (s *Services) post(ctx context.Context, cfg *config.Config, bearer web.XAI, endpoint string, payload map[string]any, limit time.Duration) (any, *generation.Failure) {
-	reply, failure := generation.Post(ctx, cfg.Getenv, endpoint, headers(bearer.Key), payload, limit, limit, "xAI", nil)
+	reply, failure := generation.Post(ctx, cfg.Getenv, endpoint, headers(bearer.Key), payload, limit, limit, "xAI", rawBody)
 	if failure == nil || failure.Status != 401 || bearer.Source != web.XAIOAuth {
 		return reply, failure
 	}
@@ -145,15 +44,15 @@ func (s *Services) post(ctx context.Context, cfg *config.Config, bearer web.XAI,
 		return reply, failure
 	}
 	return generation.Post(ctx, cfg.Getenv, strings.Replace(endpoint, bearer.BaseURL, renewed.BaseURL, 1), headers(renewed.Key), payload, limit,
-		limit, "xAI", nil)
+		limit, "xAI", rawBody)
 }
 
-// Whether the path names a regular file of this machine, ~ expanded
+// fileExists reports whether the path is a regular local file, with ~ expanded.
 func fileExists(path string) bool {
 	return fsx.IsFile(fsx.ExpandHome(strings.TrimSpace(path)))
 }
 
-// Image field of an edit: a URL or data URL as it is, a file of this machine inlined as a data URL
+// field returns an edit's image field: a URL or data URL directly, a local file inlined as a data URL.
 func field(job *generation.Job, source string) (map[string]any, error) {
 	if generation.Remote(source) {
 		return map[string]any{"url": source, "type": "image_url"}, nil
@@ -172,8 +71,9 @@ func field(job *generation.Job, source string) (map[string]any, error) {
 	return map[string]any{"url": generation.DataURL("image/"+extension, data), "type": "image_url"}, nil
 }
 
-// Draws through images/generations or edits through images/edits, the picture kept in xAI storage with a public link when it is on,
-// otherwise in the cache
+// draw draws through images/generations, or edits through images/edits, and keeps the picture in xAI storage with a public link when it is
+// on, otherwise in the cache. An edit goes to the first listed model that takes pictures when the chosen one states it does not. The
+// request is sent the plain way, and a refusal that says how to shape it is kept for the model and the request sent once more.
 func (s *Services) draw(ctx context.Context, job *generation.Job, request generation.ImageRequest) generation.Result {
 	cfg := job.Config
 	bearer, ok := s.bearer(ctx, cfg)
@@ -185,13 +85,18 @@ func (s *Services) draw(ctx context.Context, job *generation.Job, request genera
 	if !ok {
 		return generation.Call{Provider: source, Aspect: strings.TrimSpace(request.Aspect)}.Fail(noKey, "missing_api_key")
 	}
-	c := s.catalog(ctx, cfg)
-	model := s.model(c, request.Model)
 	sources := request.Sources(-1)
-	refused := generation.Call{Provider: source, Model: editModel, Prompt: request.Prompt, Aspect: aspect}
-	if len(sources) > maxSources {
-		return refused.Fail(fmt.Sprintf("xAI image editing supports at most %d source images", maxSources), "too_many_references")
+	edit := len(sources) > 0
+	wanted := []string{}
+	if edit {
+		wanted = append(wanted, "image")
 	}
+	list := s.imageList(cfg, bearer)
+	model, _, note, err := pick(ctx, cfg, list, xaiconfig.ImageModel, request.Model, wanted...)
+	if err != nil {
+		return generation.Call{Provider: source, Prompt: request.Prompt, Aspect: aspect}.Fail(err.Error(), "no_model_available")
+	}
+	call := generation.Call{Provider: source, Model: model, Prompt: request.Prompt, Aspect: aspect}
 	for i, ref := range sources {
 		if generation.Remote(ref) || fileExists(ref) {
 			continue
@@ -200,48 +105,85 @@ func (s *Services) draw(ctx context.Context, job *generation.Job, request genera
 		if i == 0 && strings.TrimSpace(request.Image) == ref {
 			field = "image_url"
 		}
-		return refused.Fail(field+" must be a public HTTPS URL or data URI (e.g. the `image`/`public_url` from a prior Imagine result)", "invalid_image_url")
+		return call.Fail(field+" must be a public HTTPS URL or data URI "+publicHint, "invalid_image_url")
 	}
-	edit := len(sources) > 0
+	var fields []any
+	for _, ref := range sources {
+		f, err := field(job, ref)
+		if err != nil {
+			return call.Fail("Could not load source image for editing: "+err.Error(), "io_error")
+		}
+		fields = append(fields, f)
+	}
 	st := storageOf(cfg, xaiconfig.ImageKey)
-	resolution := cfg.GetString(xaiconfig.Resolution)
-	var payload map[string]any
 	endpoint := bearer.BaseURL + "/images/generations"
 	if edit {
-		model = s.editing(c, request.Model)
-		var fields []any
-		for _, ref := range sources {
-			f, err := field(job, ref)
-			if err != nil {
-				return generation.Call{Provider: source, Model: model, Prompt: request.Prompt, Aspect: aspect}.Fail("Could not load source image for editing: "+err.Error(), "io_error")
-			}
-			fields = append(fields, f)
-		}
-		payload = map[string]any{"model": model, "prompt": request.Prompt}
-		if len(fields) == 1 {
-			payload["image"] = fields[0]
-		} else {
-			payload["images"] = fields
-		}
 		endpoint = bearer.BaseURL + "/images/edits"
-	} else {
-		ratio, ok := aspectRatios[aspect]
-		if !ok {
-			ratio = "1:1"
-		}
-		payload = map[string]any{"model": model, "prompt": request.Prompt, "aspect_ratio": ratio, "resolution": resolution}
-	}
-	if options := st.options("icebath-xai-image", "png"); options != nil {
-		payload["storage_options"] = options
 	}
 	notice := st.once(cfg, "image_gen")
-	call := generation.Call{Provider: source, Model: model, Prompt: request.Prompt, Aspect: aspect}
-	reply, failure := s.post(ctx, cfg, bearer, endpoint, payload, imageLimit)
-	if failure != nil {
-		if failure.Kind == "http" {
-			log.Error().Msgf("xAI image gen failed (%d): %s", failure.Status, failure.Message)
+	started := time.Now()
+	var reply any
+	var payload map[string]any
+	var notes []string
+	for attempt := 0; ; attempt++ {
+		rows, _ := generation.Listed(ctx, cfg, list, false)
+		known, found := shaping.Find(rows, model)
+		if !found {
+			known = generation.Known(cfg, xaiconfig.Name, generation.Model{ID: model})
 		}
-		return call.Fail(failure.Error, failure.Type)
+		notes = nil
+		if note != "" {
+			notes = append(notes, note)
+		}
+		prompt, cut := shaping.Prompt(known, request.Prompt)
+		if cut {
+			notes = append(notes, fmt.Sprintf("the prompt was cut to the model's %d character limit", known.Prompt))
+		}
+		payload = map[string]any{"model": model, "prompt": prompt}
+		if edit {
+			used := fields
+			if most := known.References; most > 0 && len(used) > most {
+				notes = append(notes, fmt.Sprintf("%s supplied but this model accepts %d, so the extras were dropped", strs.Count(len(used), "image"), most))
+				used = used[:most]
+			}
+			if len(used) == 1 {
+				payload["image"] = used[0]
+			} else {
+				payload["images"] = used
+			}
+		} else {
+			ratio := ratios[aspect]
+			payload["aspect_ratio"] = strs.Filled(generation.Nearest(ratio, known.Aspects), ratio)
+			if resolution := strings.TrimSpace(cfg.GetString(xaiconfig.Resolution)); resolution != "" {
+				if len(known.Resolutions) == 0 || slices.Contains(known.Resolutions, resolution) {
+					payload["resolution"] = resolution
+				} else {
+					notes = append(notes, fmt.Sprintf("resolution '%s' is not accepted by this model (it accepts %s), so the model's default was used",
+						resolution, strings.Join(known.Resolutions, ", ")))
+				}
+			}
+		}
+		shaping.Apply(known, payload)
+		if options := st.options("icebath-xai-image", "png"); options != nil {
+			payload["storage_options"] = options
+		}
+		var failure *generation.Failure
+		if reply, failure = s.post(ctx, cfg, bearer, endpoint, payload, imageLimit); failure == nil {
+			break
+		}
+		if failure.Kind != "http" {
+			return call.Fail(failure.Error, failure.Type)
+		}
+		refusal, field, refused := shaping.Read(failure.Status, failure.Message, payload)
+		switch {
+		case refused && field == "model":
+			generation.Refuse(cfg, xaiconfig.Name, model, "model", "")
+		case refused && attempt == 0 && shaping.Teach(cfg, xaiconfig.Name, model, payload, refusal, field):
+			continue
+		}
+		said := generation.Message(failure.Status, []byte(failure.Message))
+		log.Error().Msgf("xAI image gen failed (%d): %s", failure.Status, said)
+		return call.Fail(fmt.Sprintf("xAI image generation failed (%d): %s", failure.Status, said), failure.Type)
 	}
 	data := generation.List(reply, "data")
 	if len(data) == 0 {
@@ -252,15 +194,16 @@ func (s *Services) draw(ctx context.Context, job *generation.Job, request genera
 	public := generation.Text(output, "public_url")
 	image := public
 	if public == "" {
-		path, failed := job.Picture(ctx, generation.Call{Provider: xaiconfig.Name, Model: model, Prompt: request.Prompt, Aspect: aspect},
+		path, failed := shaping.Picture(ctx, job, generation.Call{Provider: xaiconfig.Name, Model: model, Prompt: request.Prompt, Aspect: aspect},
 			generation.Text(first, "b64_json"), generation.Text(first, "url"), "xai_"+model, "xAI", bearer.BaseURL)
 		if failed != nil {
 			return *failed
 		}
 		image = path
 	}
+	shaping.Worked(cfg, xaiconfig.Name, model, generation.Image, time.Since(started))
 	extra := map[string]any{"storage_enabled": st.enabled}
-	if !edit {
+	if resolution, ok := payload["resolution"]; ok {
 		extra["resolution"] = resolution
 	}
 	if notice != "" {
@@ -276,6 +219,9 @@ func (s *Services) draw(ctx context.Context, job *generation.Job, request genera
 	}
 	if usage := generation.Object(reply)["usage"]; usage != nil {
 		extra["usage"] = usage
+	}
+	if len(notes) > 0 {
+		extra["notes"] = notes
 	}
 	modality := "text"
 	if edit {

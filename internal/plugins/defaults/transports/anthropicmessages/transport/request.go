@@ -21,7 +21,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Carriers the converse wire keeps its replies under, which Claude turns made through it are replayed from
+// Carrier the Bedrock Converse wire keeps its replies under, which turns the same provider made through it are replayed from
 const converseCarrier = string(provider.ModeBedrockConverse)
 
 // Record of the model a Bedrock Converse turn was made by, among the turn's details
@@ -32,6 +32,8 @@ const issuerRecord = "bedrock.native_assistant"
 type carried struct {
 	Details []any `json:"details,omitempty"`
 	Blocks  []any `json:"blocks,omitempty"`
+	// Provider that returned the blocks, which they are replayed to alone
+	Issuer string `json:"issuer,omitempty"`
 }
 
 // One request shaped for the endpoint
@@ -60,7 +62,9 @@ type prepared struct {
 	limits      transport.Limits
 	refused     transport.Refused
 	settings    config.View
-	fast        bool
+	// What is known of the model, and where the request's replies and refusals teach about it
+	knowledge *transport.Model
+	fast      bool
 	// The request goes to the fast deployment of its model, as Microsoft Foundry serves fast mode
 	deployed bool
 }
@@ -74,19 +78,22 @@ func (c *client) kind(cfg *config.Config) provider.Spec {
 	return spec
 }
 
-// Builds the body and headers of one request
-func (c *client) prepare(ctx context.Context, request *provider.Request) (*prepared, error) {
+// Builds the body and headers of one request from what is known of its model: known when it is built again after a refusal taught
+// something, otherwise what the models host knows now
+func (c *client) prepare(ctx context.Context, request *provider.Request, known *transport.Model) (*prepared, error) {
 	cfg := cmp.Or(request.Config, c.r.config)
 	spec := c.kind(cfg)
 	settings := cfg.View(providerconfig.Key).View(c.route.Provider)
 	model := cmp.Or(strings.TrimSpace(request.Model), c.route.Model)
 	where := platform(c.route)
+	if known == nil {
+		known = transport.Know(ctx, c.r.models, cfg, c.route, model)
+	}
 	p := &prepared{request: request, route: c.route, spec: spec, where: where, settings: settings, known: map[string]bool{},
-		bedrockBase: cfg.GetString(anthropicconfig.BedrockBaseURL)}
+		bedrockBase: cfg.GetString(anthropicconfig.BedrockBaseURL), knowledge: known}
 	p.call = &provider.Call{Context: ctx, Route: c.route, Model: model, Settings: settings, Config: cfg, SessionID: request.SessionID, Source: request.Source,
 		Scope: transport.Scope(request), Affinity: transport.Affinity(ctx, request), Ask: request.Reasoning.Ask(), UserTurn: request.UserTurn,
-		Kind: c.r.providers.Spec}
-	p.call.Thinking, _ = c.r.models.Thinking(ctx, cfg, c.route)
+		Kind: c.r.providers.Spec, Facts: known.Facts}
 	p.style = authStyle(c.route, where)
 	p.subscription = p.style == "oauth"
 
@@ -97,16 +104,17 @@ func (c *client) prepare(ctx context.Context, request *provider.Request) (*prepa
 			}
 		}
 	}
-	caching := c.r.registry.Caching(cfg, request, c.route, spec)
+	caching := c.r.registry.Caching(cfg, request, c.route, known.Facts)
+	known.Marked = caching.On
 	messages, tools := caching.Plan(c.dicts(request), request.Tools)
 	tools, p.aliases = transport.Reserved(tools, spec.ReservedTools)
-	system, converted := convert(messages, c.route.BaseURL, model)
-	refused := c.r.rejected.of(request.SessionID)
-	if slices.Contains(signedRoutes, thinkingRoute(c.route.BaseURL, model)) {
-		p.thinking, _ = strip(converted, refused, false)
+	if known.Facts.Tools == provider.No {
+		tools = nil
 	}
+	system, converted := convert(messages, known.Facts)
+	p.thinking, _ = strip(converted, c.r.rejected.of(request.SessionID), false)
 	anthropicTools := convertTools(tools)
-	p.model = modelName(model, keepsDots(spec, c.route))
+	p.model = provider.StripOwn(model, spec.Names()...)
 
 	limit := request.MaxTokens
 	switch {
@@ -118,10 +126,8 @@ func (c *client) prepare(ctx context.Context, request *provider.Request) (*prepa
 	if limit <= 0 {
 		limit = cfg.GetInt(anthropicconfig.MaxTokens)
 	}
-	if limit <= 0 {
-		limit = outputLimit(p.model)
-	}
-	if window, ok := c.r.models.CachedContext(cfg, model, c.route.BaseURL); ok && window > 0 && limit > window {
+	limit = known.OutputCap(limit, defaultOutputLimit)
+	if window := c.r.models.Learned(cfg, known.Route()).Window; window > 0 && limit > window {
 		limit = max(window-1, 1)
 	}
 	var toWire func(string) string
@@ -148,26 +154,20 @@ func (c *client) prepare(ctx context.Context, request *provider.Request) (*prepa
 		body["tools"] = list
 		body["tool_choice"] = map[string]any{"type": "auto"}
 	}
-	maps.Copy(body, provider.ClaudeThinking(p.call.Ask, p.model, limit))
-	if temperature := spec.Temperature(p.model, request.Temperature); temperature != nil {
+	maps.Copy(body, provider.AnthropicThinking(known.Facts, p.call.Ask, limit))
+	if temperature := spec.Temperature(known.Facts, request.Temperature); temperature != nil {
 		if _, set := body["temperature"]; !set {
 			body["temperature"] = *temperature
-		}
-	}
-	if provider.ClaudeSamplingForbidden(p.model) {
-		for _, field := range []string{"temperature", "top_p", "top_k"} {
-			delete(body, field)
 		}
 	}
 	if format := request.Format; format != nil {
 		outputConfig(body)["format"] = map[string]any{"type": "json_schema", "schema": format.Schema}
 	}
 	headers := c.extra(p, body, request.Extra, toWire)
-	p.deployed = provider.FastDeployment(request.Extra)
+	p.deployed = deployment(known.Facts, request.Extra)
 	if speed, _ := body["speed"].(string); speed == "fast" {
-		// Anthropic's own API by any kind that reaches it, or a platform that serves the model fast with speed, as Vertex AI does
-		p.fast = !thirdParty(c.route.BaseURL) && len(provider.FastFields(p.model, "", "", "priority")) > 0 ||
-			provider.TierFields(p.model, c.route.Spec, c.route.BaseURL, "priority")["speed"] == "fast"
+		// Fast mode goes until the provider refused it for the model, which its refusal or its limit of 0 teaches
+		p.fast = provider.TierFields(known.Facts, provider.ModeAnthropicMessages, "priority") != nil
 		if !p.fast {
 			delete(body, "speed")
 		}
@@ -186,6 +186,7 @@ func (c *client) prepare(ctx context.Context, request *provider.Request) (*prepa
 		log.Warn().Msgf("Stripped %s %v from an Anthropic Messages call; the request goes on without them.",
 			strs.Count(len(leaked), "Responses-only field"), leaked)
 	}
+	body = known.Facts.ApplyRefused(body)
 	p.body = body
 	p.tokens = transport.Tokens(body)
 	p.betas = c.betas(p)
@@ -194,9 +195,21 @@ func (c *client) prepare(ctx context.Context, request *provider.Request) (*prepa
 		return nil, err
 	}
 	p.header = header
-	p.limits = transport.Limits{Config: cfg, Settings: settings, Model: model, Local: c.route.Local, Tokens: p.tokens, Deadline: request.Deadline}
-	p.refused = transport.Refused{Route: c.route, Model: model, Spec: spec, Classify: request.Classify}
+	p.limits = transport.Limits{Config: cfg, Settings: settings, Model: model, Local: c.route.Local, Tokens: p.tokens, Deadline: request.Deadline,
+		Floor: known.Floor()}
+	p.refused = transport.Refused{Route: c.route, Model: model, Spec: spec, Classify: request.Classify, Sent: body}
 	return p, nil
+}
+
+// deployment reports whether the request fields ask for the tier a source lists with a deployment of its own, as Microsoft Foundry serves
+// fast mode from a deployment apart from the model's usual one.
+func deployment(facts provider.Facts, extra map[string]any) bool {
+	mode, ok := facts.TierMode(facts.AskedTier(extra))
+	if !ok {
+		return false
+	}
+	deployed, listed := mode.Body["model"]
+	return listed && extra["model"] == deployed
 }
 
 func emptySystem(system any) bool {
@@ -437,7 +450,7 @@ func (c *client) dicts(request *provider.Request) []map[string]any {
 		case sessionsv1.Role_ROLE_TOOL:
 			out = append(out, map[string]any{"role": "tool", "tool_call_id": m.GetToolCallId(), "content": content(m.GetText(), m.GetMedia())})
 		case sessionsv1.Role_ROLE_ASSISTANT:
-			out = append(out, assistantDict(m))
+			out = append(out, assistantDict(m, c.route.Provider))
 		}
 	}
 	return out
@@ -462,16 +475,19 @@ func content(text string, media []*sessionsv1.Media) any {
 	return parts
 }
 
-// Whether a Converse turn was made by a model other than Claude, whose thinking Claude can't take. An application inference profile no one
-// resolved counts as unknown
-func foreign(issuer string) bool {
-	lower := strings.ToLower(issuer)
-	return !strings.Contains(lower, "claude") && !strings.Contains(lower, ":application-inference-profile/")
+// conversed returns the provider a Bedrock Converse turn's record names, empty for a turn with no record.
+func conversed(details []any) string {
+	for _, d := range details {
+		if detail, ok := d.(map[string]any); ok && detail["type"] == issuerRecord {
+			return transport.Text(detail["provider"])
+		}
+	}
+	return ""
 }
 
-// Replayed assistant turn: its text, calls and reasoning, and the blocks its reply carried, those of a Claude turn made through Bedrock
-// Converse when it was made there
-func assistantDict(m *sessionsv1.Message) map[string]any {
+// Replayed assistant turn: its text, calls and reasoning, and the blocks its reply carried when the provider given returned them, through
+// this wire or through Bedrock Converse
+func assistantDict(m *sessionsv1.Message, issuer string) map[string]any {
 	out := map[string]any{"role": "assistant", "content": m.GetText()}
 	var calls []any
 	for _, call := range m.GetToolCalls() {
@@ -481,18 +497,18 @@ func assistantDict(m *sessionsv1.Message) map[string]any {
 	if len(calls) > 0 {
 		out["tool_calls"] = calls
 	}
-	if m.GetReasoning() != "" {
-		out["reasoning_content"] = m.GetReasoning()
-	}
 	kept := transport.Carried[carried](m, carrier)
+	own := kept.Issuer == issuer
 	if len(kept.Details) == 0 && len(kept.Blocks) == 0 {
 		converse := transport.Carried[carried](m, converseCarrier)
-		for _, d := range converse.Details {
-			if detail, ok := d.(map[string]any); ok && detail["type"] == issuerRecord && foreign(transport.Text(detail["model"])) {
-				out["foreign_issuer"] = true
-			}
-		}
-		kept.Details = converse.Details
+		kept.Details, own = converse.Details, conversed(converse.Details) == issuer
+	}
+	if !own {
+		out["foreign_issuer"] = true
+		return out
+	}
+	if m.GetReasoning() != "" {
+		out["reasoning_content"] = m.GetReasoning()
 	}
 	if len(kept.Details) > 0 {
 		out["reasoning_details"] = transport.DeepCopy(kept.Details)

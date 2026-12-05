@@ -154,11 +154,9 @@ func (d Driver) Drive(ctx context.Context, job *runs.Run) (runs.Reply, error) {
 type wants struct {
 	settings map[string]any
 	skills   []string
-	// The run names a model or a provider, so its turn sets the session's fallback state and what its route turned down of reasoning aside,
-	// kept here until the turn ends
-	routed  bool
-	prior   *failover
-	refused refusals
+	// The run sets a model or a provider, so its turn stores the session's fallback state here until the turn ends
+	routed bool
+	prior  *failover
 }
 
 // What the run asks of its turn in a session it did not make: its settings, its most model calls, its model and effort as the session's
@@ -238,17 +236,16 @@ func (a *Agent) want(r *run, w *wants) {
 	bound := *w
 	r.mu.Lock()
 	if bound.routed {
-		bound.prior, bound.refused = r.failover, r.refused
+		bound.prior = r.failover
 		r.failover = r.failover.fresh()
-		r.refused = refusals{}
 	}
 	r.wants = &bound
 	r.mu.Unlock()
 	a.changed(r)
 }
 
-// Lets go of what a run asked of the turn that ran, the session's own settings, route and fallback state in effect again. A reasoning floor
-// the run's route learned is kept for that route
+// unwant clears the run's requests for the turn that ran, and the session's own settings, route and fallback state apply again. The
+// run route's reasoning refusals stay learned for its model.
 func (a *Agent) unwant(r *run) {
 	r.mu.Lock()
 	w := r.wants
@@ -256,19 +253,12 @@ func (a *Agent) unwant(r *run) {
 	if w == nil {
 		return
 	}
-	settings := a.settings(r)
-	_, route, _ := a.route(r)
 	r.mu.Lock()
 	r.wants = nil
-	floored := false
 	if w.routed {
-		floored = r.refused.floor
-		r.failover, r.refused = w.prior, w.refused
+		r.failover = w.prior
 	}
 	r.mu.Unlock()
-	if floored && route.Model != "" {
-		a.auxiliary.Floor(settings.Profile(), route)
-	}
 	a.changed(r)
 }
 

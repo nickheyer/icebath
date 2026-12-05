@@ -13,6 +13,9 @@ service AgentService {
   rpc Live(LiveRequest) returns (LiveResponse);
   // Stops running a session here, stopping its turn. It stays stored
   rpc Shut(ShutRequest) returns (ShutResponse);
+  // Ends a session now because its window starts a new session: its reply is stopped, it is no longer run here, its store marks it ended,
+  // and its hooks hear of the end. It stays stored. The session that takes its place names it in the left field of its first message
+  rpc End(EndRequest) returns (EndResponse);
   // Takes back a message the user sent and everything after it, then sends the text in its place
   rpc Edit(EditRequest) returns (EditResponse);
   // Answers an approval prompt of the session yes, once, for the session or always
@@ -1062,6 +1065,17 @@ message ShutRequest {
 }
 
 message ShutResponse {}
+
+message EndRequest {
+  string session_id = 1;
+  // Profile the session runs on, the one in use when empty: a session of another profile is not found
+  string profile = 2;
+}
+
+message EndResponse {
+  // The messages that the session's hooks have for the user
+  repeated string messages = 1;
+}
 
 message EditRequest {
   string session_id = 1;

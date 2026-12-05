@@ -95,7 +95,7 @@ func (p *page) keyState() []string {
 	case key.GetConfigured() == "keychain":
 		lines = append(lines, "Created in this computer's keychain when you save the first item.")
 	default:
-		lines = append(lines, "Made with the first item you save, in a file beside the vault.")
+		lines = append(lines, "When you save your first item, icebath creates the key in a file beside the vault.")
 	}
 	return lines
 }
@@ -103,9 +103,9 @@ func (p *page) keyState() []string {
 // moveDetail returns the line under a move's row: what the move does. The key's current place is in its facts.
 func (p *page) moveDetail(to string) []string {
 	if to == toKeychain {
-		return []string{"Backups of this profile then contain the vault without its key."}
+		return []string{"After the move, profile backups will include the vault but not its key."}
 	}
-	return []string{"The key sits beside the vault, so the profile can move to another computer."}
+	return []string{"Store the key with the vault so you can use both when you move the profile to another computer."}
 }
 
 // keyFacts returns where the vault key is now: its file, its keychain entry and account, and the system keychain.
@@ -125,9 +125,9 @@ func (p *page) keyFacts() []render.Fact {
 func (p *page) moveQuestion(to string) cards.Question {
 	if p.state.GetKey().GetStorage() == "none" {
 		if to == toKeychain {
-			return cards.Question{Text: "Create the vault key in this computer's keychain? It is created when you save the first item.", Verb: "Move"}
+			return cards.Question{Text: "Use this computer's keychain for the vault key when you save your first item?", Verb: "Use keychain"}
 		}
-		return cards.Question{Text: "Make the vault key in a file beside the vault? It is made there with the first item you save.", Verb: "Move"}
+		return cards.Question{Text: "Store the key in a file beside the vault when you save your first item?", Verb: "Use file"}
 	}
 	if to == toKeychain {
 		return cards.Question{Text: "Move the vault key to this computer's keychain? The key file is deleted once the keychain copy opens " +
@@ -146,9 +146,9 @@ func (p *page) moveKey(to string) tea.Cmd {
 		case key.GetStorage() == "none" && to == toKeychain:
 			return "The vault key is created in this computer's keychain when you save the first item.", nil
 		case key.GetStorage() == "none":
-			return "The vault key is made in a file beside the vault with the first item you save.", nil
+			return "When you save your first item, icebath will create the key in a file beside the vault.", nil
 		case key.GetKeychainLeft() != "":
-			return "The vault key is in a file now, but the keychain still holds a copy. Move it to a file again once the keychain can be reached.", nil
+			return "The key is now in a file, but a copy remains in the keychain. Repeat the move when the keychain is available to remove that copy.", nil
 		case to == toKeychain:
 			return "The vault key is now in this computer's keychain.", nil
 		}

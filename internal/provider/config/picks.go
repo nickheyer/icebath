@@ -94,7 +94,7 @@ func Pair(provider, model string) string {
 }
 
 // Provider and model of an item of a list of models, kept as "<provider id>:<model>": the part before the first colon is a provider only
-// where isProvider says it is the id of one, so a model whose name holds a colon, such as qwen3:8b, stays whole. No provider for an item
+// where isProvider says it is the id of one, so a model whose name holds a colon, such as model-a:large, stays whole. No provider for an item
 // that names a model alone
 func Split(item string, isProvider func(id string) bool) (provider, model string) {
 	item = strings.TrimSpace(item)

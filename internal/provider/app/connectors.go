@@ -44,7 +44,7 @@ func (t Target) Label() string {
 
 // Way to sign an account in from the app besides pasting an API key, such as a browser sign in
 type Way struct {
-	// Shown as a choice when there is more than one way, such as "Claude subscription"
+	// Shown as a choice when there is more than one way, such as "Subscription"
 	Title string
 	// How it signs in, as the sign-in names it: oauth for a browser sign-in
 	Kind string

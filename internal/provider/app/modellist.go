@@ -36,8 +36,6 @@ type modelList struct {
 	list         *cards.List
 	options      *configapp.Rows
 	limits       []*providerv1.Limit
-	families     []string
-	catalogs     []*providerv1.Catalog
 	loaded       bool
 	err          error
 	// Whether a reading of the limits succeeded, after which one that fails leaves them listed
@@ -49,7 +47,7 @@ type modelList struct {
 	gen             uint64
 }
 
-// What the rows of a page of the model list were made of: what was read of the limits and catalogs, the look, the names of providers
+// What the rows of a page of the model list were made of: what was read of the limits, the look, the names of providers
 // kept and how many settings its Advanced row counts. The everyday settings it lists are kept beside it
 type listKey struct {
 	gen   uint64
@@ -169,14 +167,13 @@ func (m *modelList) open() tea.Cmd {
 	}))
 }
 
-// Everyday settings of the model list and its online list, and how many settings the two keep behind Advanced
+// settingsOf returns the model list's everyday settings, and how many it keeps behind Advanced.
 func (m *modelList) settingsOf() ([]*configv1.Setting, int) {
 	own, ownRare := m.options.Section(modelsconfig.Key)
-	online, onlineRare := m.options.Section(modelsconfig.CatalogKey)
-	return slices.Concat(own, online), len(ownRare) + len(onlineRare)
+	return own, len(ownRare)
 }
 
-// rows returns the page rows: the limits and the row that adds a limit, the everyday model list and online list options, and Advanced.
+// rows returns the page rows: the limits and the row that adds a limit, the everyday model list options, and Advanced.
 func (m *modelList) rows(everyday []*configv1.Setting) []modelRow {
 	rows := make([]modelRow, 0, len(m.limits)+len(everyday)+2)
 	for _, limit := range m.limits {
@@ -209,7 +206,7 @@ func (m *modelList) cells(row modelRow) []string {
 	case row.setting != nil:
 		return m.options.Cells(row.setting)
 	}
-	return []string{"Advanced", opens, render.Dim(strs.Count(m.rare()+1, "setting"), t)}
+	return []string{"Advanced", opens, render.Dim(strs.Count(m.rare(), "setting"), t)}
 }
 
 // limitParts returns each value a limit sets in a few words, its context window first.
@@ -230,30 +227,22 @@ func limitParts(limit *providerv1.Limit) []string {
 			said = append(said, "no "+ability.name)
 		}
 	}
-	if family := limit.GetFamily(); family != "" {
-		said = append(said, family)
-	}
 	return said
 }
 
-// Settings of the model list and its online list that few people change
+// rare returns how many model list settings sit behind Advanced.
 func (m *modelList) rare() int {
 	_, own := m.options.Section(modelsconfig.Key)
-	_, online := m.options.Section(modelsconfig.CatalogKey)
-	return len(own) + len(online)
+	return len(own)
 }
 
-// Reads the limits and the lists of models of single kinds again. A reading that fails the first time says why in place of the rows; a
-// later one says why under them and leaves what was read before listed
+// load reads the limits again. A reading that fails the first time says why in place of the rows; a later one says why under them and
+// leaves what was read before listed.
 func (m *modelList) load() tea.Cmd {
 	m.asked++
 	asked := m.asked
 	return tui.Async(func() func() tea.Cmd {
 		limits, err := m.service.Limits(m.kit.Env.Ctx, &providerv1.LimitsRequest{Profile: m.profile})
-		var catalogs *providerv1.CatalogsResponse
-		if err == nil {
-			catalogs, err = m.service.Catalogs(m.kit.Env.Ctx, &providerv1.CatalogsRequest{Profile: m.profile})
-		}
 		return func() tea.Cmd {
 			// The answer of a later reading came first, and is the newer one
 			if asked < m.answered {
@@ -262,7 +251,7 @@ func (m *modelList) load() tea.Cmd {
 			m.answered = asked
 			m.loaded, m.err = true, err
 			if err == nil {
-				m.limits, m.families, m.catalogs, m.had = limits.GetLimits(), limits.GetFamilies(), catalogs.GetCatalogs(), true
+				m.limits, m.had = limits.GetLimits(), true
 			}
 			m.gen++
 			m.list.Refresh()
@@ -387,7 +376,7 @@ func (m *modelList) pickModel(j *job, entry tui.Choice) tea.Cmd {
 				if choice.ID != "\x00" {
 					return tea.Batch(j.End(), m.limitPage(entry.ID, choice.ID))
 				}
-				field := cards.Field{ID: "model", Label: "Model", Help: "The exact model name that " + entry.Title + " uses."}
+				field := cards.Field{ID: "model", Label: "Model", Help: "Enter the exact model ID used by " + entry.Title + "."}
 				return j.Ask("", []cards.Field{field}, "Add", func(values map[string]string) tea.Cmd {
 					return tea.Batch(j.End(), m.limitPage(entry.ID, strings.TrimSpace(values["model"])))
 				})
@@ -402,18 +391,14 @@ const (
 	fieldTools     = "tools"
 	fieldVision    = "vision"
 	fieldReasoning = "reasoning"
-	fieldFamily    = "family"
 	fieldRemove    = "remove"
 )
 
-// fieldAbout has the line under a limit page row, for the rows that need more than their title
-var fieldAbout = map[string][]string{fieldFamily: {"Affects how some requests are built."}}
-
-// limitPage opens a limit's page: its context window, whether the model uses tools, reads images and reasons, its family, and the row
-// that removes the limit.
+// limitPage opens a limit's page: its context window, whether the model uses tools, reads images and reasons, and the row that removes
+// the limit.
 func (m *modelList) limitPage(provider, model string) tea.Cmd {
 	t := m.kit.Env.Theme
-	fields := []string{fieldContext, fieldTools, fieldVision, fieldReasoning, fieldFamily, fieldRemove}
+	fields := []string{fieldContext, fieldTools, fieldVision, fieldReasoning, fieldRemove}
 	current := func() *providerv1.Limit { return m.limit(provider, model) }
 	list := cards.NewList(m.kit.Env, cards.ListSpec{
 		Title:   current().GetProviderTitle() + " · " + cmp.Or(model, "All models"),
@@ -425,10 +410,8 @@ func (m *modelList) limitPage(provider, model string) tea.Cmd {
 		Rows: func() [][]string {
 			limit := current()
 			return [][]string{{"Context", "", windowWords(limit.GetContextWindow())}, {"Tools", "", ability(limit.Tools)},
-				{"Images", "", ability(limit.Vision)}, {"Reasoning", "", ability(limit.Reasoning)},
-				{"Family", "", limit.GetFamily()}, {"Remove", "", ""}}
+				{"Images", "", ability(limit.Vision)}, {"Reasoning", "", ability(limit.Reasoning)}, {"Remove", "", ""}}
 		},
-		Detail: func(i int) []string { return fieldAbout[fields[i]] },
 		Hints: func(_ *cards.List, i int) []wm.Hint {
 			switch {
 			case i < 0 || i >= len(fields):
@@ -465,11 +448,10 @@ func ability(on *bool) string {
 	return "No"
 }
 
-// changeLimit changes a limit field with the field's control: a typed context window, a picked ability, or a family picked from icebath's
-// known families. The family is typed when icebath has no known families.
+// changeLimit changes a limit field with the field's control: a typed context window or a picked ability.
 func (m *modelList) changeLimit(l *cards.List, limit *providerv1.Limit, field string) tea.Cmd {
 	next := &providerv1.Limit{Provider: limit.GetProvider(), Model: limit.GetModel(), ContextWindow: limit.GetContextWindow(), Tools: limit.Tools,
-		Vision: limit.Vision, Reasoning: limit.Reasoning, Family: limit.GetFamily()}
+		Vision: limit.Vision, Reasoning: limit.Reasoning}
 	switch field {
 	case fieldRemove:
 		return m.removeLimit(l, limit)
@@ -486,22 +468,6 @@ func (m *modelList) changeLimit(l *cards.List, limit *providerv1.Limit, field st
 			next.ContextWindow, _ = strconv.ParseInt(strings.ReplaceAll(text, ",", ""), 10, 64)
 			return m.keep(next)
 		})
-	case fieldFamily:
-		if len(m.families) == 0 {
-			input := cards.Field{Label: "Family", Value: limit.GetFamily(), Select: true, Help: "Leave empty to use the detected family."}
-			return m.kit.AskAny(m.hub, "Family", input, "Save", func(text string) tea.Cmd { next.Family = text; return m.keep(next) })
-		}
-		choices := make([]tui.Choice, 0, len(m.families))
-		for _, family := range m.families {
-			choices = append(choices, tui.Choice{ID: family, Title: family})
-		}
-		// The empty key gives the family back to what icebath finds
-		ask := tui.Ask{Empty: func() tea.Cmd {
-			next.Family = ""
-			return m.keep(next)
-		}}
-		return m.kit.PickAsked(m.hub, ask, "Family", nil, "choose", choices, limit.GetFamily(),
-			func(choice tui.Choice) tea.Cmd { next.Family = choice.ID; return m.keep(next) })
 	}
 	target := map[string]**bool{fieldTools: &next.Tools, fieldVision: &next.Vision, fieldReasoning: &next.Reasoning}[field]
 	held := map[bool]string{true: "yes", false: "no"}
@@ -538,7 +504,7 @@ func (m *modelList) keep(limit *providerv1.Limit) tea.Cmd {
 	})
 }
 
-// advanced opens the Model list's Advanced page: rarely changed Model list and Online catalog settings, then the Provider catalogs row.
+// advanced opens the Model list's Advanced page: the model list settings that are rarely changed.
 func (m *modelList) advanced() tea.Cmd {
 	t := m.kit.Env.Theme
 	var rows []*configv1.Setting
@@ -556,21 +522,17 @@ func (m *modelList) advanced() tea.Cmd {
 
 		Columns: pageColumns,
 		Rows: func() [][]string {
-			_, own := m.options.Section(modelsconfig.Key)
-			_, online := m.options.Section(modelsconfig.CatalogKey)
-			rare := slices.Concat(online, own)
+			_, rare := m.options.Section(modelsconfig.Key)
 			look := m.kit.Env.Theme
 			key := listKey{gen: m.gen, look: look.ID(), names: m.names.seen()}
 			if madeOK && made == key && slices.Equal(rows, rare) {
 				return cells
 			}
 			rows = rare
-			cells = make([][]string, 0, len(rows)+1)
+			cells = make([][]string, 0, len(rows))
 			for _, setting := range rows {
 				cells = append(cells, m.options.Cells(setting))
 			}
-			said := strs.Count(len(m.catalogs), "catalog")
-			cells = append(cells, []string{"Provider catalogs", render.Dim(look.Glyphs.Forward, look), render.Dim(said, look)})
 			made, madeOK = key, true
 			return cells
 		},
@@ -590,14 +552,14 @@ func (m *modelList) advanced() tea.Cmd {
 			if i >= 0 && i < len(rows) {
 				return m.options.Hints(rows[i])
 			}
-			return []wm.Hint{{Action: "hub.use", Label: "open"}}
+			return nil
 		},
 		Actions: map[string]func(*cards.List, int) tea.Cmd{
 			"hub.use": func(_ *cards.List, i int) tea.Cmd {
-				if i < len(rows) {
+				if i >= 0 && i < len(rows) {
 					return m.options.Change(rows[i])
 				}
-				return m.catalogList()
+				return nil
 			},
 			"hub.remove": func(l *cards.List, i int) tea.Cmd {
 				if i < len(rows) {
@@ -612,103 +574,4 @@ func (m *modelList) advanced() tea.Cmd {
 	m.options.Watch(list)
 	m.views.Add(list)
 	return m.hub.Push(list)
-}
-
-// catalogList opens the Provider catalogs page: one row per provider type with its catalog URL, then the row that adds a catalog.
-func (m *modelList) catalogList() tea.Cmd {
-	t := m.kit.Env.Theme
-	list := cards.NewList(m.kit.Env, cards.ListSpec{
-		Title:   "Provider catalogs",
-		Glyph:   t.Glyphs.Models,
-		Key:     "models:catalogs",
-		Context: cards.HubContext,
-		Primary: "hub.use",
-		Columns: pageColumns,
-		Rows: func() [][]string {
-			cells := make([][]string, 0, len(m.catalogs)+1)
-			for _, catalog := range m.catalogs {
-				cells = append(cells, []string{catalog.GetTitle(), "", render.Dim(catalog.GetAddress(), t)})
-			}
-			return append(cells, []string{"Add a provider catalog", render.Dim(t.Glyphs.Forward, t), ""})
-		},
-		Free: map[string]bool{"hub.add": true},
-		Hints: func(_ *cards.List, i int) []wm.Hint {
-			if i >= 0 && i < len(m.catalogs) {
-				return []wm.Hint{{Action: "hub.use", Label: "change"}, {Action: "hub.remove", Label: "remove"}, {Action: "hub.add", Label: "add"}}
-			}
-			return []wm.Hint{{Action: "hub.use", Label: "add"}}
-		},
-		Actions: map[string]func(*cards.List, int) tea.Cmd{
-			"hub.use": func(_ *cards.List, i int) tea.Cmd {
-				if i < len(m.catalogs) {
-					return m.catalogAddress(nil, m.catalogs[i].GetKind(), m.catalogs[i].GetTitle(), m.catalogs[i].GetAddress())
-				}
-				return m.addCatalog()
-			},
-			"hub.remove": func(l *cards.List, i int) tea.Cmd {
-				if i >= len(m.catalogs) {
-					return nil
-				}
-				catalog := m.catalogs[i]
-				l.Confirm(cards.Question{Text: "Remove the " + catalog.GetTitle() + " catalog? Its models come from the online catalog again.", Verb: "Remove"},
-					func() tea.Cmd {
-						m.hub.Busy("Removing...")
-						return tui.Call(m.hub, func() (*providerv1.RemoveCatalogResponse, error) {
-							return m.service.RemoveCatalog(m.kit.Env.Ctx, &providerv1.RemoveCatalogRequest{Profile: m.profile, Kind: catalog.GetKind()})
-						}, func(*providerv1.RemoveCatalogResponse) tea.Cmd {
-							return tea.Batch(m.hub.Done("Removed the "+catalog.GetTitle()+" catalog."), m.load())
-						})
-					})
-				return nil
-			},
-			"hub.add": func(*cards.List, int) tea.Cmd { return m.addCatalog() },
-		},
-	})
-	list.ToggleDetail()
-	list.Refresh()
-	m.views.Add(list)
-	return m.hub.Push(list)
-}
-
-// addCatalog adds a provider catalog as a job: first the provider type, then its catalog URL.
-func (m *modelList) addCatalog() tea.Cmd {
-	j := newJob(m.kit, m.hub, "Add a provider catalog")
-	m.hub.Busy("Loading provider types...")
-	return tui.Call(m.hub, func() (*providerv1.SpecsResponse, error) {
-		return m.service.Specs(m.kit.Env.Ctx, &providerv1.SpecsRequest{Profile: m.profile})
-	}, func(response *providerv1.SpecsResponse) tea.Cmd {
-		m.hub.Quiet()
-		var choices []tui.Choice
-		for _, spec := range response.GetSpecs() {
-			choices = append(choices, tui.Choice{ID: spec.GetName(), Title: spec.GetDisplayName(), Detail: spec.GetDescription()})
-		}
-		slices.SortStableFunc(choices, func(a, b tui.Choice) int { return strings.Compare(strings.ToLower(a.Title), strings.ToLower(b.Title)) })
-		return j.Show(m.choices(j.title, "Pick a provider type.", choices, func(choice tui.Choice) tea.Cmd {
-			return m.catalogAddress(j, choice.ID, choice.Title, "")
-		}))
-	})
-}
-
-// catalogAddress asks for a provider type's catalog URL and saves it, either as a job's last step or on its own.
-func (m *modelList) catalogAddress(j *job, kind, title, address string) tea.Cmd {
-	field := cards.Field{ID: "address", Label: "Catalog URL", Value: address, Select: address != "", Check: checkAddress}
-	keep := func(text string) tea.Cmd {
-		m.hub.Busy("Saving...")
-		return tui.Call(m.hub, func() (*providerv1.SetCatalogResponse, error) {
-			return m.service.SetCatalog(m.kit.Env.Ctx, &providerv1.SetCatalogRequest{Profile: m.profile,
-				Catalog: &providerv1.Catalog{Kind: kind, Address: strings.TrimSpace(text)}})
-		}, func(*providerv1.SetCatalogResponse) tea.Cmd {
-			cmds := []tea.Cmd{m.hub.Done(title + " models now come from " + strings.TrimSpace(text) + "."), m.load()}
-			if j != nil {
-				cmds = append(cmds, j.End())
-			}
-			return tea.Batch(cmds...)
-		})
-	}
-	if j == nil {
-		return m.kit.Ask(m.hub, title+" catalog", field, "Save", keep)
-	}
-	return j.Ask("", []cards.Field{field}, "Add", func(values map[string]string) tea.Cmd {
-		return keep(values["address"])
-	})
 }

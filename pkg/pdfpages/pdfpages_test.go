@@ -29,12 +29,12 @@ func TestRange(t *testing.T) {
 		{"15-40", 40, 0, 0, "refused", "at most 25 PDF pages"},
 		{"1-26", 40, 0, 0, "refused", "at most 25 PDF pages"},
 		{"1-25", 40, 1, 25, "", ""},
-		{"0", 40, 0, 0, "refused", "are outside the PDF's 40 pages"},
-		{"5-3", 40, 0, 0, "refused", "are outside"},
-		{"41", 40, 0, 0, "refused", "are outside"},
-		{"two", 40, 0, 0, "refused", "is not a page"},
-		{"3,4", 40, 0, 0, "refused", "is not a page"},
-		{"99999999999999999999", 40, 0, 0, "refused", "are outside"},
+		{"0", 40, 0, 0, "refused", "is out of range. This PDF has 40 pages"},
+		{"5-3", 40, 0, 0, "refused", "is out of range"},
+		{"41", 40, 0, 0, "refused", "is out of range"},
+		{"two", 40, 0, 0, "refused", "Invalid page selection"},
+		{"3,4", 40, 0, 0, "refused", "Invalid page selection"},
+		{"99999999999999999999", 40, 0, 0, "refused", "is out of range"},
 		{"", 0, 0, 0, "refused", "has no pages"},
 	}
 	for _, c := range cases {
@@ -54,7 +54,7 @@ func TestPdfinfo(t *testing.T) {
 		t.Fatal("pages read wrong")
 	}
 	for stderr, says := range map[string]string{
-		"Command Line Error: Incorrect password\n": "locked with a password",
+		"Command Line Error: Incorrect password\n": "password-protected",
 		"Syntax Warning: May not be a PDF file (continuing anyway)\nSyntax Error: Couldn't find trailer dictionary\n": "damaged or is not a PDF",
 		"I/O Error: Couldn't open file 'x.pdf'\n": "Couldn't open file",
 		"": "Poppler could not read",

@@ -18,124 +18,78 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/generation"
-	modelsconfig "github.com/nickheyer/icebath/v2/internal/models/config"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/generators/openai/shaping"
 	openrouterconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/generators/openrouter/config"
-	openrouterprovider "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/openrouter/config"
 	"github.com/nickheyer/icebath/v2/internal/provider"
+	"github.com/nickheyer/icebath/v2/internal/speech/listing"
 	"github.com/nickheyer/icebath/v2/pkg/httpx"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 const (
-	videoDefault       = openrouterconfig.DefaultVideoModel
 	videoCatalogLimit  = 10 * time.Second
-	videoRefs          = 3
 	videoPollEvery     = 10 * time.Second
 	videoPollFor       = 900 * time.Second
 	videoRequestLimit  = 60 * time.Second
 	videoResultMissing = "OpenRouter submit response did not contain a job id"
 )
 
-var (
-	videoEnded       = strs.Set("completed", "failed", "cancelled", "canceled", "expired")
-	resolutionOrder  = []string{"480p", "540p", "720p", "768p", "1080p", "1K", "2K", "4K"}
-	resolutionHeight = map[string]int{"480p": 480, "540p": 540, "720p": 720, "768p": 768, "1080p": 1080, "1K": 1024, "2K": 1440, "4K": 2160}
-	allRatios        = []string{"16:9", "9:16", "1:1", "4:3", "3:4", "3:2", "2:3", "21:9", "9:21"}
-)
+var videoEnded = strs.Set("completed", "failed", "cancelled", "canceled", "expired")
 
-// Catalog the picker and default work from before the first live one is read
-func offline() []map[string]any {
-	var durations []any
-	for d := 5; d < 16; d++ {
-		durations = append(durations, float64(d))
-	}
-	return []map[string]any{{"id": videoDefault, "name": "MiniMax: Hailuo 3 Max", "supported_durations": durations,
-		"supported_resolutions": []any{"768p", "480p"}, "supported_aspect_ratios": []any{"21:9", "16:9", "4:3", "1:1", "3:4", "9:16"},
-		"supported_frame_images": []any{"first_frame", "last_frame"}, "generate_audio": false, "seed": false,
-		"pricing_skus": map[string]any{"duration_seconds_480p": "0.05", "duration_seconds_768p": "0.08"}}}
+// videoList returns OpenRouter's video models, read with the route's key when the route has a key, each with every listed field.
+func (s *Services) videoList(cfg *config.Config, route provider.Route) generation.Listing {
+	return generation.Listing{Service: openrouterconfig.Name, Name: "video", Source: []string{route.BaseURL, route.APIKey},
+		Read: func(ctx context.Context) ([]generation.Model, error) { return readVideos(ctx, cfg, route) }}
 }
 
-// videoEntries returns OpenRouter's video models, kept for Keep lists for. A failed or empty read returns the offline catalog.
-func (s *Services) videoEntries(ctx context.Context, cfg *config.Config) []map[string]any {
-	base, shown := openrouterprovider.BaseURL, openrouterprovider.BaseURL
-	if route, ok := s.view(cfg); ok {
-		base, shown = route.BaseURL, route.Shown()
+// readVideos reads OpenRouter's video listing. Each model has its listed lengths, resolutions, aspect ratios, frames, audio and seed
+// switches, and price. A reply in an unknown shape is logged and gives an empty list.
+func readVideos(ctx context.Context, cfg *config.Config, route provider.Route) ([]generation.Model, error) {
+	reply, err := generation.Get(ctx, cfg.Getenv, route.BaseURL+"/videos/models", authorized(route), videoCatalogLimit)
+	if err != nil {
+		return nil, httpx.Said(err, route.BaseURL, route.Shown())
 	}
-	entries := s.videos.Get(ctx, base, cfg.GetDuration(modelsconfig.KeptFor), func(ctx context.Context) ([]map[string]any, bool) {
-		reply, err := generation.Get(ctx, cfg.Getenv, base+"/videos/models", nil, videoCatalogLimit)
-		if err != nil {
-			log.Debug().Msgf("OpenRouter video catalog unavailable: %v", httpx.Said(err, base, shown))
+	items := generation.List(reply, "data")
+	if items == nil {
+		return nil, listing.Unexpected(label, route.Shown()+"/videos/models", reply)
+	}
+	var rows []generation.Model
+	for _, raw := range items {
+		entry := generation.Object(raw)
+		id := generation.Text(entry, "id")
+		if id == "" {
+			continue
 		}
-		var entries []map[string]any
-		for _, entry := range generation.List(reply, "data") {
-			if object := generation.Object(entry); object != nil && generation.Text(object, "id") != "" {
-				entries = append(entries, object)
-			}
+		row := generation.Model{ID: id, Title: generation.Text(entry, "name"), Strengths: generation.Text(entry, "description"), Kind: generation.Video,
+			Price: price(entry["pricing_skus"])}
+		shaping.Fill(entry, &row)
+		row.Modalities = []string{"text"}
+		row.Inputs = []string{"text"}
+		if len(generation.List(entry, "supported_frame_images")) > 0 {
+			row.Modalities = append(row.Modalities, "image")
+			row.Inputs = append(row.Inputs, "image")
 		}
-		return entries, len(entries) > 0
-	})
-	if len(entries) == 0 {
-		return offline()
+		rows = append(rows, row)
 	}
-	return entries
+	if len(rows) == 0 && len(items) > 0 {
+		return nil, listing.Unexpected(label, route.Shown()+"/videos/models", reply)
+	}
+	return rows, nil
 }
 
-// Catalog entry of the model, empty for one it doesn't list so the request goes as it is
-func (s *Services) entry(ctx context.Context, cfg *config.Config, model string) map[string]any {
-	for _, e := range s.videoEntries(ctx, cfg) {
-		if generation.Text(e, "id") == model {
-			return e
-		}
+// stating reports whether a video model takes a switch such as generate_audio or seed. An unstated switch is offered, and its refusal
+// teaches.
+func stating(row generation.Model, name string) bool {
+	if _, refused := row.Refused[name]; refused {
+		return false
 	}
-	return map[string]any{}
+	if on, stated := row.Extra[name].(bool); stated {
+		return on
+	}
+	return true
 }
 
-// Texts of a list in an entry
-func texts(entry map[string]any, key string) []string {
-	var out []string
-	for _, item := range generation.List(entry, key) {
-		out = append(out, fmt.Sprint(item))
-	}
-	return out
-}
-
-// Whole numbers of a list in an entry
-func wholes(entry map[string]any, key string) []int {
-	var out []int
-	for _, item := range generation.List(entry, key) {
-		if n, ok := item.(float64); ok {
-			out = append(out, int(n))
-		}
-	}
-	return out
-}
-
-// What a catalog entry takes
-func takes(entry map[string]any) generation.VideoTakes {
-	durations := wholes(entry, "supported_durations")
-	modalities := []string{"text"}
-	if len(generation.List(entry, "supported_frame_images")) > 0 {
-		modalities = append(modalities, "image")
-	}
-	aspects := texts(entry, "supported_aspect_ratios")
-	if len(aspects) == 0 {
-		aspects = allRatios
-	}
-	resolutions := texts(entry, "supported_resolutions")
-	if len(resolutions) == 0 {
-		resolutions = resolutionOrder
-	}
-	lo, hi := 1, 30
-	if len(durations) > 0 {
-		lo, hi = slices.Min(durations), slices.Max(durations)
-	}
-	audio, _ := entry["generate_audio"].(bool)
-	seed, _ := entry["seed"].(bool)
-	return generation.VideoTakes{Modalities: modalities, Aspects: aspects, Resolutions: resolutions, MinDuration: lo, MaxDuration: hi, Audio: audio, Seed: seed,
-		References: videoRefs}
-}
-
-// Price per second the catalog gives, empty for one priced by tokens or megapixels
+// price returns the listed price per second. A model priced by tokens or megapixels gets an empty price.
 func price(skus any) string {
 	var perSecond []float64
 	for key, value := range generation.Object(skus) {
@@ -160,77 +114,59 @@ func price(skus any) string {
 	return "$" + strconv.FormatFloat(lo, 'f', 2, 64) + " to $" + strconv.FormatFloat(hi, 'f', 2, 64) + "/s"
 }
 
-// Picker rows of the models that make videos, those that list lengths, with their lengths, resolutions and whether they take audio and stills
-func (s *Services) videoModels(ctx context.Context, cfg *config.Config) []generation.Model {
-	var rows []generation.Model
-	for _, entry := range s.videoEntries(ctx, cfg) {
-		if len(generation.List(entry, "supported_durations")) == 0 {
-			continue
-		}
-		t := takes(entry)
-		extras := []string{fmt.Sprintf("%d-%ds", t.MinDuration, t.MaxDuration), strings.Join(t.Resolutions, "/")}
-		if t.Audio {
-			extras = append(extras, "audio")
-		}
-		if slices.Contains(t.Modalities, "image") {
-			extras = append(extras, "i2v")
-		}
-		id := generation.Text(entry, "id")
-		rows = append(rows, generation.Model{ID: id, Title: strs.Filled(generation.Text(entry, "name"), id), Strengths: strings.Join(extras, ", "),
-			Price: price(entry["pricing_skus"]), Modalities: t.Modalities, MinDuration: t.MinDuration, MaxDuration: t.MaxDuration})
-	}
-	return rows
-}
-
-// What the model video_gen.openrouter.model names takes, the whole API's when the catalog doesn't list it
+// videoTakes returns the configured video model's takes from its listing and refusals. An unlisted model takes text and a still, and the
+// switches are offered.
 func (s *Services) videoTakes(cfg *config.Config) generation.VideoTakes {
-	if e := s.entry(context.Background(), cfg, strings.TrimSpace(cfg.GetString(openrouterconfig.VideoModel))); len(e) > 0 {
-		return takes(e)
+	ctx, cancel := waiting()
+	defer cancel()
+	list := s.videoList(cfg, s.view(cfg))
+	model := text(cfg, openrouterconfig.VideoModel)
+	if model == "" {
+		model = generation.Default(ctx, cfg, list, shaping.Fits(cfg, openrouterconfig.Name, generation.Video))
 	}
-	return generation.VideoTakes{Modalities: []string{"text", "image"}, Aspects: allRatios, Resolutions: resolutionOrder, MinDuration: 1, MaxDuration: 30, Audio: true,
-		Seed: true, References: videoRefs}
+	row := known(ctx, cfg, list, model)
+	modalities := row.Modalities
+	if len(modalities) == 0 {
+		modalities = []string{"text", "image"}
+	}
+	return generation.VideoTakes{Modalities: modalities, Aspects: row.Aspects, Resolutions: row.Resolutions, MinDuration: row.MinDuration,
+		MaxDuration: row.MaxDuration, Audio: stating(row, "generate_audio"), Seed: stating(row, "seed"), References: shaping.References(row)}
 }
 
-// Width over height of a ratio, false when it reads as none
-func proportion(value string) (float64, bool) {
-	w, h, ok := strings.Cut(value, ":")
-	if !ok {
-		return 0, false
+// height returns a resolution's pixel height, such as 720 for 720p and 2000 for 2K, and whether the value states a height.
+func height(value string) (float64, bool) {
+	lower := strings.ToLower(strings.TrimSpace(value))
+	scale := 1.0
+	switch {
+	case strings.HasSuffix(lower, "p"):
+		lower = strings.TrimSuffix(lower, "p")
+	case strings.HasSuffix(lower, "k"):
+		lower, scale = strings.TrimSuffix(lower, "k"), 1000
 	}
-	a, errA := strconv.ParseFloat(strings.TrimSpace(w), 64)
-	b, errB := strconv.ParseFloat(strings.TrimSpace(h), 64)
-	if errA != nil || errB != nil || b == 0 {
-		return 0, false
-	}
-	return a / b, true
+	n, err := strconv.ParseFloat(lower, 64)
+	return n * scale, err == nil && n > 0
 }
 
-// Supported value nearest the one asked for: by pixel height for resolutions, by proportion for ratios. The value itself when nothing is
-// listed or it is listed
+// nearest returns the listed value nearest the requested value: by pixel height for resolutions, by proportion for ratios. It is the
+// requested value when the list is empty or has it.
 func nearest(value string, supported []string, heights bool) string {
 	if len(supported) == 0 || slices.Contains(supported, value) {
 		return value
 	}
-	score := func(candidate string) (float64, bool) {
-		if heights {
-			target, ok := resolutionHeight[value]
-			h, known := resolutionHeight[candidate]
-			return math.Abs(float64(h - target)), ok && known
-		}
-		target, ok := proportion(value)
-		r, known := proportion(candidate)
-		return math.Abs(r - target), ok && known
+	if !heights {
+		return generation.Nearest(value, supported)
 	}
+	target, ok := height(value)
 	best, bestScore := supported[0], math.Inf(1)
 	for _, candidate := range supported {
-		if d, ok := score(candidate); ok && d < bestScore {
-			best, bestScore = candidate, d
+		if h, known := height(candidate); ok && known && math.Abs(h-target) < bestScore {
+			best, bestScore = candidate, math.Abs(h-target)
 		}
 	}
 	return best
 }
 
-// Supported length nearest the one asked for, the shorter of two as near
+// nearestLength returns the listed length nearest the requested length, the shorter length on a tie.
 func nearestLength(asked int, supported []int) int {
 	if len(supported) == 0 || slices.Contains(supported, asked) {
 		return asked
@@ -251,44 +187,62 @@ func abs(n int) int {
 	return n
 }
 
-// Request with every value moved to the nearest the model's live limits take, toggles it doesn't take left out
-func videoPayload(entry map[string]any, model string, request generation.VideoRequest, image string, refs []string) map[string]any {
-	payload := map[string]any{"model": model, "prompt": request.Prompt}
+// videoPayload returns the request with every value moved to the nearest one the model's listing and refusals take, the switches it does
+// not take left out.
+func videoPayload(row generation.Model, request generation.VideoRequest, image string, refs []string) (map[string]any, []string) {
+	var notes []string
+	prompt, cut := shaping.Prompt(row, request.Prompt)
+	if cut {
+		notes = append(notes, fmt.Sprintf("the prompt was cut to the model's %d character limit", row.Prompt))
+	}
+	payload := map[string]any{"model": row.ID, "prompt": prompt}
 	if request.Aspect != "" {
-		payload["aspect_ratio"] = nearest(request.Aspect, texts(entry, "supported_aspect_ratios"), false)
+		payload["aspect_ratio"] = nearest(request.Aspect, row.Aspects, false)
 	}
 	if request.Resolution != "" {
-		payload["resolution"] = nearest(request.Resolution, texts(entry, "supported_resolutions"), true)
+		payload["resolution"] = nearest(request.Resolution, row.Resolutions, true)
 	}
 	if request.Duration != nil && *request.Duration != 0 {
-		payload["duration"] = nearestLength(*request.Duration, wholes(entry, "supported_durations"))
+		seconds := nearestLength(*request.Duration, row.Durations)
+		if row.MaxDuration > 0 {
+			seconds = min(seconds, row.MaxDuration)
+		}
+		if row.MinDuration > 0 {
+			seconds = max(seconds, row.MinDuration)
+		}
+		payload["duration"] = seconds
 	}
 	if image != "" {
 		payload["frame_images"] = []any{map[string]any{"type": "image_url", "image_url": map[string]any{"url": image}, "frame_type": "first_frame"}}
 	}
 	if len(refs) > 0 {
+		used := refs
+		if most := row.References; most > 0 && len(used) > most {
+			notes = append(notes, fmt.Sprintf("%s supplied but this model accepts %d, so the extras were dropped", strs.Count(len(refs), "reference image"), most))
+			used = used[:most]
+		}
 		var parts []any
-		for _, u := range refs[:min(len(refs), videoRefs)] {
+		for _, u := range used {
 			parts = append(parts, map[string]any{"type": "image_url", "image_url": map[string]any{"url": u}})
 		}
 		payload["input_references"] = parts
 	}
-	if audio, _ := entry["generate_audio"].(bool); audio && request.Audio != nil {
+	if request.Audio != nil && stating(row, "generate_audio") {
 		payload["generate_audio"] = *request.Audio
 	}
-	if seed, _ := entry["seed"].(bool); seed && request.Seed != nil {
+	if request.Seed != nil && stating(row, "seed") {
 		payload["seed"] = *request.Seed
 	}
-	return payload
+	shaping.Apply(row, payload)
+	return payload, notes
 }
 
-// Makes one video: submits, waits for the job and downloads the output from the configured address with the key, never from an address
-// the service hands back
+// makeVideo makes one video with the model the settings choose, otherwise the first listed model that takes the input: it submits, waits
+// for the job and downloads the output from the configured address with the key, never from an address the service returns.
 func (s *Services) makeVideo(ctx context.Context, job *generation.Job, request generation.VideoRequest) generation.Result {
 	cfg := job.Config
 	prompt := strings.TrimSpace(request.Prompt)
-	model := strs.Filled(request.Model, videoDefault)
-	call := generation.Call{Provider: openrouterconfig.Name, Model: model, Prompt: prompt, Aspect: request.Aspect}
+	call := generation.Call{Provider: openrouterconfig.Name, Model: request.Model, Prompt: prompt, Aspect: request.Aspect}
 	if prompt == "" {
 		return call.Fail("prompt is required", "invalid_request")
 	}
@@ -309,9 +263,36 @@ func (s *Services) makeVideo(ctx context.Context, job *generation.Job, request g
 			return call.Fail("image inputs must be public HTTPS URLs or data:image/ URLs (OpenRouter fetches them itself)", "invalid_request")
 		}
 	}
+	list := s.videoList(cfg, route)
+	model := strings.TrimSpace(request.Model)
+	if model == "" {
+		usable := shaping.Fits(cfg, openrouterconfig.Name, generation.Video)
+		fits := usable
+		if image != "" {
+			fits = func(row generation.Model) bool { return usable(row) && shaping.Takes(row, "image") }
+		}
+		var err error
+		if model, err = generation.Choose(ctx, cfg, openrouterconfig.VideoModel, list, fits); err != nil {
+			return call.Fail(err.Error(), "no_model")
+		}
+	}
+	call.Model = model
 	request.Prompt = prompt
-	payload := videoPayload(s.entry(ctx, cfg, model), model, request, image, refs)
-	id, reply, path, failure, kind, err := s.runVideo(ctx, job, route, payload)
+	started := time.Now()
+	var payload map[string]any
+	var notes []string
+	var id, path, failure, kind string
+	var reply map[string]any
+	var err error
+	for try := 0; ; try++ {
+		payload, notes = videoPayload(known(ctx, cfg, list, model), request, image, refs)
+		var refusal *videoRefusal
+		id, reply, path, failure, kind, refusal, err = s.runVideo(ctx, job, route, payload)
+		if refusal != nil && try == 0 && learn(cfg, model, payload, issues(refusal.status, refusal.body, payload)) {
+			continue
+		}
+		break
+	}
 	if err != nil {
 		log.Debug().Err(err).Msg("OpenRouter video generation failed")
 		return call.Fail(fmt.Sprintf("OpenRouter video generation failed: %v", err), "api_error")
@@ -319,9 +300,13 @@ func (s *Services) makeVideo(ctx context.Context, job *generation.Job, request g
 	if failure != "" {
 		return call.Fail(failure, kind)
 	}
+	shaping.Worked(cfg, openrouterconfig.Name, model, generation.Video, time.Since(started))
 	extra := map[string]any{"job_id": id}
 	if cost := generation.Object(reply["usage"])["cost"]; cost != nil {
 		extra["cost"] = cost
+	}
+	if len(notes) > 0 {
+		extra["notes"] = notes
 	}
 	modality := "text"
 	if image != "" {
@@ -333,32 +318,37 @@ func (s *Services) makeVideo(ctx context.Context, job *generation.Job, request g
 	return made
 }
 
-// Submits the job, waits for it and saves its output: the job id, its last state and the saved file, or the failure the model reads
-func (s *Services) runVideo(ctx context.Context, job *generation.Job, route provider.Route, payload map[string]any) (string, map[string]any, string, string, string, error) {
+// videoRefusal is a submitted request that OpenRouter refused: its status and its whole body.
+type videoRefusal struct {
+	status int
+	body   string
+}
+
+// runVideo submits the job, waits for it and saves its output. It returns the job id, its last state and the saved file, or the failure
+// the model reads with the refusal it came from.
+func (s *Services) runVideo(ctx context.Context, job *generation.Job, route provider.Route, payload map[string]any) (string, map[string]any, string, string,
+	string, *videoRefusal, error) {
 	headers := requestHeaders(route.APIKey)
 	body, err := json.Marshal(payload)
 	if err != nil {
-		return "", nil, "", "", "", err
+		return "", nil, "", "", "", nil, err
 	}
 	status, raw, err := request(ctx, job.Config.Getenv, http.MethodPost, route.BaseURL+"/videos", headers, body, videoRequestLimit)
 	if err != nil {
-		return "", nil, "", "", "", httpx.Said(err, route.BaseURL, route.Shown())
+		return "", nil, "", "", "", nil, httpx.Said(err, route.BaseURL, route.Shown())
 	}
 	if status >= 400 {
-		var reply map[string]any
-		detail := ""
-		if json.Unmarshal(raw, &reply) == nil {
-			detail = generation.Text(generation.Object(reply["error"]), "message")
-		}
-		return "", nil, "", fmt.Sprintf("OpenRouter rejected the request (HTTP %d): %s", status, strs.Filled(detail, string(raw))), "api_error", nil
+		detail := imageAPIMessage(status, raw)
+		return "", nil, "", fmt.Sprintf("OpenRouter rejected the request (HTTP %d): %s", status, strs.Filled(detail, string(raw))), "api_error",
+			&videoRefusal{status: status, body: string(raw)}, nil
 	}
 	var submitted map[string]any
 	if err := json.Unmarshal(raw, &submitted); err != nil {
-		return "", nil, "", "", "", err
+		return "", nil, "", "", "", nil, err
 	}
 	id := strings.TrimSpace(generation.Text(submitted, "id"))
 	if id == "" {
-		return "", nil, "", videoResultMissing, "api_error", nil
+		return "", nil, "", videoResultMissing, "api_error", nil, nil
 	}
 	deadline := time.Now().Add(videoPollFor)
 	last := ""
@@ -370,18 +360,18 @@ func (s *Services) runVideo(ctx context.Context, job *generation.Job, route prov
 			if last != "" {
 				said += " (last status=" + last + ")"
 			}
-			return "", nil, "", "", "", errors.New(said)
+			return "", nil, "", "", "", nil, errors.New(said)
 		}
 		status, raw, err := request(ctx, job.Config.Getenv, http.MethodGet, route.BaseURL+"/videos/"+id, headers, nil, max(time.Millisecond,
 			min(videoRequestLimit, remaining)))
 		if err != nil {
-			return "", nil, "", "", "", httpx.Said(err, route.BaseURL, route.Shown())
+			return "", nil, "", "", "", nil, httpx.Said(err, route.BaseURL, route.Shown())
 		}
 		if status < 200 || status > 299 {
-			return "", nil, "", "", "", generation.Status(status, route.Address.Put(route.BaseURL+"/videos/"+id))
+			return "", nil, "", "", "", nil, generation.Status(status, route.Address.Put(route.BaseURL+"/videos/"+id))
 		}
 		if err := json.Unmarshal(raw, &reply); err != nil {
-			return "", nil, "", "", "", err
+			return "", nil, "", "", "", nil, err
 		}
 		last = strings.ToLower(generation.Text(reply, "status"))
 		if videoEnded[last] {
@@ -392,7 +382,7 @@ func (s *Services) runVideo(ctx context.Context, job *generation.Job, route prov
 		}
 		select {
 		case <-ctx.Done():
-			return "", nil, "", "", "", ctx.Err()
+			return "", nil, "", "", "", nil, ctx.Err()
 		case <-time.After(min(videoPollEvery, max(0, time.Until(deadline)))):
 		}
 	}
@@ -405,17 +395,17 @@ func (s *Services) runVideo(ctx context.Context, job *generation.Job, route prov
 				text = string(compact)
 			}
 		}
-		return id, reply, "", text, "job_failed", nil
+		return id, reply, "", text, "job_failed", nil, nil
 	}
 	path, err := job.Download(ctx, generation.Video, route.BaseURL+"/videos/"+id+"/content", generation.Fetch{Prefix: openrouterconfig.Name, Headers: headers, Strict: true,
 		Origin: route.BaseURL})
 	if err != nil {
-		return "", nil, "", "", "", err
+		return "", nil, "", "", "", nil, err
 	}
-	return id, reply, path, "", "", nil
+	return id, reply, path, "", "", nil, nil
 }
 
-// One request to the videos API through the proxy of the environment with a limit on each wait, the status and the body
+// request sends one videos API request through the environment's proxy, with a limit on each wait, and returns the status and the body.
 func request(ctx context.Context, env httpx.Env, method, address string, headers map[string]string, body []byte, limit time.Duration) (int, []byte, error) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()

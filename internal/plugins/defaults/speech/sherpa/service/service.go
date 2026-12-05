@@ -1,4 +1,4 @@
-// The open vocabulary wake engine: a keyword spotter of the native speech engine listening for the wake phrase of every enrolled profile
+// The open vocabulary wake engine: the native speech engine's keyword spotter, listening for every enrolled profile's wake phrase
 package service
 
 import (
@@ -11,23 +11,19 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"unicode"
 
 	"github.com/rs/zerolog/log"
 
 	piperconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/speech/piper/config"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/speech/sherpa/config"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/speech/sherpa/models"
 	"github.com/nickheyer/icebath/v2/internal/speech"
 	"github.com/nickheyer/icebath/v2/internal/speech/sherpa"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 	"github.com/nickheyer/icebath/v2/pkg/tokenizers/sentencepiece"
 )
-
-// Keyword spotting model of the speech engine project, pinned
-const modelDir = "sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01"
-
-var model = speech.Asset{Name: modelDir + ".tar.bz2", Size: 17626723,
-	URL:    "https://github.com/k2-fsa/sherpa-onnx/releases/download/kws-models/" + modelDir + ".tar.bz2",
-	SHA256: "f170013b4716e41b62b9bfd809687c207cef798ef9bc6534d524e17af9b6561a"}
 
 // Samples of one frame the engine scores, 80 ms at 16 kHz
 const frame = 1280
@@ -43,7 +39,8 @@ func Register(registry *speech.Registry) {
 	}}})
 }
 
-// Whether the engine's library and a keyword model are on this computer: the model folder set, otherwise the bundled model fetched
+// installed reports whether the engine's library and a keyword model are on this computer: the model folder set, otherwise the model
+// archive set, otherwise any archive of the kept model list.
 func installed(sp *speech.Speech, settings map[string]string) bool {
 	if !sherpa.Supported() || !sherpa.Fetched(sp) {
 		return false
@@ -51,27 +48,31 @@ func installed(sp *speech.Speech, settings map[string]string) bool {
 	if own := strings.TrimSpace(settings[config.ModelDir]); own != "" {
 		return fsx.IsFile(filepath.Join(own, "tokens.txt"))
 	}
-	return sp.Fetched(model)
+	rows := models.Kept(sp.Local())
+	if set := strings.TrimSpace(settings[config.Model]); set != "" {
+		row, ok := speech.Find(rows, set)
+		return ok && sp.Fetched(row.Asset())
+	}
+	return slices.ContainsFunc(rows, func(row speech.Row) bool { return sp.Fetched(row.Asset()) })
 }
 
-// Downloads the engine's library on the device the profile's Piper setting asks for, as listening loads it, then the bundled keyword model
-// unless a model folder is set
+// fetch downloads the engine's library for the device in the profile's Piper setting, the same build that listening loads. Then
+// it downloads the keyword model that the settings pick, unless a model folder is set.
 func fetch(ctx context.Context, wake *speech.Wake, say func(string)) error {
 	if !sherpa.Fetched(wake.Speech) {
-		say("Downloading the speech engine of this computer, about 10 MB...")
+		say("Downloading this computer's speech engine, " + strs.Size(float64(sherpa.LibrarySize(cuda(wake)))) + "...")
 		if err := sherpa.Fetch(ctx, wake.Getenv, wake.Speech, cuda(wake)); err != nil {
 			return err
 		}
 	}
-	if wake.Setting(config.ModelDir) != "" || wake.Speech.Fetched(model) {
+	if wake.Setting(config.ModelDir) != "" {
 		return nil
 	}
-	say("Downloading the keyword model, about 17 MB...")
-	_, err := wake.Speech.Tree(ctx, wake.Getenv, model)
+	_, _, err := pick(ctx, wake, say)
 	return err
 }
 
-// Whether the profile's Piper setting runs the speech engine on the GPU, which every user of the engine follows
+// cuda reports whether the profile's Piper setting runs the speech engine on the GPU, which every user of the engine follows.
 func cuda(wake *speech.Wake) bool {
 	if cfg, err := wake.Speech.Profile(wake.Profile); err == nil {
 		return cfg.GetBool(piperconfig.CUDA)
@@ -79,29 +80,108 @@ func cuda(wake *speech.Wake) bool {
 	return false
 }
 
-// Folder of the model: the one set, otherwise the bundled one, fetched once
-func folder(ctx context.Context, wake *speech.Wake) (string, error) {
+// job returns a speech job for the wake settings' profile, so the model list is saved in that profile's cache folder.
+func job(wake *speech.Wake) (*speech.Job, error) {
+	cfg, err := wake.Speech.Profile(wake.Profile)
+	if err != nil {
+		return nil, err
+	}
+	return wake.Speech.Job(cfg), nil
+}
+
+// pick returns the settings' keyword model folder with its vocabulary, fetched on first use: the folder set, otherwise the archive set,
+// otherwise the first archive in the release's list with a vocabulary that spells the wake phrase.
+func pick(ctx context.Context, wake *speech.Wake, say func(string)) (string, *vocabulary, error) {
 	if own := wake.Setting(config.ModelDir); own != "" {
 		if !fsx.IsFile(filepath.Join(own, "tokens.txt")) {
-			return "", fmt.Errorf("%s holds no Sherpa keyword model, because it has no tokens.txt. Fix Folder on the page of Sherpa under Listener.", own)
+			return "", nil, fmt.Errorf("%s is not a Sherpa keyword model folder, because it has no tokens.txt. Fix Folder on Sherpa's page under Listener.", own)
 		}
-		return own, nil
+		words, err := read(own)
+		return own, words, err
 	}
-	if !wake.Speech.Fetched(model) {
-		log.Info().Msg("wake word: downloading the sherpa KWS model (about 17 MB, once)")
+	j, err := job(wake)
+	if err != nil {
+		return "", nil, err
 	}
-	tree, err := wake.Speech.Tree(ctx, wake.Getenv, model)
+	rows, err := j.Rows(ctx, models.List(wake.Getenv), false)
+	if set := wake.Setting(config.Model); set != "" {
+		row, ok := speech.Find(rows, set)
+		if !ok {
+			if err != nil {
+				return "", nil, fmt.Errorf("The keyword model %s could not be found, because the list of keyword models could not be read: %w", set, err)
+			}
+			return "", nil, fmt.Errorf("The %s release of %s does not list the keyword model %s. Pick a listed model in Model on Sherpa's page under Listener.",
+				models.Release, models.Repository, set)
+		}
+		dir, err := unpack(ctx, wake, row, say)
+		if err != nil {
+			return "", nil, err
+		}
+		words, err := read(dir)
+		return dir, words, err
+	}
+	if len(rows) == 0 {
+		if err != nil {
+			return "", nil, fmt.Errorf("No keyword model is set, and the list of keyword models could not be read: %w", err)
+		}
+		return "", nil, fmt.Errorf("No keyword model is set, and the %s release of %s does not list any.", models.Release, models.Repository)
+	}
+	for _, row := range rows {
+		dir, err := unpack(ctx, wake, row, say)
+		if err != nil {
+			return "", nil, err
+		}
+		words, err := read(dir)
+		if err != nil {
+			log.Debug().Err(err).Str("model", row.ID).Msg("A keyword model was skipped because its files could not be read")
+			continue
+		}
+		if _, _, ok, err := words.spell(wake.Phrase); err == nil && ok {
+			return dir, words, nil
+		}
+	}
+	return "", nil, fmt.Errorf("None of the keyword models that the %s release of %s lists can spell “%s”. Pick another wake phrase, or set Model "+
+		"or Folder on Sherpa's page under Listener.", models.Release, models.Repository, wake.Phrase)
+}
+
+// unpack returns a listed archive's model folder. The archive is downloaded and unpacked on first use.
+func unpack(ctx context.Context, wake *speech.Wake, row speech.Row, say func(string)) (string, error) {
+	asset := row.Asset()
+	if !wake.Speech.Fetched(asset) {
+		step := fmt.Sprintf("Downloading the keyword model %s, %s...", row.ID, strs.Size(float64(row.Size)))
+		if say != nil {
+			say(step)
+		} else {
+			log.Info().Msg(step)
+		}
+	}
+	tree, err := wake.Speech.Tree(ctx, wake.Getenv, asset)
 	if err != nil {
 		return "", err
 	}
-	dir := filepath.Join(tree, modelDir)
-	if !fsx.IsFile(filepath.Join(dir, "tokens.txt")) {
-		return "", fmt.Errorf("The Sherpa keyword model that icebath downloaded has no tokens.txt in %s.", dir)
-	}
-	return dir, nil
+	return modelFolder(tree)
 }
 
-// File of a part of the model: the first part-*.onnx that is not the int8 one, in name order, folded on Windows
+// modelFolder returns the unpacked model archive's folder with the model's token table: the tree itself, otherwise its first such folder in
+// name order.
+func modelFolder(tree string) (string, error) {
+	if fsx.IsFile(filepath.Join(tree, "tokens.txt")) {
+		return tree, nil
+	}
+	entries, err := os.ReadDir(tree)
+	if err != nil {
+		return "", err
+	}
+	for _, entry := range entries {
+		if dir := filepath.Join(tree, entry.Name()); entry.IsDir() && fsx.IsFile(filepath.Join(dir, "tokens.txt")) {
+			return dir, nil
+		}
+	}
+	return "", fmt.Errorf("The keyword model unpacked in %s has no tokens.txt.", tree)
+}
+
+// part returns a transducer part's file, using the archive's file names for its parts: the first name-*.onnx in name order with weights
+// that are not stored as 8 bit integers, otherwise the first such file. Names are folded on Windows.
 func part(dir, name string) (string, error) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
@@ -114,8 +194,7 @@ func part(dir, name string) (string, error) {
 	prefix, suffix := fold(name+"-"), fold(".onnx")
 	var hits []string
 	for _, entry := range entries {
-		n := fold(entry.Name())
-		if len(n) > len(prefix)+len(suffix) && strings.HasPrefix(n, prefix) && strings.HasSuffix(n, suffix) && n[len(n)-len(suffix)-1] != '8' {
+		if n := fold(entry.Name()); len(n) > len(prefix)+len(suffix) && strings.HasPrefix(n, prefix) && strings.HasSuffix(n, suffix) {
 			hits = append(hits, filepath.Join(dir, entry.Name()))
 		}
 	}
@@ -123,31 +202,84 @@ func part(dir, name string) (string, error) {
 		return "", fmt.Errorf("The Sherpa keyword model in %s has no %s file.", dir, name+"-*.onnx")
 	}
 	slices.SortFunc(hits, func(a, b string) int { return strings.Compare(fold(a), fold(b)) })
+	for _, hit := range hits {
+		stated, err := sherpa.ReadModel(hit)
+		if err != nil {
+			log.Debug().Err(err).Str("file", hit).Msg("A keyword model file could not be read")
+			continue
+		}
+		if !stated.Quantized {
+			return hit, nil
+		}
+	}
 	return hits[0], nil
 }
 
-// Token table of the model by symbol
-func table(path string) (map[string]bool, error) {
-	f, err := os.Open(path)
+// vocabulary spells phrases in a keyword model's pieces.
+type vocabulary struct {
+	pieces *sentencepiece.Processor
+	known  map[string]bool
+	fold   func(string) string
+}
+
+// read loads a model folder's spelling model and token table. The token table decides the case that phrases are spelled in: upper case
+// when more of its tokens have upper case letters than lower case ones, lower case when the reverse, otherwise as written.
+func read(dir string) (*vocabulary, error) {
+	pieces, err := sentencepiece.Load(filepath.Join(dir, "bpe.model"))
+	if err != nil {
+		return nil, fmt.Errorf("Sherpa's spelling model in %s can't be read: %w", dir, err)
+	}
+	f, err := os.Open(filepath.Join(dir, "tokens.txt"))
 	if err != nil {
 		return nil, err
 	}
 	defer f.Close()
-	out := map[string]bool{}
+	words := &vocabulary{pieces: pieces, known: map[string]bool{}, fold: func(s string) string { return s }}
+	upper, lower := 0, 0
 	lines := bufio.NewScanner(f)
 	for lines.Scan() {
-		if fields := strings.Fields(lines.Text()); len(fields) == 2 {
-			out[fields[0]] = true
+		fields := strings.Fields(lines.Text())
+		if len(fields) != 2 {
+			continue
+		}
+		words.known[fields[0]] = true
+		switch {
+		case strings.IndexFunc(fields[0], unicode.IsUpper) >= 0:
+			upper++
+		case strings.IndexFunc(fields[0], unicode.IsLower) >= 0:
+			lower++
 		}
 	}
-	return out, lines.Err()
+	if err := lines.Err(); err != nil {
+		return nil, err
+	}
+	switch {
+	case upper > lower:
+		words.fold = strings.ToUpper
+	case lower > upper:
+		words.fold = strings.ToLower
+	}
+	return words, nil
 }
 
-// Builds the spotter: each phrase spelled in the model's pieces into a keywords file under its display name, the threshold from the
-// sensitivity
+// spell returns the phrase in the model's pieces and the phrase as spelled, ok false with the first piece the token table lacks.
+func (v *vocabulary) spell(phrase string) (pieces []string, spelled string, ok bool, err error) {
+	spelled = v.fold(strings.TrimSpace(phrase))
+	pieces, err = v.pieces.Pieces(spelled)
+	if err != nil {
+		return nil, spelled, false, err
+	}
+	if missing := slices.IndexFunc(pieces, func(p string) bool { return !v.known[p] }); missing >= 0 {
+		return []string{pieces[missing]}, spelled, false, nil
+	}
+	return pieces, spelled, true, nil
+}
+
+// open builds the spotter: each phrase spelled in the model's pieces into a keywords file under its display name, the threshold from the
+// sensitivity.
 func open(ctx context.Context, wake *speech.Wake) (speech.Hotword, error) {
-	// The engine of this process on the device the profile's Piper setting asks for, as every user of the engine follows it. The build this
-	// process already runs when Piper loaded the other one here
+	// This process's engine for the device in the profile's Piper setting, because every engine user follows that setting. When
+	// Piper already loaded the other build here, this process keeps that build
 	gpu := cuda(wake)
 	module, err := sherpa.Load(ctx, wake.Getenv, wake.Speech, gpu)
 	if err != nil && strings.Contains(err.Error(), "already runs on the") {
@@ -156,7 +288,7 @@ func open(ctx context.Context, wake *speech.Wake) (speech.Hotword, error) {
 	if err != nil {
 		return nil, err
 	}
-	dir, err := folder(ctx, wake)
+	dir, words, err := pick(ctx, wake, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -176,14 +308,6 @@ func open(ctx context.Context, wake *speech.Wake) (speech.Hotword, error) {
 			add(enrolled.Phrase, enrolled.Profile)
 		}
 	}
-	pieces, err := sentencepiece.Load(filepath.Join(dir, "bpe.model"))
-	if err != nil {
-		return nil, fmt.Errorf("The spelling model of Sherpa in %s can't be read: %w", dir, err)
-	}
-	known, err := table(filepath.Join(dir, "tokens.txt"))
-	if err != nil {
-		return nil, err
-	}
 	temp, err := os.CreateTemp(wake.Scratch(), "icebath-kws-*.txt")
 	if err != nil {
 		return nil, err
@@ -194,24 +318,26 @@ func open(ctx context.Context, wake *speech.Wake) (speech.Hotword, error) {
 	}
 	e := &engine{owners: map[string]string{}, keywords: temp.Name()}
 	for _, phrase := range phrases {
-		spelled, err := pieces.Pieces(strings.ToUpper(phrase))
+		pieces, spelled, ok, err := words.spell(phrase)
 		if err != nil {
 			temp.Close()
+			os.Remove(e.keywords)
 			return nil, fmt.Errorf("Sherpa can't spell the phrase “%s”: %w", phrase, err)
 		}
-		if missing := slices.IndexFunc(spelled, func(p string) bool { return !known[p] }); missing >= 0 {
-			log.Warn().Msgf("Can't find token %s in token table, check your tokens.txt see if %s in it. skipping text : %s.",
-				spelled[missing], spelled[missing], strings.ToUpper(phrase))
+		if !ok {
+			log.Warn().Msgf("The keyword model in %s has no token %s, so the phrase “%s” is skipped", dir, pieces[0], phrase)
 			continue
 		}
-		display := strings.ReplaceAll(strings.ToUpper(phrase), " ", "_")
+		display := strings.ReplaceAll(spelled, " ", "_")
 		e.owners[display] = owners[phrase]
-		if _, err := temp.WriteString(strings.Join(spelled, " ") + " @" + display + newline); err != nil {
+		if _, err := temp.WriteString(strings.Join(pieces, " ") + " @" + display + newline); err != nil {
 			temp.Close()
+			os.Remove(e.keywords)
 			return nil, err
 		}
 	}
 	if err := temp.Close(); err != nil {
+		os.Remove(e.keywords)
 		return nil, err
 	}
 	options := sherpa.SpotterOptions{Tokens: filepath.Join(dir, "tokens.txt"), KeywordsFile: e.keywords, Threshold: 0.05 + 0.4*wake.Sensitivity, Threads: 1}
@@ -229,7 +355,7 @@ func open(ctx context.Context, wake *speech.Wake) (speech.Hotword, error) {
 	return e, nil
 }
 
-// Spotter over one stream, which knows the profile of each phrase it listens for
+// engine runs the spotter over one stream and knows each phrase's profile
 type engine struct {
 	spotter  *sherpa.Spotter
 	stream   *sherpa.Stream

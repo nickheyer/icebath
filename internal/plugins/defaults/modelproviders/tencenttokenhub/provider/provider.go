@@ -17,7 +17,6 @@ func (specs) Specs() []provider.Spec {
 		DefaultReasoning:   defaultReasoning,
 		Shape:              shape,
 		Carriers:           []string{"reasoning_content", "reasoning_details"},
-		DefaultAuxModel:    "hy4-preview",
 		Hostnames:          []string{"tokenhub.tencentmaas.com", "tokenhub-intl.tencentcloudmaas.com"},
 		DisplayName:        tencenttokenhubconfig.TokenHubTitle,
 		BaseURL:            tencenttokenhubconfig.TokenHubBaseURL,
@@ -26,12 +25,9 @@ func (specs) Specs() []provider.Spec {
 		Auth:               provider.AuthAPIKey,
 		KeyEnv:             []string{tencenttokenhubconfig.TokenHubAPIKeyEnv},
 		Aliases:            []string{"tencent", "tokenhub", "tencent-cloud", "tencentmaas"},
-		DefaultModel:       tencenttokenhubconfig.TokenHubDefaultModel,
 		VisionToolMessages: true,
-		StaticModels:       []string{"hy4-preview", "hy3", "hy3-preview"},
 	}, {
 		Name:               tencenttokenhubconfig.TokenPlanName,
-		DefaultAuxModel:    "hy4-preview",
 		DisplayName:        tencenttokenhubconfig.TokenPlanTitle,
 		Description:        "TokenPlan models, with your plan's key",
 		BaseURL:            tencenttokenhubconfig.TokenPlanBaseURL,
@@ -41,8 +37,6 @@ func (specs) Specs() []provider.Spec {
 		Auth:               provider.AuthAPIKey,
 		KeyEnv:             []string{tencenttokenhubconfig.TokenPlanAPIKeyEnv},
 		Aliases:            []string{"tokenplan", "tencent-lkeap"},
-		DefaultModel:       tencenttokenhubconfig.TokenPlanDefaultModel,
 		VisionToolMessages: true,
-		StaticModels:       []string{"hy4-preview", "hy3", "hy3-preview"},
 	}}
 }

@@ -4,53 +4,67 @@ import (
 	"cmp"
 	"context"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/models"
 	kimicodingconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/kimicoding/config"
 	"github.com/nickheyer/icebath/v2/internal/provider"
 )
 
-type catalog struct {
+// listing reads a Moonshot kind's models listing at the route's own address: the platform address, or the coding endpoint once a
+// coding plan's key moved the route there.
+type listing struct {
 	name string
 	base string
 }
 
 func Register(registry *models.Registry) {
-	registry.Register(catalog{name: kimicodingconfig.GlobalName, base: kimicodingconfig.GlobalEndpoint})
-	registry.Register(catalog{name: kimicodingconfig.CNName, base: kimicodingconfig.CNEndpoint})
+	registry.Register(listing{name: kimicodingconfig.GlobalName, base: kimicodingconfig.GlobalEndpoint})
+	registry.Register(listing{name: kimicodingconfig.CNName, base: kimicodingconfig.CNEndpoint})
 }
 
-func (c catalog) Models(ctx context.Context, cfg *config.Config, route provider.Route) ([]string, bool) {
-	if route.Spec != c.name {
+// List returns every model the route's endpoint lists, with every fact each row states.
+func (l listing) List(ctx context.Context, env *models.Env) ([]provider.Facts, bool) {
+	if env.Route.Spec != l.name {
 		return nil, false
 	}
-	target, confirmed := endpoint(cmp.Or(route.BaseURL, c.base))
-	ids, ok := models.List(ctx, cfg, route, target)
-	if !ok || confirmed {
-		return ids, ok
+	items, ok := models.Fetch(ctx, env.Config, env.Route, endpoint(cmp.Or(env.Route.BaseURL, l.base)))
+	if !ok {
+		return nil, false
 	}
-	kept := []string{}
-	for _, id := range ids {
-		if strings.ToLower(strings.TrimSpace(id)) != "k3" {
-			kept = append(kept, id)
+	return models.Rows(items, Read), true
+}
+
+// Read takes the abilities that Moonshot's listing states for one model beside the generic fields: image and video input, and reasoning.
+func Read(item map[string]any, facts *provider.Facts) {
+	for _, stated := range [][2]string{{"image", "supports_image_in"}, {"video", "supports_video_in"}} {
+		input, field := stated[0], stated[1]
+		takes, ok := item[field].(bool)
+		if ok && len(facts.Inputs) == 0 {
+			// A stated ability, either way, says the model reads text and what else it reads.
+			facts.Inputs = []string{"text"}
+		}
+		if takes && !slices.Contains(facts.Inputs, input) {
+			facts.Inputs = append(facts.Inputs, input)
 		}
 	}
-	return kept, true
+	if reasons, ok := item["supports_reasoning"].(bool); ok {
+		facts.Reasoning.Known, facts.Reasoning.Takes = true, reasons
+	}
 }
 
-func endpoint(base string) (string, bool) {
-	effective := strings.TrimRight(base, "/")
-	address, err := url.Parse(effective)
-	confirmed := err == nil && coding(address)
-	if confirmed && strings.TrimRight(address.Path, "/") == "/coding" {
+// endpoint returns a base's models address. The coding endpoint lists its models under its v1 path.
+func endpoint(base string) string {
+	effective := strings.TrimRight(strings.TrimSpace(base), "/")
+	if address, err := url.Parse(effective); err == nil && coding(address) && strings.TrimRight(address.Path, "/") == "/coding" {
 		effective += "/v1"
 	}
-	return strings.TrimRight(strings.TrimSpace(effective), "/") + "/models", confirmed
+	return effective + "/models"
 }
 
+// coding reports whether the address is Moonshot's coding endpoint over https.
 func coding(address *url.URL) bool {
 	if port := address.Port(); port != "" {
 		if number, err := strconv.Atoi(port); err != nil || number != 443 {

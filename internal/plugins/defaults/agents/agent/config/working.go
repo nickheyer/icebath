@@ -7,7 +7,7 @@ import (
 )
 
 // What the sessions of the terminal app do while the agent works: ring the bell of the terminal as a reply ends and as the agent waits on the
-// person, show what it writes between tool calls, the tokens that came in so far, and which key shows the agents view as subagents start.
+// person, show what it writes between tool calls, and which key shows the agents view as subagents start.
 // Kept once for every profile, so the section sits at the top beside the agent's
 const (
 	WorkingKey   = "agent_working"
@@ -16,7 +16,6 @@ const (
 	BellFailed   = WorkingKey + ".bell_failed"
 	BellAfter    = WorkingKey + ".bell_after"
 	Interim      = WorkingKey + ".interim"
-	TokenFlow    = WorkingKey + ".token_flow"
 	AgentsHint   = WorkingKey + ".agents_hint"
 )
 
@@ -26,7 +25,7 @@ func working() config.Section {
 		Key:    WorkingKey,
 		Global: true,
 		Title:  "Notifications",
-		About:  "Bells, progress messages and token count",
+		About:  "Bells and progress messages",
 		Group:  config.GroupApp,
 		Order:  28,
 		Settings: []config.Setting{
@@ -39,8 +38,6 @@ func working() config.Section {
 				Min: config.Bound(0), Unit: time.Second},
 			{Key: Interim, Title: "Progress messages", About: "Show progress messages between tool calls.",
 				Help: "When disabled, show only tool calls and the final answer.", Default: true, Advanced: true},
-			{Key: TokenFlow, Title: "Token count", About: "Show received tokens beside the progress indicator.",
-				Default: true, Advanced: true},
 			{Key: AgentsHint, Title: "Subagent hint", About: "Show the agents view shortcut when subagents start.",
 				Default: false, Advanced: true},
 		},

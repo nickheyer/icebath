@@ -24,7 +24,7 @@ func Register(cfg *config.Config) {
 	settings = append(settings, gatewayconfig.Common(Name, "SMS", gatewayconfig.Has{Tier: gatewayconfig.TierMinimal})...)
 	settings = append(settings,
 		config.Setting{Key: WebhookURL, Title: "Webhook", About: "Public URL for incoming Twilio messages.",
-			Help: "Set the same URL under A message comes in on your number's Twilio page. This exact URL is used to verify request signatures.", Default: "", Empty: true, Starts: []string{"http://", "https://"},
+			Help: "On your number's Twilio page, enter this URL under ‘A message comes in’. It must match exactly for signature verification.", Default: "", Empty: true, Starts: []string{"http://", "https://"},
 			Env: []string{"SMS_WEBHOOK_URL"}},
 		config.Setting{Key: WebhookListen, Title: "Webhook listener", About: "Local address and port for Twilio webhook requests.",
 			Help:    "Forward requests from a public URL through a tunnel or proxy. Leave empty to use /api/platforms/sms/events on the built-in API.",

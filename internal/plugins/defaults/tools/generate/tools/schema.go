@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/nickheyer/icebath/v2/internal/generation"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/generate/shape"
 	"github.com/nickheyer/icebath/v2/internal/tools"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
@@ -26,20 +27,31 @@ func imageSchema() map[string]any {
 		map[string]any{"prompt": promptProperty(), "aspect_ratio": aspectProperty()})
 }
 
-// Creative controls a service may take, as image_generate offers them
-func controls() map[string]map[string]any {
-	axis := func(description string) map[string]any {
-		return map[string]any{"type": "integer", "minimum": -100, "maximum": 100, "description": description}
+// control returns the schema image_generate offers for one of the service's creative controls: the property its own arguments' schema
+// states for it, otherwise any value, which the service checks.
+func control(takes generation.ImageTakes, name string) map[string]any {
+	properties, _ := takes.Arguments["properties"].(map[string]any)
+	if property, ok := properties[name].(map[string]any); ok {
+		return property
 	}
-	return map[string]map[string]any{
-		"creativity": {"type": "string", "enum": []string{"raw", "low", "medium", "high"}, "description": "Prompt expansion: raw (none), low, medium or high."},
-		"thinking": {"type": "string", "enum": []string{"fast", "high"},
-			"description": "How much the model plans before generating: fast (default) or high for complex multi-step edits."},
-		"resolution": {"type": "string", "enum": []string{"1K", "2K"}, "description": "Output size: 1K (default) or 2K when small text or fine detail matters."},
-		"intensity":  axis("Style intensity, -100 muted to 100 highly stylized. 0 neutral."),
-		"complexity": axis("Composition density, -100 minimal to 100 dense. 0 neutral."),
-		"movement":   axis("Motion in the scene, -100 static to 100 dynamic. 0 neutral."),
+	return map[string]any{"description": "Value for the service's " + name + " control. The service refuses a value it does not accept."}
+}
+
+// references returns the schema for a reference image list: limited to the service's stated count, unlimited for shape.Uncapped.
+func references(most int, description string) map[string]any {
+	out := map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": description}
+	if most != shape.Uncapped {
+		out["maxItems"] = most
 	}
+	return out
+}
+
+// limit words a picture count after a description, nothing for shape.Uncapped.
+func limit(most int) string {
+	if most == shape.Uncapped {
+		return ""
+	}
+	return fmt.Sprintf(", up to %d", most)
 }
 
 // Schema of image_generate for what the model of the service in use takes: the arguments it can't use left out
@@ -53,7 +65,7 @@ func imageSchemaFor(takes generation.ImageTakes) map[string]any {
 			properties["prompt"] = tools.Property("string", "The subject and scene to generate. Be detailed and descriptive, since reference images supply only the look.")
 			properties["image_url"] = tools.Property("string", "Style reference: its look is copied, the image itself is not edited. A public URL or an absolute local "+
 				"file path. Describe the subject in the prompt. Omit for text-to-image.")
-			refs = fmt.Sprintf("Up to %d more style references. URLs or absolute local paths.", takes.References)
+			refs = "More style references" + limit(takes.References) + ". URLs or absolute local paths."
 		} else {
 			lead, edit = "Generate or edit images using the configured image model.", "Pass image_url to edit / transform an existing image. "
 			if takes.References > 1 {
@@ -61,24 +73,21 @@ func imageSchemaFor(takes generation.ImageTakes) map[string]any {
 			}
 			properties["image_url"] = tools.Property("string", "Source image to edit/transform (image-to-image). A public URL or an absolute local file path from "+
 				"the conversation. Omit for text-to-image.")
-			refs = fmt.Sprintf("Up to %d additional reference images (style, character, or composition) guiding an edit. URLs or absolute local paths.", takes.References)
+			refs = "Additional reference images (style, character, or composition) guiding an edit" + limit(takes.References) +
+				". URLs or absolute local paths."
 		}
 		if takes.References > 1 {
-			properties["reference_image_urls"] = map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "maxItems": takes.References,
-				"description": refs}
+			properties["reference_image_urls"] = references(takes.References, refs)
 		}
 	}
 	if takes.Upscale {
-		properties["upscale"] = tools.Property("boolean", "Post-generation high-resolution pass (~2x, extra cost/latency), off by default. A creative enhancer that can "+
-			"alter fine detail (rendered text, faces), so use it only when resolution matters more than fidelity.")
+		properties["upscale"] = tools.Property("boolean", "Post-generation high-resolution pass with the service's upscaler (extra cost/latency), off by default. "+
+			"A creative enhancer that can alter fine detail (rendered text, faces), so use it only when resolution matters more than fidelity.")
 	}
-	offered := controls()
 	for _, name := range takes.Controls {
-		if control, ok := offered[name]; ok {
-			properties[name] = control
-		}
+		properties[name] = control(takes, name)
 	}
-	// The service's own arguments as it declares them, checked against its schema when the tool is called
+	// The service's declared arguments, checked against its schema when the tool is called
 	own := takes.Properties()
 	for name, property := range own {
 		properties[name] = property
@@ -138,16 +147,15 @@ func videoSchema() map[string]any {
 func videoSchemaFor(takes generation.VideoTakes, model *generation.Model) map[string]any {
 	static := videoProperties()
 	parts := []string{videoDescription}
+	// The model's own inputs, with any the service covers by sending the call to another of its models
 	modalities := takes.Modalities
 	if model != nil && len(model.Modalities) > 0 {
-		image, text := slices.Contains(model.Modalities, "image"), slices.Contains(model.Modalities, "text")
-		switch {
-		case image && !text:
-			parts = append(parts, "- this model is image-to-video only: image_url is REQUIRED, and text-only calls are rejected")
-		case text && !image:
-			parts = append(parts, "- this model is text-to-video only: image_url is not supported")
+		modalities = slices.Clone(model.Modalities)
+		for _, covered := range takes.Modalities {
+			if !slices.Contains(modalities, covered) {
+				modalities = append(modalities, covered)
+			}
 		}
-		modalities = model.Modalities
 	}
 	stills, text := slices.Contains(modalities, "image"), slices.Contains(modalities, "text")
 	switch {
@@ -162,10 +170,10 @@ func videoSchemaFor(takes generation.VideoTakes, model *generation.Model) map[st
 	properties := map[string]any{"prompt": static["prompt"]}
 	if stills {
 		properties["image_url"] = tools.Property("string", "Public HTTPS URL for a still image to animate (image-to-video). Omit for text-to-video.")
-		if takes.References > 0 {
-			properties["reference_image_urls"] = map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "maxItems": takes.References,
-				"description": fmt.Sprintf("Up to %d public HTTPS reference image URLs (style or character refs).", takes.References)}
-		}
+	}
+	if takes.References > 0 {
+		properties["reference_image_urls"] = references(takes.References, "Public HTTPS reference image URLs (style or character refs)"+
+			limit(takes.References)+".")
 	}
 	lo, hi := takes.MinDuration, takes.MaxDuration
 	if model != nil && model.MaxDuration > 0 {
@@ -176,13 +184,17 @@ func videoSchemaFor(takes generation.VideoTakes, model *generation.Model) map[st
 		duration = map[string]any{"type": "integer", "minimum": lo, "maximum": hi,
 			"description": fmt.Sprintf("Video duration in seconds (%d-%d). Omit for the provider default.", lo, hi)}
 	}
+	if model != nil && len(model.Durations) > 0 {
+		duration = map[string]any{"type": "integer", "enum": model.Durations,
+			"description": "Video duration in seconds, one of the lengths the model takes. Omit for the provider default."}
+	}
 	properties["duration"] = duration
 	aspect, resolution := static["aspect_ratio"], static["resolution"]
 	if len(takes.Aspects) > 0 {
-		aspect = map[string]any{"type": "string", "enum": takes.Aspects, "description": "Output aspect ratio.", "default": generation.DefaultVideoAspect}
+		aspect = listed(takes.Aspects, "Output aspect ratio.", generation.DefaultVideoAspect)
 	}
 	if len(takes.Resolutions) > 0 {
-		resolution = map[string]any{"type": "string", "enum": takes.Resolutions, "description": "Output resolution.", "default": generation.DefaultVideoResolution}
+		resolution = listed(takes.Resolutions, "Output resolution.", generation.DefaultVideoResolution)
 	}
 	properties["aspect_ratio"], properties["resolution"] = aspect, resolution
 	if takes.Negative {
@@ -195,10 +207,19 @@ func videoSchemaFor(takes generation.VideoTakes, model *generation.Model) map[st
 		properties["seed"] = tools.Property("integer", "Seed for reproducible outputs.")
 	}
 	if takes.Upscale {
-		properties["upscale"] = tools.Property("boolean", "High-resolution pass via the backend's video upscaler (~2x, extra cost/latency). Omit for native resolution.")
+		properties["upscale"] = tools.Property("boolean", "High-resolution pass via the backend's video upscaler (extra cost/latency). Omit for native resolution.")
 	}
 	if takes.AudioAlways && !takes.Audio {
 		parts = append(parts, "- audio: native stereo audio is generated with every video (always on, with no toggle), so describe the desired sound in the prompt")
 	}
 	return tools.Schema(strings.Join(parts, "\n"), []string{"prompt"}, properties)
+}
+
+// listed returns the schema for a text argument with the listed values, and the default when the list contains it.
+func listed(values []string, description, fallback string) map[string]any {
+	out := map[string]any{"type": "string", "enum": values, "description": description}
+	if slices.Contains(values, fallback) {
+		out["default"] = fallback
+	}
+	return out
 }

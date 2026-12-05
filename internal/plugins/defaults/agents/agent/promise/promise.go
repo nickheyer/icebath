@@ -24,8 +24,8 @@ const (
 // Words a setting may hold besides Automatic, and whether each turns it on
 var words = map[string]bool{"true": true, "always": true, "yes": true, "on": true, "false": false, "never": false, "no": false, "off": false}
 
-// Mode the setting gives the model: on or off by a toggle or a word. For a list of parts of model names, on for a model whose name holds
-// one and off for the others. Else Automatic, which is Workspace on the Codex request format and Off on any other
+// ModeOf returns the mode the setting gives the model: on or off by a toggle or a word. For a list of model ids, on for a listed model and off
+// for the others. Otherwise Automatic, which is Workspace on the Codex request format and Off on any other.
 func ModeOf(setting any, model string, codex bool) Mode {
 	switch value := setting.(type) {
 	case bool:
@@ -41,13 +41,13 @@ func ModeOf(setting any, model string, codex bool) Mode {
 			return Off
 		}
 	case []any:
-		var parts []string
-		for _, part := range value {
-			if text, ok := part.(string); ok {
-				parts = append(parts, text)
+		var ids []string
+		for _, id := range value {
+			if text, ok := id.(string); ok {
+				ids = append(ids, text)
 			}
 		}
-		return listed(parts, model)
+		return listed(ids, model)
 	case []string:
 		return listed(value, model)
 	}
@@ -57,11 +57,13 @@ func ModeOf(setting any, model string, codex bool) Mode {
 	return Off
 }
 
-// All for a model whose name holds one of the parts, a blank part naming none, otherwise Off
-func listed(parts []string, model string) Mode {
-	model = strings.ToLower(model)
-	for _, part := range parts {
-		if part = strings.ToLower(strings.TrimSpace(part)); part != "" && strings.Contains(model, part) {
+// listed returns All when the model's id is one of the ids, compared without regard to case, otherwise Off.
+func listed(ids []string, model string) Mode {
+	if model = strings.TrimSpace(model); model == "" {
+		return Off
+	}
+	for _, id := range ids {
+		if strings.EqualFold(strings.TrimSpace(id), model) {
 			return All
 		}
 	}

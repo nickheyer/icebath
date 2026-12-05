@@ -8,7 +8,7 @@ import (
 func Register(cfg *config.Config) {
 	cfg.Register(config.Sections{
 		{Key: TTS, Parent: speechconfig.TTS, Title: "xAI", About: "Speech generation through your xAI or Grok account", Order: 60, Settings: []config.Setting{
-			{Key: VoiceID, Title: "Voice", About: "xAI voice to use.", Default: DefaultVoice},
+			{Key: VoiceID, Title: "Voice", About: "xAI voice to use.", Help: "Leave empty to use the xAI default voice.", Default: "", Empty: true},
 			{Key: TTSLanguage, Title: "Language", About: "Language code for speech generation.", Default: DefaultLanguage},
 			{Key: Speed, Title: "Speed", About: "Speech speed multiplier.", Help: "1 is normal speed.",
 				Default: 0.0, Empty: true, Follows: speechconfig.Speed, Least: config.Num(0.7), Most: config.Num(1.5)},
@@ -24,11 +24,13 @@ func Register(cfg *config.Config) {
 				Empty: true, Least: config.Num(1), Counts: "Hz", Advanced: true},
 			{Key: BitRate, Title: "Bitrate", About: "Output audio bitrate.", Help: "Leave empty to use the xAI default.", Default: DefaultBitRate,
 				Empty: true, Least: config.Num(1), Counts: "bps", Advanced: true},
-			{Key: MaxTextLength, Title: "Text limit", About: "Maximum characters per xAI request.", Help: "Longer text is split into several requests.",
-				Default: DefaultLimit, Counts: "characters", Least: config.Num(1), Advanced: true},
+			{Key: MaxTextLength, Title: "Text limit", About: "Maximum characters per xAI request.",
+				Help: "Longer text is split into several requests. Leave empty to use the limit xAI states.", Default: 0, Empty: true,
+				Counts: "characters", Least: config.Num(1), Advanced: true},
 		}},
 		{Key: STT, Parent: speechconfig.STT, Title: "xAI", About: "Transcription through your xAI or Grok account", Order: 50, Settings: []config.Setting{
-			{Key: STTModel, Title: "Model", About: "xAI transcription model.", Default: DefaultSTTModel},
+			{Key: STTModel, Title: "Model", About: "xAI transcription model.", Help: "Leave empty to use the xAI default model.", Default: "",
+				Empty: true},
 			{Key: STTLanguage, Title: "Language", About: "Spoken language for transcription.", Default: "", Empty: true, Follows: speechconfig.Language},
 			{Key: Diarize, Title: "Speakers", About: "Identify speakers in transcripts.", Default: false},
 			{Key: Format, Title: "Format transcript", About: "Normalize numbers and punctuation in transcripts.", Help: "Requires a language to be set.",

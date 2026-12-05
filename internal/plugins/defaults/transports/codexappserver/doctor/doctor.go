@@ -128,7 +128,7 @@ func (c checks) signIn(ctx context.Context, cfg *config.Config) ([]doctor.Findin
 			continue
 		}
 		title := instance.Label()
-		route, err := c.credentials.Route(ctx, instance, instance.Spec.DefaultModel, nil)
+		route, err := c.credentials.Route(ctx, instance, instance.Model.Read, nil)
 		if err == nil {
 			err = c.codex.Reachable(cfg, route)
 		}

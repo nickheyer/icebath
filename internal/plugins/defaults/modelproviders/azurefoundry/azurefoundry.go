@@ -8,7 +8,6 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/azurefoundry/models"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/azurefoundry/packages"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/azurefoundry/provider"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/azurefoundry/tokenizers"
 )
 
 func Register(registries *plugins.Registries) {
@@ -18,5 +17,4 @@ func Register(registries *plugins.Registries) {
 	models.Register(registries.Models)
 	app.Register(registries.Connectors)
 	cli.Register(registries.SignIns)
-	tokenizers.Register(registries.Tokenizers)
 }

@@ -7,7 +7,7 @@ const (
 	APIKey = Key + ".api_key"
 	APIURL = Key + ".api_url"
 
-	// Environment variables of the key and the address, named in the texts that say what to set
+	// The key's and the address's environment variables, which the setup texts mention
 	APIKeyEnv = "FIRECRAWL_API_KEY"
 	APIURLEnv = "FIRECRAWL_API_URL"
 )

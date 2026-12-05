@@ -10,7 +10,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/tools"
 )
 
-// The model an analysis names in the log and in a failure is the one the settings write, every ${NAME} kept
+// TestTheModelIsNamedAsWritten checks that the log and a failure show the analysis model in its written form, every ${NAME} kept.
 func TestTheModelIsNamedAsWritten(t *testing.T) {
 	key := auxiliary.Task{Name: visionconfig.Task}.Key(auxiliaryconfig.Model)
 	cfg := config.New(t.TempDir())

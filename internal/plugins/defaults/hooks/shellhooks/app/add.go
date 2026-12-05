@@ -39,7 +39,7 @@ func (p *page) addHook() tea.Cmd {
 	f := p.kit.Flow(p.hub, "Add a hook")
 	return f.Pick("When it runs.", p.eventChoices(p.listing.GetEvents()), "", func(choice tui.Choice) tea.Cmd {
 		command := cards.Field{ID: "command", Label: "Command", Path: cards.PathFile, Check: required("Give the command that runs."),
-			Help: "It reads what happened as JSON on its input."}
+			Help: "The command receives the event as JSON on standard input."}
 		return f.Ask("", []cards.Field{command}, "Add", func(values map[string]string) tea.Cmd {
 			typed := strings.TrimSpace(values["command"])
 			send := func(ctx context.Context) (*hooksv1.ChangeResponse, error) {

@@ -178,9 +178,9 @@ func TestChatCompletions(t *testing.T) {
 		return call(t, http.MethodPost, at+"/v1/chat/completions", body, headers)
 	}
 	// The agent answers the last message of the user, told what the system messages say, in a session of the API
-	status, headers, got := ask(map[string]any{"model": "gpt-any", "messages": talk("system", "Be brief.", "user", "Hello")}, nil)
+	status, headers, got := ask(map[string]any{"model": "model-b", "messages": talk("system", "Be brief.", "user", "Hello")}, nil)
 	first := headers.Get("X-Icebath-Session-Id")
-	if status != http.StatusOK || answer(t, got) != "You said: Hello" || got["object"] != "chat.completion" || got["model"] != "gpt-any" ||
+	if status != http.StatusOK || answer(t, got) != "You said: Hello" || got["object"] != "chat.completion" || got["model"] != "model-b" ||
 		!strings.HasPrefix(got["id"].(string), "chatcmpl-") || first == "" {
 		t.Fatalf("the answer is %d %v with %v", status, got, headers)
 	}

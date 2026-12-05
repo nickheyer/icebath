@@ -11,6 +11,8 @@ import (
 	"image"
 	"net/url"
 	"path/filepath"
+	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 
@@ -18,8 +20,11 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/auxiliary"
 	auxiliaryconfig "github.com/nickheyer/icebath/v2/internal/auxiliary/config"
+	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/generation"
 	visionconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/vision/config"
+	"github.com/nickheyer/icebath/v2/internal/provider"
+	"github.com/nickheyer/icebath/v2/internal/speech/listing"
 	"github.com/nickheyer/icebath/v2/internal/terminal"
 	"github.com/nickheyer/icebath/v2/internal/tools"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
@@ -33,26 +38,88 @@ const (
 	Video = "video_analyze"
 )
 
-// What the main model is told of an image put in its own context, which the window shows as the picture handed over
+// Loaded is the main model's message for an image loaded into its own context. The window shows the loaded picture with it.
 const Loaded = "Image loaded into your context, so you can see it natively now. Use your built-in vision to answer the user."
 
 const (
-	// Longest data URL any vision API takes
+	// maxPayload is the largest image data URL sent to a route while no refusal stated the route's own limit.
 	maxPayload = 20 << 20
-	// Size an image is shrunk to after an API turned it down as too large
+	// retryPayload is the size an image is shrunk to after a route refused it as too large without stating its limit.
 	retryPayload = 5 << 20
-	// Long side of an image the main model sees itself, which Anthropic shrinks to anyway
-	longest = 1568
-	// Longest data URL of a video, and the size past which one may be slow or turned down
+	// maxVideo is the largest video data URL sent to a route while no refusal stated the route's own limit.
 	maxVideo = 50 << 20
+	// margin is a shrunk image's target share of a stated limit, so the encoded request stays below the limit.
+	margin = 0.95
 	// Images remembered per session and image for the looks limit
 	remembered = 4096
 )
 
-// Words of a provider error that say the image or payload was too large
+// limits is what a route's refusals taught about the images and videos its model accepts. A field is 0 while no refusal stated it.
+type limits struct {
+	// Payload is the route's data URL limit, in bytes.
+	Payload int `json:"payload,omitempty"`
+	// Side is the route's image side limit, in pixels.
+	Side int `json:"side,omitempty"`
+}
+
+// taught saves the limits that refusals taught, per route, in the profile's cache folder.
+var taught = listing.Learned[limits]{File: "vision_limits.json"}
+
+// pixelCeiling finds an image side limit that a refusal states in pixels.
+var pixelCeiling = regexp.MustCompile(`(?i)([0-9][0-9,]{1,6})\s*(?:px|pixels?)\b`)
+
+// routeKey returns the storage key for a route's limits: its provider, model, address and account.
+func routeKey(route provider.Route) string {
+	return listing.Key(route.Provider, route.Model, route.BaseURL, route.Account)
+}
+
+// limitsOf returns the route's saved limits. ok is false when the route has no model, because only a model has saved limits.
+func limitsOf(cfg *config.Config, route provider.Route) (limits, bool) {
+	if route.Model == "" {
+		return limits{}, false
+	}
+	return taught.Get(cfg, routeKey(route)), true
+}
+
+// learn saves the limits that the route's refusal states, and returns the route's limits. A limit that the refusal does not state is not
+// changed.
+func learn(cfg *config.Config, route provider.Route, err error) limits {
+	known, ok := limitsOf(cfg, route)
+	if !ok {
+		return known
+	}
+	refusal := listing.Read(0, err.Error())
+	stated := known
+	if bytes, ok := refusal.Bytes(); ok && bytes > 0 {
+		stated.Payload = int(bytes)
+	}
+	if m := pixelCeiling.FindStringSubmatch(refusal.Message); m != nil {
+		if side, err := strconv.Atoi(strings.ReplaceAll(m[1], ",", "")); err == nil && side > 0 {
+			stated.Side = side
+		}
+	}
+	if stated != known {
+		taught.Update(cfg, routeKey(route), func(saved *limits) { *saved = stated })
+	}
+	return stated
+}
+
+// taskRoute returns the first route for the helper task's calls. Its model is empty when the task has no route.
+func taskRoute(ctx context.Context, call *tools.Call, task string) provider.Route {
+	if call.Env.Aux == nil {
+		return provider.Route{}
+	}
+	route, err := call.Env.Aux.Route(ctx, task)
+	if err != nil {
+		return provider.Route{}
+	}
+	return route
+}
+
+// sizeHints are the words in a provider error that say the image or payload was too large.
 var sizeHints = []string{"too large", "payload", "413", "content_too_large", "request_too_large", "exceeds", "size limit"}
 
-// Explanation the model gets of a failed analysis, the first whose words the error holds
+// rule explains a failed analysis to the model. The first rule with words that the error contains applies.
 type rule struct {
 	hints    []string
 	template string
@@ -70,21 +137,21 @@ var imageRules = []rule{billing,
 
 var videoRules = []rule{billing,
 	{[]string{"does not support", "not support video", "content_policy", "multimodal", "unrecognized request argument", "video input", "video_url"},
-		"The model does not support video analysis or the request was rejected. Ensure you're using a video-capable model (e.g. google/gemini-2.5-flash). Error: {e}"},
-	{sizeHints, "The video is too large for the API. Try compressing or trimming the video (max ~50 MB). Error: {e}"},
+		"{model} does not support video analysis or the request was rejected. Ensure the video task uses a model that accepts video input. Error: {e}"},
+	{sizeHints, "The video is too large for the API. Try compressing or trimming the video. Error: {e}"},
 }
 
 type registrant struct {
-	// Slots of the image work that keeps a processor busy, as many as the setting says
+	// workers has a slot for each piece of processor-heavy image work, with the slot count from the setting
 	mu      sync.Mutex
 	workers chan struct{}
-	// Times each image was loaded into a session, oldest first
+	// looks counts each image's loads in a session, oldest first
 	looks []look
-	// Record of every analysis while the debug log is on, in each profile's logs folder
+	// log records every analysis in the profile's logs folder while the debug log is on
 	log *tools.Journal
-	// Tools whose guards refuse the files a model may not have read, such as credential stores
+	// guard has the tools with guards that refuse files a model must not read, such as credential stores
 	guard *tools.Registry
-	// Environments of the sessions' commands, which the programs that draw an SVG run in
+	// terminal has the sessions' command environments, where the programs that draw an SVG run
 	terminal *terminal.Terminal
 }
 
@@ -135,9 +202,9 @@ func (r *registrant) Tools() []tools.Def {
 			Group:   "Vision",
 			Icon:    tools.IconRead,
 			Subject: "video_url",
-			Schema: tools.Schema("Analyze a video from a URL or local file path using a multimodal AI model. Sends the video to a video-capable model (e.g. Gemini) "+
+			Schema: tools.Schema("Analyze a video from a URL or local file path using a multimodal AI model. Sends the video to a model that accepts video "+
 				"for understanding. Use this for video files, and vision_analyze for images. Supports mp4, webm, mov, avi, mkv, mpeg formats. "+
-				"Note: large videos (>20 MB) may be slow, and the most is ~50 MB.",
+				"Note: large videos (>20 MB) may be slow, and a video over the model's size limit is refused.",
 				[]string{"video_url", "question"}, map[string]any{
 					"video_url": tools.Property("string", "Video URL (http/https) or local file path to analyze."),
 					"question":  tools.Property("string", "Your specific question about the video. The AI will describe what happens in the video and answer your question."),
@@ -189,7 +256,7 @@ func (r *registrant) vision(ctx context.Context, call *tools.Call) string {
 	})
 }
 
-// Image handed to the main model itself, shrunk to the budget of images kept in the session
+// native loads an image into the main model's context, shrunk to the image budget for the session
 func (r *registrant) native(ctx context.Context, call *tools.Call, raw, question, region any) string {
 	source, ok := raw.(string)
 	if !ok || strings.TrimSpace(source) == "" {
@@ -220,19 +287,24 @@ func (r *registrant) native(ctx context.Context, call *tools.Call, raw, question
 		return failure("Native vision failed: " + err.Error())
 	}
 	budget := min(max(call.Env.Config.GetInt(visionconfig.EmbedTargetBytes), 64<<10), 4<<20)
+	var main provider.Route
+	if call.Env.Aux != nil {
+		main = call.Env.Aux.Main
+	}
+	known, _ := limitsOf(call.Env.Config, main)
+	ceiling := cmp.Or(known.Payload, maxPayload)
+	if known.Payload > 0 {
+		budget = min(budget, int(float64(known.Payload)*margin))
+	}
 	result := work(r, call, func() resizedResult {
-		w, h, known := dimensions(data, mime)
-		if size(len(data), mime) <= budget && !(known && max(w, h) > longest) {
-			return resizedResult{data: data, mime: mime}
-		}
-		out, kind, s, err := resize(data, mime, budget, longest, true)
+		out, kind, s, err := resize(data, mime, budget, known.Side, true)
 		return resizedResult{out, kind, s, err}
 	})
 	if result.err != nil {
 		return failure("Native vision failed: " + result.err.Error())
 	}
-	if size(len(result.data), result.mime) > maxPayload {
-		return failure(tooLarge(size(len(result.data), result.mime)))
+	if size(len(result.data), result.mime) > ceiling {
+		return failure(tooLarge(size(len(result.data), result.mime), ceiling))
 	}
 	if limit <= 0 {
 		r.reserve(call.SessionID, key, 0)
@@ -285,33 +357,48 @@ func (r *registrant) describe(ctx context.Context, call *tools.Call, raw, region
 		return "", "", err
 	}
 	call.Display = thumbnail(data)
+	if call.Env.Aux == nil {
+		return "", "", errors.New("no auxiliary model is configured for vision")
+	}
+	route := taskRoute(ctx, call, visionconfig.Task)
+	known, _ := limitsOf(call.Env.Config, route)
 	var scaled *scale
-	shrink := func() error {
+	shrink := func(budget, side int) error {
 		var err error
 		data, mime, scaled, err = work(r, call, func() resizedResult {
-			out, kind, s, err := resize(data, mime, retryPayload, 0, false)
+			out, kind, s, err := resize(data, mime, budget, side, false)
 			return resizedResult{out, kind, s, err}
 		}).unpack()
 		return err
 	}
-	if size(len(data), mime) > maxPayload {
-		if err := shrink(); err != nil {
+	ceiling := cmp.Or(known.Payload, maxPayload)
+	if over := size(len(data), mime) > ceiling; over || known.Side > 0 && oversized(data, mime, known.Side) {
+		budget := int(float64(ceiling) * margin)
+		if over && known.Payload == 0 {
+			budget = retryPayload
+		}
+		if err := shrink(budget, known.Side); err != nil {
 			return "", "", err
 		}
-		if size(len(data), mime) > maxPayload {
-			return "", "", errors.New(tooLarge(size(len(data), mime)))
+		if size(len(data), mime) > ceiling {
+			return "", "", errors.New(tooLarge(size(len(data), mime), ceiling))
 		}
-	}
-	if call.Env.Aux == nil {
-		return "", "", errors.New("no auxiliary model is configured for vision")
 	}
 	request := r.request(call, visionconfig.Task, prompt, &sessionsv1.Media{MimeType: mime, Data: data})
 	analysis, err := call.Env.Aux.Complete(ctx, request)
 	if err != nil {
-		if !(hinted(err, append(sizeHints, "image_url", "invalid_request")) && size(len(data), mime) > retryPayload) {
+		if !hinted(err, append(sizeHints, "image_url", "invalid_request")) {
 			return "", "", err
 		}
-		if err := shrink(); err != nil {
+		stated := learn(call.Env.Config, route, err)
+		budget := retryPayload
+		if stated.Payload > 0 {
+			budget = int(float64(stated.Payload) * margin)
+		}
+		if size(len(data), mime) <= budget && !(stated.Side > 0 && oversized(data, mime, stated.Side)) {
+			return "", "", err
+		}
+		if err := shrink(budget, stated.Side); err != nil {
 			return "", "", err
 		}
 		request.Messages = auxiliary.Prompt("", prompt, &sessionsv1.Media{MimeType: mime, Data: data})
@@ -327,7 +414,7 @@ func (r *registrant) describe(ctx context.Context, call *tools.Call, raw, region
 	return analysis, note(scaled, offset, cropped), nil
 }
 
-// Image a resize gave, or why it failed
+// resizedResult is a resize's image, or its error.
 type resizedResult struct {
 	data  []byte
 	mime  string
@@ -339,7 +426,7 @@ func (r resizedResult) unpack() ([]byte, string, *scale, error) {
 	return r.data, r.mime, r.scale, r.err
 }
 
-// Call of a helper task about one image or video, with the vision temperature
+// request returns a helper task call about one image or video, with the vision temperature.
 func (r *registrant) request(call *tools.Call, task, prompt string, media *sessionsv1.Media) auxiliary.Request {
 	temperature := auxiliary.VisionTemperature(call.Env.Config)
 	return auxiliary.Request{Task: task, Messages: auxiliary.Prompt("", prompt, media), Temperature: &temperature}
@@ -364,14 +451,20 @@ func (r *registrant) video(ctx context.Context, call *tools.Call) string {
 		if err != nil {
 			return "", "", err
 		}
-		if payload := size(len(data), mime); payload > maxVideo {
-			return "", "", fmt.Errorf("Video too large for API: base64 payload is %.1f MB (limit %.0f MB). Compress or trim the video and retry.", megabytes(payload), megabytes(maxVideo))
-		}
 		if call.Env.Aux == nil {
 			return "", "", errors.New("no auxiliary model is configured for vision")
 		}
+		route := taskRoute(ctx, call, visionconfig.VideoTask)
+		known, _ := limitsOf(call.Env.Config, route)
+		ceiling := cmp.Or(known.Payload, maxVideo)
+		if payload := size(len(data), mime); payload > ceiling {
+			return "", "", fmt.Errorf("Video too large for API: base64 payload is %.1f MB (limit %.0f MB). Compress or trim the video and retry.", megabytes(payload), megabytes(ceiling))
+		}
 		request := r.request(call, visionconfig.VideoTask, prompt, &sessionsv1.Media{MimeType: mime, Data: data})
 		analysis, err := call.Env.Aux.Complete(ctx, request)
+		if err != nil && hinted(err, sizeHints) {
+			learn(call.Env.Config, route, err)
+		}
 		if err == nil && analysis == "" {
 			analysis, err = call.Env.Aux.Complete(ctx, request)
 		}
@@ -379,7 +472,7 @@ func (r *registrant) video(ctx context.Context, call *tools.Call) string {
 	})
 }
 
-// Result of an image or video analysis as the model reads it, a failure explained by what the error says
+// analyze returns an image or video analysis in the model's format, with a failure explained from its error text.
 func (r *registrant) analyze(ctx context.Context, call *tools.Call, kind, source, prompt string, stage func() (string, string, error)) string {
 	if ctx.Err() != nil {
 		return failure("Interrupted")
@@ -403,10 +496,14 @@ func (r *registrant) analyze(ctx context.Context, call *tools.Call, kind, source
 				break
 			}
 		}
-		// With no model named, the template's {model} reads as the vision model
+		// When the settings do not set a model, the template's {model} is the task's first model, otherwise the vision model
 		named := model
 		if named == "" {
-			named = "The vision model"
+			task := visionconfig.Task
+			if kind == "video" {
+				task = visionconfig.VideoTask
+			}
+			named = cmp.Or(taskRoute(ctx, call, task).Model, "The vision model")
 		}
 		entry["error"] = message
 		body = struct {
@@ -433,8 +530,8 @@ func (r *registrant) analyze(ctx context.Context, call *tools.Call, kind, source
 	return string(out)
 }
 
-// Model the analysis runs on as its settings write it, every ${NAME} kept, empty when icebath picks: what the debug log and a failure
-// name, never the value of a variable it names
+// model returns the analysis model in its written form, every ${NAME} kept, or empty when icebath picks. The debug log and a failure show
+// it, never a variable's value.
 func (r *registrant) model(call *tools.Call, kind string) string {
 	key := func(task string) string {
 		return strings.TrimSpace(cast.ToString(call.Env.Config.Written(auxiliary.Task{Name: task}.Key(auxiliaryconfig.Model))))
@@ -453,7 +550,7 @@ func looks(env *tools.Env) int {
 	return max(env.Config.GetInt(visionconfig.MaxCallsPerImage), 0)
 }
 
-// Counts a load of the image in the session, refusing it past the limit. A limit of 0 only counts
+// reserve counts the image's load in the session, and refuses a load over the limit. A limit of 0 only counts.
 func (r *registrant) reserve(session, key string, limit int) string {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -487,7 +584,7 @@ func (r *registrant) release(session, key string) {
 	}
 }
 
-// What makes two loads the same image: the hash of a data URL, a URL without its fragment, otherwise the file's full path
+// imageKey returns a loaded image's identity: a data URL's hash, a URL without its fragment, otherwise the file's full path.
 func imageKey(call *tools.Call, source string) string {
 	source = strings.TrimSpace(source)
 	switch {
@@ -511,7 +608,7 @@ func imageKey(call *tools.Call, source string) string {
 	return "file:" + fsx.Resolved(path)
 }
 
-// Thumbnail of an image as a data URL the window draws with the call's result. Empty when it can't be read
+// thumbnail returns an image's thumbnail as a data URL that the window draws with the call's result. It is empty when the image is unreadable.
 func thumbnail(data []byte) string {
 	small, mime := tools.Thumbnail(data)
 	if small == nil {
@@ -520,7 +617,7 @@ func thumbnail(data []byte) string {
 	return generation.DataURL(mime, small)
 }
 
-// Failure of the tool as the model reads it
+// failure returns the tool's failure in the model's format.
 func failure(message string) string {
 	out, _ := json.Marshal(struct {
 		Error   string `json:"error"`
@@ -529,9 +626,15 @@ func failure(message string) string {
 	return string(out)
 }
 
-func tooLarge(payload int) string {
+func tooLarge(payload, ceiling int) string {
 	return fmt.Sprintf("Image too large for vision API: base64 payload is %.1f MB (limit %.0f MB) even after resizing. Compress the image manually and retry.",
-		megabytes(payload), megabytes(maxPayload))
+		megabytes(payload), megabytes(ceiling))
+}
+
+// oversized reports whether the image's longest side is over the side limit in pixels.
+func oversized(data []byte, mime string, side int) bool {
+	w, h, known := dimensions(data, mime)
+	return known && max(w, h) > side
 }
 
 func megabytes(n int) float64 { return float64(n) / (1 << 20) }
@@ -546,7 +649,7 @@ func hinted(err error, hints []string) bool {
 	return false
 }
 
-// Text of an argument as the model sent it, a string as it is and anything else as its JSON
+// text returns an argument's text: a string directly, and anything else as JSON.
 func text(value any) string {
 	switch value := value.(type) {
 	case nil:
@@ -558,7 +661,7 @@ func text(value any) string {
 	return string(out)
 }
 
-// The group of the tools that look at images and videos, whose options are the vision section
+// Groups returns the image and video tools' group, with the vision section as its options.
 func (r *registrant) Groups() []tools.Group {
 	return []tools.Group{{Title: "Vision", Sections: []string{visionconfig.Key}, Order: 50}}
 }

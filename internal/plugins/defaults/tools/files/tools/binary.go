@@ -33,7 +33,7 @@ var imageExtensions = strs.Set(".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp",
 
 var sqliteExtensions = strs.Set(".db", ".sqlite", ".sqlite3")
 
-// Lower case suffix from the last dot of the path, empty with no dot
+// lastSuffix returns the path's lower case suffix from its last dot. It is empty without a dot.
 func lastSuffix(path string) string {
 	if dot := strings.LastIndex(path, "."); dot >= 0 {
 		return strings.ToLower(path[dot:])
@@ -41,7 +41,7 @@ func lastSuffix(path string) string {
 	return ""
 }
 
-// Database suffix a SQLite wal, shm or journal suffix hangs off, empty for any other
+// sidecarBase returns the database suffix for a SQLite wal, shm or journal suffix, and an empty string for other suffixes.
 func sidecarBase(suffix string) string {
 	for _, marker := range []string{"-wal", "-shm", "-journal"} {
 		if base, ok := strings.CutSuffix(suffix, marker); ok && sqliteExtensions[base] {
@@ -113,7 +113,7 @@ func binaryText(path, sample string) bool {
 	return float64(controls)/float64(min(total, 1000)) > 0.30
 }
 
-// One line refusal of a binary file naming its kind and size
+// describeBinary returns a one-line refusal for a binary file, with its kind and size.
 func describeBinary(sample []byte, size int64) string {
 	kind := tools.Identify(sample)
 	if kind == "" {
@@ -196,7 +196,7 @@ func decodeUTF16(data []byte, big bool) string {
 	return b.String()
 }
 
-// Page of a UTF-16 file as UTF-8 with its line count and encoding, false when it is not UTF-16
+// utf16Page returns a UTF-16 file's page as UTF-8, with its line count and encoding, and false when the file is not UTF-16.
 func utf16Page(data []byte, offset, limit int) (string, int, string, bool) {
 	encoding := utf16Of(data[:min(len(data), 512)])
 	if encoding == "" {

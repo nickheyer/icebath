@@ -52,11 +52,11 @@ func Run(ctx context.Context, calls *meet.Meet, profile *config.Config, line, pl
 		verb = "status"
 	}
 	if slash.Helping(verb) {
-		return "Usage: " + Usage + "\nWithout arguments, /meet shows the bot's call status. join makes the bot join the call at the " +
-			"address and transcribe it from its captions. speak lets it talk too, for 30m ends it after that time, and to " +
-			"sets the summary destination. say makes the bot say the text aloud, transcript shows the last transcript lines, leave ends the call, " +
-			"and calls lists the saved calls. signin opens the bot's own browser to sign in to Google, signed confirms that you are done, and signout " +
-			"forgets it. @ and a peer runs the bot on that peer, and @auto uses the only peer that can join calls.", nil
+		return "Usage: " + Usage + "\n/meet shows the bot's call status. Use join with a call address to transcribe the captions. " +
+			"Add speak to let the bot talk, for 30m to have it leave after 30 minutes, or to followed by a summary destination.\n" +
+			"During a call, say reads your text aloud, transcript shows the latest lines, and leave disconnects the bot. Use calls to list saved calls.\n" +
+			"Use signin to open Google sign-in in the bot's browser, signed to confirm you're done, and signout to forget the login. " +
+			"Put @<peer> before the command to use that peer, or @auto if only one peer can join calls.", nil
 	}
 	local := access.Local(platform)
 	switch verb {
@@ -88,7 +88,7 @@ func Run(ctx context.Context, calls *meet.Meet, profile *config.Config, line, pl
 		return join(ctx, calls, profile, node, rest, session)
 	case "say":
 		if rest == "" {
-			return wrong("Say what the bot is to say.")
+			return wrong("Enter the text the bot should read aloud.")
 		}
 		return calls.SayAt(ctx, profile, node, rest)
 	case "transcript", "read":
@@ -105,7 +105,7 @@ func Run(ctx context.Context, calls *meet.Meet, profile *config.Config, line, pl
 			return "", err
 		}
 		if len(out.Lines) == 0 {
-			return "Nothing was written down in the call yet.", nil
+			return "The transcript is empty.", nil
 		}
 		head := fmt.Sprintf("The last %s of %d", strs.Count(len(out.Lines), "line"), out.Total)
 		if len(out.Lines) == out.Total {
@@ -172,7 +172,7 @@ func join(ctx context.Context, calls *meet.Meet, cfg *config.Config, node, words
 			continue
 		case "for":
 			if i+1 == len(fields) {
-				return wrong("for takes a length, such as 30m or 2h.")
+				return wrong("Enter a duration after 'for', such as 30m or 2h.")
 			}
 			i++
 			length, ok := runner.Interval(fields[i])
@@ -183,7 +183,7 @@ func join(ctx context.Context, calls *meet.Meet, cfg *config.Config, node, words
 			continue
 		case "to":
 			if i+1 == len(fields) {
-				return wrong("to takes the places the summary goes, such as telegram or file:~/notes.md.")
+				return wrong("Enter a summary destination after 'to', such as telegram or file:~/notes.md.")
 			}
 			i++
 			joining.Deliver = fields[i]
@@ -257,7 +257,7 @@ func Reason(reason string) string {
 	case meet.ReasonRefused:
 		return "Meet refused the bot"
 	case meet.ReasonExpired:
-		return "nobody answered the bot's knock"
+		return "the request to join expired"
 	case meet.ReasonEnded:
 		return "the call ended"
 	case meet.ReasonRemoved:
@@ -291,7 +291,7 @@ func Said(st meet.Status, node, note string) string {
 		case meetconfig.Device:
 			through = " through the virtual microphone " + st.Device
 		}
-		lines = append(lines, "It may speak"+through+", and said "+strs.Count(st.Spoken, "thing")+" so far.")
+		lines = append(lines, "The bot can speak"+through+". It has read "+strs.Count(st.Spoken, "message")+" aloud.")
 	}
 	line := strs.Count(st.Lines, "line") + " written down"
 	if !st.LastCaption.IsZero() {

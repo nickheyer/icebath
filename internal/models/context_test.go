@@ -16,8 +16,8 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/provider"
 )
 
-// The window of a model on an endpoint that does not answer is looked for at the address the variable names, and every log of it says the
-// address as the settings write it, never the address it comes to
+// The window of a model on an endpoint that does not answer is looked for at the address the variable gives, and every log of it shows the
+// address as the settings write it, never the address it resolves to.
 func TestTheEndpointIsLoggedAsWritten(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("HOME", dir)
@@ -42,7 +42,7 @@ func TestTheEndpointIsLoggedAsWritten(t *testing.T) {
 	at := gone.Addr().String()
 	gone.Close()
 	base := "http://" + at + "/v1"
-	route := provider.Route{Provider: "own", Model: "icebath-test-unknown-model", BaseURL: base,
+	route := provider.Route{Provider: "own", Model: "vendor/model-a", BaseURL: base,
 		Address: provider.Written{As: "http://${ICEBATH_TEST_ENDPOINT}/v1", Read: base}}
 	var logged bytes.Buffer
 	was := log.Logger

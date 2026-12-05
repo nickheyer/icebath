@@ -9,8 +9,11 @@ func Register(cfg *config.Config) {
 	cfg.Register(config.Sections{
 		{Key: TTS, Parent: speechconfig.TTS, Title: "ElevenLabs", About: "Speech generation through ElevenLabs", Order: 30,
 			Settings: []config.Setting{
-				{Key: VoiceID, Title: "Voice", About: "ElevenLabs voice ID.", Default: DefaultVoice},
-				{Key: ModelID, Title: "Model", About: "ElevenLabs speech model.", Default: DefaultModel},
+				{Key: VoiceID, Title: "Voice", About: "ElevenLabs voice ID.", Help: "Leave empty to use the first voice in your account.",
+					Default: "", Empty: true},
+				{Key: ModelID, Title: "Model", About: "ElevenLabs speech model.",
+					Help: "Leave empty to use the voice's recommended model, otherwise the first speech model ElevenLabs lists.", Default: "",
+					Empty: true},
 				{Key: StreamingModelID, Title: "Streaming model", About: "Model for streaming speech during replies.", Default: "",
 					Empty: true, Follows: ModelID, Advanced: true},
 				{Key: TTSBaseURL, Title: "Address", About: "ElevenLabs speech API URL.", Default: DefaultBase, Advanced: true},
@@ -21,7 +24,10 @@ func Register(cfg *config.Config) {
 			}},
 		{Key: STT, Parent: speechconfig.STT, Title: "ElevenLabs", About: "Transcription with speaker identification", Order: 60,
 			Settings: []config.Setting{
-				{Key: STTModelID, Title: "Model", About: "ElevenLabs transcription model.", Default: DefaultSTTModel, Env: []string{STTModelEnv}},
+				{Key: STTModelID, Title: "Model", About: "ElevenLabs transcription model.",
+					Help: "Leave empty to use the first model ElevenLabs accepts.", Default: "", Empty: true, Env: []string{STTModelEnv}},
+				{Key: RealtimeModelID, Title: "Live model", About: "ElevenLabs model for live transcription.",
+					Help: "Leave empty to use the first model ElevenLabs accepts.", Default: "", Empty: true, Advanced: true},
 				{Key: LanguageCode, Title: "Language", About: "Language code for transcription.", Default: "", Empty: true,
 					Follows: speechconfig.Language},
 				{Key: Diarize, Title: "Speakers", About: "Identify speakers in transcripts.", Default: false},

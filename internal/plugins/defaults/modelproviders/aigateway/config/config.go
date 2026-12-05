@@ -1,10 +1,9 @@
 package config
 
 const (
-	Name         = "ai-gateway"
-	Title        = "Vercel AI Gateway"
-	BaseURL      = "https://ai-gateway.vercel.sh/v1"
-	DefaultModel = "google/gemini-3-flash"
+	Name    = "ai-gateway"
+	Title   = "Vercel AI Gateway"
+	BaseURL = "https://ai-gateway.vercel.sh/v1"
 )
 
 const (

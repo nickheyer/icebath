@@ -25,7 +25,7 @@ func (c *client) Count(ctx context.Context, request *provider.Request) (int, err
 	if !c.route.Local && !loopback(c.route.BaseURL) {
 		return 0, provider.ErrNoCount
 	}
-	p, err := c.prepare(ctx, request)
+	p, err := c.prepare(ctx, request, nil)
 	if err != nil {
 		return 0, err
 	}

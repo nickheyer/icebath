@@ -33,7 +33,7 @@ func Register(registry *status.Registry, agent *server.Agent, providers *provide
 // toward
 func (r report) Sections(ctx context.Context, ask status.Ask) []status.Section {
 	cfg := ask.Config
-	model := r.model(cfg)
+	model := r.model(ctx, cfg)
 	live := r.agent.Live(cfg.Profile())
 	busy, waiting := 0, 0
 	for _, session := range live {
@@ -156,7 +156,7 @@ func (r report) intent(cfg *config.Config) status.Row {
 	}
 	switch value := setting.(type) {
 	case []any, []string:
-		row.Value += ", for the models named " + strs.And(cast.ToStringSlice(value))
+		row.Value += ", for these models: " + strs.And(cast.ToStringSlice(value))
 	case string:
 		if strings.EqualFold(strings.TrimSpace(value), agentconfig.GuidanceAuto) {
 			row.Value += ", automatic: on for models on the Codex request format"
@@ -189,9 +189,9 @@ func recovery(cfg *config.Config) status.Row {
 	return row
 }
 
-// Row of the model new sessions answer with and the provider it is on, as the agent finds it: the first provider ready while the profile names
-// none
-func (r report) model(cfg *config.Config) status.Row {
+// model returns the row for the new-session model and its provider. The provider is the first ready one while the profile has no provider
+// set. Its rows are the model's facts, each "not published" when no source states the fact
+func (r report) model(ctx context.Context, cfg *config.Config) status.Row {
 	name, model := r.agent.Answers().Main(cfg)
 	row := status.Row{Label: "Model", Mark: status.Good}
 	if name == "" {
@@ -210,6 +210,9 @@ func (r report) model(cfg *config.Config) status.Row {
 	}
 	if strings.TrimSpace(cfg.GetString(agentconfig.Provider)) == "" {
 		row.Value += ", the first provider ready"
+	}
+	for _, fact := range r.agent.ModelFacts(ctx, cfg, name, model) {
+		row.Rows = append(row.Rows, status.Row{Label: fact.Label, Value: fact.Value})
 	}
 	return row
 }

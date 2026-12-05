@@ -57,17 +57,6 @@ func Aspect(text string) string {
 	return DefaultAspect
 }
 
-// Sizes of the OpenAI images API for each shape
-var openAISizes = map[string]string{"landscape": "1536x1024", "square": "1024x1024", "portrait": "1024x1536"}
-
-// Size the OpenAI images API and those that copy it take for the shape, square for an unknown one
-func Size(aspect string) string {
-	if size, ok := openAISizes[aspect]; ok {
-		return size
-	}
-	return openAISizes["square"]
-}
-
 // What a call made, or why it failed, as the model reads it
 type Result struct {
 	OK bool

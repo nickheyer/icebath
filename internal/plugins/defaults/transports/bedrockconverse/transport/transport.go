@@ -43,8 +43,8 @@ type registrant struct {
 	models    *models.Models
 	pool      transport.Pool
 	profiles  aws.Profiles
-	// Sections whose cachePoint each model refused, by the model and the section. Routes IAM refused streaming to
-	markers, unstreamed sync.Map
+	// Routes IAM refused streaming to
+	unstreamed sync.Map
 }
 
 func Register(registry *transport.Registry, cfg *config.Config, providers *provider.Registry, m *models.Models) {
@@ -90,6 +90,8 @@ type prepared struct {
 	limits     transport.Limits
 	refused    transport.Refused
 	aliases    map[string]string
+	// What is known of the model, and where the request's replies and refusals teach about it
+	knowledge *transport.Model
 }
 
 // Kind of the route as its provider has it, otherwise as its plugin registers it
@@ -101,25 +103,17 @@ func (c *client) kind(cfg *config.Config) provider.Spec {
 	return spec
 }
 
-// Model id a reasoning model's floor is known by: a Bedrock id without its region and vendor
-func family(model string) string {
-	m := strings.ToLower(model)
-	parts := strings.Split(m, ".")
-	if len(parts) > 2 && len(parts[0]) <= 4 {
-		parts = parts[1:]
-	}
-	if len(parts) > 1 {
-		parts = parts[1:]
-	}
-	return strings.Join(parts, ".")
-}
-
-func (c *client) prepare(ctx context.Context, request *provider.Request) (*prepared, error) {
+// prepare builds the request from what is known of its model: known when it is built again after a refusal taught something, otherwise
+// what the models host knows now.
+func (c *client) prepare(ctx context.Context, request *provider.Request, known *transport.Model) (*prepared, error) {
 	cfg := cmp.Or(request.Config, c.r.config)
 	spec := c.kind(cfg)
 	settings := cfg.View(providerconfig.Key).View(c.route.Provider)
 	model := cmp.Or(strings.TrimSpace(request.Model), c.route.Model)
-	p := &prepared{request: request, spec: spec, settings: settings, model: model}
+	if known == nil {
+		known = transport.Know(ctx, c.r.models, cfg, c.route, model)
+	}
+	p := &prepared{request: request, spec: spec, settings: settings, model: model, knowledge: known}
 	region := cmp.Or(c.route.Region, aws.EndpointRegion(c.route.BaseURL))
 	bearer := ""
 	if c.route.Sign == nil {
@@ -133,8 +127,7 @@ func (c *client) prepare(ctx context.Context, request *provider.Request) (*prepa
 		control, c.route.Sign, bearer)
 	p.call = &provider.Call{Context: ctx, Route: c.route, Model: model, Settings: settings, Config: cfg, SessionID: request.SessionID, Source: request.Source,
 		Scope: transport.Scope(request), Affinity: transport.Affinity(ctx, request), Ask: request.Reasoning.Ask(), UserTurn: request.UserTurn,
-		Kind: c.r.providers.Spec}
-	p.call.Thinking, _ = c.r.models.Thinking(ctx, cfg, c.route)
+		Kind: c.r.providers.Spec, Facts: known.Facts}
 	p.cache = cfg.GetString(transportconfig.PromptCacheTTL) != transportconfig.CacheOff
 	tools, aliases := transport.Reserved(request.Tools, spec.ReservedTools)
 	p.aliases = aliases
@@ -148,15 +141,46 @@ func (c *client) prepare(ctx context.Context, request *provider.Request) (*prepa
 	for key, value := range request.Extra {
 		p.body[key] = value
 	}
+	if tier := known.Facts.AskedTier(p.body); tier != "" && known.Facts.TierRefused(provider.ModeBedrockConverse, tier) {
+		p.body = known.Facts.WithoutTier(p.body)
+	}
+	p.body = known.Facts.ApplyRefused(p.body)
 	p.tokens = transport.Tokens(p.body)
 	p.limits = transport.Limits{Config: cfg, Settings: settings, Model: model, Local: c.route.Local, Tokens: p.tokens, Deadline: request.Deadline,
-		Family: family(p.foundation)}
-	p.refused = transport.Refused{Route: c.route, Model: model, Spec: spec, Classify: request.Classify}
+		Floor: known.Floor()}
+	p.refused = transport.Refused{Route: c.route, Model: model, Spec: spec, Classify: request.Classify, Sent: p.body}
 	return p, nil
 }
 
+// Fields a Converse request carries as the model's own, whose refusal is kept under the field's own path
+var ownFields = []string{provider.FieldThinking, "output_config", fieldReasoningConfig}
+
+// readConverse reads the refusals of what only this wire builds: the cachePoint markers of one section, and the model's own reasoning
+// fields, kept under their own paths so the next request asks the other form of reasoning or none.
+func readConverse(failure *provider.APIError, sent map[string]any, facts provider.Facts) []transport.Lesson {
+	text := failure.Message + " " + fmt.Sprint(failure.Err)
+	if placement := refusedPlacement(text); placement != "" {
+		return []transport.Lesson{{Field: markerField(placement), Remedy: provider.RemedyDrop}}
+	}
+	lessons := transport.Lessons(failure, sent, facts)
+	for i, lesson := range lessons {
+		own, ok := strings.CutPrefix(lesson.Field, "additionalModelRequestFields.")
+		if !ok {
+			continue
+		}
+		for _, field := range ownFields {
+			if own == field || strings.HasPrefix(own, field+".") {
+				lessons[i].Field = own
+			}
+		}
+	}
+	return lessons
+}
+
 func (c *client) Stream(ctx context.Context, request *provider.Request, fn provider.StreamFunc) (*provider.Response, error) {
-	p, err := c.prepare(ctx, request)
+	cfg := cmp.Or(request.Config, c.r.config)
+	known := transport.Know(ctx, c.r.models, cfg, c.route, cmp.Or(strings.TrimSpace(request.Model), c.route.Model))
+	p, err := c.prepare(ctx, request, known)
 	if err != nil {
 		return nil, err
 	}
@@ -175,15 +199,18 @@ func (c *client) Stream(ctx context.Context, request *provider.Request, fn provi
 		if err == nil && response != nil && slower.Refused() {
 			response.Refused = "flex"
 		}
+		if err == nil && response != nil {
+			known.Answered(response.Usage)
+		}
 		if err == nil || delivered || ctx.Err() != nil {
 			return response, err
 		}
-		again, stopped := slower.Again(ctx, err, request, "Amazon Bedrock", p.model, fn)
+		again, stopped := slower.Again(ctx, err, request, "Amazon Bedrock", known, fn)
 		if stopped != nil {
 			return nil, stopped
 		}
 		if again != nil {
-			if p, err = c.prepare(ctx, again); err != nil {
+			if p, err = c.prepare(ctx, again, known); err != nil {
 				return nil, err
 			}
 			request = again
@@ -194,21 +221,18 @@ func (c *client) Stream(ctx context.Context, request *provider.Request, fn provi
 		if failure != nil {
 			text = failure.Message + " " + fmt.Sprint(failure.Err)
 		}
-		if placement := refusedPlacement(text); placement != "" && !resent[placement] {
-			if body, changed := stripMarkers(p.body, placement); changed {
-				resent[placement] = true
-				c.r.markers.Store(strings.ToLower(p.model)+"\x00"+placement, true)
-				log.Warn().Msgf("bedrock: %s rejected a cachePoint block in %s — dropping that cache marker for this model and retrying. "+
-					"Prompt caching stays active for the remaining sections.", p.model, placement)
-				p.body = body
-				continue
+		if known.Taught(err, p.body, readConverse) {
+			transport.Say(fn, provider.EventStatus, "The provider turned down part of the request, so it is sent again with that part changed.")
+			if p, err = c.prepare(ctx, request, known); err != nil {
+				return nil, err
 			}
+			continue
 		}
 		if redactedRefusal.MatchString(text) && !resent["redacted"] {
 			if body, changed := stripRedacted(p.body); changed {
 				resent["redacted"] = true
-				log.Warn().Msgf("bedrock: %s rejected replayed redacted reasoning (encrypted content is sealed to the issuing "+
-					"model/flow) - stripping redacted blocks and resending once.", p.model)
+				log.Warn().Str("model", p.model).Msg("A model's replayed redacted reasoning was refused, because it is sealed to the model " +
+					"that made it, so the request is sent once more without it")
 				p.body = body
 				continue
 			}
@@ -226,8 +250,15 @@ func (c *client) Stream(ctx context.Context, request *provider.Request, fn provi
 // Whether IAM refused the streaming call, which the session then stops making
 func denied(text string) bool {
 	lower := strings.ToLower(text)
-	return strings.Contains(lower, "invokemodelwithresponsestream") && provider.Contains(lower, "accessdeniedexception", "unauthorizedexception",
-		"not authorized", "accessdenied")
+	if !strings.Contains(lower, "invokemodelwithresponsestream") {
+		return false
+	}
+	for _, phrase := range []string{"accessdeniedexception", "unauthorizedexception", "not authorized", "accessdenied"} {
+		if strings.Contains(lower, phrase) {
+			return true
+		}
+	}
+	return false
 }
 
 // HTTP request of the body at the model's operation, signed when the route signs, otherwise with its Bedrock API key as the bearer
@@ -278,10 +309,10 @@ func refusal(p *prepared, response *http.Response, data []byte) *provider.APIErr
 // One streamed attempt: the reply, whether any of it reached the user, and the error that ended it
 func (c *client) stream(ctx context.Context, p *prepared, fn provider.StreamFunc) (*provider.Response, bool, error) {
 	timeouts := p.limits.Stream(ctx)
-	if provider.AskedTier(p.body) == "flex" {
+	if p.call.Facts.AskedTier(p.body) == "flex" {
 		timeouts = timeouts.Flex()
 	}
-	watch := &transport.Watch{Timeouts: timeouts, Model: p.model, Tokens: p.tokens, Emit: fn}
+	watch := &transport.Watch{Timeouts: timeouts, Model: p.model, Tokens: p.tokens, Emit: fn, Known: p.knowledge}
 	attempt, cancel := context.WithCancel(ctx)
 	defer cancel()
 	call, payload, err := c.request(attempt, p, "converse-stream")
@@ -343,10 +374,10 @@ func (c *client) stream(ctx context.Context, p *prepared, fn provider.StreamFunc
 // One Converse call that isn't streamed, waited on under the silent request limit
 func (c *client) complete(ctx context.Context, p *prepared, fn provider.StreamFunc) (*provider.Response, error) {
 	timeouts, quiet := p.limits.Stream(ctx), transport.Timeouts{Stale: p.limits.Call(ctx, p.call.Ask.Requested(), 1)}
-	if provider.AskedTier(p.body) == "flex" {
+	if p.call.Facts.AskedTier(p.body) == "flex" {
 		timeouts, quiet = timeouts.Flex(), quiet.Flex()
 	}
-	watch := &transport.Watch{Timeouts: quiet, Model: p.model, Tokens: p.tokens, Emit: fn}
+	watch := &transport.Watch{Timeouts: quiet, Model: p.model, Tokens: p.tokens, Emit: fn, Known: p.knowledge}
 	response, err := transport.Await(ctx, watch, func(ctx context.Context) (*provider.Response, error) {
 		bounded, cancel := context.WithTimeout(ctx, timeouts.Request)
 		defer cancel()
@@ -489,7 +520,7 @@ func (r *parts) build(p *prepared, ordered []any, usage map[string]any, stop str
 		details = r.redacted
 	}
 	if len(details) > 0 {
-		details = append(details, map[string]any{"type": issuerRecord, "model": p.foundation})
+		details = append(details, map[string]any{"type": issuerRecord, "provider": p.call.Route.Provider, "model": p.foundation})
 	}
 	finish, ok := finishes[stop]
 	if !ok {
@@ -515,7 +546,7 @@ func (r *parts) build(p *prepared, ordered []any, usage map[string]any, stop str
 	if len(usage) > 0 {
 		// The tier the answer says served it, otherwise the one asked, which nothing said was left
 		reply.Usage = &provider.Usage{Input: count("inputTokens"), CacheRead: count("cacheReadInputTokens"), CacheWrite: count("cacheWriteInputTokens"),
-			Output: count("outputTokens"), Tier: cmp.Or(transport.Text(usage["serviceTier"]), provider.AskedTier(p.body))}
+			Output: count("outputTokens"), Tier: cmp.Or(transport.Text(usage["serviceTier"]), p.call.Facts.AskedTier(p.body))}
 	}
 	return reply
 }

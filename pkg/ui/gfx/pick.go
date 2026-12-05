@@ -86,7 +86,7 @@ func (t *Terminal) Pick(mode string) Pick {
 
 func (t *Terminal) pickLocked(mode string) Pick {
 	name := t.id.Title()
-	asked := func(p Protocol) string { return "Images are set to " + p.Words() }
+	asked := func(p Protocol) string { return "Using " + p.Words() + " in " + name + "." }
 	switch Mode(mode) {
 	case ModeOff:
 		return Pick{Off: true, Why: "Image display is disabled."}
@@ -95,25 +95,25 @@ func (t *Terminal) pickLocked(mode string) Pick {
 	case ModeKitty:
 		for _, p := range []Protocol{KittyCells, KittyPlaced} {
 			if t.drawsLocked(p) {
-				return Pick{Protocol: p, Why: asked(p) + ", which " + name + " draws."}
+				return Pick{Protocol: p, Why: asked(p)}
 			}
 		}
-		return Pick{Why: "Images are set to kitty graphics, which " + name + " " + t.lacksLocked(KittyPlaced) + ", so text blocks are drawn."}
+		return Pick{Why: "Kitty graphics unavailable: " + name + " " + t.lacksLocked(KittyPlaced) + ". Using text blocks."}
 	case ModeSixel:
 		if t.drawsLocked(Sixel) {
-			return Pick{Protocol: Sixel, Why: asked(Sixel) + ", which " + name + " draws."}
+			return Pick{Protocol: Sixel, Why: asked(Sixel)}
 		}
-		return Pick{Why: asked(Sixel) + ", which " + name + " " + t.lacksLocked(Sixel) + ", so text blocks are drawn."}
+		return Pick{Why: "Sixel unavailable: " + name + " " + t.lacksLocked(Sixel) + ". Using text blocks."}
 	case ModeITerm:
 		if t.drawsLocked(ITerm) || t.guessLocked() == ITerm {
-			return Pick{Protocol: ITerm, Why: asked(ITerm) + ", which " + name + " draws."}
+			return Pick{Protocol: ITerm, Why: asked(ITerm)}
 		}
-		return Pick{Why: asked(ITerm) + ", which " + name + " " + t.lacksLocked(ITerm) + ", so text blocks are drawn."}
+		return Pick{Why: "iTerm2 images unavailable: " + name + " " + t.lacksLocked(ITerm) + ". Using text blocks."}
 	}
 	if p := t.protocolLocked(); p != None {
-		return Pick{Protocol: p, Why: tty.Opening(name) + " draws " + p.Words() + ", the best way it answered."}
+		return Pick{Protocol: p, Why: asked(p)}
 	}
-	return Pick{Why: tty.Opening(name) + " " + t.lacksLocked(None) + ", so images are drawn in text blocks."}
+	return Pick{Why: tty.Opening(name) + " " + t.lacksLocked(None) + ". Using text blocks."}
 }
 
 // Why the terminal does not draw the protocol, the words after its name. For None why it draws no protocol at all
@@ -130,7 +130,7 @@ func (t *Terminal) lacksLocked(p Protocol) string {
 	case !t.probed:
 		return "has not been checked for image support"
 	case !t.answered:
-		return "has not answered what it draws"
+		return "did not respond to the graphics check"
 	}
 	_, _, measured := t.cellLocked()
 	switch p {

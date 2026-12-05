@@ -228,6 +228,11 @@ func New(cfg *config.Config, providers *provider.Registry, catalog *models.Model
 	return a
 }
 
+// Catalog returns what is known of models, which the tasks' routes and the doctor's checks read.
+func (a *Auxiliary) Catalog() *models.Models {
+	return a.models
+}
+
 // Name a user knows the provider of the id by, the id itself for one the profile does not have
 func (a *Auxiliary) ProviderTitle(cfg *config.Config, id string) string {
 	if instance, ok := a.providers.Instance(cfg, id); ok {

@@ -2,87 +2,202 @@ package models
 
 import (
 	"context"
+	"fmt"
+	"math/big"
+	"slices"
 	"strconv"
 	"strings"
-	"time"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/models"
 	kilocodeconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/kilocode/config"
 	"github.com/nickheyer/icebath/v2/internal/provider"
 )
 
-// Prices the Kilo gateway lists, kept by address and key: an hour, two minutes when it listed none, one read of each at a time
-type prices struct {
-	reads *models.Reads[map[string]provider.Price]
-}
-
-// How long prices read stand, and how long a read that gave none stands
+// Extra keys a listed row carries, for the kind's guard and the API note.
 const (
-	pricesTTL   = time.Hour
-	pricesRetry = 2 * time.Minute
+	// ExtraTrains is true when the model's provider may train on the prompts sent to it.
+	ExtraTrains = "trains_on_input"
+	// ExtraRetires is the date the gateway stops serving the model.
+	ExtraRetires = "retires_on"
+	// ExtraModerated is true when the gateway's top provider moderates the model's requests.
+	ExtraModerated = "moderated"
+	// ExtraTokenizer is the tokenizer family the gateway names for the model.
+	ExtraTokenizer = "tokenizer"
+	// ExtraProviders is the list of inference providers that serve the model.
+	ExtraProviders = "providers"
+	// ExtraRoutes is the list of models an automatic model routes requests to.
+	ExtraRoutes = "routes"
+	// ExtraImagePrice and ExtraSearchPrice are the listed USD prices for an input image and a web search, as numbers.
+	// ExtraReasoningPrice is the USD price for a million reasoning tokens, as decimal text.
+	ExtraImagePrice     = "image_price"
+	ExtraSearchPrice    = "web_search_price"
+	ExtraReasoningPrice = "reasoning_price"
 )
 
+// training is the kind of the guard's warning.
+const training = "training"
+
 func Register(registry *models.Registry) {
-	registry.Register(models.Listed{Provider: kilocodeconfig.Name})
-	registry.Register(prices{reads: &models.Reads[map[string]provider.Price]{}})
+	registry.Register(models.Listing{Provider: kilocodeconfig.Name, Read: Read})
+	registry.Register(guard{})
 }
 
-// Answered by the listing registered beside it
-func (prices) Models(context.Context, *config.Config, provider.Route) ([]string, bool) {
-	return nil, false
+// Read takes the facts that only the Kilo gateway's listing states from one listed item.
+func Read(item map[string]any, facts *provider.Facts) {
+	extra := map[string]any{}
+	if free, _ := item["isFree"].(bool); free {
+		facts.Price = &provider.Price{Input: "0", Output: "0", Version: models.FromProvider}
+	}
+	pricing, _ := item["pricing"].(map[string]any)
+	for _, key := range []string{"prompt", "completion"} {
+		// A negative price marks a price that depends on the routed model.
+		if n, ok := amount(pricing[key]); ok && n < 0 {
+			facts.Price = nil
+		}
+	}
+	for key, field := range map[string]string{ExtraImagePrice: "image", ExtraSearchPrice: "web_search"} {
+		if n, ok := amount(pricing[field]); ok && n > 0 {
+			extra[key] = n
+		}
+	}
+	if million, ok := perMillion(pricing["internal_reasoning"]); ok {
+		extra[ExtraReasoningPrice] = million
+	}
+	if rank, ok := item["preferredIndex"].(float64); ok && rank >= 0 {
+		facts.Rank = int(rank) + 1
+	}
+	if target := text(item["alias_target"]); target != "" && target != facts.ID {
+		facts.Canonical = target
+	}
+	if retires := firstText(item, "retires_on", "expiration_date"); retires != "" {
+		facts.Deprecated = true
+		extra[ExtraRetires] = retires
+	}
+	if trains, ok := item["mayTrainOnYourPrompts"].(bool); ok {
+		extra[ExtraTrains] = trains
+	}
+	if top, ok := item["top_provider"].(map[string]any); ok {
+		if moderated, stated := top["is_moderated"].(bool); stated {
+			extra[ExtraModerated] = moderated
+		}
+	}
+	if architecture, ok := item["architecture"].(map[string]any); ok {
+		if tokenizer := text(architecture["tokenizer"]); tokenizer != "" {
+			extra[ExtraTokenizer] = tokenizer
+		}
+	}
+	if providers := words(item["inference_provider_ids"]); len(providers) > 0 {
+		extra[ExtraProviders] = providers
+	}
+	if routing, ok := item["autoRouting"].(map[string]any); ok {
+		if routes := words(routing["models"]); len(routes) > 0 {
+			extra[ExtraRoutes] = routes
+		}
+	}
+	reasoned(item, &facts.Reasoning)
+	if len(extra) > 0 {
+		facts.Extra = extra
+	}
 }
 
-// Prices the Kilo gateway lists, nothing for the models it marks free. Those it can't price are left out
-func (p prices) Prices(ctx context.Context, env *models.Env) (map[string]provider.Price, bool) {
-	route := env.Route
-	if route.Spec != kilocodeconfig.Name {
-		return nil, false
-	}
-	key := strings.TrimRight(route.BaseURL, "/") + "\x00" + models.Identity(route.APIKey)
-	return p.reads.Get(ctx, key, env.Refresh, func(ctx context.Context) (map[string]provider.Price, time.Duration) {
-		out := fetchPrices(ctx, env)
-		if len(out) == 0 {
-			return out, pricesRetry
+// reasoned takes the reasoning options the gateway lists for a model: the effort values, and a switch that turns reasoning off.
+func reasoned(item map[string]any, reasoning *provider.Reasoning) {
+	opencode, _ := item["opencode"].(map[string]any)
+	options, _ := opencode["reasoning_options"].([]any)
+	for _, raw := range options {
+		option, _ := raw.(map[string]any)
+		switch strings.ToLower(text(option["type"])) {
+		case "effort":
+			reasoning.Known, reasoning.Takes = true, true
+			reasoning.Efforts = nil
+			for _, value := range words(option["values"]) {
+				reasoning.Efforts = append(reasoning.Efforts, strings.ToLower(value))
+			}
+			if lead := strings.ToLower(text(option["default"])); lead != "" {
+				reasoning.Default = lead
+			}
+		case "toggle":
+			reasoning.Known, reasoning.Takes, reasoning.Toggle = true, true, true
+		case "budget_tokens", "budget":
+			reasoning.Known, reasoning.Takes, reasoning.Budget = true, true, true
 		}
-		return out, pricesTTL
-	}), true
+	}
+	variants, _ := opencode["variants"].(map[string]any)
+	for _, raw := range variants {
+		variant, _ := raw.(map[string]any)
+		asks, _ := variant["reasoning"].(map[string]any)
+		if enabled, ok := asks["enabled"].(bool); ok && !enabled {
+			reasoning.Toggle = true
+		}
+	}
+	if slices.Contains(reasoning.Efforts, "none") {
+		reasoning.Toggle = true
+	}
 }
 
-// Prices the Kilo gateway lists for the key of the route now, none when they can't be read
-func fetchPrices(ctx context.Context, env *models.Env) map[string]provider.Price {
-	route := env.Route
-	headers := map[string]string{"Accept": "application/json", "User-Agent": provider.UserAgent("icebath-cli")}
-	if key := strings.TrimSpace(route.APIKey); key != "" {
-		headers["Authorization"] = "Bearer " + key
+// guard warns when the listing says that a picked model's provider may train on prompts.
+type guard struct{}
+
+// Guard returns the training warning for a pick on the Kilo gateway when the listed facts say the model's provider may train on prompts.
+func (guard) Guard(ctx context.Context, env *models.Env, pick models.Pick) []models.Warning {
+	if pick.Route.Spec != kilocodeconfig.Name || strings.TrimSpace(pick.Route.Model) == "" {
+		return nil
 	}
-	data, err := models.Request(ctx, env.Config, "GET", strings.TrimSuffix(strings.TrimRight(route.BaseURL, "/"), "/v1")+"/models", headers, nil,
-		8*time.Second)
-	out := map[string]provider.Price{}
-	if err != nil {
-		return out
+	facts := env.Host.Facts(ctx, env.Config, pick.Route)
+	if trains, _ := facts.Extra[ExtraTrains].(bool); !trains {
+		return nil
 	}
-	items, _ := data["data"].([]any)
-	for _, item := range items {
-		row, _ := item.(map[string]any)
-		id, _ := row["id"].(string)
-		listed, ok := row["pricing"].(map[string]any)
-		if id == "" || !ok {
-			continue
+	text := fmt.Sprintf("The %s model list says that %s's provider may use your prompts and the answers to train its models. Don't "+
+		"send anything confidential, private or sensitive to it. Go ahead only if training on what you send is fine.", kilocodeconfig.Title,
+		pick.Route.Model)
+	return []models.Warning{{Kind: training, Title: "Data-training model", Text: text, Lasting: true}}
+}
+
+// perMillion returns a listed price for a token as decimal text for a million tokens. ok is false when the price is not a positive
+// number.
+func perMillion(v any) (string, bool) {
+	listed, ok := new(big.Rat).SetString(strings.TrimSpace(models.Scalar(v)))
+	if !ok || listed.Sign() <= 0 {
+		return "", false
+	}
+	text := listed.Mul(listed, big.NewRat(1_000_000, 1)).FloatString(12)
+	return strings.TrimSuffix(strings.TrimRight(text, "0"), "."), true
+}
+
+// amount returns a listed price, given as a number or as its text.
+func amount(v any) (float64, bool) {
+	switch t := v.(type) {
+	case float64:
+		return t, true
+	case string:
+		n, err := strconv.ParseFloat(strings.TrimSpace(t), 64)
+		return n, err == nil
+	}
+	return 0, false
+}
+
+func text(v any) string {
+	s, _ := v.(string)
+	return strings.TrimSpace(s)
+}
+
+// firstText returns the first text under the keys that is not empty.
+func firstText(item map[string]any, keys ...string) string {
+	for _, key := range keys {
+		if value := text(item[key]); value != "" {
+			return value
 		}
-		r := models.Row{Pricing: map[string]string{"prompt": models.Scalar(listed["prompt"]), "completion": models.Scalar(listed["completion"]),
-			"cache_read": models.Scalar(listed["input_cache_read"]), "cache_write": models.Scalar(listed["input_cache_write"])}}
-		if free, _ := row["isFree"].(bool); free {
-			r.Pricing = map[string]string{"prompt": "0", "completion": "0"}
-		}
-		if _, err := strconv.ParseFloat(r.Pricing["prompt"], 64); err != nil {
-			continue
-		}
-		if _, err := strconv.ParseFloat(r.Pricing["completion"], 64); err != nil {
-			continue
-		}
-		if price, ok := r.Price(); ok {
-			out[id] = price
+	}
+	return ""
+}
+
+// words returns the non-empty texts in a decoded list.
+func words(v any) []string {
+	list, _ := v.([]any)
+	var out []string
+	for _, item := range list {
+		if word := text(item); word != "" {
+			out = append(out, word)
 		}
 	}
 	return out

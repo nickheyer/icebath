@@ -16,7 +16,6 @@ func (specs) Specs() []provider.Spec {
 	return []provider.Spec{{
 		Name:               actualconfig.Name,
 		Shape:              shape,
-		Efforts:            efforts,
 		DisplayName:        actualconfig.Title,
 		Description:        "Actual Computer's models or your own server",
 		SignupURL:          "https://actual.inc",
@@ -27,7 +26,6 @@ func (specs) Specs() []provider.Spec {
 		Auth:               provider.AuthAPIKey,
 		KeyEnv:             []string{actualconfig.APIKeyEnv},
 		Aliases:            []string{"actual-computer", "actualcomputer", "aci"},
-		DefaultModel:       actualconfig.DefaultModel,
 		VisionToolMessages: true,
 	}}
 }

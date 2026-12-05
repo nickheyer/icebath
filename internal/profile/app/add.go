@@ -199,7 +199,7 @@ func (p *profiles) added(flow *tui.Flow, name, told string, failed ...string) te
 // Asks for the file to import, then imports it
 func (p *profiles) askFile(flow *tui.Flow, a *adding) tea.Cmd {
 	field := cards.Field{ID: "file", Label: "File", Required: true, Path: cards.PathFile,
-		Help: "The .tar.gz file someone exported."}
+		Help: "Choose an exported profile (.tar.gz)."}
 	return flow.Ask("", []cards.Field{field}, "Import", func(values map[string]string) tea.Cmd {
 		path := fsx.ExpandHome(strings.TrimSpace(values["file"]))
 		p.hub.Busy("Importing " + filepath.Base(path) + "...")
@@ -226,7 +226,7 @@ func (p *profiles) askFile(flow *tui.Flow, a *adding) tea.Cmd {
 // Asks where the distribution comes from, then shows what installing it would do, as the last step
 func (p *profiles) askSource(flow *tui.Flow, a *adding) tea.Cmd {
 	field := cards.Field{ID: "source", Label: "Distribution", Required: true, Path: cards.PathFolder,
-		Help: "A git address, or a folder that holds distribution.yaml."}
+		Help: "Enter a Git URL or choose a folder containing distribution.yaml."}
 	return flow.Ask("", []cards.Field{field}, "Next", func(values map[string]string) tea.Cmd {
 		typed := strings.TrimSpace(values["source"])
 		p.hub.Busy("Reading the distribution...")

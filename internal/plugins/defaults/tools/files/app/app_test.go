@@ -7,7 +7,8 @@ import (
 	toolsconfig "github.com/nickheyer/icebath/v2/internal/tools/config"
 )
 
-// Diffs show unless the setting is off, a toggle written as ${NAME} coming as the text its variable holds
+// TestInlineDiffsReadTheValueInUse checks that diffs show unless the setting is off, and that a toggle written as ${NAME} reads its
+// variable's text.
 func TestInlineDiffsReadTheValueInUse(t *testing.T) {
 	for value, want := range map[string]bool{"false": false, `"false"`: false, "true": true, `"true"`: true, "": true, "null": true,
 		`"maybe"`: true} {

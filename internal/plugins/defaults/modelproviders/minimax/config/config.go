@@ -1,24 +1,21 @@
 package config
 
 const (
-	GlobalName         = "minimax"
-	GlobalTitle        = "MiniMax"
-	GlobalBaseURL      = "https://api.minimax.io/anthropic"
-	GlobalDefaultModel = "MiniMax-M3"
+	GlobalName    = "minimax"
+	GlobalTitle   = "MiniMax"
+	GlobalBaseURL = "https://api.minimax.io/anthropic"
 )
 
 const (
-	CNName         = "minimax-cn"
-	CNTitle        = "MiniMax (China)"
-	CNBaseURL      = "https://api.minimaxi.com/anthropic"
-	CNDefaultModel = "MiniMax-M3"
+	CNName    = "minimax-cn"
+	CNTitle   = "MiniMax (China)"
+	CNBaseURL = "https://api.minimaxi.com/anthropic"
 )
 
 const (
-	OAuthName         = "minimax-oauth"
-	OAuthTitle        = "MiniMax (OAuth)"
-	OAuthBaseURL      = "https://api.minimax.io/anthropic"
-	OAuthDefaultModel = "MiniMax-M2.7"
+	OAuthName    = "minimax-oauth"
+	OAuthTitle   = "MiniMax (OAuth)"
+	OAuthBaseURL = "https://api.minimax.io/anthropic"
 )
 
 const (
@@ -28,10 +25,11 @@ const (
 	CNBaseURLEnv     = "MINIMAX_CN_BASE_URL"
 )
 
+// Models listings of the Anthropic compatible addresses
 const (
-	GlobalModelsURL = "https://api.minimax.io/anthropic/models"
-	CNModelsURL     = "https://api.minimaxi.com/anthropic/models"
-	OAuthModelsURL  = "https://api.minimax.io/anthropic/models"
+	GlobalModelsURL = GlobalBaseURL + "/v1/models"
+	CNModelsURL     = CNBaseURL + "/v1/models"
+	OAuthModelsURL  = OAuthBaseURL + "/v1/models"
 )
 
 // Portals and client of the MiniMax OAuth sign-in, global and China

@@ -21,7 +21,7 @@ const countTimeout = 20 * time.Second
 // The tokens of a request as Bedrock counts them, with its CountTokens operation of the model the request is served by: the messages,
 // system prompt and tools the Converse request would send. A model Bedrock counts none for answers ErrNoCount
 func (c *client) Count(ctx context.Context, request *provider.Request) (int, error) {
-	p, err := c.prepare(ctx, request)
+	p, err := c.prepare(ctx, request, nil)
 	if err != nil {
 		return 0, err
 	}

@@ -89,7 +89,7 @@ func profile(call toolsapp.Call, _ int, look theme.Theme) *toolsapp.Shown {
 	if !call.Decode(&r) {
 		return nil
 	}
-	return memories(r.Memories, "Nothing known of you yet", look)
+	return memories(r.Memories, "No memories about you yet", look)
 }
 
 func search(call toolsapp.Call, _ int, look theme.Theme) *toolsapp.Shown {

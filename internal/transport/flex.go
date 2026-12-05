@@ -1,6 +1,7 @@
 package transport
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -44,14 +45,15 @@ type Slower struct {
 
 // The request to send again after one asking for the slower tier failed, nil where the failure is none of the tier's: no room for it now
 // (429, 503, 529), what the refusal asks waited out once within FlexWait and the request sent again as it was, otherwise at the usual tier;
-// the tier not served for the model (400 naming it), at the usual tier at once. The status lines say so, naming the platform and the
-// model. An error only where the context ended while it waited
-func (s *Slower) Again(ctx context.Context, err error, request *provider.Request, platform, model string, fn provider.StreamFunc) (*provider.Request,
-	error) {
+// the tier not served for the model (400 naming it), at the usual tier at once, which known records so the next requests for the model
+// go at the usual tier. The status lines say so, naming the platform and the model. An error only where the context ended while it waited
+func (s *Slower) Again(ctx context.Context, err error, request *provider.Request, platform string, known *Model,
+	fn provider.StreamFunc) (*provider.Request, error) {
 	failure, ok := errors.AsType[*provider.APIError](err)
-	if !ok || s.usual || provider.AskedTier(request.Extra) != "flex" {
+	if !ok || s.usual || known.Facts.AskedTier(request.Extra) != "flex" {
 		return nil, nil
 	}
+	model := cmp.Or(known.Route().Model, "unknown-model")
 	text := strings.ToLower(failure.Code + " " + failure.Type + " " + failure.Message)
 	switch failure.StatusCode {
 	case http.StatusTooManyRequests, http.StatusServiceUnavailable, 529:
@@ -75,12 +77,13 @@ func (s *Slower) Again(ctx context.Context, err error, request *provider.Request
 		}
 		Say(fn, provider.EventStatus, fmt.Sprintf("%s does not serve %s at the flex tier, so this request goes at the usual tier and costs "+
 			"what it does.", platform, model))
+		known.Refuse(provider.TierRefusal("flex"), provider.RemedyDrop)
 	default:
 		return nil, nil
 	}
 	s.usual = true
 	usual := *request
-	usual.Extra = provider.WithoutTier(request.Extra)
+	usual.Extra = known.Facts.WithoutTier(request.Extra)
 	return &usual, nil
 }
 

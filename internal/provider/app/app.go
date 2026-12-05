@@ -43,7 +43,7 @@ const AccountOf = "account:"
 const AddOf = "add:"
 
 // Start of the argument of the model list that opens the limits of one model, the provider then the model after it, such as
-// limit:openrouter:anthropic/claude-sonnet-4
+// limit:openrouter:vendor/model-b
 const LimitOf = "limit:"
 
 type screens struct {
@@ -148,7 +148,7 @@ func (s screens) Screens(conn *connect.Client) []tui.Screen {
 		Group: tui.GroupModels,
 		Order: 40,
 		Title: "Model list",
-		Short: "Configure model catalogs and limits",
+		Short: "Configure model limits and sources",
 		Area:  modelsconfig.Key,
 		Pages: func(kit *tui.Kit, name string) []tui.Page { return limitPages(kit, service, name) },
 		Open: func(kit *tui.Kit, argument string) tea.Cmd {

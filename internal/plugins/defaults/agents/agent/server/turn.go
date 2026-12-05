@@ -501,12 +501,12 @@ func (a *Agent) turn(ctx context.Context, r *run, q queued) (err error) {
 				Tools:              definitions,
 				Temperature:        r.actingTemperature(),
 				MaxTokens:          cont.cap(r.outputCap(instance.Spec.DefaultMaxTokens)),
-				Reasoning:          provider.Reasoning{Effort: cont.effort(a.effort(r))},
+				Reasoning:          provider.ReasoningRequest{Effort: a.reasoningOf(ctx, settings, route, cont.effort(a.effort(r)))},
 				SessionID:          r.sessionID(),
 				CacheScope:         a.cacheScope(ctx, r),
 				StaticSystemPrefix: built.static,
 				WebSearch:          searching,
-				Extra:              a.requestFields(r, settings, instance, route, engine),
+				Extra:              a.requestFields(r, settings, route, engine),
 				Config:             settings,
 				Deadline:           deadline,
 				UserTurn:           personal,
@@ -524,6 +524,11 @@ func (a *Agent) turn(ctx context.Context, r *run, q queued) (err error) {
 			continue
 		}
 		if err != nil {
+			if ctx.Err() == nil && a.refuseToolImages(r, env.Aux, route, err, messages) {
+				a.anchor(r, nil)
+				step--
+				continue
+			}
 			if ctx.Err() != nil || engine == nil {
 				return err
 			}
@@ -571,7 +576,7 @@ func (a *Agent) turn(ctx context.Context, r *run, q queued) (err error) {
 		}
 		if len(reply.GetToolCalls()) > 0 {
 			reply.ToolCalls = capDelegations(deduplicate(reply.GetToolCalls()), maxChildren(settings))
-			vetting, results, reason := a.vet(r, env, reply, history, byName, response.FinishReason, &strike)
+			vetting, results, reason := a.vet(r, env, reply, history, byName, response.FinishReason, route.Mode, &strike)
 			switch vetting {
 			case again:
 				r.restart()
@@ -755,7 +760,7 @@ func (a *Agent) ask(ctx context.Context, r *run, settings *config.Config, instan
 		if ctx.Err() != nil {
 			return nil, route, err
 		}
-		if !reasoned && a.refuseReasoning(r, route, err) {
+		if !reasoned && a.refuseReasoning(r, settings, route, err) {
 			reasoned = true
 			// The request asked again carries the effort the route takes
 			a.recordRoute(ctx, r, settings, instance, route)
@@ -890,7 +895,7 @@ func (a *Agent) complete(ctx context.Context, r *run, client provider.Client, sp
 			return nil, false, err
 		}
 		// A kind with a schedule of its own for this refusal, such as an overload it reports, waits as it says
-		retry := spec.Retry(route, request.Model, failure, attempt+1, retryWait(failure, attempt), retries)
+		retry := spec.Retry(route, a.facts(ctx, settings, route), failure, attempt+1, retryWait(failure, attempt), retries)
 		var resets time.Time
 		limited := failure.Kind == provider.ErrRateLimit
 		if limited && failure.RetryAfter > 0 {
@@ -982,8 +987,8 @@ func (a *Agent) summarize(ctx context.Context, r *run, store sessions.Store, set
 			}
 			return &provider.Request{Model: route.Model, Messages: append(noted(built.messages(route, primary), history), messages...), Tools: offer,
 				Temperature: r.actingTemperature(), MaxTokens: r.outputCap(instance.Spec.DefaultMaxTokens),
-				Reasoning: provider.Reasoning{Effort: a.effort(r)}, SessionID: r.sessionID(), CacheScope: a.cacheScope(ctx, r),
-				StaticSystemPrefix: built.static, WebSearch: searching, Extra: a.requestFields(r, settings, instance, route, engine), Config: settings,
+				Reasoning: provider.ReasoningRequest{Effort: a.reasoningOf(ctx, settings, route, a.effort(r))}, SessionID: r.sessionID(), CacheScope: a.cacheScope(ctx, r),
+				StaticSystemPrefix: built.static, WebSearch: searching, Extra: a.requestFields(r, settings, route, engine), Config: settings,
 				Deadline: deadline, Source: surfaceOf(session), Session: a.hosting(r, env, store)}
 		})
 		if err != nil {

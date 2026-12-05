@@ -1599,9 +1599,9 @@ func without(notes []string, sent tea.Cmd) tea.Cmd {
 	case 0:
 		return sent
 	case 1:
-		return tea.Batch(wm.Notify(notes[0]+" "+lang.T("The message went without it."), wm.Warn), sent)
+		return tea.Batch(wm.Notify(notes[0]+" "+lang.T("Sent the message without this attachment."), wm.Warn), sent)
 	}
-	return tea.Batch(wm.Notify(strings.Join(notes, " ")+" "+lang.T("The message went without them."), wm.Warn), sent)
+	return tea.Batch(wm.Notify(strings.Join(notes, " ")+" "+lang.T("Sent the message without these attachments."), wm.Warn), sent)
 }
 
 var imageTypes = map[string]string{".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif", ".webp": "image/webp"}
@@ -1610,12 +1610,12 @@ var imageTypes = map[string]string{".png": "image/png", ".jpg": "image/jpeg", ".
 func (c *Composer) attach(path string) tea.Cmd {
 	path = strings.TrimSpace(path)
 	if path == "" {
-		return wm.Notify(lang.T("That is not a file path."), wm.Warn)
+		return wm.Notify(lang.T("Enter a file path."), wm.Warn)
 	}
 	path = fsx.ExpandHome(path)
 	media, ok := imageTypes[strings.ToLower(filepath.Ext(filepath.Clean(path)))]
 	if !ok {
-		return wm.Notify(lang.T("Only PNG, JPEG, GIF and WebP images can be attached."), wm.Warn)
+		return wm.Notify(lang.T("Choose a PNG, JPEG, GIF or WebP image."), wm.Warn)
 	}
 	base, name, session := c.base(), filepath.Base(path), c.SessionID
 	c.reading = append(c.reading, name)
@@ -1644,11 +1644,11 @@ func (c *Composer) attach(path string) tea.Cmd {
 			}
 			switch {
 			case errors.Is(err, fs.ErrNotExist):
-				return wm.Notify(lang.T("There is no file at %s.", path), wm.Error)
+				return wm.Notify(lang.T("File not found: %s.", path), wm.Error)
 			case errors.Is(err, fs.ErrPermission):
-				return wm.Notify(lang.T("You are not allowed to read %s.", path), wm.Error)
+				return wm.Notify(lang.T("Permission denied: %s.", path), wm.Error)
 			case err != nil:
-				return wm.Notify(lang.T("The file %s could not be read.", path), wm.Error)
+				return wm.Notify(lang.T("Could not read %s.", path), wm.Error)
 			}
 			c.attachments = append(c.attachments, attachment{Path: path, Media: media, Data: data})
 			return tea.Batch(c.persist(), wm.Notify(lang.T("Attached %s, %s.", filepath.Base(path), lang.Window().Size(float64(len(data)))),

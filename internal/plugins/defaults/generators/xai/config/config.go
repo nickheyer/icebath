@@ -11,7 +11,7 @@ const (
 	VideoModel = VideoKey + ".model"
 )
 
-// Settings of xAI's storage of what it makes, below the image or video key
+// Storage setting keys, below the image or video key
 const (
 	StorageEnabled = ".storage.enabled"
 	StoragePublic  = ".storage.public_url"
@@ -19,9 +19,3 @@ const (
 )
 
 const Name = "xai"
-
-// Default models of images and of videos made from text.
-const (
-	DefaultImageModel = "grok-imagine-image"
-	DefaultVideoModel = "grok-imagine-video"
-)

@@ -111,7 +111,7 @@ models:
     # limits of the main one
     acme:
       _default:
-        model_family: ${ACME_FAMILY} # read from the environment
+        supports_tools: true # set by hand
     other:
       _default:
         context_window: 1000
@@ -131,7 +131,6 @@ func TestRenamesKeepTheFile(t *testing.T) {
 	cfg, p, path := naming(t)
 	t.Setenv("ACME_HOST", "acme.example")
 	t.Setenv("ACME_WORK_KEY", "a-work-key-of-some-length")
-	t.Setenv("ACME_FAMILY", "claude-sonnet")
 	ctx := context.Background()
 	before := filed(t, cfg, path, named)
 	// The provider takes the key its title makes in place, and every table and setting that named it follows it in place
@@ -162,7 +161,7 @@ func TestRenamesKeepTheFile(t *testing.T) {
 		t.Fatalf("the renamed provider reads %+v", instance)
 	case instance.AccountTitle("house") != "House":
 		t.Fatalf("the renamed account is shown as %q", instance.AccountTitle("house"))
-	case cfg.GetString("models.overrides.work._default.model_family") != "claude-sonnet":
+	case !cfg.GetBool("models.overrides.work._default.supports_tools"):
 		t.Fatalf("the limits carried over read %v", cfg.Get("models.overrides.work"))
 	}
 	// A title that makes the key the provider has changes the title alone
@@ -224,7 +223,7 @@ func TestRenameCarriesDottedModels(t *testing.T) {
 
 func TestPutBackAsWritten(t *testing.T) {
 	address := provider.Written{As: "https://${HOST}/v1/", Read: "https://h.test/v1/"}
-	model := provider.Written{As: "${MODEL}", Read: "gpt-4"}
+	model := provider.Written{As: "${MODEL}", Read: "model-a"}
 	for _, each := range []struct {
 		written    provider.Written
 		text, want string
@@ -235,8 +234,8 @@ func TestPutBackAsWritten(t *testing.T) {
 		{address, "https://h.test/v1?key=1", "https://${HOST}/v1?key=1"},
 		{address, "https://h.test/v10", "https://h.test/v10"},
 		{address, "https://other.test/v1", "https://other.test/v1"},
-		{model, "gpt-4", "${MODEL}"},
-		{model, "gpt-4o", "gpt-4o"},
+		{model, "model-a", "${MODEL}"},
+		{model, "model-ab", "model-ab"},
 		{provider.Written{As: "a", Read: "a"}, "a", "a"},
 		{provider.Written{}, "anything", "anything"},
 	} {
@@ -260,7 +259,7 @@ func TestShownAsWritten(t *testing.T) {
 		t.Fatal("no provider")
 	}
 	// Read for use, every reference is its variable
-	if instance.Spec.BaseURL != "https://acme.example/v1" || instance.Spec.DefaultModel != "a2" || !slices.Equal(instance.Models, []string{"a1", "a2"}) {
+	if instance.Spec.BaseURL != "https://acme.example/v1" || instance.Model.Read != "a2" || !slices.Equal(instance.Models, []string{"a1", "a2"}) {
 		t.Fatalf("read for use: %+v", instance)
 	}
 	// Shown, every reference is as written, and an address made from the provider's keeps it too
@@ -273,8 +272,8 @@ func TestShownAsWritten(t *testing.T) {
 		t.Fatalf("the address is shown as %q", instance.Address.Put(instance.Spec.BaseURL))
 	case instance.Address.Put(instance.Spec.BaseURL+"/models") != "https://${ACME_HOST}/v1/models":
 		t.Fatalf("its listing is shown as %q", instance.Address.Put(instance.Spec.BaseURL+"/models"))
-	case instance.Model.Put(instance.Spec.DefaultModel) != "${ACME_MODEL}":
-		t.Fatalf("the default model is shown as %q", instance.Model.Put(instance.Spec.DefaultModel))
+	case instance.Model.Put(instance.Model.Read) != "${ACME_MODEL}":
+		t.Fatalf("the default model is shown as %q", instance.Model.Put(instance.Model.Read))
 	case !slices.Equal(instance.Listed, []string{"a1", "${ACME_MODEL}"}):
 		t.Fatalf("the models are shown as %v", instance.Listed)
 	}

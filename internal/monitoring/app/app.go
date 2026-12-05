@@ -285,9 +285,9 @@ func (p *page) test() tea.Cmd {
 			return tea.Batch(p.hub.Fail(strings.Join(failed, " ")), p.load())
 		}
 		if len(went) == 0 {
-			return tea.Batch(p.hub.Fail("The settings leave every signal out, so nothing was sent."), p.load())
+			return tea.Batch(p.hub.Fail("No signals were sent. Enable at least one signal in Collector export, then try again."), p.load())
 		}
-		return tea.Batch(p.hub.Done("The collector took the test: "+strs.And(went)+"."), p.load())
+		return tea.Batch(p.hub.Done("The collector accepted the test signals: "+strs.And(went)+"."), p.load())
 	})
 }
 

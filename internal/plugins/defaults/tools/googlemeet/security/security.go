@@ -38,7 +38,7 @@ func announce(_ context.Context, cfg *config.Config) ([]security.Finding, error)
 			if err := cfg.Set(meetconfig.Announce, true); err != nil {
 				return "", err
 			}
-			return "The bot says in the call's chat who it is as it is let in, from now on.", nil
+			return "The bot will introduce itself in the chat when it joins a call.", nil
 		}}}, nil
 }
 
@@ -48,8 +48,8 @@ func chats(_ context.Context, cfg *config.Config) ([]security.Finding, error) {
 		return nil, nil
 	}
 	return []security.Finding{{Severity: security.Low, Title: "People in chat apps send the Google Meet bot into calls",
-		About: "Whoever a chat app lets run /meet can have the bot join a call under this profile, speak there and read what was said in " +
-			"it, its signed-in Google account too.",
+		About: "Anyone allowed to run /meet in a chat app can send this profile's bot into a call, have it speak and read the transcript. " +
+			"If the bot is signed in to Google, it joins under that account.",
 		Fix:     "Limit who can run /meet in each chat app's access settings, or turn off From chat apps under Google Meet.",
 		Repairs: "Turns off From chat apps under Google Meet.", Repair: func(context.Context) (string, error) {
 			if err := cfg.Set(meetconfig.FromChats, false); err != nil {
@@ -66,7 +66,7 @@ func signin(_ context.Context, cfg *config.Config) ([]security.Finding, error) {
 		return nil, nil
 	}
 	return []security.Finding{{Severity: security.Low, Title: "The Google Meet bot's browser is signed in to Google",
-		About: "The bot joins calls as that Google account, and its browser profile, kept in the profile's folder, holds a sign-in that " +
-			"reaches the account's mail, files and calendar.",
+		About: "The bot joins calls using this Google account. Its browser stores the sign-in in the profile folder and can access " +
+			"the account's mail, files and calendar.",
 		Fix: "Sign the bot in to a dedicated Google account. /meet signout forgets the sign-in."}}, nil
 }

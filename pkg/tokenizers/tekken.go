@@ -9,24 +9,21 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/tokenizers/tiktoken"
 )
 
-// The special tokens of tekken files of version 7 and before, which name none of their own, as mistral-common's Tekkenizer lists them
-var tekkenSpecials = []string{"<unk>", "<s>", "</s>", "[INST]", "[/INST]", "[AVAILABLE_TOOLS]", "[/AVAILABLE_TOOLS]", "[TOOL_RESULTS]",
-	"[/TOOL_RESULTS]", "[TOOL_CALLS]", "[IMG]", "<pad>", "[IMG_BREAK]", "[IMG_END]", "[PREFIX]", "[MIDDLE]", "[SUFFIX]", "[SYSTEM_PROMPT]",
-	"[/SYSTEM_PROMPT]", "[TOOL_CONTENT]"}
-
-// Mistral's tiktoken based tokenizer: ids below the number of special tokens are special tokens, every other id a rank of the vocabulary
-// moved past them
+// A tekken.json tokenizer: ids below the number of special tokens are special tokens, and every other id is a vocabulary rank moved past
+// them
 type tekken struct {
 	enc      *tiktoken.Encoding
 	shift    int
 	specials []string
 	byText   map[string]int
 	matcher  *matcher
-	bos      bool
-	eos      bool
+	before   []int
+	after    []int
+	role     map[string]string
 }
 
-// The tokenizer of a tekken.json, a start token put before a sequence when framed, as Mistral's models take one
+// Tekken returns a tekken.json file's tokenizer. The special tokens are the file's listed tokens. A file without a list states only their
+// number, so they are read as numbered placeholders. Nothing is put around a sequence.
 func Tekken(data []byte) (Tokenizer, error) {
 	var doc struct {
 		Config struct {
@@ -52,7 +49,7 @@ func Tekken(data []byte) (Tokenizer, error) {
 	if size > len(doc.Vocab)+special {
 		return nil, fmt.Errorf("tokenizers: tekken.json states %d ids, more than its %d tokens and %d special tokens", size, len(doc.Vocab), special)
 	}
-	names := tekkenSpecials
+	var names []string
 	if doc.SpecialTokens != nil {
 		names = make([]string, len(doc.SpecialTokens))
 		for i, s := range doc.SpecialTokens {
@@ -65,7 +62,7 @@ func Tekken(data []byte) (Tokenizer, error) {
 	if len(names) > special {
 		return nil, fmt.Errorf("tokenizers: tekken.json names %d special tokens of %d", len(names), special)
 	}
-	t := &tekken{shift: special, byText: map[string]int{}, matcher: newMatcher(), bos: true}
+	t := &tekken{shift: special, byText: map[string]int{}, matcher: newMatcher(), role: map[string]string{}}
 	for i := range special {
 		name := fmt.Sprintf("<SPECIAL_%d>", i)
 		if i < len(names) {
@@ -105,13 +102,9 @@ func loadTekken(src Source, cfg *settings) (Tokenizer, error) {
 		return nil, err
 	}
 	k := t.(*tekken)
-	if cfg.addBOS != nil {
-		k.bos = *cfg.addBOS
-	}
-	if cfg.addEOS != nil {
-		k.eos = *cfg.addEOS
-	}
-	return k, nil
+	k.role = cfg.roles()
+	k.before, k.after, err = cfg.frame(k.ID)
+	return k, err
 }
 
 func (t *tekken) Encode(s string, opts Options) (*Encoding, error) {
@@ -120,8 +113,10 @@ func (t *tekken) Encode(s string, opts Options) (*Encoding, error) {
 	add := func(id int, at [2]int, special bool) {
 		out.IDs, out.Offsets, out.Special = append(out.IDs, id), append(out.Offsets, at), append(out.Special, special)
 	}
-	if opts.Frame && t.bos {
-		add(t.byText["<s>"], [2]int{0, 0}, true)
+	if opts.Frame {
+		for _, id := range t.before {
+			add(id, [2]int{0, 0}, true)
+		}
 	}
 	pieces := []piece{{text: newText(s)}}
 	if opts.Specials {
@@ -138,8 +133,10 @@ func (t *tekken) Encode(s string, opts Options) (*Encoding, error) {
 			add(id+t.shift, [2]int{at.a + spans[i][0], at.a + spans[i][1]}, false)
 		}
 	}
-	if opts.Frame && t.eos {
-		add(t.byText["</s>"], [2]int{len(s), len(s)}, true)
+	if opts.Frame {
+		for _, id := range t.after {
+			add(id, [2]int{len(s), len(s)}, true)
+		}
 	}
 	out.TypeIDs = make([]int, len(out.IDs))
 	return out, nil
@@ -191,6 +188,4 @@ func (t *tekken) Token(id int) (string, bool) {
 
 func (t *tekken) Size() int { return t.enc.Size() + t.shift }
 
-func (t *tekken) Roles() map[string]string {
-	return map[string]string{"bos": "<s>", "eos": "</s>", "unk": "<unk>", "pad": "<pad>"}
-}
+func (t *tekken) Roles() map[string]string { return t.role }

@@ -25,7 +25,7 @@ func (k kept) Keepings(*config.Config) []packages.Keeping {
 	for _, held := range k.tokenizers.Kept() {
 		about := "The tokenizer for " + held.Title() + " models, which counts their tokens exactly."
 		if held.Encoding {
-			about = "The tiktoken encoding " + held.Title() + " of OpenAI's models, which counts their tokens exactly."
+			about = "The tiktoken encoding " + held.Title() + ", which counts tokens exactly for models that use it."
 		}
 		out = append(out, packages.Keeping{Name: "tokenizer:" + held.Title(), Title: "Tokenizer " + held.Title(), About: about,
 			Feature: "Tokenizers", Size: held.Size,

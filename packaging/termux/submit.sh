@@ -164,7 +164,7 @@ else
 
 Recipe kept with icebath in packaging/termux of $GITHUB_SERVER_URL/$GITHUB_REPOSITORY.
 
-Assisted-by: Claude"
+Assisted-by: AI coding agent"
     call POST "/repos/$fork/git/commits" "$(jq -n --arg m "$message" --arg t "$made" --arg p "$head" '{message: $m, tree: $t, parents: [$p]}')"
     [ "$code" = 201 ] || refuse POST "/repos/$fork/git/commits"
     commit=$(jq -r '.sha' "$body")

@@ -45,7 +45,7 @@ func (o *ops) staleBlock(raw, resolved string) string {
 		"conversation copy must not overwrite the current disk content."
 }
 
-// Refusal of write_file a stale guard gave, which stale_write_blocked tells apart from a failure of the write
+// staleRefusal returns a stale guard's write_file refusal, which stale_write_blocked distinguishes from a write failure.
 func staleRefusal(raw, reason, resolved string) string {
 	return result(struct {
 		Error        string `json:"error"`
@@ -81,8 +81,8 @@ func (o *ops) editWarnings(raws []string, resolved map[string]string) []string {
 	return warnings
 }
 
-// Bookkeeping after an edit landed: the mtime of each path noted, so the session's own edits never look stale, and the session recorded as
-// each path's last writer
+// edited records a landed edit: each path's mtime, so the session's own edits never look stale, and the session as each path's last
+// writer.
 func (o *ops) edited(raws []string, resolved map[string]string) {
 	m := o.r.memory
 	for _, raw := range raws {
@@ -204,8 +204,8 @@ func (o *ops) write(raw, content string, crossProfile bool) string {
 	return result(written)
 }
 
-// Text of a file on this machine before a write replaces it, which the user is shown the change against. Empty for a new file, one not on
-// this machine, or one that can't be read as text
+// before returns a local file's text before a write replaces it, as the baseline for the user's change view. A new file, a remote file,
+// or a file that can't be read as text returns an empty string.
 func (o *ops) before(resolved string) string {
 	if !o.host {
 		return ""
@@ -217,7 +217,7 @@ func (o *ops) before(resolved string) string {
 	return strings.ReplaceAll(strings.TrimPrefix(string(data), "\ufeff"), "\r\n", "\n")
 }
 
-// Kind of a JSON value as a refusal names it
+// kind returns a JSON value's kind for a refusal message.
 func kind(v any) string {
 	switch v.(type) {
 	case nil:

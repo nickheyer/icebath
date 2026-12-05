@@ -1,74 +1,21 @@
 package provider
 
-import (
-	"regexp"
-	"slices"
-	"strconv"
-	"strings"
+import "github.com/nickheyer/icebath/v2/internal/provider"
 
-	"github.com/nickheyer/icebath/v2/internal/provider"
-)
-
-// GLM 5.3 spellings and efforts. GLM 5.2's are the host's, which take 5.3 too
-var (
-	glm53Tokens    = []string{"glm-5.3", "glm-5-3", "glm-5p3"}
-	glm53Efforts   = []string{"low", "medium", "high", "max"}
-	glm53Overrides = map[string]string{"xhigh": "max"}
-	glm52Tokens    = slices.Concat(provider.GLM52Tokens, glm53Tokens)
-)
-
-var glmVersion = regexp.MustCompile(`^glm-(\d+)(?:\.(\d+))?`)
-
-// Whether a GLM model thinks: 4.5 and later
-func thinks(model string) bool {
-	m := glmVersion.FindStringSubmatch(strings.ToLower(strings.TrimSpace(model)))
-	if m == nil {
-		return false
-	}
-	major, _ := strconv.Atoi(m[1])
-	minor, _ := strconv.Atoi(m[2])
-	return major > 4 || major == 4 && minor >= 5
-}
-
-// Effort on the GLM 5.2 or 5.3 vocabulary, an effort below them taken up to their floor. Empty unasked or off
-func effort(ask provider.Ask, model string) string {
-	requested := ask.Requested()
-	if requested == "" || requested == "none" {
-		return ""
-	}
-	efforts, overrides, floor := provider.GLM52Efforts, provider.GLM52Overrides, "high"
-	if provider.Contains(strings.ToLower(strings.TrimSpace(model)), glm53Tokens...) {
-		efforts, overrides, floor = glm53Efforts, glm53Overrides, "low"
-	}
-	if clamped := provider.ClampEffort(requested, efforts, overrides); slices.Contains(efforts, clamped) {
-		return clamped
-	}
-	return floor
-}
-
-// Thinking toggle in the body, keeping replayed reasoning, plus GLM 5.2's own effort. GLM 5.3 never takes thinking off
+// shape returns Z.AI's thinking switch for the ask, keeping replayed reasoning, with reasoning_effort when a source states the efforts the
+// model takes. Nothing is sent when the request asks nothing, when a source says the model does not reason, or when it can't turn reasoning
+// off and the ask turns it off. A field the provider refused for the model is changed the way the refusal said.
 func shape(call *provider.Call) (map[string]any, map[string]any) {
-	model := strings.ToLower(strings.TrimSpace(call.Model))
-	is52 := provider.Contains(model, glm52Tokens...)
-	if !thinks(model) && !is52 {
+	reasoned := call.Facts.Reasoned(call.Ask, provider.ToggleFields)
+	if !reasoned.Send {
 		return nil, nil
 	}
-	extra, top := map[string]any{}, map[string]any{}
-	if call.Ask.Set {
-		enabled := !call.Ask.Off
-		if !enabled && provider.Contains(model, glm53Tokens...) {
-			enabled = true
-			top["reasoning_effort"] = "low"
-		}
-		extra["thinking"] = map[string]any{"type": "disabled"}
-		if enabled {
-			extra["thinking"] = map[string]any{"type": "enabled", "clear_thinking": false}
-		}
+	if reasoned.Off {
+		return call.Facts.ApplyRefused(map[string]any{provider.FieldThinking: map[string]any{"type": "disabled"}}), nil
 	}
-	if is52 {
-		if level := effort(call.Ask, model); level != "" {
-			top["reasoning_effort"] = level
-		}
+	extra := call.Facts.ApplyRefused(map[string]any{provider.FieldThinking: map[string]any{"type": "enabled", "clear_thinking": false}})
+	if reasoned.Effort == "" || len(call.Facts.EffortsFor(provider.FieldReasoningEffort)) == 0 {
+		return extra, nil
 	}
-	return extra, top
+	return extra, call.Facts.ApplyRefused(map[string]any{provider.FieldReasoningEffort: reasoned.Effort})
 }

@@ -34,6 +34,8 @@ const (
 	AgentServiceLiveProcedure = "/icebath.plugins.agent.v1.AgentService/Live"
 	// AgentServiceShutProcedure is the procedure name of the AgentService's Shut RPC.
 	AgentServiceShutProcedure = "/icebath.plugins.agent.v1.AgentService/Shut"
+	// AgentServiceEndProcedure is the procedure name of the AgentService's End RPC.
+	AgentServiceEndProcedure = "/icebath.plugins.agent.v1.AgentService/End"
 	// AgentServiceEditProcedure is the procedure name of the AgentService's Edit RPC.
 	AgentServiceEditProcedure = "/icebath.plugins.agent.v1.AgentService/Edit"
 	// AgentServiceApproveProcedure is the procedure name of the AgentService's Approve RPC.
@@ -158,6 +160,13 @@ var (
 			StreamType: connect.StreamTypeUnary,
 			Schema:     v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("Shut"),
 			Procedure:  AgentServiceShutProcedure,
+		}
+	})
+	agentServiceEndSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("End"),
+			Procedure:  AgentServiceEndProcedure,
 		}
 	})
 	agentServiceEditSpec = sync.OnceValue(func() connect.Spec {
@@ -479,6 +488,9 @@ type AgentServiceClient interface {
 	Live(context.Context, *v1.LiveRequest) (*v1.LiveResponse, error)
 	// Stops running a session here, stopping its turn. It stays stored
 	Shut(context.Context, *v1.ShutRequest) (*v1.ShutResponse, error)
+	// Ends a session now because its window starts a new session: its reply is stopped, it is no longer run here, its store marks it ended,
+	// and its hooks hear of the end. It stays stored. The session that takes its place names it in the left field of its first message
+	End(context.Context, *v1.EndRequest) (*v1.EndResponse, error)
 	// Takes back a message the user sent and everything after it, then sends the text in its place
 	Edit(context.Context, *v1.EditRequest) (*v1.EditResponse, error)
 	// Answers an approval prompt of the session yes, once, for the session or always
@@ -621,6 +633,9 @@ type AgentServiceHandler interface {
 	Live(context.Context, *v1.LiveRequest) (*v1.LiveResponse, error)
 	// Stops running a session here, stopping its turn. It stays stored
 	Shut(context.Context, *v1.ShutRequest) (*v1.ShutResponse, error)
+	// Ends a session now because its window starts a new session: its reply is stopped, it is no longer run here, its store marks it ended,
+	// and its hooks hear of the end. It stays stored. The session that takes its place names it in the left field of its first message
+	End(context.Context, *v1.EndRequest) (*v1.EndResponse, error)
 	// Takes back a message the user sent and everything after it, then sends the text in its place
 	Edit(context.Context, *v1.EditRequest) (*v1.EditResponse, error)
 	// Answers an approval prompt of the session yes, once, for the session or always
@@ -718,6 +733,7 @@ func RegisterAgentServiceHandler(server *connect.Server, svc AgentServiceHandler
 		connect.Method{Spec: agentServiceWatchSpec(), Handler: adapter.watch},
 		connect.Method{Spec: agentServiceLiveSpec(), Handler: adapter.live},
 		connect.Method{Spec: agentServiceShutSpec(), Handler: adapter.shut},
+		connect.Method{Spec: agentServiceEndSpec(), Handler: adapter.end},
 		connect.Method{Spec: agentServiceEditSpec(), Handler: adapter.edit},
 		connect.Method{Spec: agentServiceApproveSpec(), Handler: adapter.approve},
 		connect.Method{Spec: agentServiceDenySpec(), Handler: adapter.deny},
@@ -816,6 +832,10 @@ func (UnimplementedAgentServiceHandler) Live(context.Context, *v1.LiveRequest) (
 
 func (UnimplementedAgentServiceHandler) Shut(context.Context, *v1.ShutRequest) (*v1.ShutResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.agent.v1.AgentService.Shut is not implemented")
+}
+
+func (UnimplementedAgentServiceHandler) End(context.Context, *v1.EndRequest) (*v1.EndResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.agent.v1.AgentService.End is not implemented")
 }
 
 func (UnimplementedAgentServiceHandler) Edit(context.Context, *v1.EditRequest) (*v1.EditResponse, error) {
@@ -1033,6 +1053,14 @@ func (c *agentServiceClient) Live(ctx context.Context, req *v1.LiveRequest) (*v1
 func (c *agentServiceClient) Shut(ctx context.Context, req *v1.ShutRequest) (*v1.ShutResponse, error) {
 	var res v1.ShutResponse
 	if err := c.client.CallUnary(ctx, agentServiceShutSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *agentServiceClient) End(ctx context.Context, req *v1.EndRequest) (*v1.EndResponse, error) {
+	var res v1.EndResponse
+	if err := c.client.CallUnary(ctx, agentServiceEndSpec(), req, &res); err != nil {
 		return nil, err
 	}
 	return &res, nil
@@ -1442,6 +1470,18 @@ func (h agentServiceHandler) shut(ctx context.Context, _ connect.Spec, stream co
 		return err
 	}
 	res, err := h.svc.Shut(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h agentServiceHandler) end(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.EndRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.End(ctx, &req)
 	if err != nil {
 		return err
 	}

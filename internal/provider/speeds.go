@@ -21,7 +21,8 @@ const (
 const (
 	// How long the window of automatic and first reply speed stays open while no setting says
 	FastLength = time.Minute
-	// How long a model whose provider refused the faster tier for an account is not asked for it again on that account
+	// How long a model whose provider refused the faster tier for want of room is not asked for it again on that account: the until
+	// remedy of the tier's refusal, Until(time.Now().Add(FastAgain)), kept with what the provider taught of the model
 	FastAgain = time.Hour
 )
 
@@ -32,7 +33,7 @@ var NormalSpeed = config.Option{Value: SpeedNormal, Title: "Normal", About: "The
 var requestSpeeds = []config.Option{
 	{Value: SpeedSlow, Title: "Slow", About: "Cheaper and slower, for work that can wait"},
 	{Value: SpeedFast, Title: "Fast", About: "Priority processing, or the fast mode, where the model has it"},
-	{Value: SpeedUltrafast, Title: "Ultrafast", About: "OpenAI's fastest tier, for the models that have it"},
+	{Value: SpeedUltrafast, Title: "Ultrafast", About: "The provider's fastest tier, for the models that have it"},
 }
 
 // Every speed of a session's Speed setting, normal first

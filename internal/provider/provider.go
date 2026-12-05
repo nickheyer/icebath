@@ -60,22 +60,25 @@ type Spec struct {
 	Auth       AuthKind
 	KeyEnv     []string
 	Aliases    []string
-	// Model a provider of the kind starts with
-	DefaultModel               string
-	FallbackModels             []string
-	Headers                    map[string]string
-	Local                      bool
-	Aggregator                 bool
-	Hidden                     bool
-	Vision                     bool
-	VisionToolMessages         bool
-	OmitTemperature            bool
+	Headers    map[string]string
+	Local      bool
+	Aggregator bool
+	Hidden     bool
+	Vision     bool
+	// VisionToolMessages reports whether the kind's API takes pictures inside tool results.
+	VisionToolMessages bool
+	// OmitTemperature sends no temperature with any request of the kind.
+	OmitTemperature bool
+	// DefaultMaxTokens is the output cap a request that asks none is sent with, 0 for none.
 	DefaultMaxTokens           int
 	UnsupportedResponseFormats []string
-	ModelsDevID                string
-	Hostnames                  []string
-	PerModelMode               func(model string) APIMode
-	AmbientCredentials         bool
+	// ModelsDevID is the provider of the models.dev registry whose rows describe the kind's models.
+	ModelsDevID string
+	// Encoding is a tiktoken encoding name that the kind declares for all its models, such as an encoding that every model it serves
+	// counts with. It is empty when the kind declares none.
+	Encoding           string
+	Hostnames          []string
+	AmbientCredentials bool
 
 	// Settings each provider of the kind keeps besides its title, base URL, default model and models, keyed by their names below it
 	Settings []config.Setting
@@ -88,8 +91,7 @@ type Spec struct {
 	// depends on more of them
 	Resolve func(spec Spec, settings config.View) Spec
 	// Route of a request once its credential and model are known, for a kind whose API or address depends on them, such as the coding
-	// endpoint a Kimi coding key belongs to or the Bedrock API a model is served on. With the provider's settings, whose API setting, when
-	// set, is the user's choice of API
+	// endpoint a coding plan's key belongs to. With the provider's settings, whose API setting, when set, is the user's choice of API
 	Route func(route Route, settings config.View) Route
 	// Taken before any other kind when nothing names a provider and its credential is found, as an OpenRouter key is
 	AutoFirst bool
@@ -105,18 +107,14 @@ type Spec struct {
 	ProcessArgs                []string
 	ProcessCommandEnvVars      []string
 	ProcessArgsEnvVar          string
-	// Short names of models the kind takes for the model each names, such as an extension's provider declares
-	ModelAliases              map[string]string
-	Hostname                  string
+	Hostname                   string
+	// FixedTemperature is the one temperature every request of the kind is sent with, nil for the one asked.
 	FixedTemperature          *float64
-	DefaultAuxModel           string
-	ModelCapabilities         map[string]map[string]any
 	AccountCard               map[string]string
 	MetadataHostnames         []string
 	MessageCarrierOpaque      string
 	MessageCarrierText        string
 	ReplaysToolCallSignatures bool
-	StaticModels              []string
 	Extra                     map[string]any
 
 	ResponsesDropReplayItemIDs       bool
@@ -126,38 +124,25 @@ type Spec struct {
 	ResponsesNoNativeCompaction      bool
 	ResponsesReasoningFromProfile    bool
 
-	// The models.dev registry describes the kind's models better than its curated list, which then is only what the catalog offers when
-	// the registry can't be read
-	ModelsDevPreferred bool
-	// Models it lists lead the catalog, the curated ones after them
-	LiveFirst bool
-	// Rows shaped as the models.dev registry's for models it has not indexed yet, by model id
-	ModelMetadata map[string]map[string]any
-	// Models whose ids are marked -vision take images though the registry doesn't know them
-	VisionMarked bool
 	// Its models listing states each model's context window, which is read before anything else knows it
 	ListsContext bool
 	// Its windows change with what it serves, so a window found is asked for again rather than kept
 	ProbeAlways bool
-	// Ids it still lists but no longer serves, left out of its catalog
-	Delisted []string
-	// Model a route of the kind lands on when none is picked and the online catalog names none
-	CatalogDefault string
-	// Context window the kind knows a model has on an endpoint, 0 when it doesn't. Trusted before any probe
-	ContextLength func(model, baseURL string) int
-	// StartShare returns the context window share at which sessions on the kind's model are summarized in place of the profile's Start at,
-	// given the model's window here. It returns false when the model follows the setting.
-	StartShare func(model string, window int) (StartShare, bool)
-	// Published prices of the kind's models by id
-	Prices map[string]Price
-	// Prices of the requests a tier other than the standard one served, by the tier as the reply names it and then by model id
-	TierPrices map[string]map[string]Price
 	// Share of a model's standard price a request a tier served costs, by the tier as the reply names it, for a vendor that prices its
 	// tiers as one share of every model's price rather than model by model, such as a decimal 0.5 for half
 	TierShares map[string]string
-	// Share of the published prices the requests of one provider of the kind bill at, as its settings say, such as a Foundry deployment in
-	// a data zone at 1.1; empty for the published prices. nil for a kind whose prices are the same for every provider
-	Billed func(settings config.View, model string) string
+	// Share of the published prices the requests of one provider of the kind bill at, as its settings say, such as a deployment in a data
+	// zone at 1.1, given what is known of the model; empty for the published prices. nil for a kind whose prices are the same for every
+	// provider
+	Billed func(settings config.View, facts Facts) string
+	// Adjust changes a model's facts for one provider's settings, such as a larger window that a setting of the kind asks the provider for.
+	// It is nil when no setting of the kind changes a fact.
+	Adjust func(settings config.View, facts *Facts)
+	// PriceSource returns the prices of the route's model from a price list the kind publishes outside its models listing, such as a
+	// cloud's public retail price list: the standard price and the price at each speed or service tier, by the tier's name. The pricing
+	// code asks it when neither the listing nor the models.dev registry states a price. ok is false when the list names no price for the
+	// model. nil for a kind with no such list
+	PriceSource func(ctx context.Context, cfg *config.Config, route Route, facts Facts) (standard Price, tiers map[string]Price, ok bool)
 	// Domain of a first party API billed per token at the list prices models.dev keeps, for requests sent to it over https
 	ListPrices string
 	// Requests are covered by a subscription rather than billed
@@ -185,32 +170,24 @@ type Spec struct {
 	// Output cap a request is sent with, given the one it asks for or 0; 0 sends none. Without the hook a request asking none takes the
 	// kind's DefaultMaxTokens
 	OutputCap func(call *Call, requested int) int
-	// Field the output cap goes in at the address, empty for the wire's own choice
-	OutputField func(baseURL, model string) string
 	// Headers of one request, over the route's
 	RequestHeaders func(call *Call) map[string]string
 	// Readies what answers the request before it goes out, such as a server of this computer started and the model loaded, telling the
 	// person how it goes through emit. The route to send it on, which may name another address or key. The settings are the session's. A
 	// failure is the request's, said in words a user reads. Called by the transport host for the clients of every API. nil readies nothing
 	Prepare func(ctx context.Context, cfg *config.Config, route Route, request *Request, emit StreamFunc) (Route, error)
-	// Efforts the kind's model takes, false when the kind declares none
-	Efforts func(ctx context.Context, model string) ([]string, bool)
 	// Reasoning field of a Responses request to the kind, nil to send none
 	ReasoningPayload func(call *Call) map[string]any
 	// Last changes the kind makes to the body of a Responses request, such as the speed tier its account offers
 	Finish func(call *Call, body map[string]any)
 	// Fields a reply carried beside its text that the kind wants back when the reply is replayed, of those kept under their names
 	Replay func(call *Call, kept map[string]string) map[string]string
-	// Whether tool calls are replayed with the thought signatures of their functions
-	FunctionSignatures func(model, baseURL string) bool
-	// Model id as the kind names it, such as with the vendor an aggregator wants in front. Given the kind itself
-	Native func(spec Spec, model string) string
 	// Lines added to the error of a refusal at the address with the status and message, such as what the address can't serve
 	RejectionHint func(status int, baseURL, message string) []string
-	// Retry n, counted from 1, of a request the kind refused with the failure, given the caller's own wait: the wait, the retries it may
-	// take in all, why it waits and the schedule's name, such as a longer schedule for an overload the kind reports. Every caller reads it
-	// through Spec.Retry, and ok false keeps the caller's own
-	Backoff func(route Route, model string, failure *APIError, attempt int, wait time.Duration) (retry Retry, ok bool)
+	// Retry n, counted from 1, of a request the kind refused with the failure, given what is known of the route's model and the caller's own
+	// wait: the wait, the retries it may take in all, why it waits and the schedule's name, such as a longer schedule for an overload the
+	// kind reports. Every caller reads it through Spec.Retry, and ok false keeps the caller's own
+	Backoff func(route Route, facts Facts, failure *APIError, attempt int, wait time.Duration) (retry Retry, ok bool)
 	// Status line once the route's credential was renewed for the reason, unauthorized or stale. Empty for the generic one
 	RefreshNotice func(reason string) string
 	// Reasoning fields of its replies it reads back: reasoning_content, reasoning, reasoning_details. Nil takes those of the kind claiming
@@ -220,18 +197,10 @@ type Spec struct {
 	EchoesReasoning bool
 	// Tool names the kind keeps for its own tools, which the agent's tools of those names are sent under other names for
 	ReservedTools []string
-	// Takes only nine character tool call ids, as Mistral does
+	// Takes only nine character tool call ids, as some APIs do
 	ShortToolIDs bool
-	// Model a side job on images runs on, for a kind whose helper model can't see. And whether none of the kind's models see images
-	VisionHelper string
-	Blind        bool
-	// Whether requests for the kind's model over the API carry prompt cache markers, and whether on their blocks as the Anthropic API
-	// places them. ok false leaves it to the wire
-	Caching func(model string, mode APIMode) (on, native, ok bool)
-	// Longest the kind keeps a prompt cache of the model when an hour is asked: 1h, or 5m for one that keeps it no longer
-	CacheTTL func(model string) string
-	// Its model ids keep their dots over the Anthropic API, where a Claude id's dots otherwise become dashes
-	DottedModels bool
+	// Blind reports that none of the kind's models see images.
+	Blind bool
 }
 
 // Price of a model in USD for a million tokens, as decimal text. An empty field is not known
@@ -416,7 +385,8 @@ type Keeper struct {
 	Recover func(ctx context.Context, failure *APIError) (Route, bool)
 }
 
-type Reasoning struct {
+// ReasoningRequest is the reasoning a request asks for: an effort, or none, false or disabled to turn reasoning off, empty for the model's own.
+type ReasoningRequest struct {
 	Effort string
 }
 
@@ -425,7 +395,7 @@ type Request struct {
 	Messages  []*sessionsv1.Message
 	Tools     []map[string]any
 	MaxTokens int
-	Reasoning Reasoning
+	Reasoning ReasoningRequest
 	SessionID string
 	// Scope of the provider's caches the request shares, the session's own when empty: the first session of the chain of summaries the
 	// session goes on from, so a summary that continues the conversation in a new session keeps the cache of the system prompt and the

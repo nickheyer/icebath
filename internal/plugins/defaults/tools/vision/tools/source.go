@@ -32,7 +32,7 @@ const (
 
 var scheme = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9+.\-]*://`)
 
-// Extensions of the videos the tool reads, with the type each is sent as
+// videoTypes maps each video extension that the tool reads to its sent type.
 var videoTypes = map[string]string{".mp4": "video/mp4", ".webm": "video/webm", ".mov": "video/mov", ".avi": "video/mp4", ".mkv": "video/mp4",
 	".mpeg": "video/mpeg", ".mpg": "video/mpeg"}
 
@@ -98,8 +98,8 @@ func dataURL(source string) ([]byte, error) {
 	return data, nil
 }
 
-// Path and bytes of a file on this machine, ~ expanded and relative to the working directory. A file the tools guard against reads, such
-// as a credential store, refused
+// file returns a local file's path and bytes, with ~ expanded and relative paths under the working directory. It refuses a file that the
+// tools guard against reads, such as a credential store.
 func (r *registrant) file(call *tools.Call, source string) (string, []byte, error) {
 	if len(source) >= 7 && strings.EqualFold(source[:7], "file://") {
 		source = source[7:]
@@ -155,7 +155,7 @@ var (
 	videos = kind{label: "Video", accept: "video/*,*/*;q=0.8", stubborn: true}
 )
 
-// Refusal of a download a later try would get no further with
+// refusal refuses a download because retrying would fail the same way.
 type refusal struct{ text string }
 
 func (e *refusal) Error() string { return e.text }
@@ -273,7 +273,7 @@ func fetch(ctx context.Context, call *tools.Call, address string, media kind, li
 	}
 }
 
-// Path of the video a source names, and its type: a file on this machine, or one downloaded from an http(s) URL
+// materialize returns the source's video and its type: a local file, or a file downloaded from an http(s) URL.
 func (r *registrant) materialize(ctx context.Context, call *tools.Call, source string) ([]byte, string, error) {
 	invalid := errors.New("Invalid video source. Provide an HTTP/HTTPS URL or a valid local file path.")
 	if path, data, err := r.file(call, source); err == nil {

@@ -1,4 +1,4 @@
-// Tools the file tools run: ripgrep, which search_files prefers
+// Package packages registers the programs that the file tools run: ripgrep, which search_files prefers.
 package packages
 
 import (
@@ -22,8 +22,8 @@ func Register(registry *packages.Registry) {
 	registry.Register(packages.Declared{Tools: []packages.Package{ripgrep(packages.Pins(lock)[Ripgrep])}})
 }
 
-// BurntSushi's static build, the musl one serving glibc too, ARM64 Windows carrying the VC runtime it links from Python's entry; Termux's
-// own build with its closure on Android
+// ripgrep returns BurntSushi's static build, with the musl build serving glibc too, and with the VC runtime from Python's entry on ARM64
+// Windows. On Android it returns Termux's build with its closure.
 func ripgrep(pin packages.Pin) packages.Package {
 	return packages.Package{
 		Name: Ripgrep, About: "Searches files fast", Feature: "Files", Ecosystem: "crates.io", Pin: pin, Linked: []string{"rg"},

@@ -15,10 +15,10 @@ import (
 const (
 	name    = "tavily"
 	keyLink = "https://app.tavily.com/home"
-	// Name Tavily is told its calls come from
+	// clientName is the client name sent to Tavily
 	clientName = "icebath-agent"
 	timeout    = 60 * time.Second
-	// Most results Tavily gives for one search
+	// maxResults is Tavily's result limit for one search
 	maxResults = 20
 )
 
@@ -54,7 +54,7 @@ func key(cfg *config.Config) string {
 	return strings.TrimSpace(cfg.GetString(tavilyconfig.APIKey))
 }
 
-// Key the call sends, none on the keyless plan, or why the call cannot be made when there is neither
+// auth returns the call's key, which is empty on the keyless plan, or the reason that the call can't be made without either.
 func auth(cfg *config.Config, action string) (string, string) {
 	key := key(cfg)
 	switch {
@@ -66,8 +66,8 @@ func auth(cfg *config.Config, action string) (string, string) {
 	return key, ""
 }
 
-// Posts to Tavily and reads the JSON answer into v. What Tavily said with a failing status is the failure, given to the model as it is;
-// the error is anything else that went wrong
+// post posts to Tavily and reads the JSON answer into v. Tavily's message with a failing status is the failure, which the model
+// receives directly. The error is any other problem.
 func post(ctx context.Context, cfg *config.Config, endpoint, key string, payload, v any) (string, error) {
 	header := map[string]string{"X-Client-Name": clientName}
 	if key != "" {
@@ -128,7 +128,7 @@ type failed struct {
 	Error web.Text `json:"error"`
 }
 
-// Pages as Tavily lists them: the ones it read, then the ones it failed with its reason, then the URLs it failed without one
+// extract returns the pages in Tavily's order: the pages it read, then failed pages with a reason, then failed URLs without a reason.
 func extract(ctx context.Context, cfg *config.Config, urls []string, _ string) ([]*web.Page, error) {
 	key, missing := auth(cfg, "extract")
 	if missing != "" {

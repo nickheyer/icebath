@@ -3,7 +3,6 @@ package server
 import (
 	"cmp"
 	"context"
-	"fmt"
 	"maps"
 	"slices"
 	"strings"
@@ -12,19 +11,18 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	modelsconfig "github.com/nickheyer/icebath/v2/internal/models/config"
-	"github.com/nickheyer/icebath/v2/internal/provider"
 	"github.com/nickheyer/icebath/v2/internal/server"
 	providerv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/provider/v1"
 )
 
 // Limits and abilities set for the models of the profile's providers, by provider and model, the entry for every model of a provider first,
-// each as the user wrote it. With the families of models a limit may name
+// each as the user wrote it
 func (s *service) Limits(ctx context.Context, request *providerv1.LimitsRequest) (*providerv1.LimitsResponse, error) {
 	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
 	if err != nil {
 		return nil, err
 	}
-	response := &providerv1.LimitsResponse{Families: s.models.Families(cfg)}
+	response := &providerv1.LimitsResponse{}
 	overrides, _ := cfg.Written(modelsconfig.Overrides).(map[string]any)
 	for _, instance := range s.providers.Instances(cfg) {
 		models, _ := overrides[instance.ID].(map[string]any)
@@ -58,7 +56,6 @@ func limitOf(entry map[string]any) *providerv1.Limit {
 			*into = &on
 		}
 	}
-	limit.Family, _ = entry[modelsconfig.OverrideFamily].(string)
 	return limit
 }
 
@@ -73,9 +70,6 @@ func entryOf(limit *providerv1.Limit) map[string]any {
 		if value != nil {
 			entry[field] = *value
 		}
-	}
-	if family := strings.TrimSpace(limit.GetFamily()); family != "" {
-		entry[modelsconfig.OverrideFamily] = family
 	}
 	if len(entry) == 0 {
 		return nil
@@ -158,69 +152,4 @@ func keepLimit(cfg *config.Config, provider, model string, entry map[string]any)
 func limited(cfg *config.Config, provider, model string) bool {
 	kept, _ := cfg.Stored(modelsconfig.Overrides + "." + provider).(map[string]any)
 	return kept[model] != nil
-}
-
-// Lists of models of single kinds of provider, by kind, each address as the user wrote it
-func (s *service) Catalogs(ctx context.Context, request *providerv1.CatalogsRequest) (*providerv1.CatalogsResponse, error) {
-	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
-	if err != nil {
-		return nil, err
-	}
-	response := &providerv1.CatalogsResponse{}
-	catalogs, _ := cfg.Written(modelsconfig.CatalogProviders).(map[string]any)
-	for _, kind := range slices.Sorted(maps.Keys(catalogs)) {
-		entry, _ := catalogs[kind].(map[string]any)
-		address, _ := entry[catalogURL].(string)
-		title := kind
-		if spec, ok := s.providers.Spec(kind); ok {
-			title = spec.Label()
-		}
-		response.Catalogs = append(response.Catalogs, &providerv1.Catalog{Kind: kind, Address: address, Title: title})
-	}
-	return response, nil
-}
-
-// Name of the address in an entry of the catalogs of single kinds
-const catalogURL = "url"
-
-func (s *service) SetCatalog(ctx context.Context, request *providerv1.SetCatalogRequest) (*providerv1.SetCatalogResponse, error) {
-	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
-	if err != nil {
-		return nil, err
-	}
-	catalog := request.GetCatalog()
-	address := strings.TrimSpace(catalog.GetAddress())
-	if err := s.checkCatalog(cfg, catalog.GetKind(), map[string]any{catalogURL: address}); err != nil {
-		return nil, connect.NewError(connect.CodeInvalidArgument, err.Error())
-	}
-	if err := cfg.Set(modelsconfig.CatalogProviders+"."+strings.ToLower(catalog.GetKind()), map[string]any{catalogURL: address}); err != nil {
-		return nil, refusal(err)
-	}
-	return &providerv1.SetCatalogResponse{}, nil
-}
-
-func (s *service) RemoveCatalog(ctx context.Context, request *providerv1.RemoveCatalogRequest) (*providerv1.RemoveCatalogResponse, error) {
-	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
-	if err != nil {
-		return nil, err
-	}
-	if err := cfg.Set(modelsconfig.CatalogProviders+"."+strings.ToLower(request.GetKind()), nil); err != nil {
-		return nil, refusal(err)
-	}
-	return &providerv1.RemoveCatalogResponse{}, nil
-}
-
-// Why an entry of the catalogs of single kinds can't be used: a kind no plugin registers, an address that is no address, judged by what it
-// reads as
-func (s *service) checkCatalog(cfg *config.Config, kind string, entry any) error {
-	spec, ok := s.providers.Spec(kind)
-	if !ok || spec.Name != strings.ToLower(strings.TrimSpace(kind)) {
-		return fmt.Errorf("There is no kind of provider named %s.", kind)
-	}
-	fields, ok := entry.(map[string]any)
-	if !ok {
-		return fmt.Errorf("The model list for %s is set only by its address.", spec.Label())
-	}
-	address, _ := fields[catalogURL].(string)
-	return provider.WrittenAddress(cfg, strings.TrimSpace(address))
 }

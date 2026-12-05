@@ -17,7 +17,7 @@ import (
 )
 
 // Why nothing was opened in an editor: none is set and none of the usual ones is on this machine
-var ErrNoEditor = lang.Errorf("No editor was found. Set EDITOR to the editor you use.")
+var ErrNoEditor = lang.Errorf("No editor found. Set EDITOR to your preferred editor.")
 
 // Opens the file in the user's editor with the terminal handed over to it, the editor found off the UI loop. done runs on the UI loop once
 // the editor is back, with ErrNoEditor when there is none and why it did not start when it could not. An editor that ends with a status of
@@ -110,12 +110,12 @@ func (k *Kit) EditBeside(name, text string, done func(edited string, err error) 
 // the file's path, or why it could not be made, nothing left behind
 func editable(name, text string) (folder, path string, err error) {
 	if folder, err = os.MkdirTemp("", "icebath-edit-"); err != nil {
-		return "", "", lang.Errorf("Could not make the file to edit: %w", err)
+		return "", "", lang.Errorf("Could not create the file for editing: %w", err)
 	}
 	path = filepath.Join(folder, filepath.Base(name))
 	if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
 		os.RemoveAll(folder)
-		return "", "", lang.Errorf("Could not write the file to edit: %w", err)
+		return "", "", lang.Errorf("Could not write the file for editing: %w", err)
 	}
 	return folder, path, nil
 }

@@ -13,7 +13,7 @@ import (
 
 // A tokenizer kept in icebath's folder: an encoding of OpenAI's or the tokenizer files of a repository of the hub at a revision
 type Kept struct {
-	// What it is called, such as o200k_base or Qwen/Qwen3-8B
+	// Name is an encoding's name, or a repository as owner/name.
 	Name string
 	// An encoding or a repository of the hub
 	Encoding bool
@@ -97,5 +97,8 @@ func (t *Tokenizers) Remove(k Kept) error {
 	}
 	clear(t.failed)
 	t.mu.Unlock()
+	t.checks.mu.Lock()
+	clear(t.checks.looked)
+	t.checks.mu.Unlock()
 	return nil
 }

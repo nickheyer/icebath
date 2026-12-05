@@ -18,7 +18,7 @@ func Register(cfg *config.Config) {
 			{Key: Preserve, Title: "Protected variables", About: "Variables secret stores cannot override when already set in the shell or keys file.",
 				Default: []string{}, Entry: &config.Entry{Noun: "variable"}},
 			{Key: ProfileAlias, Title: "Aliases", About: "Use profile-specific secrets as aliases for their base names.",
-				Help: "For profile work, OPENAI_API_KEY_WORK supplies OPENAI_API_KEY if it is not otherwise set.", Default: true},
+				Help: "In a profile named work, OPENAI_API_KEY_WORK supplies the value of OPENAI_API_KEY if OPENAI_API_KEY is unset.", Default: true},
 		},
 	}})
 }

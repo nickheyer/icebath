@@ -6,11 +6,13 @@ import (
 	"fmt"
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/rs/zerolog/log"
 
+	"github.com/nickheyer/icebath/v2/internal/auxiliary"
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/contexts"
 	contextsconfig "github.com/nickheyer/icebath/v2/internal/contexts/config"
@@ -23,13 +25,16 @@ import (
 const (
 	// Share of the known window below which a local server's refusal of the size is not explained by the request
 	unexplainedShare = 0.5
-	// Native compaction: the models that take it, the room left under the local trigger and the size used when nothing sets one
-	nativeModel        = "gpt-5.6"
-	nativeMargin       = 8192
-	nativeDefaultLimit = 200000
+	// Native compaction: the room left under the local trigger, and the compact threshold's share of a limit that is not above that room
+	nativeMargin = 8192
+	nativeShare  = 0.8
 	// Pause before a request compressed after a refusal goes again
 	recoveryPause = 2 * time.Second
 )
+
+// nativeField is the request field that asks the provider to compact the session's messages itself. When the provider refuses this field,
+// the refusal is learned for the model under this name.
+const nativeField = "context_management"
 
 // Four or more digits in a row, which a refusal quoting the request's size carries
 var quotedCount = regexp.MustCompile(`\p{Nd}{4,}`)
@@ -61,8 +66,10 @@ func (a *Agent) recover(ctx context.Context, r *run, settings *config.Config, en
 		off := r.cx.nativeOff
 		r.cx.nativeOff = true
 		r.mu.Unlock()
+		// The refusal is kept for the model, so no later request on it asks again
+		a.learn(settings, env.Route, func(learned *provider.Facts) { learned.Refuse(nativeField, provider.RemedyDrop) })
 		if !off {
-			a.tell(r, "The provider won't summarize this session itself, so icebath does it from now on. Trying again.")
+			a.tell(r, "The provider does not summarize sessions on this model itself, so icebath summarizes them. Trying again.")
 			return retried, "", nil
 		}
 	}
@@ -225,9 +232,26 @@ func (a *Agent) recoverLength(ctx context.Context, r *run, settings *config.Conf
 		return retried, "", nil
 	}
 	if models.OutputCapError(message) {
+		// A limit the model's listing or the models.dev registry publishes is what the next request asks for, once
+		if most := a.facts(ctx, settings, env.Route).MaxOutput; most > 0 {
+			r.mu.Lock()
+			clamped := r.cx.outputCap == 0 || r.cx.outputCap > most
+			if clamped {
+				r.cx.outputCap = most
+			}
+			r.mu.Unlock()
+			if clamped {
+				a.tell(r, fmt.Sprintf("The provider refused the reply length asked for, so replies are held to the model's published output limit "+
+					"of %s tokens. Trying again.", strs.Thousands(most)))
+				return retried, "", nil
+			}
+		}
+		hint := "Check the output token limit set for the model on its server or proxy."
+		if env.Route.Mode == provider.ModeAnthropicMessages {
+			hint = "Lower Max output with /settings max output."
+		}
 		a.tell(r, "⚠ The provider refused the reply length asked for as more than it allows for this model, and did not say how much it allows. "+
-			"Summarizing can't fix this, because the limit is on the reply.\nFor Claude models, lower Max output with /settings max output. "+
-			"For other models, check the most output tokens set for the model on the server or proxy.")
+			"Summarizing can't fix this, because the limit is on the reply.\n"+hint)
 		log.Error().Msg("Output-cap error not routed into compression (max_tokens over provider cap): " + strs.Head(message, 200))
 		return ended, "The provider refused the reply length asked for as more than it allows for this model, and did not say how much it allows.", nil
 	}
@@ -236,7 +260,7 @@ func (a *Agent) recoverLength(ctx context.Context, r *run, settings *config.Conf
 		a.tell(r, fmt.Sprintf("The provider reports a context window of %s tokens, not %s, so icebath now uses the reported size.", strs.Thousands(lower),
 			strs.Thousands(window)))
 		if host := a.models.Host(); host != nil {
-			host.SaveContext(settings, env.Route.Model, env.Route.BaseURL, lower, env.Route.Shown())
+			host.LearnWindow(settings, env.Route, lower)
 		}
 		adopted, env.Window = lower, lower
 		engine.Bind(env)
@@ -254,7 +278,7 @@ func (a *Agent) recoverLength(ctx context.Context, r *run, settings *config.Conf
 			strs.Thousands(tokens), strs.Thousands(env.Window), strs.Head(message, 200))
 		// The server may run the model with a smaller window than the one kept for it, so the next turn asks it again
 		if host := a.models.Host(); host != nil {
-			host.ForgetContext(settings, env.Route.Model, env.Route.BaseURL)
+			host.ForgetWindow(settings, env.Route)
 		}
 		return ended, fmt.Sprintf(rejectionCopy, strs.Thousands(tokens), strs.Thousands(env.Window), model, model), nil
 	}
@@ -334,6 +358,50 @@ func withoutToolImages(messages []*sessionsv1.Message) []*sessionsv1.Message {
 	return out
 }
 
+// toolImageMarkers are the words that mark a provider's tool image refusal, beside a word for images. imageSizeMarkers mark a refusal for
+// an oversized image, which recover shrinks instead.
+var (
+	toolImageMarkers = []string{"tool", "not supported", "unsupported", "only text", "must be a string", "expected a string", "invalid content",
+		"not allowed"}
+	imageSizeMarkers = []string{"too large", "too big", "exceeds", "maximum size", "dimensions"}
+)
+
+// toolImagesRefused reports whether the failure is the provider refusing images inside tool results: a refused request with a message
+// about an image and about tool content or an unsupported part, and not about image size.
+func toolImagesRefused(err error) bool {
+	failure, ok := errors.AsType[*provider.APIError](err)
+	if !ok || failure.StatusCode != 400 && failure.Kind != provider.ErrInvalidRequest {
+		return false
+	}
+	text := strings.ToLower(failure.Message)
+	if !strings.Contains(text, "image") || slices.ContainsFunc(imageSizeMarkers, func(marker string) bool { return strings.Contains(text, marker) }) {
+		return false
+	}
+	return slices.ContainsFunc(toolImageMarkers, func(marker string) bool { return strings.Contains(text, marker) })
+}
+
+// refuseToolImages learns the provider's refusal of images inside tool results for the route's model, and the request goes again with the
+// tool images left out. Every later request on the model gets the tool images as descriptions. It is false when the failure is not such a
+// refusal, when the request did not include tool images, and when this turn already left them out.
+func (a *Agent) refuseToolImages(r *run, aux *auxiliary.Client, route provider.Route, err error, request []*sessionsv1.Message) bool {
+	if !toolImages(request) || !toolImagesRefused(err) {
+		return false
+	}
+	if aux != nil {
+		aux.RefusedToolImages(route)
+	}
+	r.mu.Lock()
+	stripped := r.cx.stripTools
+	r.cx.stripTools = true
+	r.mu.Unlock()
+	if stripped {
+		return false
+	}
+	a.tell(r, "The provider does not accept images in tool results for this model, so they are left out of this request and described in later "+
+		"requests. Trying again.")
+	return true
+}
+
 func pause(ctx context.Context, wait time.Duration) {
 	select {
 	case <-ctx.Done():
@@ -342,10 +410,11 @@ func pause(ctx context.Context, wait time.Duration) {
 }
 
 // The context_management field that asks the provider to compact the session's messages itself, nil when the route does not take it or the
-// settings do not ask for it
-func nativeCompaction(settings *config.Config, route provider.Route) []map[string]any {
+// settings do not ask for it. A Responses route at OpenAI's API or the ChatGPT backend asks it for every model until the provider refuses
+// it for the model, which the facts then keep
+func nativeCompaction(settings *config.Config, route provider.Route, facts provider.Facts) []map[string]any {
 	if !settings.GetBool(contextsconfig.CodexNative) || !settings.GetBool(contextsconfig.Enabled) || settings.GetBool(contextsconfig.CheckpointRequired) ||
-		route.Mode != provider.ModeCodexResponses || !strings.Contains(strings.ToLower(route.Model), nativeModel) {
+		route.Mode != provider.ModeCodexResponses || !facts.Sends(nativeField) {
 		return nil
 	}
 	parsed, err := url.Parse(strings.TrimSpace(route.BaseURL))
@@ -359,42 +428,58 @@ func nativeCompaction(settings *config.Config, route provider.Route) []map[strin
 	return []map[string]any{{"type": "compaction", "compact_threshold": settings.GetInt(contextsconfig.CodexCompactThreshold)}}
 }
 
-// The compact threshold of native compaction: the one set, held under the local trigger with room to spare. The room under the trigger
-// when none is set, the default when no trigger is known either
-func nativeThreshold(set, trigger int) int {
-	upper := 0
-	if trigger > 0 {
-		upper = max(1024, int(float64(trigger)*0.8))
-		if trigger > nativeMargin {
-			upper = max(1024, trigger-nativeMargin)
-		}
+// below returns a threshold held under the limit with room to spare: the margin under it, or a share of it for a limit no larger than the
+// margin. It is 0 when the limit is not known.
+func below(limit int) int {
+	switch {
+	case limit <= 0:
+		return 0
+	case limit > nativeMargin:
+		return max(1024, limit-nativeMargin)
 	}
+	return max(1024, int(float64(limit)*nativeShare))
+}
+
+// The compact threshold of native compaction: the one set, held under the local trigger with room to spare. The room under the trigger
+// when none is set, and the fallback when no trigger is known either
+func nativeThreshold(set, trigger, fallback int) int {
+	upper := below(trigger)
 	switch {
 	case set <= 0 && upper > 0:
 		return upper
 	case set <= 0:
-		return nativeDefaultLimit
+		return fallback
 	case upper == 0:
 		return set
 	}
 	return max(1024, min(set, upper))
 }
 
-// Fields of the request that ask the provider to compact the session's messages itself, nil when it is not to
+// nativeFields returns the request fields that ask the provider to compact the session's messages itself. It is nil when the provider
+// should not compact them. When the settings leave the threshold empty and the local trigger is unknown, the threshold is the provider's stated
+// compaction point for the model, otherwise the room under the model's window.
 func (a *Agent) nativeFields(r *run, settings *config.Config, route provider.Route, engine contexts.Engine) map[string]any {
 	r.mu.Lock()
 	off := r.cx.nativeOff
 	r.mu.Unlock()
-	management := nativeCompaction(settings, route)
-	if off || management == nil {
+	if off {
+		return nil
+	}
+	facts := a.facts(a.ctx, settings, route)
+	management := nativeCompaction(settings, route, facts)
+	if management == nil {
 		return nil
 	}
 	trigger := 0
 	if engine != nil {
 		trigger = engine.Status().Threshold
 	}
-	management[0]["compact_threshold"] = nativeThreshold(settings.GetInt(contextsconfig.CodexCompactThreshold), trigger)
-	return map[string]any{"context_management": management}
+	fallback := facts.CompactAt
+	if fallback <= 0 {
+		fallback = below(a.window(a.ctx, settings, route))
+	}
+	management[0]["compact_threshold"] = nativeThreshold(settings.GetInt(contextsconfig.CodexCompactThreshold), trigger, fallback)
+	return map[string]any{nativeField: management}
 }
 
 // Whether the provider refused the request for its context_management field

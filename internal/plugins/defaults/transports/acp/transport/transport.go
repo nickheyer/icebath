@@ -249,8 +249,10 @@ func (r *registrant) Why(account credentials.Account) (string, bool) {
 	return "There is no program named " + command + " on this computer. " + missing(account.Provider), true
 }
 
-// The models the program of the route's provider offers the account it is signed in with, asked of a session made for the question
-func (r *registrant) Models(ctx context.Context, cfg *config.Config, route provider.Route) ([]string, bool) {
+// List returns the models the program of the route's provider offers the account it is signed in with, asked of a session made for the
+// question: each with the name the program shows, the program's own order and the one a session starts with as the default.
+func (r *registrant) List(ctx context.Context, env *models.Env) ([]provider.Facts, bool) {
+	cfg, route := env.Config, env.Route
 	if route.Mode != provider.ModeACP {
 		return nil, false
 	}
@@ -269,7 +271,7 @@ func (r *registrant) Models(ctx context.Context, cfg *config.Config, route provi
 		return nil, false
 	}
 	defer s.close()
-	offered := s.models()
+	offered := s.listed()
 	return offered, len(offered) > 0
 }
 
@@ -321,9 +323,8 @@ func (c *client) Stream(ctx context.Context, request *provider.Request, fn provi
 		return nil, err
 	}
 	defer s.close()
-	// A model that is the name of the kind itself, as a provider with no list of its own is given, leaves the choice to the program
-	if model := strings.TrimSpace(strings.TrimPrefix(c.route.Model, c.route.Provider+"/")); model != "" && model != instance.Spec.Name &&
-		!slices.Contains(instance.Spec.StaticModels, model) {
+	// A model that is the name of the kind itself, as a route with no model of its own is given, leaves the choice to the program
+	if model := strings.TrimSpace(strings.TrimPrefix(c.route.Model, c.route.Provider+"/")); model != "" && model != instance.Spec.Name {
 		s.pick(ctx, model)
 	}
 	var ended acp.PromptResponse

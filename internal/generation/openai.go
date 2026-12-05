@@ -5,7 +5,6 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"mime/multipart"
@@ -231,19 +230,33 @@ func (c OpenAI) attempt(ctx context.Context, method, path string, header http.He
 	return response.StatusCode, response.Header, raw, nil
 }
 
+// APIError is a failed status of an OpenAI style API: the status, the service's whole answer, and the error text the model reads.
+type APIError struct {
+	Status int
+	// Body is the service's whole answer, which a refusal reader reads for the field it refused and the values it accepts.
+	Body string
+	text string
+}
+
+func (e *APIError) Error() string { return e.text }
+
 // apiError returns the error for a failed status: the status and the service's whole answer, or its own message when the body is JSON
 // with one.
 func apiError(status int, raw []byte) error {
+	failure := &APIError{Status: status, Body: strings.ToValidUTF8(string(raw), "�")}
 	var parsed any
-	if json.Unmarshal(raw, &parsed) == nil {
+	switch {
+	case json.Unmarshal(raw, &parsed) == nil:
 		if message := httpx.Message(parsed); message != "" {
-			return fmt.Errorf("Error code %d: %s", status, message)
+			failure.text = fmt.Sprintf("Error code %d: %s", status, message)
+		} else {
+			compact, _ := json.Marshal(parsed)
+			failure.text = fmt.Sprintf("Error code %d: %s", status, string(compact))
 		}
-		compact, _ := json.Marshal(parsed)
-		return fmt.Errorf("Error code %d: %s", status, string(compact))
+	case strings.TrimSpace(failure.Body) != "":
+		failure.text = strings.TrimSpace(failure.Body)
+	default:
+		failure.text = fmt.Sprintf("Error code %d", status)
 	}
-	if text := strings.TrimSpace(strings.ToValidUTF8(string(raw), "�")); text != "" {
-		return errors.New(text)
-	}
-	return fmt.Errorf("Error code %d", status)
+	return failure
 }

@@ -55,6 +55,8 @@ type Codex struct {
 	index threadIndex
 	// The models Codex offered each profile's own sign-in, read a while ago
 	lists modelLists
+	// The models host, which knows the efforts each model takes
+	listing *models.Registry
 	// Starts the look at idle app servers once the first one starts, and ends it as icebath goes
 	sweeping sync.Once
 	stop     chan struct{}
@@ -95,7 +97,7 @@ type checked struct {
 func Register(registry *transport.Registry, cfg *config.Config, providers *provider.Registry, stores *sessions.Registry, toolset *tools.Registry,
 	pk *packages.Registry, tm *terminal.Registry, served *server.Registry, listing *models.Registry) *Codex {
 	c := &Codex{config: cfg, providers: providers, transports: registry, sessions: stores, tools: toolset, packages: pk, terminal: tm,
-		threads: map[string]*thread{}, versions: map[string]checked{}, stop: make(chan struct{}), idled: make(chan struct{}, 1)}
+		threads: map[string]*thread{}, versions: map[string]checked{}, stop: make(chan struct{}), idled: make(chan struct{}, 1), listing: listing}
 	registry.Register(c)
 	served.Register(c)
 	listing.Register(c)

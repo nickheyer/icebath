@@ -1,9 +1,7 @@
 package app
 
 import (
-	"strconv"
 	"time"
-	"unicode/utf8"
 
 	tea "charm.land/bubbletea/v2"
 	"go.yaml.in/yaml/v3"
@@ -17,11 +15,11 @@ import (
 )
 
 // What the windows of the terminal do while the agent works, as While it works says: the bell of the terminal as a reply ends and as the
-// agent waits on the user, and, each kept by what it leaves out so the zero value is the setting's default, the words between tool calls,
-// the tokens that came in so far and the hint of the key of the agents view
+// agent waits on the user, and, each kept by what it leaves out so the zero value is the setting's default, the words between tool calls
+// and the hint of the key of the agents view
 type works struct {
 	bellDone, bellQuestion bool
-	noInterim, noFlow      bool
+	noInterim             bool
 	// agentsHint starts off, the same as its setting's default.
 	agentsHint bool
 	// The bell as a reply fails, and the shortest reply whose end rings it, zero for every one
@@ -54,23 +52,18 @@ func (d *desk) worksFollows() map[string]func(*tui.Kit, string) tea.Cmd {
 			}
 			return nil
 		},
-		agentconfig.TokenFlow:  func(_ *tui.Kit, value string) tea.Cmd { d.works.noFlow = !app.On(value); return nil },
 		agentconfig.AgentsHint: func(_ *tui.Kit, value string) tea.Cmd { d.works.agentsHint = app.On(value); return nil },
 	}
 }
 
-// What one event of the session's stream sets off while the agent works, never for what a replay brings back: the tokens of a reply counted
-// from its first, the bell rung once the reply ended or the agent began to wait on an approval or answers, and the key of the agents view
-// said as the reply starts its first subagent
+// What one event of the session's stream sets off while the agent works, never for what a replay brings back: the bell rung once the
+// reply ended or the agent began to wait on an approval or answers, and the key of the agents view said as the reply starts its first subagent
 func (c *chat) worked(response *agentv1.WatchResponse, replay, busy, waited bool) tea.Cmd {
 	if replay {
 		return nil
 	}
 	if !busy && c.log.busy {
-		c.flowed, c.agentsTold = 0, false
-	}
-	if delta := response.GetDelta(); delta != nil {
-		c.flowed += utf8.RuneCountInString(delta.GetText()) + utf8.RuneCountInString(delta.GetReasoning())
+		c.agentsTold = false
 	}
 	var cmds []tea.Cmd
 	w := c.desk.works
@@ -109,22 +102,6 @@ func (c *chat) freshWait() bool {
 		c.callers[q.GetId()], fresh = true, true
 	}
 	return fresh
-}
-
-// The tokens that came in for the reply running, beside the working sign while Tokens flowing says so, as alpha counts them: four
-// characters to a token, reasoning among them. Empty before the first
-func (c *chat) flowing() string {
-	tokens := (c.flowed + 3) / 4
-	if c.desk.works.noFlow || tokens <= 0 {
-		return ""
-	}
-	switch {
-	case tokens < 1000:
-		return " · ↓ " + strconv.Itoa(tokens) + " tok"
-	case tokens < 1_000_000:
-		return " · ↓ " + strconv.FormatFloat(float64(tokens)/1000, 'f', 1, 64) + "k tok"
-	}
-	return " · ↓ " + strconv.FormatFloat(float64(tokens)/1_000_000, 'f', 1, 64) + "M tok"
 }
 
 // Whether the text of an assistant message shows: always that of an answer, and that written between tool calls while Words on the way says

@@ -1,17 +1,15 @@
 package config
 
 const (
-	ZenName         = "opencode-zen"
-	ZenTitle        = "OpenCode Zen"
-	ZenBaseURL      = "https://opencode.ai/zen/v1"
-	ZenDefaultModel = "gemini-3-flash"
+	ZenName    = "opencode-zen"
+	ZenTitle   = "OpenCode Zen"
+	ZenBaseURL = "https://opencode.ai/zen/v1"
 )
 
 const (
-	GoName         = "opencode-go"
-	GoTitle        = "OpenCode Go"
-	GoBaseURL      = "https://opencode.ai/zen/go/v1"
-	GoDefaultModel = "glm-5"
+	GoName    = "opencode-go"
+	GoTitle   = "OpenCode Go"
+	GoBaseURL = "https://opencode.ai/zen/go/v1"
 )
 
 const (

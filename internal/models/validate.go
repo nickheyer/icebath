@@ -15,7 +15,8 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/tools/diff"
 )
 
-// What checking the model a switch names found: whether the switch goes ahead, and what the user is told of the model
+// Verdict is the outcome of checking the model a switch requests: whether the switch goes ahead, and the message the user gets about the
+// model.
 type Verdict struct {
 	Accepted bool
 	Message  string
@@ -25,7 +26,7 @@ func accept(message string) Verdict { return Verdict{Accepted: true, Message: me
 
 func reject(message string) Verdict { return Verdict{Message: message} }
 
-// Close matches of a model a catalog lacks, as the line that suggests them. Empty when none is close
+// suggestions returns the line that suggests close matches of a model missing from a catalog. It is empty when no id is close.
 func suggestions(model string, ids []string, cutoff float64) string {
 	byLower := map[string]string{}
 	var pool []string
@@ -47,7 +48,8 @@ func suggestions(model string, ids []string, cutoff float64) string {
 	return "\nSimilar models: " + strings.Join(quoted, ", ")
 }
 
-// Loopback, private network and single label hosts, which name an endpoint of the user's rather than a vendor's
+// private reports whether a host is loopback, on a private network or a single label, which means an endpoint the user runs rather than a
+// vendor's.
 func private(host string) bool {
 	host = strings.TrimRight(strings.ToLower(host), ".")
 	switch {
@@ -73,8 +75,8 @@ func hostOf(base string) string {
 	return parsed.Hostname()
 }
 
-// Whether a model id with spaces may be a real one on the route: a local server, a custom endpoint, or a base URL of the user's own
-// rather than the kind's
+// spaced reports whether a model id with spaces can be valid on the route: a local server, a custom endpoint, or the user's own base URL
+// rather than the kind's.
 func spaced(route provider.Route, spec provider.Spec) bool {
 	if route.Local || spec.Local || route.Spec == "custom" {
 		return true
@@ -87,20 +89,23 @@ func spaced(route provider.Route, spec provider.Spec) bool {
 	return private(host) || stock != "" && host != stock
 }
 
-// Validate checks the model that a switch to the route requests, without rewriting its id. It refuses an empty id, a generation model,
-// an id with spaces, which vendor catalogs never use, or a model missing from the provider's live listing. It accepts the model with a
-// note when only a curated list was read, when no list could be read, or when the endpoint's listing can omit models. For a model that
-// is not listed, it suggests up to three close matches.
+// Validate checks the model that a switch to the route requests, without rewriting its id. It refuses an empty id, an id with spaces,
+// which vendor catalogs never use, a model the provider's listing states does not answer in text, or a model missing from the provider's
+// listing. It accepts the model with a note when the models.dev registry's models replace the listing, when no list could be read, or
+// when the listing can omit models. For a model that is not listed, it suggests up to three close matches.
 func (m *Models) Validate(ctx context.Context, cfg *config.Config, route provider.Route) Verdict {
 	model := strings.TrimSpace(route.Model)
 	spec := m.Spec(route)
 	switch {
 	case model == "":
 		return reject("Enter a model.")
-	case IsKnownNonChatModel(model):
-		return reject("`" + model + "` makes images or other media and can't chat. Pick a chat model.")
 	case strings.ContainsFunc(model, unicode.IsSpace) && !spaced(route, spec):
-		return reject("A model name can't hold spaces.")
+		return reject("A model name can't have spaces.")
+	}
+	if rows, ok := m.Listing(ctx, cfg, route, false); ok {
+		if row, ok := Find(rows, model); ok && !row.Chat() {
+			return reject("`" + model + "` makes " + cmp.Or(row.Kind, "media") + " and can't chat. Pick a chat model.")
+		}
 	}
 	label := cmp.Or(spec.DisplayName, spec.Name, route.Provider)
 	if instance, ok := m.providers.Instance(cfg, route.Provider); ok {
@@ -109,14 +114,11 @@ func (m *Models) Validate(ctx context.Context, cfg *config.Config, route provide
 	catalog := m.Catalog(ctx, cfg, route, false)
 	switch {
 	case len(catalog.IDs) == 0 && catalog.Unlisted != nil:
-		return accept(fmt.Sprintf("`%s` was taken without a check. %s", model, catalog.Unlisted.Reason(label)))
+		return accept(fmt.Sprintf("`%s` was accepted without a check. %s", model, catalog.Unlisted.Reason(label)))
 	case len(catalog.IDs) == 0:
-		return accept(fmt.Sprintf("%s has no model list, so `%s` was accepted unchecked.", label, model))
+		return accept(fmt.Sprintf("%s did not list any models, so `%s` was accepted without a check.", label, model))
 	}
-	listed := func(id string) bool {
-		return slices.ContainsFunc(catalog.IDs, func(have string) bool { return strings.EqualFold(have, id) })
-	}
-	if listed(model) || routed(route, spec) && variantBase(model) != "" && listed(variantBase(model)) {
+	if slices.ContainsFunc(catalog.IDs, func(have string) bool { return strings.EqualFold(have, model) }) {
 		return accept("")
 	}
 	cutoff := 0.5
@@ -125,21 +127,18 @@ func (m *Models) Validate(ctx context.Context, cfg *config.Config, route provide
 	}
 	similar := suggestions(model, catalog.IDs, cutoff)
 	switch {
-	case catalog.Fallback:
-		return accept(fmt.Sprintf("`%s` is not in icebath's list of %s models, and %s could not be asked. It still works if %s has it.", model,
-			label, label, label) + similar)
+	case catalog.StandIn:
+		return accept(fmt.Sprintf("`%s` is not among the %s models models.dev lists, and %s could not be asked. It still works if %s has it.",
+			model, label, label, label) + similar)
 	case route.Mode == provider.ModeACP || spec.Mode == provider.ModeACP:
-		return accept(fmt.Sprintf("`%s` is not among the models %s offers your account. Where the program has no such model, it answers with "+
-			"the model it picks itself.", model, label) + similar)
+		return accept(fmt.Sprintf("`%s` is not among the models %s offers your account. When the program does not have the model, it answers "+
+			"with a model it picks.", model, label) + similar)
 	case route.Spec == "custom":
 		return accept(fmt.Sprintf("`%s` is not in the list of models at %s. It still works if the server has hidden models or other names for "+
 			"them.", model, cmp.Or(spec.ModelsURL, route.Address.Put(strings.TrimRight(route.BaseURL, "/")+"/models"))) + similar)
-	case route.Spec == "anthropic":
-		return accept(fmt.Sprintf("`%s` is not in Anthropic's list of models. It still works if your account has early access or the model is a "+
-			"dated version.", model) + similar)
 	case route.Mode == provider.ModeAnthropicMessages:
-		return accept(fmt.Sprintf("`%s` is not in this provider's list of models, so it was taken without a check. The provider may know it by "+
-			"another name.", model) + similar)
+		return accept(fmt.Sprintf("`%s` is not in %s's list of models, so it was accepted without a check. It still works if your account has "+
+			"early access, or the provider knows the model by another name.", model, label) + similar)
 	case route.Local || spec.Local:
 		return accept(fmt.Sprintf("`%s` is not in the list of models on this computer's server. It still works if the server has hidden models "+
 			"or other names for them.", model) + similar)

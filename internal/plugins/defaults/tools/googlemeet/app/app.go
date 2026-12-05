@@ -418,7 +418,7 @@ func (p *page) text(title string, lines []string) *cards.Page {
 // join reads the profile's mode, longest call and summary places, then asks for the call to join.
 func (p *page) join() tea.Cmd {
 	if p.live() {
-		return p.hub.Fail("The bot is in a call already. Have it leave first, with l.")
+		return p.hub.Fail("The bot is already in a call. Press l to leave it first.")
 	}
 	p.hub.Busy("Reading the Google Meet settings...")
 	return tui.Call(p.hub, func() (map[string]string, error) {
@@ -534,7 +534,7 @@ func (p *page) say() tea.Cmd {
 // Has the bot leave its call, asking first
 func (p *page) leave(card *cards.Page) tea.Cmd {
 	if !p.live() {
-		return p.hub.Fail("The bot is in no call.")
+		return p.hub.Fail("The bot isn't in a call.")
 	}
 	card.Confirm(cards.Question{Text: "Have the bot leave " + p.call().GetUrl() + "?", Verb: "Leave"}, func() tea.Cmd {
 		p.hub.Busy("Leaving...")
@@ -565,7 +565,7 @@ func (p *page) transcript() tea.Cmd {
 	}, func(read *googlemeetv1.TranscriptResponse) tea.Cmd {
 		lines := read.GetLines()
 		if len(lines) == 0 {
-			lines = []string{"Nothing was written down in the call yet."}
+			lines = []string{"The transcript is empty."}
 		}
 		return p.hub.Push(p.text("Transcript of "+call.GetUrl(), lines))
 	})

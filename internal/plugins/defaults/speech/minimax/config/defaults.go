@@ -8,9 +8,12 @@ import (
 func Register(cfg *config.Config) {
 	cfg.Register(config.Sections{{Key: Key, Parent: speechconfig.TTS, Title: "MiniMax", About: "Speech generation with emotion and pitch controls",
 		Order: 70, Settings: []config.Setting{
-			{Key: VoiceID, Title: "Voice", About: "MiniMax voice ID.", Default: DefaultVoice},
-			{Key: Model, Title: "Model", About: "MiniMax speech model.", Default: DefaultModel},
-			{Key: Emotion, Title: "Emotion", About: "Emotion for generated speech.", Default: "neutral"},
+			{Key: VoiceID, Title: "Voice", About: "MiniMax voice ID.", Help: "Leave empty to use the first voice MiniMax lists for your account.",
+				Default: "", Empty: true},
+			{Key: Model, Title: "Model", About: "MiniMax speech model.", Help: "Leave empty to use the first model MiniMax accepts.",
+				Default: "", Empty: true},
+			{Key: Emotion, Title: "Emotion", About: "Emotion for generated speech.", Help: "Leave empty to let the model choose.",
+				Default: "", Empty: true},
 			{Key: Speed, Title: "Speed", About: "Speech speed multiplier.", Help: "1 is normal speed.",
 				Default: 0.0, Empty: true, Follows: speechconfig.Speed, Least: config.Num(0.1)},
 			{Key: Volume, Title: "Volume", About: "Speech volume multiplier.", Help: "1 is normal volume.", Default: 1.0},

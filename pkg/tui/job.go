@@ -338,15 +338,15 @@ func (j *job) toast() tea.Cmd {
 	case o.Problems && o.Note != "":
 		return wm.Notify(o.Note, wm.Warn)
 	case o.Problems && j.closed:
-		return wm.Notify(lang.T("%s ended with problems. Run it again to read them.", j.title), wm.Warn)
+		return wm.Notify(lang.T("%s finished with warnings. Run it again for details.", j.title), wm.Warn)
 	case o.Problems:
-		return wm.Notify(lang.T("%s ended with problems.", j.title), wm.Warn)
+		return wm.Notify(lang.T("%s finished with warnings.", j.title), wm.Warn)
 	case o.Note != "" && o.Info:
 		return j.hub.Say(o.Note, cards.NoteInfo)
 	case o.Note != "":
 		return j.hub.Done(o.Note)
 	case o.Made != "":
-		return j.hub.Done(lang.T("Done. The %s is %s.", o.MadeWhat, o.Made))
+		return j.hub.Done(lang.T("Done. %s: %s", o.MadeWhat, o.Made))
 	}
 	return j.hub.Done(lang.T("%s is done.", j.title))
 }
@@ -399,7 +399,7 @@ func (j *job) letGo(t theme.Theme) []string {
 	if j.dropped == 0 {
 		return nil
 	}
-	said := lang.N(j.dropped, "%s earlier line no longer shown.", "%s earlier lines no longer shown.", lang.Window().Number(j.dropped))
+	said := lang.N(j.dropped, "%s earlier line hidden.", "%s earlier lines hidden.", lang.Window().Number(j.dropped))
 	return append([]string{render.Dim(said, t)}, make([]string, space.Gap)...)
 }
 

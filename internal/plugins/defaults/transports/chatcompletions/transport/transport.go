@@ -82,15 +82,18 @@ func (c *client) key() string {
 // not, waits out a short wait its refusal asks or goes at the usual tier, its answer saying so in Refused
 func (c *client) Stream(ctx context.Context, request *provider.Request, fn provider.StreamFunc) (*provider.Response, error) {
 	var slower transport.Slower
+	known := transport.Know(ctx, c.r.models, cmp.Or(request.Config, c.r.config), c.route, request.Model)
 	for asked := request; ; {
-		response, err := c.tier(ctx, asked, fn)
+		response, err := transport.Resend(ctx, known, fn, func(fn provider.StreamFunc) (*provider.Response, map[string]any, error) {
+			return c.tier(ctx, asked, known, fn)
+		})
 		if err == nil && response != nil && slower.Refused() {
 			response.Refused = "flex"
 		}
 		if err == nil || ctx.Err() != nil {
 			return response, err
 		}
-		again, stopped := slower.Again(ctx, err, asked, cmp.Or(c.route.Provider, "The provider"), c.route.Model, fn)
+		again, stopped := slower.Again(ctx, err, asked, cmp.Or(c.route.Provider, "The provider"), known, fn)
 		if stopped != nil {
 			return nil, stopped
 		}
@@ -101,12 +104,21 @@ func (c *client) Stream(ctx context.Context, request *provider.Request, fn provi
 	}
 }
 
-// One request at the tier it asks, sent again where a refusal of something else of it can be fixed
-func (c *client) tier(ctx context.Context, request *provider.Request, fn provider.StreamFunc) (*provider.Response, error) {
-	p, err := c.prepare(ctx, request)
+// One request at the tier it asks, built from what is known of its model and sent again where a refusal of how it is streamed can be
+// fixed. With the body it last sent
+func (c *client) tier(ctx context.Context, request *provider.Request, known *transport.Model, fn provider.StreamFunc) (*provider.Response,
+	map[string]any, error) {
+	p, err := c.prepare(ctx, request, known)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
+	response, err := c.sent(ctx, p, fn)
+	return response, p.body, err
+}
+
+// sent sends the prepared request, streamed unless the route can't stream, and sends it again where a refusal of how it is streamed can be
+// fixed.
+func (c *client) sent(ctx context.Context, p *prepared, fn provider.StreamFunc) (*provider.Response, error) {
 	if _, off := c.r.unstreamed.Load(c.key()); off {
 		return c.complete(ctx, p, fn)
 	}
@@ -203,8 +215,15 @@ func rejectsStreamOptions(failure *provider.APIError) bool {
 		return false
 	}
 	text := strings.ToLower(failure.Message + " " + errorText(failure.Err))
-	return strings.Contains(text, "stream_options") && provider.Contains(text, "extra", "not supported", "unrecognized", "unexpected", "unknown",
-		"not permitted", "additional propert")
+	if !strings.Contains(text, "stream_options") {
+		return false
+	}
+	for _, phrase := range []string{"extra", "not supported", "unrecognized", "unexpected", "unknown", "not permitted", "additional propert"} {
+		if strings.Contains(text, phrase) {
+			return true
+		}
+	}
+	return false
 }
 
 func errorText(err error) string {
@@ -237,10 +256,10 @@ func (c *client) stream(ctx context.Context, p *prepared, fn provider.StreamFunc
 		return nil, false, fmt.Errorf("The request to the provider could not be built: %w", err)
 	}
 	timeouts := p.limits.Stream(ctx)
-	if provider.AskedTier(body) == "flex" {
+	if p.call.Facts.AskedTier(body) == "flex" {
 		timeouts = timeouts.Flex()
 	}
-	watch := &transport.Watch{Timeouts: timeouts, Model: p.request.Model, Tokens: p.tokens, Emit: fn}
+	watch := &transport.Watch{Timeouts: timeouts, Model: p.request.Model, Tokens: p.tokens, Emit: fn, Known: p.known}
 	attempt, cancel := context.WithCancel(ctx)
 	defer cancel()
 	call, err := c.request(attempt, p, payload)
@@ -341,10 +360,10 @@ func (c *client) complete(ctx context.Context, p *prepared, fn provider.StreamFu
 		return nil, fmt.Errorf("The request to the provider could not be built: %w", err)
 	}
 	timeouts, quiet := p.limits.Stream(ctx), transport.Timeouts{Stale: p.limits.Call(ctx, p.call.Ask.Requested(), 1)}
-	if provider.AskedTier(body) == "flex" {
+	if p.call.Facts.AskedTier(body) == "flex" {
 		timeouts, quiet = timeouts.Flex(), quiet.Flex()
 	}
-	watch := &transport.Watch{Timeouts: quiet, Model: p.request.Model, Tokens: p.tokens, Emit: fn}
+	watch := &transport.Watch{Timeouts: quiet, Model: p.request.Model, Tokens: p.tokens, Emit: fn, Known: p.known}
 	response, err := transport.Await(ctx, watch, func(ctx context.Context) (*provider.Response, error) {
 		return c.once(ctx, p, payload, timeouts)
 	})

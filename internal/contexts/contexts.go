@@ -42,9 +42,9 @@ type Env struct {
 	// Tokens the main model takes in at once, and those kept for its reply
 	Window  int
 	Reserve int
-	// StartShare is the window share at which the main model's provider wants the session summarized in place of the profile's Start at. It
-	// is zero when the provider follows the setting.
-	StartShare provider.StartShare
+	// StartShare is the window share at which the main model's provider wants the session compacted, from what the provider states of the
+	// model (provider.Facts.StartShare). It is 0 when the provider states no share.
+	StartShare float64
 	// Tokens a model takes in at once as icebath knows them, such as the summarising model's. nil where nothing is known of models
 	Measure func(ctx context.Context, route provider.Route) int
 	// Counts tokens for the main model with its own tokenizer where one is at hand. nil where nothing counts them

@@ -1,14 +1,15 @@
 package generate
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"slices"
-	"sort"
 	"strings"
-	"sync"
 	"time"
 	"unicode"
 
@@ -17,119 +18,151 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/generation"
 	"github.com/nickheyer/icebath/v2/internal/models"
-	modelsconfig "github.com/nickheyer/icebath/v2/internal/models/config"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/generators/openai/shaping"
 	openrouterconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/generators/openrouter/config"
 	"github.com/nickheyer/icebath/v2/internal/provider"
+	"github.com/nickheyer/icebath/v2/internal/speech/listing"
 	"github.com/nickheyer/icebath/v2/pkg/httpx"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 const (
-	// Default chain of chat models, the quality pick first
-	chatDefault  = openrouterconfig.DefaultImageModel
-	chatFallback = "google/gemini-3-pro-image"
-	chatRefs     = 3
 	requestLimit = 300 * time.Second
 	connectLimit = 20 * time.Second
-	idsLimit     = 30 * time.Second
 	rowsLimit    = 10 * time.Second
 	label        = "OpenRouter"
 )
 
-var chatModels = []generation.Model{
-	{ID: chatDefault, Title: "OpenAI GPT-5.4 Image 2", Strengths: "The most faithful, follows prompts best, slower on OpenRouter"},
-	{ID: chatFallback, Title: "Gemini 3 Pro Image", Strengths: "A fast, reliable second choice that keeps layouts well"},
-}
-
-// Knobs an Image API model takes, an empty list meaning it has no such knob
-type knobs struct {
-	title, strengths                                     string
-	aspects, resolutions, quality, background, fileTypes []string
-	compression, seed                                    bool
-	maxN, maxRefs                                        int
-}
-
-func (k knobs) enum(name string) []string {
-	switch name {
-	case "resolution":
-		return k.resolutions
-	case "quality":
-		return k.quality
-	case "background":
-		return k.background
-	case "output_format":
-		return k.fileTypes
-	}
-	return nil
-}
-
-var (
-	geminiRatios  = []string{"1:1", "1:4", "1:8", "2:3", "3:2", "3:4", "4:1", "4:3", "4:5", "5:4", "8:1", "9:16", "16:9", "21:9"}
-	maiRatios     = []string{"1:1", "4:3", "3:4", "16:9", "9:16", "3:2", "2:3", "auto"}
-	kreaRatios    = []string{"1:1", "4:3", "3:2", "16:9", "4:5", "2:3", "9:16"}
-	openAIQuality = []string{"auto", "low", "medium", "high"}
-)
-
-// Image API models in picker order. One missing here still goes there when the live catalog lists it
-var imageAPIOrder = []string{"google/gemini-3.1-flash-lite-image", "google/gemini-3.1-flash-image", "openai/gpt-image-2", "openai/gpt-image-1-mini",
-	"microsoft/mai-image-2.5", "microsoft/mai-image-2.5-pro", "x-ai/grok-imagine-image-2.0", "krea/krea-2-medium", "krea/krea-2-medium-turbo", "qwen/qwen-image-3-pro"}
-
-var imageAPI = map[string]knobs{
-	"google/gemini-3.1-flash-lite-image": {title: "Nano Banana 2 Lite", strengths: "Gemini 3.1 Flash Lite Image, cheap and fast, 14 exact aspect ratios and 14 reference images",
-		aspects: geminiRatios, resolutions: []string{"1K"}, maxN: 1, maxRefs: 14},
-	"google/gemini-3.1-flash-image": {title: "Nano Banana 2", strengths: "Gemini 3.1 Flash Image, the Lite aspect ratios, and a choice of 512, 1K, 2K or 4K",
-		aspects: geminiRatios, resolutions: []string{"512", "1K", "2K", "4K"}, maxN: 1, maxRefs: 14},
-	"openai/gpt-image-2": {title: "OpenAI GPT Image 2", strengths: "The most faithful edits, up to 16 reference images, follows prompts most closely",
-		aspects: []string{"1:1", "3:2", "2:3", "4:3", "3:4", "16:9", "9:16", "21:9", "auto"}, quality: openAIQuality, background: []string{"auto", "opaque"},
-		compression: true, maxN: 10, maxRefs: 16},
-	"openai/gpt-image-1-mini": {title: "OpenAI GPT Image 1 Mini", strengths: "The only model here that makes a transparent background, a cut-out PNG",
-		aspects: []string{"1:1", "3:2", "2:3", "auto"}, quality: openAIQuality, background: []string{"auto", "transparent", "opaque"}, compression: true, maxN: 10, maxRefs: 16},
-	"microsoft/mai-image-2.5":     {title: "Microsoft MAI-Image-2.5", strengths: "The usual aspect ratios, a good second opinion beside Gemini", aspects: maiRatios, maxN: 1, maxRefs: 1},
-	"microsoft/mai-image-2.5-pro": {title: "Microsoft MAI-Image-2.5 Pro", strengths: "Try it when GPT Image 2 misses what you asked for", aspects: maiRatios, maxN: 1, maxRefs: 1},
-	"x-ai/grok-imagine-image-2.0": {title: "Grok Imagine Image 2.0", strengths: "Photoreal, the most unusual aspect ratios such as 9:19.5, 20:9 and 2:1, 1K or 2K, low or medium quality",
-		aspects:     []string{"1:1", "3:4", "4:3", "9:16", "16:9", "2:3", "3:2", "9:19.5", "19.5:9", "9:20", "20:9", "1:2", "2:1", "auto"},
-		resolutions: []string{"1K", "2K"}, quality: []string{"low", "medium"}, maxN: 1, maxRefs: 3},
-	"krea/krea-2-medium": {title: "Krea 2 Medium", strengths: "Realistic and expressive styles, repeatable with a seed", aspects: kreaRatios, resolutions: []string{"1K"},
-		seed: true, maxN: 1, maxRefs: 1},
-	"krea/krea-2-medium-turbo": {title: "Krea 2 Medium Turbo", strengths: "The cheapest here, for many images, cards and thumbnails, takes a seed", aspects: kreaRatios,
-		resolutions: []string{"1K"}, seed: true, maxN: 1, maxRefs: 1},
-	"qwen/qwen-image-3-pro": {title: "Qwen Image 3 Pro", strengths: "Precise small text and detail, up to 6 images at once, 1K or 2K, takes a seed",
-		aspects:     []string{"1:1", "1:2", "1:4", "2:1", "2:3", "3:2", "3:4", "4:1", "4:3", "4:5", "5:4", "9:16", "16:9"},
-		resolutions: []string{"1K", "2K"}, seed: true, maxN: 6, maxRefs: 4},
-}
-
-// Knobs of a model the curated table doesn't describe: its aspect ratios unknown
-var unknownKnobs = knobs{maxN: 1, maxRefs: 16}
-
-// Every exact ratio the Image API takes, for an override on a model whose own are unknown
-var endpointRatios = strs.Set("1:1", "1:2", "1:4", "1:8", "2:1", "2:3", "3:2", "3:4", "4:1", "4:3", "4:5", "5:4", "8:1", "9:16", "16:9", "9:19.5", "19.5:9",
-	"9:20", "20:9", "9:21", "21:9", "auto")
-
-// Exact ratios for each shape, best first
+// preferences lists the exact ratios for each picture shape, best first. The first is asked for while no listing or refusal states the
+// ratios a model takes.
 var preferences = map[string][]string{
 	"landscape": {"16:9", "3:2", "4:3", "5:4", "21:9", "2:1", "19.5:9", "20:9", "4:1", "8:1"},
 	"portrait":  {"9:16", "2:3", "3:4", "4:5", "9:21", "1:2", "9:19.5", "9:20", "1:4", "1:8"},
 	"square":    {"1:1"},
 }
 
-var chatRatios = map[string]string{"square": "1:1", "landscape": "16:9", "portrait": "9:16"}
-
 var extensions = map[string]string{"image/png": "png", "image/jpeg": "jpg", "image/jpg": "jpg", "image/webp": "webp", "image/gif": "gif", "image/svg+xml": "svg"}
 
-// Image API statuses worth trying the next model of the chain on, account refusals answered before these
-var fallbackStatuses = map[int]bool{402: true, 404: true, 408: true, 409: true, 425: true, 429: true, 500: true, 502: true, 503: true, 504: true}
-
-// Models of the default chain that stay on chat whatever the image catalog says
-var chatOnly = strs.Set(chatDefault, chatFallback)
-
-func knobsOf(model string) knobs {
-	if k, ok := imageAPI[model]; ok {
-		return k
-	}
-	return unknownKnobs
+// imageList returns OpenRouter's image models for the route: every Image API model, then the model listing's models that state image
+// output, each with every listed field.
+func (s *Services) imageList(cfg *config.Config, route provider.Route) generation.Listing {
+	return generation.Listing{Service: openrouterconfig.Name, Name: "image", Source: []string{route.BaseURL, route.APIKey},
+		Read: func(ctx context.Context) ([]generation.Model, error) { return readImages(ctx, cfg, route) }}
 }
 
-// Text knob from the call, otherwise its setting, blank counting as unset
+// authorized returns the read headers with the route's key, when the route has a key.
+func authorized(route provider.Route) map[string]string {
+	if route.APIKey == "" {
+		return nil
+	}
+	return map[string]string{"Authorization": "Bearer " + route.APIKey}
+}
+
+// readImages reads OpenRouter's Image API listing and its model listing. An Image API model is drawn there, and any other model through
+// chat. A reply in an unknown shape is logged and gives an empty list.
+func readImages(ctx context.Context, cfg *config.Config, route provider.Route) ([]generation.Model, error) {
+	var rows []generation.Model
+	seen := map[string]bool{}
+	var failures []error
+	for _, source := range []struct{ path, surface string }{{"/images/models", "images"}, {"/models", "chat"}} {
+		reply, err := generation.Get(ctx, cfg.Getenv, route.BaseURL+source.path, authorized(route), rowsLimit)
+		if err != nil {
+			failures = append(failures, httpx.Said(err, route.BaseURL, route.Shown()))
+			continue
+		}
+		items := generation.List(reply, "data")
+		if items == nil {
+			failures = append(failures, listing.Unexpected(label, route.Shown()+source.path, reply))
+			continue
+		}
+		for _, raw := range items {
+			item := generation.Object(raw)
+			facts, ok := models.Listed(item)
+			if !ok || seen[facts.ID] || source.surface == "chat" && !slices.Contains(facts.Outputs, "image") {
+				continue
+			}
+			seen[facts.ID] = true
+			row := shaping.Model(facts)
+			row.Kind = generation.Image
+			row.Title = cmp.Or(row.Title, generation.Text(item, "name"))
+			row.Strengths = generation.Text(item, "description")
+			shaping.Fill(item, &row)
+			row.Extra["surface"] = source.surface
+			rows = append(rows, row)
+		}
+	}
+	if len(rows) == 0 {
+		return nil, cmp.Or(errors.Join(failures...), errors.New("OpenRouter does not list any image models"))
+	}
+	return rows, nil
+}
+
+// known returns the model's known facts: its listing row and the lessons from its refusals.
+func known(ctx context.Context, cfg *config.Config, list generation.Listing, model string) generation.Model {
+	rows, _ := generation.Listed(ctx, cfg, list, false)
+	if row, ok := generation.FindModel(rows, model); ok {
+		return row
+	}
+	return generation.Known(cfg, openrouterconfig.Name, generation.Model{ID: model})
+}
+
+// stated returns the values that the model's listing row or its refusals state for a request field, nil while none do.
+func stated(row generation.Model, field string) []string {
+	switch field {
+	case "aspect_ratio":
+		if len(row.Aspects) > 0 {
+			return row.Aspects
+		}
+	case "resolution":
+		if len(row.Resolutions) > 0 {
+			return row.Resolutions
+		}
+	case "quality":
+		if len(row.Qualities) > 0 {
+			return row.Qualities
+		}
+	}
+	return enumIn(row.Extra, field, 0)
+}
+
+// enumIn finds, anywhere in a listing row's fields, the values listed under a key that names the request field: a list, or an object's
+// enum, values or options.
+func enumIn(fields map[string]any, field string, depth int) []string {
+	if depth > 3 {
+		return nil
+	}
+	for _, key := range slices.Sorted(maps.Keys(fields)) {
+		value := fields[key]
+		if strings.Contains(strings.ToLower(key), field) {
+			if texts := listing.Texts(value); len(texts) > 0 {
+				return texts
+			}
+			object := generation.Object(value)
+			for _, inner := range []string{"enum", "values", "options", "supported", "allowed"} {
+				if texts := listing.Texts(object[inner]); len(texts) > 0 {
+					return texts
+				}
+			}
+		}
+		if object := generation.Object(value); object != nil {
+			if found := enumIn(object, field, depth+1); len(found) > 0 {
+				return found
+			}
+		}
+	}
+	return nil
+}
+
+// supports reports whether the model's listing states that it takes a request field, and whether the listing states its fields at all.
+func supports(row generation.Model, field string) (bool, bool) {
+	listed, stated := row.Extra["supported_parameters"].([]any)
+	if !stated {
+		return false, false
+	}
+	return slices.Contains(listing.Texts(listed), field), true
+}
+
+// text returns a text setting, blank counting as unset.
 func text(cfg *config.Config, key string) string {
 	return strings.TrimSpace(cfg.GetString(key))
 }
@@ -139,99 +172,157 @@ func whole(cfg *config.Config, key string) (int, bool) {
 	return cfg.GetInt(key), cfg.Present(key)
 }
 
-// Exact ratio for the model: a supported one the settings force, otherwise the best of the shape it takes. Empty to leave it out, each
-// downgrade noted
-func ratio(shape string, k knobs, forced string, notes *[]string) string {
+// ratio returns the exact ratio to request: the forced setting when the model accepts it, otherwise the shape's best ratio that the model
+// accepts. While the model's ratios are unstated, it is the shape's first ratio. Each change is noted.
+func ratio(shape string, aspects []string, forced string, notes *[]string) string {
 	if forced != "" {
-		if len(k.aspects) > 0 && slices.Contains(k.aspects, forced) || len(k.aspects) == 0 && endpointRatios[forced] {
+		if len(aspects) == 0 || slices.Contains(aspects, forced) {
 			return forced
 		}
 		*notes = append(*notes, fmt.Sprintf("requested aspect_ratio '%s' is unsupported by this model, so the '%s' mapping was used instead", forced, shape))
 	}
-	if len(k.aspects) == 0 {
-		*notes = append(*notes, fmt.Sprintf("model is not in this backend's catalog, so its aspect_ratio enum is unknown. The field was omitted and '%s' was not applied", shape))
-		return ""
+	best := preferences[shape]
+	if len(best) == 0 {
+		best = preferences["square"]
 	}
-	for _, candidate := range preferences[shape] {
-		if slices.Contains(k.aspects, candidate) {
+	if len(aspects) == 0 {
+		return best[0]
+	}
+	for _, candidate := range best {
+		if slices.Contains(aspects, candidate) {
 			return candidate
 		}
 	}
-	if slices.Contains(k.aspects, "auto") {
+	if slices.Contains(aspects, "auto") {
 		return "auto"
 	}
-	return k.aspects[0]
+	return aspects[0]
 }
 
-// Value of an enum knob the model takes, empty with a note when it lacks the knob or the value
-func enum(value, name string, allowed []string, notes *[]string) string {
-	if value == "" {
-		return ""
-	}
-	if len(allowed) == 0 {
-		*notes = append(*notes, fmt.Sprintf("'%s' is not supported by this model, so it was dropped", name))
-		return ""
-	}
-	if !slices.Contains(allowed, value) {
-		*notes = append(*notes, fmt.Sprintf("'%s=%s' is not valid for this model (accepts %s), so it was dropped", name, value, strings.Join(allowed, ", ")))
-		return ""
-	}
-	return value
-}
-
-// Image API request with every knob checked against what the model declares, and notes of what was dropped
-func imagePayload(cfg *config.Config, model, prompt, shape string, refs []string) (map[string]any, []string) {
-	k := knobsOf(model)
+// imagePayload returns an Image API request with every setting checked against the model's listed and learned facts, and notes about
+// dropped settings. A field with unstated values is sent, and its refusal teaches the values.
+func imagePayload(cfg *config.Config, row generation.Model, prompt, shape string, refs []string) (map[string]any, []string) {
 	var notes []string
-	payload := map[string]any{"model": model, "prompt": prompt}
-	if r := ratio(shape, k, text(cfg, openrouterconfig.AspectRatio), &notes); r != "" {
-		payload["aspect_ratio"] = r
+	sent, cut := shaping.Prompt(row, prompt)
+	if cut {
+		notes = append(notes, fmt.Sprintf("the prompt was cut to the model's %d character limit", row.Prompt))
 	}
-	for name, key := range map[string]string{"resolution": openrouterconfig.Resolution, "quality": openrouterconfig.Quality, "background": openrouterconfig.Background,
-		"output_format": openrouterconfig.OutputFormat} {
-		if value := enum(text(cfg, key), name, k.enum(name), &notes); value != "" {
-			payload[name] = value
+	payload := map[string]any{"model": row.ID, "prompt": sent}
+	payload["aspect_ratio"] = ratio(shape, stated(row, "aspect_ratio"), text(cfg, openrouterconfig.AspectRatio), &notes)
+	for _, knob := range []struct{ name, key string }{{"resolution", openrouterconfig.Resolution}, {"quality", openrouterconfig.Quality},
+		{"background", openrouterconfig.Background}, {"output_format", openrouterconfig.OutputFormat}} {
+		value := text(cfg, knob.key)
+		if value == "" {
+			continue
 		}
+		if takes, known := supports(row, knob.name); known && !takes {
+			notes = append(notes, fmt.Sprintf("'%s' is not supported by this model, so it was dropped", knob.name))
+			continue
+		}
+		if allowed := stated(row, knob.name); len(allowed) > 0 && !slices.Contains(allowed, value) {
+			notes = append(notes, fmt.Sprintf("'%s=%s' is not valid for this model (accepts %s), so it was dropped", knob.name, value, strings.Join(allowed, ", ")))
+			continue
+		}
+		payload[knob.name] = value
 	}
-	if value, ok := whole(cfg, openrouterconfig.OutputCompression); ok {
-		if k.compression {
-			payload["output_compression"] = value
-		} else {
-			notes = append(notes, "'output_compression' is not supported by this model, so it was dropped")
+	for _, knob := range []struct{ name, key string }{{"output_compression", openrouterconfig.OutputCompression}, {"seed", openrouterconfig.Seed}} {
+		value, set := whole(cfg, knob.key)
+		if !set {
+			continue
 		}
-	}
-	if value, ok := whole(cfg, openrouterconfig.Seed); ok {
-		if k.seed {
-			payload["seed"] = value
-		} else {
-			notes = append(notes, "'seed' is not supported by this model, so it was dropped")
+		if takes, known := supports(row, knob.name); known && !takes {
+			notes = append(notes, fmt.Sprintf("'%s' is not supported by this model, so it was dropped", knob.name))
+			continue
 		}
+		payload[knob.name] = value
 	}
 	if count := cfg.GetInt(openrouterconfig.Count); count > 1 {
-		most := max(k.maxN, 1)
-		if count > most {
-			notes = append(notes, fmt.Sprintf("'count=%d' exceeds this model's cap of %d, so it was clamped", count, most))
-		}
-		payload["n"] = max(1, min(count, most))
+		payload["n"] = count
 	}
 	if len(refs) > 0 {
-		usable := refs[:min(len(refs), k.maxRefs)]
-		if len(refs) > len(usable) {
-			notes = append(notes, fmt.Sprintf("%s supplied but this model accepts %d, so the extras were dropped", strs.Count(len(refs), "reference image"),
-				k.maxRefs))
+		usable := refs
+		if most := row.References; most > 0 && len(usable) > most {
+			notes = append(notes, fmt.Sprintf("%s supplied but this model accepts %d, so the extras were dropped", strs.Count(len(refs), "reference image"), most))
+			usable = usable[:most]
 		}
 		var parts []any
 		for _, u := range usable {
 			parts = append(parts, map[string]any{"type": "image_url", "image_url": map[string]any{"url": u}})
 		}
-		if len(parts) > 0 {
-			payload["input_references"] = parts
-		}
+		payload["input_references"] = parts
 	}
+	shaping.Apply(row, payload)
 	return payload, notes
 }
 
-// imageAPIMessage gives a failed Image API reply's error message, a validation error's issues, otherwise the full body.
+// rawBody returns a failed reply's whole body, so that a refusal's fields are read.
+func rawBody(_ int, body []byte) string { return string(body) }
+
+// issue is one thing a refusal refused: what it says, and the request field it is about.
+type issue struct {
+	refusal listing.Refusal
+	field   string
+}
+
+// issues returns the refused parts of a request: each validation error issue, with its accepted values and its stated limit, otherwise
+// the reply as one refusal. It is empty when the failure does not refuse the request's shape.
+func issues(status int, raw string, sent map[string]any) []issue {
+	if !shaping.Shaping(status) {
+		return nil
+	}
+	var parsed any
+	json.Unmarshal([]byte(raw), &parsed)
+	object := generation.Object(generation.Object(parsed)["error"])
+	var out []issue
+	if message, _ := object["message"].(string); object["name"] == "ZodError" && message != "" {
+		var listed []map[string]any
+		if json.Unmarshal([]byte(message), &listed) == nil {
+			for _, item := range listed {
+				var path []string
+				for _, part := range generation.List(item, "path") {
+					path = append(path, fmt.Sprint(part))
+				}
+				said := generation.Text(item, "message")
+				r := listing.Read(status, said)
+				r.Field = strings.Join(path, ".")
+				for _, key := range []string{"options", "values", "expected"} {
+					if accepted := listing.Texts(item[key]); len(accepted) > 0 {
+						r.Accepted = accepted
+						break
+					}
+				}
+				if most, ok := item["maximum"].(float64); ok {
+					r.Ceiling, r.Unit = most, ""
+					if generation.Text(item, "type") == "array" {
+						r.Unit = "items"
+					}
+				}
+				out = append(out, issue{refusal: r, field: shaping.Base(r.Field)})
+			}
+		}
+	}
+	if len(out) == 0 {
+		if r, field, ok := shaping.Read(status, raw, sent); ok {
+			out = append(out, issue{refusal: r, field: field})
+		}
+	}
+	return out
+}
+
+// learn saves each issue's lessons about the model and reports whether a lesson is new. A refused model is marked as refused.
+func learn(cfg *config.Config, model string, sent map[string]any, found []issue) bool {
+	taught := false
+	for _, one := range found {
+		if one.field == "model" {
+			generation.Refuse(cfg, openrouterconfig.Name, model, "model", "")
+			continue
+		}
+		taught = shaping.Teach(cfg, openrouterconfig.Name, model, sent, one.refusal, one.field) || taught
+	}
+	return taught
+}
+
+// imageAPIMessage returns a failed Image API reply's error message, a validation error's issues, otherwise the full body.
 func imageAPIMessage(status int, body []byte) string {
 	fallback := strings.TrimSpace(fmt.Sprintf("%d %s", status, http.StatusText(status)))
 	var parsed any
@@ -252,17 +343,17 @@ func imageAPIMessage(status int, body []byte) string {
 	}
 	message, _ := object["message"].(string)
 	if object["name"] == "ZodError" && message != "" {
-		var issues []map[string]any
-		if json.Unmarshal([]byte(message), &issues) != nil {
+		var listed []map[string]any
+		if json.Unmarshal([]byte(message), &listed) != nil {
 			return message
 		}
 		var parts []string
-		for _, issue := range issues {
+		for _, item := range listed {
 			var path []string
-			for _, p := range generation.List(issue, "path") {
+			for _, p := range generation.List(item, "path") {
 				path = append(path, fmt.Sprint(p))
 			}
-			parts = append(parts, strs.Filled(strings.Join(path, "."), "request")+": "+strs.Filled(generation.Text(issue, "message"), "invalid"))
+			parts = append(parts, strs.Filled(strings.Join(path, "."), "request")+": "+strs.Filled(generation.Text(item, "message"), "invalid"))
 		}
 		return strs.Filled(strings.Join(parts, ". "), message)
 	}
@@ -273,7 +364,7 @@ func imageAPIMessage(status int, body []byte) string {
 	return string(compact)
 }
 
-// Extension of a media type, the fallback for an unknown one
+// extension returns a media type's file extension, the fallback for an unknown one.
 func extension(kind, fallback string) string {
 	base, _, _ := strings.Cut(kind, ";")
 	if ext, ok := extensions[strings.ToLower(strings.TrimSpace(base))]; ok {
@@ -282,7 +373,7 @@ func extension(kind, fallback string) string {
 	return fallback
 }
 
-// Model id as a file name part
+// slug returns a file name part for a model id.
 func slug(model string) string {
 	return strings.Map(func(r rune) rune {
 		if unicode.IsLetter(r) || unicode.IsDigit(r) || r == '-' || r == '_' {
@@ -292,8 +383,8 @@ func slug(model string) string {
 	}, model)
 }
 
-// References as OpenRouter takes them: URLs as they are, files of this machine as data URLs, those that can't be read listed apart; a
-// refused read fails
+// references returns the references for OpenRouter: URLs directly, local files as data URLs, and the unreadable files in a separate list.
+// A refused read fails.
 func references(job *generation.Job, request generation.ImageRequest) (parts, unreadable []string, err error) {
 	for _, ref := range strs.Unique(request.Sources(-1)) {
 		if generation.Remote(ref) {
@@ -314,14 +405,6 @@ func references(job *generation.Job, request generation.ImageRequest) (parts, un
 	return parts, unreadable, nil
 }
 
-// chain returns the models a call tries. The default model falls back to chatFallback.
-func chain(model string) []string {
-	if model = strings.TrimSpace(model); model != "" && model != chatDefault {
-		return []string{model}
-	}
-	return []string{chatDefault, chatFallback}
-}
-
 func requestHeaders(key string) map[string]string {
 	headers := map[string]string{"Authorization": "Bearer " + key, "Content-Type": "application/json"}
 	for name, value := range provider.Attribution() {
@@ -330,44 +413,23 @@ func requestHeaders(key string) map[string]string {
 	return headers
 }
 
-// imageIDs returns the Image API's model ids, kept for Keep lists for. A failed read returns none, so chat is used.
-func (s *Services) imageIDs(ctx context.Context, cfg *config.Config, route provider.Route) map[string]bool {
-	key := route.BaseURL + "#" + models.Identity(route.APIKey)
-	return s.ids.Get(ctx, key, cfg.GetDuration(modelsconfig.KeptFor), func(ctx context.Context) (map[string]bool, bool) {
-		ids := map[string]bool{}
-		reply, err := generation.Get(ctx, cfg.Getenv, route.BaseURL+"/images/models", map[string]string{"Authorization": "Bearer " + route.APIKey},
-			idsLimit)
-		if err != nil {
-			log.Debug().Msgf("image API catalog probe failed for %s: %v", route.Shown(), httpx.Said(err, route.BaseURL, route.Shown()))
-		}
-		for _, entry := range generation.List(reply, "data") {
-			if id := generation.Text(entry, "id"); id != "" {
-				ids[id] = true
-			}
-		}
-		return ids, err == nil
-	})
-}
-
-// Endpoint a model goes to: the one the settings force, chat for the default chain, the Image API for a model it lists, chat otherwise
-func (s *Services) surface(ctx context.Context, cfg *config.Config, model string, route provider.Route) string {
+// surface returns the model's drawing endpoint: the forced setting, otherwise chat when the Image API refused the model, otherwise the
+// Image API for a model in its listing, otherwise chat.
+func surface(cfg *config.Config, row generation.Model) string {
 	if forced := strings.ToLower(text(cfg, openrouterconfig.Surface)); forced == "images" || forced == "chat" {
 		return forced
 	}
-	if model == "" || chatOnly[model] {
-		return "chat"
+	if learned, _ := generation.Learned(cfg, openrouterconfig.Name, row.ID).Extra["surface"].(string); learned != "" {
+		return learned
 	}
-	if _, curated := imageAPI[model]; curated || s.imageIDs(ctx, cfg, route)[model] {
-		return "images"
+	if listed, _ := row.Extra["surface"].(string); listed != "" {
+		return listed
 	}
 	return "chat"
 }
 
-// Hint for an OpenAI image model the account can't reach though its key is good, empty otherwise
+// accessHint returns a hint for a model the account can't reach though its key is good, empty otherwise.
 func accessHint(model string, status int, message string) string {
-	if !strings.HasPrefix(model, "openai/") {
-		return ""
-	}
 	low := strings.ToLower(message)
 	gated := status == 402 || status == 403 || status == 404
 	for _, marker := range []string{"no endpoints", "no allowed", "not a valid model", "data policy"} {
@@ -376,11 +438,11 @@ func accessHint(model string, status int, message string) string {
 	if !gated {
 		return ""
 	}
-	return fmt.Sprintf("%s can't reach image model '%s' (%d). Enable OpenAI image access in your %s account, or the user chooses %s as the OpenRouter model with /images.",
-		label, model, status, label, chatFallback)
+	return fmt.Sprintf("%s can't reach image model '%s' (%d): %s. Enable access to it in your %s account, or the user picks another OpenRouter "+
+		"model with /images.", label, model, status, message, label)
 }
 
-// Cost and token count the reply reports
+// spent adds the cost and token count the reply reports.
 func spent(extra map[string]any, reply any) {
 	usage := generation.Object(generation.Object(reply)["usage"])
 	if cost, ok := usage["cost"].(float64); ok {
@@ -391,45 +453,65 @@ func spent(extra map[string]any, reply any) {
 	}
 }
 
-// One try of a model of the chain
+// attempt is one request for a picture.
 type attempt struct {
 	model, prompt, shape string
 	parts, unreadable    []string
 	route                provider.Route
+	list                 generation.Listing
 }
 
-// Draws through images/generations, and whether the chain may go on to its next model
+// viaImages draws through images/generations. It reports whether the Image API does not have the model, so that chat is tried.
 func (s *Services) viaImages(ctx context.Context, job *generation.Job, a attempt) (generation.Result, bool) {
 	cfg := job.Config
 	call := generation.Call{Provider: openrouterconfig.Name, Model: a.model, Prompt: a.prompt, Aspect: a.shape}
-	payload, notes := imagePayload(cfg, a.model, a.prompt, a.shape, a.parts)
-	if len(a.unreadable) > 0 {
-		notes = append([]string{"dropped " + strs.Count(len(a.unreadable), "unreadable reference image") + ": " + strings.Join(a.unreadable, ", ")}, notes...)
-	}
 	limit := cfg.GetDuration(openrouterconfig.Timeout)
-	reply, failure := generation.Post(ctx, cfg.Getenv, a.route.BaseURL+"/images/generations", requestHeaders(a.route.APIKey), payload,
-		min(connectLimit, limit), limit, label, imageAPIMessage)
-	failure = failure.Said(a.route.BaseURL, a.route.Shown())
-	if failure != nil {
-		if failure.Kind != "http" {
-			return call.Fail(failure.Error, failure.Type), failure.Kind == "timeout"
+	var reply any
+	var payload map[string]any
+	var notes []string
+	for try := 0; ; try++ {
+		payload, notes = imagePayload(cfg, known(ctx, cfg, a.list, a.model), a.prompt, a.shape, a.parts)
+		if len(a.unreadable) > 0 {
+			notes = append([]string{"dropped " + strs.Count(len(a.unreadable), "unreadable reference image") + ": " + strings.Join(a.unreadable, ", ")}, notes...)
 		}
-		log.Error().Msgf("openrouter image API generation failed (%d) on %s: %s", failure.Status, a.model, failure.Message)
+		var failure *generation.Failure
+		reply, failure = generation.Post(ctx, cfg.Getenv, a.route.BaseURL+"/images/generations", requestHeaders(a.route.APIKey), payload,
+			min(connectLimit, limit), limit, label, rawBody)
+		if failure == nil {
+			break
+		}
+		if failure.Kind != "http" {
+			failure = failure.Said(a.route.BaseURL, a.route.Shown())
+			return call.Fail(failure.Error, failure.Type), false
+		}
+		said := imageAPIMessage(failure.Status, []byte(failure.Message))
+		log.Error().Msgf("openrouter image API generation failed (%d) on %s: %s", failure.Status, a.model, said)
 		switch failure.Status {
 		case 401, 403:
-			return call.Fail(fmt.Sprintf("%s rejected the API key (%d): %s", label, failure.Status, failure.Message), "auth_error"), false
+			return call.Fail(fmt.Sprintf("%s rejected the API key (%d): %s", label, failure.Status, said), "auth_error"), false
 		case 404:
-			return call.Fail(fmt.Sprintf("Model '%s' does not exist on the OpenRouter Image API (its catalog is separate from chat-completions, so check GET %s/images/models).",
-				a.model, a.route.Shown()), "model_access"), true
+			generation.Learn(cfg, openrouterconfig.Name, a.model, func(l *generation.Model) {
+				if l.Extra == nil {
+					l.Extra = map[string]any{}
+				}
+				l.Extra["surface"] = "chat"
+			})
+			return call.Fail(fmt.Sprintf("Model '%s' is not on the OpenRouter Image API: %s", a.model, said), "model_access"), true
 		}
-		return call.Fail(failure.Error, "api_error"), fallbackStatuses[failure.Status]
+		if try == 0 && learn(cfg, a.model, payload, issues(failure.Status, failure.Message, payload)) {
+			continue
+		}
+		if hint := accessHint(a.model, failure.Status, said); hint != "" {
+			return call.Fail(hint, "model_access"), false
+		}
+		return call.Fail(fmt.Sprintf("%s image generation failed (%d): %s", label, failure.Status, said), "api_error"), false
 	}
 	route := a.route
 	route.Model = a.model
 	job.Record(route, generation.Object(reply)["usage"])
 	entries := generation.List(reply, "data")
 	if len(entries) == 0 {
-		return call.Fail(fmt.Sprintf("%s did not return image data for '%s'.", label, a.model), "empty_response"), true
+		return call.Fail(fmt.Sprintf("%s did not return image data for '%s'.", label, a.model), "empty_response"), false
 	}
 	prefix := openrouterconfig.Name + "_" + slug(a.model)
 	var saved []string
@@ -477,44 +559,57 @@ func (s *Services) viaImages(ctx context.Context, job *generation.Job, a attempt
 	return call.Made(saved[0], modality, extra), false
 }
 
-// Draws through a chat request that answers with a picture, and why the chain may try its next model, empty when it may not
-func (s *Services) viaChat(ctx context.Context, job *generation.Job, a attempt) (generation.Result, string) {
+// viaChat draws through a chat request that answers with a picture.
+func (s *Services) viaChat(ctx context.Context, job *generation.Job, a attempt) generation.Result {
+	cfg := job.Config
 	call := generation.Call{Provider: openrouterconfig.Name, Model: a.model, Prompt: a.prompt, Aspect: a.shape}
+	var reply any
 	var notes []string
-	if len(a.unreadable) > 0 {
-		notes = append(notes, "dropped "+strs.Count(len(a.unreadable), "unreadable reference image")+": "+strings.Join(a.unreadable, ", "))
-	}
-	usable := a.parts
-	if len(usable) > chatRefs {
-		notes = append(notes, fmt.Sprintf("%s supplied but this model accepts %d, so the extras were dropped", strs.Count(len(usable), "reference image"),
-			chatRefs))
-		usable = usable[:chatRefs]
-	}
-	content := []any{map[string]any{"type": "text", "text": a.prompt}}
-	for _, u := range usable {
-		content = append(content, map[string]any{"type": "image_url", "image_url": map[string]any{"url": u}})
-	}
-	r, ok := chatRatios[a.shape]
-	if !ok {
-		r = "1:1"
-	}
-	payload := map[string]any{"model": a.model, "modalities": []any{"image", "text"}, "messages": []any{map[string]any{"role": "user", "content": content}},
-		"image_config": map[string]any{"aspect_ratio": r}}
-	reply, failure := generation.Post(ctx, job.Config.Getenv, a.route.BaseURL+"/chat/completions", requestHeaders(a.route.APIKey), payload,
-		requestLimit, requestLimit, label, nil)
-	failure = failure.Said(a.route.BaseURL, a.route.Shown())
-	if failure != nil {
-		switch {
-		case failure.Kind == "timeout":
-			return call.Fail(failure.Error, failure.Type), "timed out"
-		case failure.Kind != "http":
-			return call.Fail(failure.Error, failure.Type), ""
+	var usable []string
+	var imageConfig map[string]any
+	for try := 0; ; try++ {
+		row := known(ctx, cfg, a.list, a.model)
+		notes = nil
+		if len(a.unreadable) > 0 {
+			notes = append(notes, "dropped "+strs.Count(len(a.unreadable), "unreadable reference image")+": "+strings.Join(a.unreadable, ", "))
 		}
-		log.Error().Msgf("openrouter image gen failed (%d) on %s: %s", failure.Status, a.model, failure.Message)
-		if hint := accessHint(a.model, failure.Status, failure.Message); hint != "" {
-			return call.Fail(hint, "model_access"), "unavailable"
+		usable = a.parts
+		if most := row.References; most > 0 && len(usable) > most {
+			notes = append(notes, fmt.Sprintf("%s supplied but this model accepts %d, so the extras were dropped", strs.Count(len(usable), "reference image"), most))
+			usable = usable[:most]
 		}
-		return call.Fail(failure.Error, "api_error"), ""
+		prompt, cut := shaping.Prompt(row, a.prompt)
+		if cut {
+			notes = append(notes, fmt.Sprintf("the prompt was cut to the model's %d character limit", row.Prompt))
+		}
+		content := []any{map[string]any{"type": "text", "text": prompt}}
+		for _, u := range usable {
+			content = append(content, map[string]any{"type": "image_url", "image_url": map[string]any{"url": u}})
+		}
+		imageConfig = map[string]any{"aspect_ratio": ratio(a.shape, stated(row, "aspect_ratio"), text(cfg, openrouterconfig.AspectRatio), &notes)}
+		shaping.Apply(row, imageConfig)
+		payload := map[string]any{"model": a.model, "modalities": []any{"image", "text"}, "messages": []any{map[string]any{"role": "user", "content": content}},
+			"image_config": imageConfig}
+		var failure *generation.Failure
+		reply, failure = generation.Post(ctx, cfg.Getenv, a.route.BaseURL+"/chat/completions", requestHeaders(a.route.APIKey), payload,
+			requestLimit, requestLimit, label, rawBody)
+		if failure == nil {
+			break
+		}
+		failure = failure.Said(a.route.BaseURL, a.route.Shown())
+		if failure.Kind != "http" {
+			return call.Fail(failure.Error, failure.Type)
+		}
+		said := generation.Message(failure.Status, []byte(failure.Message))
+		log.Error().Msgf("openrouter image gen failed (%d) on %s: %s", failure.Status, a.model, said)
+		sent := map[string]any{"model": a.model, "aspect_ratio": imageConfig["aspect_ratio"], "image_url": usable}
+		if try == 0 && learn(cfg, a.model, sent, issues(failure.Status, failure.Message, sent)) {
+			continue
+		}
+		if hint := accessHint(a.model, failure.Status, said); hint != "" {
+			return call.Fail(hint, "model_access")
+		}
+		return call.Fail(fmt.Sprintf("%s image generation failed (%d): %s", label, failure.Status, said), "api_error")
 	}
 	route := a.route
 	route.Model = a.model
@@ -528,17 +623,15 @@ func (s *Services) viaChat(ctx context.Context, job *generation.Job, a attempt) 
 		}
 	}
 	if len(images) == 0 {
-		return call.Fail(fmt.Sprintf("%s did not return an image. Ensure the model '%s' supports image output.", label, a.model), "empty_response"),
-			"did not return an image"
+		return call.Fail(fmt.Sprintf("%s did not return an image. Ensure the model '%s' supports image output.", label, a.model), "empty_response")
 	}
-	prefix := openrouterconfig.Name + "_gen"
+	prefix := openrouterconfig.Name + "_" + slug(a.model)
 	var path string
 	var err error
 	if first := images[0]; strings.HasPrefix(first, "data:") {
 		header, b64, _ := strings.Cut(first, ",")
 		if strings.TrimSpace(b64) == "" {
-			return call.Fail(fmt.Sprintf("%s returned an empty image data URI for '%s'.", label, a.model), "empty_response"),
-				"did not return an image"
+			return call.Fail(fmt.Sprintf("%s returned an empty image data URI for '%s'.", label, a.model), "empty_response")
 		}
 		kind, _, _ := strings.Cut(strings.TrimPrefix(header, "data:"), ";")
 		path, err = job.Unpack(generation.Image, b64, prefix, extension(kind, "png"))
@@ -546,9 +639,9 @@ func (s *Services) viaChat(ctx context.Context, job *generation.Job, a attempt) 
 		path, err = job.Download(ctx, generation.Image, first, generation.Fetch{Prefix: prefix, Origin: a.route.BaseURL})
 	}
 	if err != nil {
-		return call.Fail(fmt.Sprintf("Could not save generated image: %v", err), "io_error"), ""
+		return call.Fail(fmt.Sprintf("Could not save generated image: %v", err), "io_error")
 	}
-	extra := map[string]any{"endpoint": "chat/completions", "exact_aspect_ratio": r}
+	extra := map[string]any{"endpoint": "chat/completions", "exact_aspect_ratio": imageConfig["aspect_ratio"]}
 	modality := "text"
 	if len(usable) > 0 {
 		modality = "image"
@@ -558,21 +651,29 @@ func (s *Services) viaChat(ctx context.Context, job *generation.Job, a attempt) 
 		extra["notes"] = notes
 	}
 	spent(extra, reply)
-	return call.Made(path, modality, extra), ""
+	return call.Made(path, modality, extra)
 }
 
-// Draws from text or with references along the model chain, each model on the endpoint it lives on
+// draw draws from text or with references with the model the settings choose, otherwise the first model OpenRouter lists, at the
+// model's listed endpoint.
 func (s *Services) draw(ctx context.Context, job *generation.Job, request generation.ImageRequest) generation.Result {
 	cfg := job.Config
+	shape := generation.Aspect(request.Aspect)
 	route, ok := s.route(ctx, cfg)
 	if !ok {
-		return generation.Call{Provider: openrouterconfig.Name, Aspect: strs.Filled(request.Aspect, generation.DefaultAspect)}.Fail(
+		return generation.Call{Provider: openrouterconfig.Name, Aspect: shape}.Fail(
 			fmt.Sprintf("No %s credentials found. Connect %s in /providers or set OPENROUTER_API_KEY.", label, label), "missing_api_key")
 	}
-	ladder := chain(request.Model)
-	shape := generation.Aspect(request.Aspect)
+	list := s.imageList(cfg, route)
+	model := strings.TrimSpace(request.Model)
+	if model == "" {
+		var err error
+		if model, err = generation.Choose(ctx, cfg, openrouterconfig.Model, list, shaping.Fits(cfg, openrouterconfig.Name, generation.Image)); err != nil {
+			return generation.Call{Provider: openrouterconfig.Name, Prompt: request.Prompt, Aspect: shape}.Fail(err.Error(), "no_model_available")
+		}
+	}
 	parts, unreadable, err := references(job, request)
-	call := generation.Call{Provider: openrouterconfig.Name, Model: ladder[0], Prompt: request.Prompt, Aspect: shape}
+	call := generation.Call{Provider: openrouterconfig.Name, Model: model, Prompt: request.Prompt, Aspect: shape}
 	if err != nil {
 		return call.Fail("Could not load reference image: "+err.Error(), "io_error")
 	}
@@ -580,136 +681,46 @@ func (s *Services) draw(ctx context.Context, job *generation.Job, request genera
 		return call.Fail("Could not read the "+strs.Count(len(unreadable), "reference image")+" requested for editing: "+strings.Join(unreadable, ", ")+
 			". Refusing to silently fall back to text-to-image.", "io_error")
 	}
-	try := func(model string) (generation.Result, string) {
-		a := attempt{model: model, prompt: request.Prompt, shape: shape, parts: parts, unreadable: unreadable, route: route}
-		if s.surface(ctx, cfg, model, route) == "images" {
-			result, again := s.viaImages(ctx, job, a)
-			if again {
-				return result, "failed on the image API"
-			}
-			return result, ""
+	a := attempt{model: model, prompt: request.Prompt, shape: shape, parts: parts, unreadable: unreadable, route: route, list: list}
+	started := time.Now()
+	var result generation.Result
+	if surface(cfg, known(ctx, cfg, list, model)) == "images" {
+		var chat bool
+		if result, chat = s.viaImages(ctx, job, a); chat {
+			log.Info().Msgf("The OpenRouter Image API does not have %s, so it is drawn through chat", model)
+			result = s.viaChat(ctx, job, a)
 		}
-		return s.viaChat(ctx, job, a)
+	} else {
+		result = s.viaChat(ctx, job, a)
 	}
-	for i, model := range ladder[:len(ladder)-1] {
-		result, reason := try(model)
-		if result.OK || reason == "" {
-			return result
-		}
-		log.Info().Msgf("The OpenRouter model %s %s, so the fallback %s is tried", model, reason, ladder[i+1])
+	if result.OK {
+		shaping.Worked(cfg, openrouterconfig.Name, model, generation.Image, time.Since(started))
 	}
-	result, _ := try(ladder[len(ladder)-1])
 	return result
 }
 
-// liveRows returns a live catalog's picker rows, kept for Keep lists for. A failed read returns none.
-func (s *Services) liveRows(ctx context.Context, cfg *config.Config, route provider.Route, path string) []generation.Model {
-	key := route.BaseURL + "#" + models.Identity(route.APIKey) + "#" + path
-	return s.rows.Get(ctx, key, cfg.GetDuration(modelsconfig.KeptFor), func(ctx context.Context) ([]generation.Model, bool) {
-		reply, err := generation.Get(ctx, cfg.Getenv, route.BaseURL+path, map[string]string{"Authorization": "Bearer " + route.APIKey}, rowsLimit)
-		if err != nil {
-			log.Debug().Msgf("openrouter live %s unavailable: %v", path, httpx.Said(err, route.BaseURL, route.Shown()))
-		}
-		return catalogRows(reply, path == "/images/models"), err == nil
-	})
+// imageTakes returns the configured image model's takes: picture edits unless its listing states text-only input, and the reference
+// count that its listing or a refusal stated.
+func (s *Services) imageTakes(cfg *config.Config) generation.ImageTakes {
+	ctx, cancel := waiting()
+	defer cancel()
+	row := s.chosenImage(ctx, cfg)
+	return generation.ImageTakes{Edits: shaping.Takes(row, "image"), References: shaping.References(row)}
 }
 
-// Picker rows of a live catalog's reply: every model of the Image API's, those of the models' that make pictures
-func catalogRows(reply map[string]any, images bool) []generation.Model {
-	generic := "Image-output model (from live OpenRouter catalog)"
-	if images {
-		generic = "Image API model (from live OpenRouter catalog)"
+// chosenImage returns the known facts for the configured image model, otherwise for OpenRouter's first listed model.
+func (s *Services) chosenImage(ctx context.Context, cfg *config.Config) generation.Model {
+	list := s.imageList(cfg, s.view(cfg))
+	model := text(cfg, openrouterconfig.Model)
+	if model == "" {
+		model = generation.Default(ctx, cfg, list, shaping.Fits(cfg, openrouterconfig.Name, generation.Image))
 	}
-	var rows []generation.Model
-	for _, entry := range generation.List(reply, "data") {
-		id := generation.Text(entry, "id")
-		if id == "" {
-			continue
-		}
-		architecture := generation.Object(generation.Object(entry)["architecture"])
-		var outputs []string
-		for _, m := range generation.List(architecture, "output_modalities") {
-			if t, ok := m.(string); ok {
-				outputs = append(outputs, t)
-			}
-		}
-		if !images && (strings.HasPrefix(id, "openrouter/auto") || !slices.Contains(outputs, "image")) {
-			continue
-		}
-		row := generation.Model{ID: id, Title: strs.Filled(generation.Text(entry, "name"), id), Strengths: generic}
-		if k, ok := imageAPI[id]; images && ok {
-			row.Title, row.Strengths = k.title, k.strengths
-		}
-		if i := slices.IndexFunc(chatModels, func(m generation.Model) bool { return m.ID == id }); !images && i >= 0 {
-			row.Title, row.Strengths = chatModels[i].Title, chatModels[i].Strengths
-		}
-		for _, m := range generation.List(architecture, "input_modalities") {
-			if t, ok := m.(string); ok {
-				row.Modalities = append(row.Modalities, t)
-			}
-		}
-		rows = append(rows, row)
-	}
-	return rows
+	return known(ctx, cfg, list, model)
 }
 
-// Live catalogs the picker merges, the Image API's first
-var livePaths = []string{"/images/models", "/models"}
-
-// Models of both live catalogs merged, the default chain first. The default chain and the curated Image API models when offline. The
-// catalogs are read at the same time
-func (s *Services) imageModels(ctx context.Context, cfg *config.Config) []generation.Model {
-	route, ok := s.view(cfg)
-	merged := map[string]generation.Model{}
-	if ok {
-		read := make([][]generation.Model, len(livePaths))
-		var wg sync.WaitGroup
-		for i, path := range livePaths {
-			wg.Go(func() { read[i] = s.liveRows(ctx, cfg, route, path) })
-		}
-		wg.Wait()
-		for _, rows := range read {
-			for _, row := range rows {
-				if _, seen := merged[row.ID]; !seen {
-					merged[row.ID] = row
-				}
-			}
-		}
-	}
-	if len(merged) > 0 {
-		rows := make([]generation.Model, 0, len(merged))
-		for _, row := range merged {
-			rows = append(rows, row)
-		}
-		rank := func(id string) int {
-			switch id {
-			case chatDefault:
-				return 0
-			case chatFallback:
-				return 1
-			}
-			return 2
-		}
-		sort.Slice(rows, func(i, j int) bool {
-			if a, b := rank(rows[i].ID), rank(rows[j].ID); a != b {
-				return a < b
-			}
-			return rows[i].ID < rows[j].ID
-		})
-		return rows
-	}
-	rows := slices.Clone(chatModels)
-	for _, id := range imageAPIOrder {
-		rows = append(rows, generation.Model{ID: id, Title: imageAPI[id].title, Strengths: imageAPI[id].strengths + " (Image API)"})
-	}
-	return rows
-}
-
-// What the first model of the chain takes: pictures of both kinds, as many references as it reads
-func imageTakes(cfg *config.Config) generation.ImageTakes {
-	most := chatRefs
-	if k, ok := imageAPI[chain(cfg.GetString(openrouterconfig.Model))[0]]; ok && k.maxRefs > 0 {
-		most = k.maxRefs
-	}
-	return generation.ImageTakes{Edits: true, References: most}
+// Offers returns the configured image model's values for a request field, from OpenRouter's listing or refusals.
+func (s *Services) Offers(cfg *config.Config, field string) []config.Option {
+	ctx, cancel := waiting()
+	defer cancel()
+	return shaping.Options(stated(s.chosenImage(ctx, cfg), field))
 }

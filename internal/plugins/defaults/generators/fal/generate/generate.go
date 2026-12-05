@@ -1,8 +1,6 @@
 package generate
 
 import (
-	"context"
-
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/generation"
 	falconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/generators/fal/config"
@@ -11,6 +9,7 @@ import (
 type services struct{}
 
 func Register(registry *generation.Registry) {
+	falconfig.Upscalers = upscalerNames
 	registry.Register(services{})
 }
 
@@ -25,7 +24,7 @@ func (services) Services(*config.Config) []generation.Service {
 			Section:  falconfig.Key,
 			Model:    falconfig.Model,
 			Models:   imageModels,
-			Default:  func(context.Context, *config.Config) string { return defaultPicture },
+			Default:  imageDefault,
 			Takes:    imageTakes,
 			Generate: drawImage,
 			Upscale:  upscaleImage,
@@ -35,7 +34,7 @@ func (services) Services(*config.Config) []generation.Service {
 			Section:  falconfig.VideoKey,
 			Model:    falconfig.VideoModel,
 			Models:   videoModels,
-			Default:  func(context.Context, *config.Config) string { return defaultFamily },
+			Default:  videoDefault,
 			Takes:    videoTakes,
 			Generate: makeVideo,
 		},

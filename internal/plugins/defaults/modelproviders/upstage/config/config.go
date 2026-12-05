@@ -1,10 +1,9 @@
 package config
 
 const (
-	Name         = "upstage"
-	Title        = "Upstage Solar"
-	BaseURL      = "https://api.upstage.ai/v1"
-	DefaultModel = ""
+	Name    = "upstage"
+	Title   = "Upstage"
+	BaseURL = "https://api.upstage.ai/v1"
 )
 
 const (

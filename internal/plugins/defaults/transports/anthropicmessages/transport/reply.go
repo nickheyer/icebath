@@ -90,7 +90,7 @@ func (c *client) normalize(p *prepared, message map[string]any, header http.Head
 	}
 	reply := &sessionsv1.Message{Role: sessionsv1.Role_ROLE_ASSISTANT, Text: strings.Join(texts, "\n"), Reasoning: strings.Join(thoughts, "\n\n"),
 		ToolCalls: calls, FinishReason: finish}
-	kept := carried{Details: details}
+	kept := carried{Details: details, Issuer: c.route.Provider}
 	if signed && used {
 		kept.Blocks = ordered
 	}

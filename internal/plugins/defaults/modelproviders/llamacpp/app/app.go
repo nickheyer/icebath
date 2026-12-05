@@ -1,5 +1,6 @@
-// Page of Local models: the models this computer runs with llama.cpp and those of the catalog with what fits here and why, the models in
-// memory, the engine and the server, downloads with their progress, other servers of models, and the options of the area
+// Page of Local models: the models this computer runs with llama.cpp and the most downloaded on Hugging Face with what fits here and
+// why, the models in memory, the engine and the server, downloads with their progress, other servers of models, and the options of the
+// area
 package app
 
 import (
@@ -51,7 +52,7 @@ const (
 	memoryGroup   = "In memory"
 	jobsGroup     = "Jobs"
 	modelsGroup   = "On this computer"
-	catalogGroup  = "Catalog"
+	catalogGroup  = "Hugging Face"
 	moreGroup     = "Find more"
 	optionsGroup  = "Options"
 )
@@ -677,7 +678,7 @@ func (p *page) modelActions(o *llamacppv1.OverviewResponse, m *llamacppv1.Model)
 	})
 }
 
-// Row of a model of the catalog: what it downloads, whether it fits this computer and why. And getting it
+// fit returns the row of a catalog model from Hugging Face: what it downloads, whether it fits this computer and why, and getting it.
 func (p *page) fit(f *llamacppv1.Fit) row {
 	t := p.kit.Env.Theme
 	title := f.GetName()
@@ -712,7 +713,8 @@ func (p *page) fit(f *llamacppv1.Fit) row {
 	return r
 }
 
-// Getting a model of the catalog: using it, downloaded first where it is missing, or downloading it alone. Its licence said before
+// fitActions gets a catalog model: using it, downloaded first where it is missing, or downloading the build that fits alone. Its licence
+// is shown first.
 func (p *page) fitActions(f *llamacppv1.Fit) tea.Cmd {
 	if !f.GetFits() && f.GetDownloaded() == "" {
 		return p.hub.Fail(strs.Full(f.GetWhy()))
@@ -746,7 +748,7 @@ func (p *page) fitActions(f *llamacppv1.Fit) tea.Cmd {
 			return p.kit.PickFrom(p.hub, f.GetName(), intro, "Go", choices, "", func(choice tui.Choice) tea.Cmd {
 				if choice.ID == "download" {
 					return follow(p, "Downloading "+f.GetName(), p.service.Download, &llamacppv1.DownloadRequest{Profile: p.profile,
-						Entry: f.GetId()})
+						Repo: f.GetRepo()})
 				}
 				return follow(p, "Getting "+f.GetName()+" ready", p.service.Use, &llamacppv1.ModelRequest{Profile: p.profile, Model: id})
 			})
@@ -754,7 +756,8 @@ func (p *page) fitActions(f *llamacppv1.Fit) tea.Cmd {
 	})
 }
 
-// Rows that find more: Hugging Face, the other servers of this computer, the engines, and the catalog read again
+// more returns the rows that find more: a Hugging Face search, the other servers on this computer, the engines, and the catalog read
+// again.
 func (p *page) more() []row {
 	return []row{
 		{group: moreGroup, title: "Search", about: "Find models on Hugging Face and download one", verb: "search",
@@ -766,10 +769,10 @@ func (p *page) more() []row {
 		{group: moreGroup, title: "Engines", about: "The builds of llama.cpp for this computer, best first", verb: "open",
 			detail: []string{"Each engine is a program in Programs, where it is installed, updated, pinned and removed."},
 			run:    func(*cards.List) tea.Cmd { return p.engines() }},
-		{group: moreGroup, title: "Catalog", about: "Read the models icebath offers again from icebath.app", verb: "read",
+		{group: moreGroup, title: "Catalog", about: "Read the most downloaded models from Hugging Face again", verb: "read",
 			detail: []string{"The catalog refreshes automatically every few hours."},
 			run: func(*cards.List) tea.Cmd {
-				return p.act("Reading the catalog...", func(ctx context.Context) (*llamacppv1.ActionResponse, error) {
+				return p.act("Reading Hugging Face...", func(ctx context.Context) (*llamacppv1.ActionResponse, error) {
 					return p.service.Refresh(ctx, &llamacppv1.RefreshRequest{Profile: p.profile})
 				})
 			}},

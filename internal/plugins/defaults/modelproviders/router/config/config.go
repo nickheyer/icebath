@@ -1,10 +1,9 @@
 package config
 
 const (
-	Name         = "router"
-	Title        = "Ramp Router"
-	BaseURL      = "https://api.router.com/v1"
-	DefaultModel = ""
+	Name    = "router"
+	Title   = "Ramp Router"
+	BaseURL = "https://api.router.com/v1"
 )
 
 const (

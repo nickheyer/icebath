@@ -45,7 +45,7 @@ func Register(cfg *config.Config) {
 			Min: config.Bound(time.Second), Env: []string{"BUZZ_POLL_INTERVAL"}, Advanced: true},
 		config.Setting{Key: AttachmentHosts, Title: "File hosts", About: "Additional hosts allowed for attachment downloads.",
 			Help: "The relay's host is always allowed.", Default: []string{}, Entry: &config.Entry{Noun: "host"}, Advanced: true},
-		config.Setting{Key: ReactionOnly, Title: "React-only users", About: "Users whose mentions receive a reaction without granting chat access.",
+		config.Setting{Key: ReactionOnly, Title: "React-only users", About: "React to mentions from these users without granting them chat access.",
 			Help:    "Enter npubs or public keys. Mentions from these users receive a reaction but no reply.",
 			Default: []string{}, Entry: &config.Entry{Noun: "person"}, Env: []string{"BUZZ_REACTION_ONLY_USERS"}, Advanced: true})
 	cfg.Register(config.Sections{{

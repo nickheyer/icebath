@@ -37,8 +37,6 @@ type Status struct {
 	Resets time.Time `json:"resets,omitzero"`
 	// Models the account may not use until the time each gives, its other models unaffected
 	Cooldowns map[string]time.Time `json:"cooldowns,omitempty"`
-	// Models whose faster speed the provider refused for the account, until the time each gives
-	Slowed map[string]time.Time `json:"slowed,omitempty"`
 	// When a session last took the account
 	Used time.Time `json:"used,omitzero"`
 }
@@ -122,12 +120,9 @@ func (r *Registry) Status(account Account) Status {
 	}
 	status := r.pool.ledger(account.Fields.Profile()).Accounts[ledgerKey(account.Provider.ID, account.Name)]
 	// The maps are the reader's own, so no change to them reaches the ledger every reader shares
-	status.Cooldowns, status.Slowed = maps.Clone(status.Cooldowns), maps.Clone(status.Slowed)
+	status.Cooldowns = maps.Clone(status.Cooldowns)
 	if status.Cooldowns == nil {
 		status.Cooldowns = map[string]time.Time{}
-	}
-	if status.Slowed == nil {
-		status.Slowed = map[string]time.Time{}
 	}
 	return status
 }
@@ -151,9 +146,6 @@ func (r *Registry) saveKey(profile, key string, edit func(status *Status)) error
 		if status.Cooldowns == nil {
 			status.Cooldowns = map[string]time.Time{}
 		}
-		if status.Slowed == nil {
-			status.Slowed = map[string]time.Time{}
-		}
 		edit(&status)
 		now := time.Now()
 		for model, until := range status.Cooldowns {
@@ -161,18 +153,10 @@ func (r *Registry) saveKey(profile, key string, edit func(status *Status)) error
 				delete(status.Cooldowns, model)
 			}
 		}
-		for model, until := range status.Slowed {
-			if !now.Before(until) {
-				delete(status.Slowed, model)
-			}
-		}
 		if len(status.Cooldowns) == 0 {
 			status.Cooldowns = nil
 		}
-		if len(status.Slowed) == 0 {
-			status.Slowed = nil
-		}
-		if status.State == "" && status.Cooldowns == nil && status.Slowed == nil && status.Used.IsZero() {
+		if status.State == "" && status.Cooldowns == nil && status.Used.IsZero() {
 			delete(l.Accounts, key)
 			return
 		}
@@ -180,61 +164,16 @@ func (r *Registry) saveKey(profile, key string, edit func(status *Status)) error
 	})
 }
 
-// Clears what stands against the account: its limit, its held back models and its refused speeds. Whether there was any
+// Clears what stands against the account: its limit and its held back models. Whether there was any
 func (r *Registry) Reset(account Account) (bool, error) {
 	status := r.Status(account)
-	if status.State == "" && len(status.Cooldowns) == 0 && len(status.Slowed) == 0 {
+	if status.State == "" && len(status.Cooldowns) == 0 {
 		return false, nil
 	}
 	return true, r.save(account, func(status *Status) {
 		status.State, status.At, status.Code, status.Reason, status.Message, status.Resets = "", time.Time{}, 0, "", "", time.Time{}
-		status.Cooldowns, status.Slowed = nil, nil
+		status.Cooldowns = nil
 	})
-}
-
-// Keeps that the provider refused the faster speed of the model for the account, the credential outside the accounts for none, until the
-// time given
-func (r *Registry) Slow(instance provider.Instance, account, model string, until time.Time) error {
-	if model == "" || instance.ID == "" {
-		return nil
-	}
-	return r.saveKey(instance.Settings.Profile(), ledgerKey(instance.ID, account), func(status *Status) {
-		status.Slowed[model] = until
-	})
-}
-
-// When the account, the credential outside the accounts for none, may be asked for the faster speed of the model again, zero while nothing
-// holds it back
-func (r *Registry) Slowed(instance provider.Instance, account, model string) time.Time {
-	if model == "" || instance.ID == "" || r.pool == nil {
-		return time.Time{}
-	}
-	if until := r.pool.ledger(instance.Settings.Profile()).Accounts[ledgerKey(instance.ID, account)].Slowed[model]; time.Now().Before(until) {
-		return until
-	}
-	return time.Time{}
-}
-
-// Every model of the provider whose faster speed is held back now for one of its accounts, the credential outside the accounts under the
-// empty name, with when it is asked for again, by account
-func (r *Registry) SlowedModels(instance provider.Instance) map[string]map[string]time.Time {
-	out := map[string]map[string]time.Time{}
-	if r.pool == nil || instance.ID == "" {
-		return out
-	}
-	kept := r.pool.ledger(instance.Settings.Profile()).Accounts
-	now := time.Now()
-	for _, name := range append([]string{""}, instance.Accounts...) {
-		for model, until := range kept[ledgerKey(instance.ID, name)].Slowed {
-			if now.Before(until) {
-				if out[name] == nil {
-					out[name] = map[string]time.Time{}
-				}
-				out[name][model] = until
-			}
-		}
-	}
-	return out
 }
 
 // Carries the ledger along a change of a provider or an account: the statuses of one removed go, those of one renamed move to its new name

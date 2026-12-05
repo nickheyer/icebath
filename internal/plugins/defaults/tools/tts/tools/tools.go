@@ -1,4 +1,5 @@
-// text_to_speech: the model's text spoken into audio files by the voice of the profile, which the chat apps deliver as audio
+// Package tools provides text_to_speech, which speaks the model's text into audio files with the profile's voice, for the chat apps to
+// deliver as audio.
 package tools
 
 import (
@@ -16,11 +17,11 @@ import (
 // Name of the tool
 const Name = "text_to_speech"
 
-// What the description says of who picks the voice, when the user does and when the model may
+// configured is the description's sentence about voice choice when the user picks the voice.
 const configured = "Voice and provider are user-configured (built-in providers like edge/openai or custom command providers under tts.providers.<name>), " +
 	"not model-selected."
 
-// What the tool does, up to the folder the audio is saved in, which the schema names after it
+// description is the tool's description up to the audio folder, which the schema appends.
 const description = "Convert text to speech audio. Returns a MEDIA: path that the platform delivers as native audio. Compatible providers render as a " +
 	"voice bubble on Telegram, and elsewhere audio is sent as a regular attachment. In CLI mode, saves to "
 
@@ -36,11 +37,11 @@ func (r *registrant) Tools() []tools.Def {
 	return []tools.Def{{
 		Name: Name, Toolset: "tts", Title: "Speak", About: "Turn text into speech that you can listen to", Group: "Text to speech",
 		Icon: tools.IconRecord, Subject: "text",
-		Schema:  schema("the profile's audio cache", nil),
+		Schema:  schema("the profile's audio cache", nil, 0),
 		Dynamic: r.schema,
 		Handler: r.speak,
-		// Whether a voice can speak is read as a page reads it, nothing renewed or probed for the asking: the tool is listed with every
-		// turn and on the tools pages, and the speaking itself renews what is due
+		// Voice readiness is read the way a page reads it, without renewing or probing anything: the tool is listed with every turn and
+		// on the tools pages, and speaking renews whatever is due
 		Check:     func(env *tools.Env) bool { return r.speech.Reading(env.Config).CanSpeak() },
 		Lacks:     func(*tools.Env) string { return "It needs a voice that can speak." },
 		Effect:    tools.Mutates,
@@ -49,7 +50,7 @@ func (r *registrant) Tools() []tools.Def {
 	}}
 }
 
-// Job of a call: the profile's settings, the session's helper models and the surface the audio goes to
+// job returns a call's speech job: the profile's settings, the session's helper models and the audio's destination surface.
 func (r *registrant) job(env *tools.Env) *speech.Job {
 	job := r.speech.Job(env.Config)
 	if env.Aux != nil {
@@ -59,16 +60,23 @@ func (r *registrant) job(env *tools.Env) *speech.Job {
 	return job
 }
 
-func schema(cache string, picker *speech.Picker) map[string]any {
+// schema returns the tool's schema. It mentions the audio folder, adds voice picking for a voice that lets the model pick, and states
+// the configured voice's per-request character cap when limit is above 0.
+func schema(cache string, picker *speech.Picker, limit int) map[string]any {
+	text := "The text to convert to speech. Longer input is split into ordered chunks under the configured voice's per-request character cap, " +
+		"without silent truncation."
+	if limit > 0 {
+		text = fmt.Sprintf("The text to convert to speech. The configured voice takes up to %d characters per request. Longer input is split into "+
+			"ordered chunks without silent truncation.", limit)
+	}
 	properties := map[string]any{
-		"text": map[string]any{"type": "string", "description": "The text to convert to speech. Provider-specific per-request character caps apply automatically " +
-			"(OpenAI 4096, xAI 15000, MiniMax 10000, ElevenLabs 5k-40k depending on model). Longer input is split into ordered chunks without silent truncation."},
+		"text": map[string]any{"type": "string", "description": text},
 		"output_path": map[string]any{"type": "string", "description": "Optional custom file path to save the audio. Defaults to " + cache +
 			"/tts_<timestamp>.mp3"},
 		"speed": map[string]any{"type": "number", "description": "Playback speed multiplier. 1.0 = normal, 0.5 = very slow (language learning), 2.0 = fast. " +
 			"Range: 0.25-4.0. Overrides the speed from config.yaml."},
 		"instructions": map[string]any{"type": "string", "description": "Optional voice-design guidance: tone, emotion, pacing, accent, whispering, impressions " +
-			"(e.g. 'Speak in a cheerful, excited whisper'). Forwarded to the OpenAI backend (gpt-4o-mini-tts and OpenAI-compatible voice-design servers). " +
+			"(e.g. 'Speak in a cheerful, excited whisper'). Forwarded to the OpenAI backend and OpenAI-compatible voice-design servers. " +
 			"Silently ignored by backends that don't support it."},
 	}
 	who := configured
@@ -82,13 +90,20 @@ func schema(cache string, picker *speech.Picker) map[string]any {
 	return tools.Schema(description+cache+". "+who, required, properties)
 }
 
-// Schema of the session: the profile's audio cache named, and the voice picking of a voice that lets the model pick
+// schema returns the session's schema. It contains the profile's audio cache and the configured voice's per-request character cap, and
+// adds voice picking for a voice that lets the model pick.
 func (r *registrant) schema(env *tools.Env) map[string]any {
 	job := r.job(env)
-	return schema(fsx.Tilde(job.AudioCache()), job.Speaker().Picker)
+	voice := job.Speaker()
+	limit := 0
+	// A provider name that no voice has speaks under the speech host's own cap, which the generic sentence covers
+	if voice.Name == speech.Chosen(env.Config, speechconfig.TTSProvider) {
+		limit = job.Limit(voice)
+	}
+	return schema(fsx.Tilde(job.AudioCache()), voice.Picker, limit)
 }
 
-// Failure the model reads, its error cut to the error bound
+// failure returns the failure text for the model, with its error cut to the error bound.
 func failure(message string) string {
 	return tools.JSON(map[string]any{"error": tools.BoundError(message), "success": false})
 }
@@ -114,7 +129,7 @@ func (r *registrant) speak(ctx context.Context, call *tools.Call) string {
 	return job.TextToSpeech(ctx, request).Result()
 }
 
-// Speed the model gave: a number, a true or false, or text that reads as one
+// number returns the model's speed argument from a number, a boolean, or text that parses as a number.
 func number(value any) (float64, error) {
 	switch v := value.(type) {
 	case float64:
@@ -142,7 +157,7 @@ func number(value any) (float64, error) {
 	return 0, fmt.Errorf("expected a number, got %T", value)
 }
 
-// One page of voices of a voice that lets the model pick
+// find returns one page of voices for a voice that lets the model pick.
 func (r *registrant) find(ctx context.Context, job *speech.Job, query any) string {
 	asked, ok := query.(map[string]any)
 	if !ok {
@@ -160,7 +175,7 @@ func (r *registrant) find(ctx context.Context, job *speech.Job, query any) strin
 	return tools.JSON(page)
 }
 
-// The group of the speech tool, whose options are the area of voice
+// Groups returns the speech tool's group, with its options in the voice area.
 func (r *registrant) Groups() []tools.Group {
 	return []tools.Group{{Title: "Text to speech", Area: speechconfig.Voice, Order: 100}}
 }

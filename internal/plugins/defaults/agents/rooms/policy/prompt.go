@@ -63,7 +63,7 @@ func prompt(found room.Room, member room.Member, window []room.Event, answer boo
 	slices.Reverse(lines)
 	text := opening + "\n" + strings.Join(lines, "\n") + "\n\n" + ask
 	if len(text) > room.MaxPromptBytes {
-		return "", broken("The reply of @%s would be sent more than a reply may be sent.", member.Handle)
+		return "", broken("The prompt for @%s exceeds the room's byte limit.", member.Handle)
 	}
 	return text, nil
 }

@@ -16,7 +16,7 @@ func Register(cfg *config.Config) {
 	settings := []config.Setting{
 		{Key: PhoneNumber, Title: "Number", About: "Phone number of the WhatsApp account to link.",
 			Help: "Include + and the country code. Enter the code shown by icebath under Linked devices in WhatsApp on your phone.", Default: "", Env: []string{"WHATSAPP_PHONE_NUMBER"}},
-		{Key: Mode, Title: "Account", About: "How to use the linked account.", Default: ModeBot,
+		{Key: Mode, Title: "Account", About: "Choose which chats receive replies.", Default: ModeBot,
 			Env: []string{"WHATSAPP_MODE"}, Options: config.Options(
 				config.Option{Value: ModeBot, Title: "Bot", About: "Respond to incoming messages"},
 				config.Option{Value: ModeSelf, Title: "Personal", About: "Only respond to your self-chat"},
@@ -25,7 +25,7 @@ func Register(cfg *config.Config) {
 	settings = append(settings, gatewayconfig.Common(Name, "WhatsApp", gatewayconfig.Has{Reactions: true, Quotes: true,
 		Tier: gatewayconfig.TierMedium})...)
 	settings = append(settings,
-		config.Setting{Key: ReplyPrefix, Title: "Reply prefix", About: "Text to prepend to replies in your self-chat.",
+		config.Setting{Key: ReplyPrefix, Title: "Reply prefix", About: "Text to add before each reply in your self-chat.",
 			Help:    "Distinguishes agent replies from your messages. Use \\n for a line break.",
 			Default: DefaultHeading, Empty: true, Env: []string{"WHATSAPP_REPLY_PREFIX"}},
 		config.Setting{Key: Owner, Title: "Forward own messages", About: "Forward messages you send from the linked phone to the agent.",

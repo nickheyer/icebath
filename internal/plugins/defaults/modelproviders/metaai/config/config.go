@@ -1,10 +1,9 @@
 package config
 
 const (
-	Name         = "meta-ai"
-	Title        = "Meta Model API"
-	BaseURL      = "https://api.meta.ai/v1"
-	DefaultModel = ""
+	Name    = "meta-ai"
+	Title   = "Meta Model API"
+	BaseURL = "https://api.meta.ai/v1"
 )
 
 const (

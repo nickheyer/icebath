@@ -70,7 +70,7 @@ func Register(cfg *config.Config) {
 			Help:    "Applies even in channels that do not require a mention. Messages that also mention the app are still answered.",
 			Default: false, Env: []string{"SLACK_IGNORE_OTHER_USER_MENTIONS"}, Advanced: true},
 		config.Setting{Key: APIPeople, Title: "API users",
-			About: "Users whose API-posted messages count as user messages.",
+			About: "Treat messages these users post through the API as user messages.",
 			Help:  "Enter member IDs. Other API-posted messages without a Slack client message ID count as bot messages.", Default: []string{}, Entry: &config.Entry{Noun: "person"}, Env: []string{"SLACK_API_HUMAN_USERS"},
 			Advanced: true},
 		config.Setting{Key: Triggers, Title: "Reaction triggers", About: "Emoji reactions that send a message to the agent.",

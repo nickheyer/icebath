@@ -3,6 +3,7 @@
 package server
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -15,6 +16,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/server"
 	llamacppv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/llamacpp/v1"
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/llamacpp/v1/llamacppv1connect"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 type service struct {
@@ -49,17 +51,26 @@ func (s *service) Overview(ctx context.Context, request *llamacppv1.OverviewRequ
 }
 
 func (s *service) Catalog(ctx context.Context, request *llamacppv1.CatalogRequest) (*llamacppv1.CatalogResponse, error) {
-	if _, err := s.profile(ctx, request.GetProfile()); err != nil {
+	cfg, err := s.profile(ctx, request.GetProfile())
+	if err != nil {
 		return nil, err
 	}
 	out := &llamacppv1.CatalogResponse{}
-	for _, f := range s.engine.Fits() {
-		out.Fits = append(out.Fits, &llamacppv1.Fit{Id: f.Entry.ID, Name: f.Entry.Name, Description: f.Entry.Description, Repo: f.Entry.Repo,
-			Quant: f.Variant.Quant, Size: f.Entry.DownloadSize(f.Variant), Fits: f.Fits, Spilled: f.Spilled, Window: int32(f.Window),
-			Speed: f.Speed, Why: f.Why, Recommended: f.Recommended, Reason: f.Reason, Downloaded: f.Downloaded, Needs: f.Needs,
-			Sees: f.Entry.Sees(), Quality: int32(f.Entry.Quality)})
+	for _, f := range s.engine.Fits(ctx, cfg, true) {
+		out.Fits = append(out.Fits, &llamacppv1.Fit{Id: f.Offer.Repo.ID, Name: f.Offer.Title(), Description: Described(f.Offer),
+			Repo: f.Offer.Repo.ID, Quant: f.Build.Head.Quant, Size: f.Size, Fits: f.Fits, Spilled: f.Spilled, Window: int32(f.Window),
+			Speed: f.Speed, Why: f.Why, Recommended: f.Recommended, Reason: f.Reason, Downloaded: f.Downloaded, Needs: f.Needs, Sees: f.Sees})
 	}
 	return out, nil
+}
+
+// Described says in a sentence what Hugging Face states of an offer: its downloads, likes and licence.
+func Described(o engine.Offer) string {
+	text := fmt.Sprintf("%s downloads and %s likes on Hugging Face", strs.Thousands(o.Repo.Downloads), strs.Thousands(o.Repo.Likes))
+	if o.License != "" {
+		text += ", licensed " + o.License
+	}
+	return text + "."
 }
 
 func (s *service) Refresh(ctx context.Context, request *llamacppv1.RefreshRequest) (*llamacppv1.ActionResponse, error) {
@@ -67,14 +78,10 @@ func (s *service) Refresh(ctx context.Context, request *llamacppv1.RefreshReques
 	if err != nil {
 		return nil, err
 	}
-	changed, err := s.engine.Catalog().Refresh(ctx, cfg.Getenv, true)
-	switch {
-	case err != nil:
+	if err := s.engine.RefreshOffers(ctx, cfg); err != nil {
 		return nil, server.Refuse(connect.CodeUnavailable, err)
-	case changed:
-		return &llamacppv1.ActionResponse{Said: "The catalog of local models was read again, and it changed."}, nil
 	}
-	return &llamacppv1.ActionResponse{Said: "The catalog of local models was read again, and it is the same."}, nil
+	return &llamacppv1.ActionResponse{Said: "The local models catalog was read again from Hugging Face."}, nil
 }
 
 func (s *service) Search(ctx context.Context, request *llamacppv1.SearchRequest) (*llamacppv1.SearchResponse, error) {
@@ -160,10 +167,10 @@ func (s *service) Download(ctx context.Context, request *llamacppv1.DownloadRequ
 	if err != nil {
 		return nil, err
 	}
-	wanted := engine.Wanted{Entry: request.GetEntry(), Repo: request.GetRepo(), Paths: request.GetPaths()}
-	if wanted.Entry == "" && (wanted.Repo == "" || len(wanted.Paths) == 0) {
+	wanted := engine.Wanted{Repo: cmp.Or(request.GetRepo(), request.GetEntry()), Paths: request.GetPaths()}
+	if wanted.Repo == "" {
 		return nil, server.Refuse(connect.CodeInvalidArgument,
-			errors.New("Name a model of the catalog, or a repository of Hugging Face with the files of one of its builds."))
+			errors.New("Give a Hugging Face repository to download. Add one build's files to pick that build."))
 	}
 	return &llamacppv1.JobResponse{Job: Job(s.engine.Download(cfg, wanted))}, nil
 }
@@ -283,6 +290,14 @@ func (s *service) Pause(ctx context.Context, request *llamacppv1.JobRequest) (*l
 	return &llamacppv1.ActionResponse{Said: "The job stops, and a download keeps what came down."}, nil
 }
 
+// needs says that a model's architecture needs a newer engine build, empty when the build in use runs it.
+func needs(m engine.Model) string {
+	if m.Needs == "" {
+		return ""
+	}
+	return fmt.Sprintf("Its %s architecture needs llama.cpp %s or newer. Update the engine in Programs.", m.Facts.Architecture, m.Needs)
+}
+
 // Seconds since 1970 of a time, 0 for none
 func unix(at time.Time) int64 {
 	if at.IsZero() {
@@ -340,8 +355,8 @@ func Overview(o engine.Overview, e *engine.Engine) *llamacppv1.OverviewResponse 
 	b := o.Budget
 	for _, m := range o.Models {
 		model := &llamacppv1.Model{Id: m.ID, Path: m.Path, Size: m.Size, Name: m.Facts.Name, Architecture: m.Facts.Architecture,
-			Quant: m.Quant, Trained: m.Facts.Trained, Tools: m.Facts.Tools, Thinks: m.Facts.Thinks, Sees: m.Facts.Projector,
-			Problem: m.Problem, Entry: m.Entry}
+			Quant: m.Quant, Trained: m.Facts.Trained, Tools: m.Facts.Abilities.Tools, Thinks: m.Facts.Abilities.Thinks,
+			Sees: m.Facts.Projector, Problem: cmp.Or(m.Problem, needs(m)), Entry: m.Repo}
 		if model.Quant == "" {
 			model.Quant = m.Facts.Quant
 		}

@@ -170,7 +170,7 @@ func (s *servers) open(argument string) tea.Cmd {
 		if server := s.find(argument); server != nil {
 			return s.page(server.GetName())
 		}
-		return s.hub.Fail("No MCP server is called " + argument + ".")
+		return s.hub.Fail("Couldn't find an MCP server named " + argument + ".")
 	}
 	return tea.Batch(cmd, s.options.Load(nil), s.read("", then), s.watch())
 }
@@ -569,8 +569,8 @@ func (s *servers) reload(l *cards.List) tea.Cmd {
 		})
 	}
 	ask := func() tea.Cmd {
-		l.Confirm(cards.Question{Verb: "Reconnect", Text: "Every MCP server connects again, so open sessions get your changes. Their next message then " +
-			"sends the whole session again, which costs more."}, run)
+		l.Confirm(cards.Question{Verb: "Reconnect", Text: "Reconnect all MCP servers to apply your changes to open sessions? " +
+			"Each session will resend its full history with the next message, which costs more."}, run)
 		return nil
 	}
 	confirm := s.options.Setting(mcpconfig.ReloadConfirm)

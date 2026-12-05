@@ -81,7 +81,7 @@ const (
 	Priority = "priority"
 	// Environment variable the account reads its key from, for a key kept outside icebath
 	KeyEnv = "key_env"
-	// Program whose sign-in on this computer the account uses, such as Claude Code, for a sign-in another program keeps and renews
+	// Program whose sign-in on this computer the account uses, for a sign-in another program keeps and renews
 	Program = "program"
 	// Sign-in of an extension the account was signed in with, as extension/name, what the extension keeps of it to renew it, and when its
 	// key stops working in Unix milliseconds, 0 for never
@@ -151,8 +151,9 @@ func Under(prefix string, settings []config.Setting) []config.Setting {
 }
 
 // Settings every provider keeps, with the defaults of its kind. Own says its address is the user's to give, as a server of their own's
-// is, which its page then shows among its options. accounts gives the provider's accounts by name with their titles
-func Instance(kind, title, base, baseEnv, model string, own bool, accounts func() []config.Option) []config.Setting {
+// is, which its page then shows among its options. accounts gives the provider's accounts by name with their titles. The default model
+// starts empty, and the models host takes a model from the provider's list until the user sets it
+func Instance(kind, title, base, baseEnv string, own bool, accounts func() []config.Option) []config.Setting {
 	var env []string
 	if baseEnv != "" {
 		env = []string{baseEnv}
@@ -160,7 +161,8 @@ func Instance(kind, title, base, baseEnv, model string, own bool, accounts func(
 	return []config.Setting{
 		{Key: Type, Title: "Kind", About: "Provider type.", Default: kind, Internal: true, Custom: true},
 		{Key: Title, Title: "Name", About: "Provider display name.", Default: title, Custom: true},
-		{Key: DefaultModel, Title: "Default model", Default: model, Picks: PickModel, Custom: true},
+		{Key: DefaultModel, Title: "Default model", About: "Model new sessions on this provider use.",
+			Help: "Leave empty to use a model from the provider's list.", Default: "", Empty: true, Picks: PickModel, Custom: true},
 		{Key: Models, Title: "Models", About: "Models available in the picker.",
 			Help: "Leave empty to include all listed models.", Default: []string{}, Empty: true, Picks: PickModel, Custom: true},
 		{Key: Account, Title: "Account", About: "Account used for requests.", Default: Sequential, Names: accounts, Picks: PickAccount,

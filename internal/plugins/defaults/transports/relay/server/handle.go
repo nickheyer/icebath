@@ -1,6 +1,7 @@
 package server
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -326,8 +327,13 @@ func (r *Relay) resolve(ctx context.Context, cfg *config.Config, client Client, 
 			}
 		}
 	}
-	if model == "" && r.models.Host() != nil {
-		model = r.models.Host().DefaultModel(cfg, chosen)
+	if host := r.models.Host(); model == "" && host != nil {
+		model = host.DefaultModel(cfg, chosen)
+		if model == "" {
+			if route, err := r.credentials.Route(ctx, chosen, "", nil); err == nil {
+				model = host.RouteDefault(ctx, cfg, route)
+			}
+		}
 	}
 	if model == "" {
 		return provider.Route{}, nil, "", &failure{Status: http.StatusBadRequest, Kind: "invalid_request",
@@ -350,21 +356,25 @@ func (r *Relay) resolve(ctx context.Context, cfg *config.Config, client Client, 
 	return route, made, chosen.ID + "/" + model, nil
 }
 
-// One model the relay offers: its name as requests give it, the provider that serves it and that provider's title
+// One model the relay offers: its name as requests give it, the provider that serves it and that provider's title, the model's own name
+// as its provider lists it, and when the provider says the model came out, zero when it does not say
 type Offered struct {
 	ID, Provider, Title string
+	Name                string
+	Released            time.Time
 }
 
 // Every model the relay offers the client, each provider's in the order its models host lists them
 func (r *Relay) Models(ctx context.Context, cfg *config.Config, client Client) []Offered {
 	var out []Offered
 	for _, instance := range r.offered(cfg, client) {
-		route, err := r.credentials.Route(ctx, instance, instance.Spec.DefaultModel, nil)
+		route, err := r.credentials.Route(ctx, instance, instance.Model.Read, nil)
 		if err != nil || route.Mode == provider.ModeACP || r.models.Host() == nil {
 			continue
 		}
-		for _, id := range r.models.Host().Catalog(ctx, cfg, route, false).IDs {
-			out = append(out, Offered{ID: instance.ID + "/" + id, Provider: instance.ID, Title: instance.Label()})
+		for _, row := range r.models.Host().Catalog(ctx, cfg, route, false).Rows {
+			out = append(out, Offered{ID: instance.ID + "/" + row.Facts.ID, Provider: instance.ID, Title: instance.Label(),
+				Name: cmp.Or(row.Facts.Title, row.Facts.ID), Released: row.Facts.Released})
 		}
 	}
 	return out
@@ -387,7 +397,12 @@ func (r *Relay) listModels(w http.ResponseWriter, request *http.Request, profile
 	if _, anthropic := d.(messages); anthropic {
 		data := make([]any, len(offered))
 		for i, model := range offered {
-			data[i] = map[string]any{"type": "model", "id": model.ID, "display_name": model.ID, "created_at": "1970-01-01T00:00:00Z"}
+			created := time.Unix(0, 0).UTC()
+			if !model.Released.IsZero() {
+				created = model.Released.UTC()
+			}
+			data[i] = map[string]any{"type": "model", "id": model.ID, "display_name": cmp.Or(model.Name, model.ID),
+				"created_at": created.Format(time.RFC3339)}
 		}
 		body = map[string]any{"data": data, "has_more": false}
 		if len(offered) > 0 {
@@ -396,7 +411,11 @@ func (r *Relay) listModels(w http.ResponseWriter, request *http.Request, profile
 	} else {
 		data := make([]any, len(offered))
 		for i, model := range offered {
-			data[i] = map[string]any{"id": model.ID, "object": "model", "created": 0, "owned_by": model.Provider}
+			created := int64(0)
+			if !model.Released.IsZero() {
+				created = model.Released.Unix()
+			}
+			data[i] = map[string]any{"id": model.ID, "object": "model", "created": created, "owned_by": model.Provider}
 		}
 		body = map[string]any{"object": "list", "data": data}
 	}

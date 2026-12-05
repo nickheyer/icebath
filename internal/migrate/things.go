@@ -56,6 +56,9 @@ type Model struct {
 	Turns int
 	// Longest one reply may take, in seconds, 0 to leave it
 	Seconds int
+	// Task is the helper task that the model does, such as compression, when the model is a helper model rather than the agent's model.
+	// Its provider and model land in that task's auxiliary settings.
+	Task string
 }
 
 // A value for one setting of icebath, by its key

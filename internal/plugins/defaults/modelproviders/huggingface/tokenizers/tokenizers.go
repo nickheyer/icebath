@@ -6,22 +6,25 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	huggingfaceconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/huggingface/config"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/openmodels"
 	"github.com/nickheyer/icebath/v2/internal/provider"
 	"github.com/nickheyer/icebath/v2/internal/tokenizers"
 )
 
-type published struct{}
+type routed struct{}
 
 func Register(registry *tokenizers.Registry) {
-	registry.Register(published{})
+	registry.Register(routed{})
 }
 
-// The tokenizer of the repository of the hub the router serves, the policy or provider after its colon, such as :fastest, dropped
-func (published) Tokenizers(_ context.Context, _ *config.Config, route provider.Route) []tokenizers.Source {
+// Tokenizers returns the hub repository in a router id. The router's ids are hub repositories, with a routing policy or an inference
+// provider after a colon, which is not part of the repository.
+func (routed) Tokenizers(_ context.Context, _ *config.Config, route provider.Route) []tokenizers.Source {
 	if route.Spec != huggingfaceconfig.Name {
 		return nil
 	}
 	repo, _, _ := strings.Cut(route.Model, ":")
-	return openmodels.Sources(repo)
+	if source, ok := tokenizers.RepoSource(repo); ok {
+		return []tokenizers.Source{source}
+	}
+	return nil
 }

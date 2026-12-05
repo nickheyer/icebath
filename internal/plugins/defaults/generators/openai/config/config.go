@@ -4,13 +4,16 @@ import generationconfig "github.com/nickheyer/icebath/v2/internal/generation/con
 
 const (
 	Key = generationconfig.ImageKey + ".openai"
-	// Tier or model id OpenAI draws with
+	// Model is the setting for OpenAI's image model id.
 	Model = Key + ".model"
-	// Provider of the profile whose address and key the requests take
+	// Quality is the setting for the requested image quality. It is empty to use the model's default.
+	Quality = Key + ".quality"
+	// Provider is the setting for the profile's provider that gives the requests their address and key.
 	Provider = Key + ".provider"
 
-	CodexKey   = generationconfig.ImageKey + ".openai-codex"
-	CodexModel = CodexKey + ".model"
+	CodexKey     = generationconfig.ImageKey + ".openai-codex"
+	CodexModel   = CodexKey + ".model"
+	CodexQuality = CodexKey + ".quality"
 )
 
 // Names of the two services
@@ -18,6 +21,3 @@ const (
 	Name  = "openai"
 	Codex = "openai-codex"
 )
-
-// DefaultModel is both services' default quality tier.
-const DefaultModel = "gpt-image-2-medium"

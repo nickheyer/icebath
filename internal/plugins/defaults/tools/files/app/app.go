@@ -25,8 +25,8 @@ func Register(registry *toolsapp.Registry) {
 	registry.Register(views{})
 }
 
-// A read shows its page folded, a write what it wrote and how its checks went, a patch its diff, and a search its hits folded. A read or
-// search refused for repeating one already answered says so
+// Views shows a read's page folded, a write's content and check results, a patch's diff, and a search's hits folded. A read or search
+// that was refused because it repeats an answered call shows that refusal.
 func (views) Views() []toolsapp.View {
 	return []toolsapp.View{
 		{Tool: filestools.ReadFile, Line: readLine, Result: readResult, Fails: true},
@@ -42,8 +42,8 @@ func arguments(call toolsapp.Call) map[string]any {
 	return args
 }
 
-// Whether a window shows changes to files as diffs, as the inline diffs setting says, on unless it is set off: a toggle written as ${NAME}
-// comes as the text its variable holds, which is off as the server reads it off
+// inline reports whether a window shows file changes as diffs, from the inline diffs setting, which is on unless it is set off. A toggle
+// written as ${NAME} arrives as its variable's text, which is off when the server reads it as off.
 func inline(call toolsapp.Call) bool {
 	var held any
 	yaml.Unmarshal([]byte(call.Settings[toolsconfig.InlineDiffs]), &held)
@@ -65,7 +65,7 @@ func readLine(call toolsapp.Call) string {
 	return fmt.Sprintf("%s from line %d", path, offset)
 }
 
-// The path written, read alone of the arguments so the content written is skipped rather than copied
+// pathLine returns the written path. It reads only that argument, so the written content is skipped instead of copied.
 func pathLine(call toolsapp.Call) string {
 	var args struct {
 		Path any `json:"path"`
@@ -99,7 +99,7 @@ func patchLine(call toolsapp.Call) string {
 	return files[0] + " and " + strs.Count(len(files)-1, "more file")
 }
 
-// What was looked for, and how: text inside files, or files by their names
+// searchLine returns the search target and type: text inside files, or files by name.
 func searchLine(call toolsapp.Call) string {
 	args := arguments(call)
 	pattern, _ := args["pattern"].(string)
@@ -122,12 +122,12 @@ func rows(text string) []string {
 	return strings.Split(render.Untab(text), "\n")
 }
 
-// A refusal of a call that repeats one already answered, which the model is told to stop and the user only that it was not run again
+// refusal is the refusal for a call that repeats an answered call. The model is told to stop, and the user sees only that it did not run again.
 type refusal struct {
 	Repeat bool `json:"guardrail_refusal"`
 }
 
-// The page read under a head saying which lines of how many, folded. A read that found no file says so with the files of like names
+// readResult shows the read page folded, under a head with the line range and the total. A read without a file shows similar file names.
 func readResult(call toolsapp.Call, _ int, look theme.Theme) *toolsapp.Shown {
 	var r struct {
 		refusal
@@ -191,7 +191,7 @@ func readResult(call toolsapp.Call, _ int, look theme.Theme) *toolsapp.Shown {
 	return shown
 }
 
-// How a syntax check went, as a short tag, and the rows of what it found
+// lint returns a syntax check's result as a short tag, and the rows for its findings.
 func lint(raw json.RawMessage, look theme.Theme) (string, []string) {
 	var checked struct {
 		Status string `json:"status"`
@@ -213,7 +213,7 @@ func lint(raw json.RawMessage, look theme.Theme) (string, []string) {
 	return "", nil
 }
 
-// What a write put in the file under a head with its size and how its checks went, folded
+// writeResult shows a write's content folded, under a head with its size and check results.
 func writeResult(call toolsapp.Call, width int, look theme.Theme) *toolsapp.Shown {
 	var r struct {
 		BytesWritten int             `json:"bytes_written"`
@@ -279,7 +279,7 @@ func patchResult(call toolsapp.Call, width int, look theme.Theme) *toolsapp.Show
 	return shown
 }
 
-// What a search found under a head counting it, folded. A search refused for repeating the one before says so
+// searchResult shows a search's findings folded, under a head with their count. A search that repeats the previous one shows the refusal.
 func searchResult(call toolsapp.Call, _ int, look theme.Theme) *toolsapp.Shown {
 	var r struct {
 		refusal

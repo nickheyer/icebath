@@ -10,7 +10,7 @@ type specs struct {
 	loader *loader.Loader
 }
 
-// Registers LM Studio's kind, whose model the loader has LM Studio load before a request goes out
+// Register registers LM Studio's kind. Its loader makes LM Studio load the model before a request goes out
 func Register(registry *provider.Registry, l *loader.Loader) {
 	registry.Register(specs{loader: l})
 }
@@ -29,9 +29,7 @@ func (s specs) Specs() []provider.Spec {
 		Auth:               provider.AuthAPIKey,
 		KeyEnv:             []string{lmstudioconfig.APIKeyEnv},
 		Aliases:            []string{"lm-studio", "lm_studio"},
-		DefaultModel:       lmstudioconfig.DefaultModel,
 		Local:              true,
 		VisionToolMessages: true,
-		ProbeAlways:        true,
 	}}
 }

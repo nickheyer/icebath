@@ -15,20 +15,16 @@ func (specs) Specs() []provider.Spec {
 	return []provider.Spec{{
 		Name:               stepfunconfig.Name,
 		DisplayName:        stepfunconfig.Title,
-		Description:        "Step models, with your plan's key",
+		Description:        "StepFun's models, with your plan's key",
 		BaseURL:            stepfunconfig.BaseURL,
 		BaseURLEnv:         stepfunconfig.BaseURLEnv,
 		ModelsURL:          stepfunconfig.ModelsURL,
 		Mode:               provider.ModeChatCompletions,
 		Auth:               provider.AuthAPIKey,
 		KeyEnv:             []string{stepfunconfig.APIKeyEnv},
-		Aliases:            []string{"step", "stepfun-coding-plan"},
-		DefaultModel:       stepfunconfig.DefaultModel,
-		DefaultAuxModel:    "step-3.5-flash",
+		Aliases:            []string{"stepfun-coding-plan"},
 		VisionToolMessages: true,
 		ModelsDevID:        stepfunconfig.Name,
-		StaticModels:       []string{"step-3.7-flash", "step-3.5-flash", "step-3.5-flash-2603"},
-		LiveFirst:          true,
 		MetadataHostnames:  []string{"api.stepfun.com"},
 	}}
 }

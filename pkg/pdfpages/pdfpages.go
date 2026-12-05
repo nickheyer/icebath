@@ -51,7 +51,7 @@ func Range(spec string, total int) (int, int, error) {
 	}
 	m := rangeSpec.FindStringSubmatch(spec)
 	if m == nil {
-		return 0, 0, fmt.Errorf("“%s” is not a page or a page range such as 3 or 2-5.", spec)
+		return 0, 0, fmt.Errorf("Invalid page selection: %s. Enter a page (3) or range (2-5).", spec)
 	}
 	first, _ := strconv.Atoi(m[1])
 	last := first
@@ -60,7 +60,7 @@ func Range(spec string, total int) (int, int, error) {
 	}
 	switch {
 	case first < 1 || last < first || last > total:
-		return 0, 0, fmt.Errorf("Pages %s are outside the PDF's %s.", spec, strs.Count(total, "page"))
+		return 0, 0, fmt.Errorf("Page selection %s is out of range. This PDF has %s.", spec, strs.Count(total, "page"))
 	case last-first+1 > MaxPages:
 		return 0, 0, fmt.Errorf("One attachment can include at most %d PDF pages. Give a range with %d pages or fewer, such as %d-%d.", MaxPages,
 			MaxPages, first, first+MaxPages-1)
@@ -154,9 +154,9 @@ func Count(info string) int {
 func Failure(name, stderr string) error {
 	switch lower := strings.ToLower(stderr); {
 	case strings.Contains(lower, "incorrect password"), strings.Contains(lower, "encrypted"):
-		return fmt.Errorf("%s is locked with a password, so its pages can't be read. Save a copy without the password and attach that.", name)
+		return fmt.Errorf("%s is password-protected. Attach a copy without the password.", name)
 	case strings.Contains(lower, "may not be a pdf"), strings.Contains(lower, "couldn't find trailer"), strings.Contains(lower, "couldn't read xref"):
-		return fmt.Errorf("%s is damaged or is not a PDF, so its pages can't be read.", name)
+		return fmt.Errorf("Could not read %s. The file is damaged or is not a PDF.", name)
 	}
 	said := strs.Line(stderr)
 	if said == "" {
@@ -177,7 +177,7 @@ func Info(ctx context.Context, run Runner, path string) (int, error) {
 	n, _ := f.Read(head)
 	f.Close()
 	if !Header(head[:n]) {
-		return 0, fmt.Errorf("%s is not a PDF, so it has no pages to attach.", name)
+		return 0, fmt.Errorf("Cannot attach PDF pages: %s is not a PDF.", name)
 	}
 	out, err := run(ctx, []string{"pdfinfo", path}, Limit)
 	if err != nil {

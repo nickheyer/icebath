@@ -8,7 +8,7 @@ const (
 	MaxTokens = Key + ".max_tokens"
 	// Lets the Anthropic API answer a refused request with its fallback model
 	Fallbacks = Key + ".fallbacks"
-	// Address Claude on Bedrock is reached at in place of the region's runtime endpoint, such as a VPC endpoint
+	// Address Anthropic Messages requests to Bedrock go to in place of the region's runtime endpoint, such as a VPC endpoint
 	BedrockBaseURL = Key + ".bedrock_base_url"
 )
 

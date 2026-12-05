@@ -1,7 +1,7 @@
-// Voices, recognizers and wake engines the code of the extensions of a profile registers. The settings list them while they are read, so
-// listing starts nothing: the host starts the extensions of the profile in use as it starts, and a session starts those of its profile. A
-// voice that streams hands its speech over in pieces as it makes them and a recognizer that hears live is fed the speech as it is spoken,
-// each over polls a module of WebAssembly takes as a program does
+// Package service offers the voices, recognizers and wake engines that a profile's extension code registers. The settings list them
+// while they are read, so listing does not start an extension: the host starts the current profile's extensions when it starts, and a
+// session starts its profile's extensions. A streaming voice sends its speech in pieces while it makes them, and a live recognizer
+// receives the speech while it is spoken, each over polls that a WebAssembly module handles the same way a program does.
 package service
 
 import (
@@ -19,38 +19,38 @@ import (
 	protocolv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/extensions/protocol/v1"
 )
 
-// Kinds of the voices, recognizers and wake engines of extensions, as a call names them
+// Call kinds for extension voices, recognizers and wake engines.
 var (
 	voiceKind      = extensions.KindOf(&protocolv1.Voice{})
 	recognizerKind = extensions.KindOf(&protocolv1.Recognizer{})
 	wakeKind       = extensions.KindOf(&protocolv1.WakeEngine{})
 )
 
-// Longest one frame may take in an extension's detector before the listener gives up on it
+// frameLimit is the time limit for one frame in an extension's detector before the listener gives up on it.
 const frameLimit = 2 * time.Second
 
 type services struct {
 	host *extensions.Extensions
-	// Registry the services are registered in, whose host says which voice or recognizer took a name
+	// speech is the services' registry. Its host reports which voice or recognizer took a name
 	speech *speech.Registry
 	told   measures
-	// Pages of the voices the voices of extensions list, kept a while
+	// listed records when each profile's extensions changed, which makes saved voice pages stale
 	listed *listings
 }
 
 func Register(registry *speech.Registry, cfg *config.Config, kinds *extensions.Registry, checks *doctor.Registry, metrics *monitoring.Registry) {
 	kinds.Register(extensions.Parts{Take: []extensions.Kind{{Noun: "voice", Spec: &protocolv1.Voice{}, Faults: voiceFaults},
 		{Noun: "recognizer", Spec: &protocolv1.Recognizer{}, Faults: recognizerFaults}, {Noun: "wake engine", Spec: &protocolv1.WakeEngine{}}}})
-	s := services{host: kinds.Host(), speech: registry, told: measures{host: metrics}, listed: &listings{kept: map[listingKey]listing{}}}
+	s := services{host: kinds.Host(), speech: registry, told: measures{host: metrics}, listed: &listings{changes: map[string]time.Time{}}}
 	registry.Register(s)
 	cfg.Register(settings{host: s.host})
 	checks.Register(s)
 	metrics.Register(s.told)
-	// What the voices of a profile's extensions list is read again once its extensions changed, such as one started again
+	// A profile's saved extension voice pages are read again after its extensions changed, such as after a restart
 	s.host.Listen(s.listed.drop)
 }
 
-// Extensions of the profile whose code runs now, none in safe mode or for no profile
+// running returns the profile's extensions with running code. It returns nil in safe mode or without a profile.
 func (s services) running(cfg *config.Config) []*extensions.Guest {
 	if extensions.Safe(cfg) {
 		return nil
@@ -58,18 +58,18 @@ func (s services) running(cfg *config.Config) []*extensions.Guest {
 	return s.host.Running(cfg.Profile())
 }
 
-// Name a voice or recognizer an extension registered is known by, as tts.provider and stt.provider name it
+// serviceName returns the tts.provider or stt.provider name for an extension's voice or recognizer.
 func serviceName(name, key string) string {
 	return speech.Normal(cmp.Or(name, key))
 }
 
-// Name the log says a service of an extension by, which also tells it apart from one of the same name another brings
+// label returns an extension service's log name, which also distinguishes it from a same-named service in another extension.
 func label(title string, e *extensions.Extension) string {
 	return title + " of the extension " + e.Title()
 }
 
-// Wake engines of the profile's running extensions, which listen where the microphone is. Each counts as installed while the profile has
-// the variables it needs
+// Engines returns the wake engines from the profile's running extensions, which listen where the microphone is. Each counts as installed
+// while the profile has the variables it needs
 func (s services) Engines(cfg *config.Config) []speech.Engine {
 	var out []speech.Engine
 	for _, guest := range s.running(cfg) {
@@ -145,13 +145,13 @@ func (h *hotword) Close() {
 }
 
 func (s services) Checks(*config.Config) []doctor.Check {
-	return []doctor.Check{{Name: "extensions.speech", Title: "Voices and recognizers of extensions", Area: doctor.AreaExtensions, Order: 63,
+	return []doctor.Check{{Name: "extensions.speech", Title: "Extension voices and recognizers", Area: doctor.AreaExtensions, Order: 63,
 		Run: s.check}}
 }
 
-// Voices and recognizers the running extensions of the profile registered that the profile can't take whole: one whose name a voice or
-// recognizer before it has, which is left out, and one whose name can't be part of a setting's key, whose voice, model or language a
-// person can't pick
+// check finds the voices and recognizers from the profile's running extensions that the profile can't fully use: one with a name that an
+// earlier voice or recognizer already has, which is left out, and one with a name that can't be part of a setting's key, so the user
+// can't pick its voice, model or language.
 func (s services) check(_ context.Context, cfg *config.Config) ([]doctor.Finding, error) {
 	host := s.speech.Host()
 	var out []doctor.Finding
@@ -163,7 +163,7 @@ func (s services) check(_ context.Context, cfg *config.Config) ([]doctor.Finding
 	unpicked := func(noun, name, title string, e *extensions.Extension) {
 		out = append(out, doctor.Finding{Status: doctor.Warn, Text: "Settings for the " + noun + " " + title + " from the extension " + e.Title() +
 			" are unavailable: its name " + name + " can't be part of a setting's key", Key: e.Name + "/" + noun + "/" + name,
-			Fix: "Ask whoever wrote " + e.Title() + " to name the " + noun + " with lower case letters, digits, - and _."})
+			Fix: "Ask whoever wrote " + e.Title() + " to rename the " + noun + " with lower case letters, digits, - and _."})
 	}
 	for _, guest := range s.running(cfg) {
 		e := guest.Extension()

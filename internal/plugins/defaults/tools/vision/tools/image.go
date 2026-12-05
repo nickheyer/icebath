@@ -32,19 +32,19 @@ import (
 )
 
 const (
-	// Most pixels an image may decode to, past which it is taken for a decompression bomb
+	// maxPixels is the decoded pixel limit for an image. A larger image counts as a decompression bomb
 	maxPixels = 2 * 89478485
 	// Most frames and decoded pixels of an animation checked before it goes to the model
 	maxFrames      = 100
 	maxFramePixels = 100_000_000
-	// Smallest side a downscale goes to
+	// floor is the side length limit for a downscale
 	floor = 64
 )
 
-// Formats every vision API reads as they are
+// readable has the formats that every vision API reads directly.
 var readable = map[string]bool{"image/jpeg": true, "image/png": true, "image/gif": true, "image/webp": true}
 
-// Refusal of an image the model is not to see, worded for it
+// prepError refuses an image that the model must not see, with text for the model.
 type prepError struct{ text string }
 
 func (e *prepError) Error() string { return e.text }
@@ -133,7 +133,7 @@ func uint24(b []byte) int {
 	return int(b[0]) | int(b[1])<<8 | int(b[2])<<16
 }
 
-// Refusal of an image whose size marks it as a decompression bomb
+// bomb refuses an image with a size that marks it as a decompression bomb.
 func bomb(width, height int) error {
 	if pixels := width * height; pixels > maxPixels {
 		return &prepError{fmt.Sprintf("Image size (%d pixels) exceeds limit of %d pixels, could be decompression bomb DOS attack.", pixels, maxPixels)}
@@ -141,7 +141,7 @@ func bomb(width, height int) error {
 	return nil
 }
 
-// First frame of the image, drawn on its whole canvas
+// decode returns the image's first frame, drawn on its full canvas.
 func decode(data []byte, mime string) (image.Image, error) {
 	switch mime {
 	case "image/png":
@@ -198,7 +198,7 @@ func decode(data []byte, mime string) (image.Image, error) {
 	return nil, fmt.Errorf("cannot identify image file (%s)", mime)
 }
 
-// WebP image, the first frame of an animation on its canvas
+// decodeWebP decodes a WebP image, using an animation's first frame on its canvas.
 func decodeWebP(data []byte) (image.Image, error) {
 	chunks := webpChunks(data)
 	var width, height int
@@ -238,7 +238,7 @@ func decodeWebP(data []byte) (image.Image, error) {
 	return canvas, nil
 }
 
-// Still WebP file made of the bitstream chunks of one animation frame
+// still returns a still WebP file built from one animation frame's bitstream chunks.
 func still(frame []byte, width, height int) []byte {
 	var body bytes.Buffer
 	body.WriteString("WEBP")
@@ -268,8 +268,8 @@ func writeChunk(b *bytes.Buffer, kind string, data []byte) {
 	}
 }
 
-// Image in a format the vision API reads: a readable one as it is, an SVG drawn by a rasterizer installed here, any other its first frame
-// as a PNG
+// normalize returns the image in a format that the vision API reads: a readable format unchanged, an SVG drawn by a local rasterizer, and
+// any other format's first frame as a PNG.
 func (r *registrant) normalize(ctx context.Context, call *tools.Call, data []byte, mime string) ([]byte, string, error) {
 	if readable[mime] {
 		return data, mime, nil
@@ -298,8 +298,8 @@ func (r *registrant) normalize(ctx context.Context, call *tools.Call, data []byt
 	return out.Bytes(), "image/png", nil
 }
 
-// PNG of an SVG, drawn by rsvg-convert or Inkscape as the session's search path finds them, in the session's environment, the files they
-// pass in the profile's scratch folder
+// rasterize draws an SVG as a PNG with rsvg-convert or Inkscape from the session's search path, in the session's environment, with the
+// exchanged files in the profile's scratch folder.
 func (r *registrant) rasterize(ctx context.Context, call *tools.Call, data []byte) ([]byte, error) {
 	cfg := call.Env.Config
 	dir, err := os.MkdirTemp(terminal.Scratch(cfg.ProfileDir(cfg.Profile())), "icebath-svg-")
@@ -332,7 +332,7 @@ func (r *registrant) rasterize(ctx context.Context, call *tools.Call, data []byt
 		"inkscape). Convert the SVG to PNG first, for example by opening it in a browser and taking a screenshot, then re-run vision_analyze on the PNG."}
 }
 
-// Refusal of an image that would not decode whole, or an animation too long or too large to check
+// validate refuses an image that does not fully decode, or an animation that is too long or too large to check.
 func validate(data []byte, mime string) error {
 	failed := func(err error) error {
 		var refused *prepError
@@ -534,7 +534,7 @@ func shrunk(from, to image.Point) *scale {
 	return &scale{from: from, to: to}
 }
 
-// Image without its alpha, as JPEG keeps it: the stored colour of every pixel
+// opaque returns the image without its alpha, the same way JPEG stores it: every pixel's stored colour.
 func opaque(img image.Image) image.Image {
 	bounds := img.Bounds()
 	out := image.NewRGBA(bounds)

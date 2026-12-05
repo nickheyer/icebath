@@ -5,24 +5,14 @@ import (
 	"net/http"
 	"slices"
 	"strings"
-	"sync"
-	"time"
 
 	llamacppconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/llamacpp/config"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/llamacpp/engine"
 	"github.com/nickheyer/icebath/v2/internal/provider"
 )
 
-// How long the rows of the models of the folder are kept before they are read again
-const fresh = 3 * time.Second
-
 type specs struct {
 	engine *engine.Engine
-	mu     sync.Mutex
-	at     time.Time
-	rows   map[string]map[string]any
-	// The rows are being read again behind the lookups that keep getting the ones before
-	reading bool
 }
 
 func Register(registry *provider.Registry, e *engine.Engine) {
@@ -30,7 +20,7 @@ func Register(registry *provider.Registry, e *engine.Engine) {
 }
 
 // The local models: llama.cpp's server icebath runs on this computer, or one a user runs at an address of their own. Chat completions
-// with no key of a user's, each model's window and abilities read from its file
+// with no key of a user's, each model's window and abilities listed by the plugin's models.Lister from its file
 func (s *specs) Specs() []provider.Spec {
 	return []provider.Spec{{
 		Name:               llamacppconfig.Name,
@@ -42,96 +32,41 @@ func (s *specs) Specs() []provider.Spec {
 		Aliases:            []string{"llama.cpp", "llama-cpp"},
 		Local:              true,
 		VisionToolMessages: true,
-		ProbeAlways:        true,
 		Carriers:           []string{"reasoning_content"},
 		Shape:              shape,
-		ModelMetadata:      s.metadata(),
-		ContextLength:      s.window,
 		Prepare:            s.engine.Prepare,
 		RejectionHint:      hint,
 	}}
 }
 
-// What each model of the folder is, shaped as the rows of the models.dev registry, read once and then again behind the lookups as they
-// age, since a lookup of a kind is quick and reading them may wait on the engine listing its devices
-func (s *specs) metadata() map[string]map[string]any {
-	s.mu.Lock()
-	rows, stale := s.rows, time.Since(s.at) >= fresh
-	if rows != nil && stale && !s.reading {
-		s.reading = true
-		go func() {
-			read := s.read()
-			s.mu.Lock()
-			s.rows, s.at, s.reading = read, time.Now(), false
-			s.mu.Unlock()
-		}()
-	}
-	s.mu.Unlock()
-	if rows != nil {
-		return rows
-	}
-	read := s.read()
-	s.mu.Lock()
-	s.rows, s.at = read, time.Now()
-	s.mu.Unlock()
-	return read
-}
+// effortField is where llama.cpp hands a chat template the effort asked for, and where a refusal of it is kept.
+const effortField = "chat_template_kwargs.reasoning_effort"
 
-// The rows of the models of the folder: the window each can grow to on this computer, whether its template takes tools and lets it think,
-// whether it sees images
-func (s *specs) read() map[string]map[string]any {
-	out := map[string]map[string]any{}
-	b := s.engine.Budget(true)
-	for _, model := range s.engine.Models() {
-		if model.Problem != "" {
-			continue
-		}
-		input := []any{"text"}
-		if model.Facts.Projector {
-			input = append(input, "image")
-		}
-		row := map[string]any{"name": model.ID, "tool_call": model.Facts.Tools, "reasoning": model.Facts.Thinks,
-			"attachment": model.Facts.Projector, "open_weights": true, "modalities": map[string]any{"input": input, "output": []any{"text"}},
-			"cost": map[string]any{"input": float64(0), "output": float64(0)}}
-		if window := s.engine.Reach(model, b); window > 0 {
-			row["limit"] = map[string]any{"context": float64(window), "output": float64(window)}
-		}
-		if model.Facts.Architecture != "" {
-			row["family"] = model.Facts.Architecture
-		}
-		out[model.ID] = row
-	}
-	return out
-}
-
-// Window a model of the server can grow to on this computer, which the server gives it as a session fills the one it has; 0 for a server a
-// person runs, whose own answers tell it
-func (s *specs) window(model, baseURL string) int {
-	if !s.engine.Managed(baseURL) {
-		return 0
-	}
-	found, ok := s.engine.Model(model)
-	if !ok || found.Problem != "" {
-		return 0
-	}
-	return s.engine.Reach(found, s.engine.Budget(true))
-}
-
-// Thinking as the chat template of the model takes it, through the values llama.cpp hands the template: its switch of thinking, on unless
-// the session turns it off, and the effort asked for held to those the template reads, the least of them when thinking is off and the
-// template can't turn it off. Nothing for a session that asks nothing, or a model that does not think
+// shape returns thinking as the model's chat template takes it, through the values llama.cpp hands the template: its switch of thinking,
+// on unless the session turns it off, where the template has one or what it takes is unknown, and the effort asked for held to the
+// efforts the template takes, the least of them when thinking is off and the template can't turn it off. It returns nothing for a session
+// that asks nothing, or a model that does not think.
 func shape(call *provider.Call) (map[string]any, map[string]any) {
-	if !call.Ask.Set || call.Thinking.Known && !call.Thinking.Takes {
+	reasoning := call.Facts.Reasoning
+	if !call.Ask.Set || reasoning.Known && !reasoning.Takes {
 		return nil, nil
 	}
-	values := map[string]any{"enable_thinking": !call.Ask.Off}
-	if efforts := call.Thinking.Efforts; len(efforts) > 0 {
+	values := map[string]any{}
+	if !reasoning.Known || reasoning.Toggle {
+		values["enable_thinking"] = !call.Ask.Off
+	}
+	if efforts := call.Facts.EffortsFor(effortField); len(efforts) > 0 && call.Facts.Sends(effortField) {
 		switch effort := call.Ask.Clamped(efforts).Effort; {
-		case call.Ask.Off:
+		case call.Ask.Off && !slices.Contains(efforts, "none"):
 			values["reasoning_effort"] = efforts[0]
+		case call.Ask.Off:
+			values["reasoning_effort"] = "none"
 		case effort != "" && slices.Contains(efforts, effort):
 			values["reasoning_effort"] = effort
 		}
+	}
+	if len(values) == 0 {
+		return nil, nil
 	}
 	return nil, map[string]any{"chat_template_kwargs": values}
 }

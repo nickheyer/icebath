@@ -14,7 +14,6 @@ func Register(registry *provider.Registry) {
 func (specs) Specs() []provider.Spec {
 	return []provider.Spec{{
 		Name:               arceeconfig.Name,
-		Native:             provider.Unprefixed,
 		DisplayName:        arceeconfig.Title,
 		BaseURL:            arceeconfig.BaseURL,
 		BaseURLEnv:         arceeconfig.BaseURLEnv,
@@ -23,8 +22,7 @@ func (specs) Specs() []provider.Spec {
 		Auth:               provider.AuthAPIKey,
 		KeyEnv:             []string{arceeconfig.APIKeyEnv},
 		Aliases:            []string{"arcee-ai", "arceeai"},
-		DefaultModel:       arceeconfig.DefaultModel,
 		VisionToolMessages: true,
-		StaticModels:       []string{"trinity-large-thinking", "trinity-large-preview", "trinity-mini"},
+		ModelsDevID:        arceeconfig.Name,
 	}}
 }

@@ -244,7 +244,7 @@ func run(ctx context.Context, conn *connect.Client, cmd *cobra.Command, o option
 	if (o.safeMode || o.ignoreConfig) && o.model == "" && o.resume == "" && o.continued == "" {
 		return exit{code: exitEmpty}.with(cmd, "✗ --safe-mode and --ignore-user-config leave out your settings file, and so do ICEBATH_SAFE_MODE and "+
 			"ICEBATH_IGNORE_USER_CONFIG, so no model is chosen. Set a model with --model, such as:\n"+
-			"  icebath chat --safe-mode --provider openrouter --model anthropic/claude-sonnet-4 -q \"hello\"")
+			"  icebath chat --safe-mode --provider <provider id> --model <model id> -q \"hello\"")
 	}
 	if o.safeMode {
 		// Sessions this process serves itself leave out every customization, MCP servers it would start included

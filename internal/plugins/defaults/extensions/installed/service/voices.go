@@ -19,14 +19,15 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/extensions"
 	extensionsconfig "github.com/nickheyer/icebath/v2/internal/extensions/config"
 	"github.com/nickheyer/icebath/v2/internal/speech"
+	"github.com/nickheyer/icebath/v2/internal/speech/listing"
 	"github.com/nickheyer/icebath/v2/pkg/extensionsdk/wire"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	protocolv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/extensions/protocol/v1"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Longest a voice of an extension may take to begin a stream, to answer one poll of its pieces, to let go of a stream, to find its voices,
-// and to load or let go of its model
+// Time limits for an extension voice: to begin a stream, to answer one poll for its pieces, to cancel a stream, to find its voices, and to
+// load or release its model.
 const (
 	speechStart  = 30 * time.Second
 	speechPoll   = 15 * time.Second
@@ -35,28 +36,32 @@ const (
 	voiceWarm    = 2 * time.Minute
 )
 
-// Bytes of PCM a stream of a voice of an extension may hold ahead of what is played, the longest its first piece is waited for, and the
-// longest each piece after it
+// Limits for an extension voice's stream: the PCM bytes buffered ahead of playback, the wait for its first piece, and the wait for each
+// later piece.
 const (
 	streamHeld  = 1 << 20
 	streamFirst = 30 * time.Second
 	streamStall = 10 * time.Second
 )
 
-// Place of the streams of the voices of extensions among those tts.streaming.provider auto tries, after icebath's own
+// streamRank is the extension voice streams' position in the tts.streaming.provider auto order, after icebath's built-in streams.
 const streamRank = 100
 
-// How long a page of the voices a voice of an extension lists is kept before the extension is asked again
+// listingKept is how long a saved voice page from an extension voice is used before the extension is asked again.
 const listingKept = 5 * time.Minute
 
-// Settings of what a voice or recognizer of an extension uses, each under its own section of the extension's settings
+// voicePages saves the voice pages that extension voices list, in the profile's cache folder. A page stays in use when the extension
+// can't be asked again.
+var voicePages = &listing.Store[speech.Page]{File: "extension_voices.json"}
+
+// Setting names for an extension voice's or recognizer's picks, each under its own section in the extension's settings.
 const (
 	pickedVoice    = "voice"
 	pickedModel    = "model"
 	pickedLanguage = "language"
 )
 
-// Format of a file a voice may name: lower case letters and digits, as the ending of a file's name
+// formatWord matches a file format that a voice can give: lower case letters and digits, like a file name's ending.
 var formatWord = regexp.MustCompile(`^[a-z0-9]{1,8}$`)
 
 // One voice an extension registered
@@ -65,7 +70,7 @@ type voice struct {
 	guest *extensions.Guest
 	key   string
 	spec  *protocolv1.Voice
-	// As tts.provider names it, and as a user knows it
+	// name is the tts.provider value, and title is the name that a user knows
 	name, title string
 }
 
@@ -81,8 +86,8 @@ func (s services) Voices(cfg *config.Config) []speech.Voice {
 	return out
 }
 
-// The voice as the speech host offers it: its whole files, its stream where it streams, its catalog of voices where it lists them, its
-// models, and its model loaded as speech turns on where it keeps one
+// offered returns the voice for the speech host: its whole files, its stream when it streams, its voice catalog when it lists voices, its
+// models, and its model loaded when speech turns on, for a voice that keeps a model loaded.
 func (v voice) offered() speech.Voice {
 	e, needs := v.guest.Extension(), v.spec.GetNeeds()
 	ready := func(job *speech.Job) bool { return job.Config != nil && extensions.Unset(job.Config, needs) == "" }
@@ -110,17 +115,17 @@ func (v voice) offered() speech.Voice {
 	return out
 }
 
-// Section of the settings of what the voices of an extension speak with
+// voicesSection returns the settings section for an extension's voice picks.
 func voicesSection(extension string) string {
 	return extensionsconfig.Of(extension, extensionsconfig.Voices)
 }
 
-// One setting of what the voice speaks with, under its section of the extension's settings
+// setting returns one of the voice's pick settings, under its section in the extension's settings.
 func (v voice) setting(name string) string {
 	return voicesSection(v.guest.Extension().Name) + "." + v.name + "." + name
 }
 
-// Voice a request speaks with: the one the call picked, otherwise the one the user picked on the voice's page, empty for the voice's own
+// picked returns a request's voice: the call's pick, otherwise the user's pick on the voice's page. An empty value selects the voice's default.
 func (v voice) picked(job *speech.Job, asked string) string {
 	if asked = strings.TrimSpace(asked); asked != "" || !v.spec.GetLists() || !config.Named(v.name) || job.Config == nil {
 		return asked
@@ -128,7 +133,7 @@ func (v voice) picked(job *speech.Job, asked string) string {
 	return strings.TrimSpace(job.Config.GetString(v.setting(pickedVoice)))
 }
 
-// Model a request speaks with: the one the user picked, otherwise the voice's own default
+// model returns a request's model: the user's pick, otherwise the voice's default.
 func (v voice) model(job *speech.Job) string {
 	if len(v.spec.GetModels()) > 0 && config.Named(v.name) && job.Config != nil {
 		if model := strings.TrimSpace(job.Config.GetString(v.setting(pickedModel))); model != "" {
@@ -138,12 +143,12 @@ func (v voice) model(job *speech.Job) string {
 	return v.spec.GetDefaultModel()
 }
 
-// Models of the voice a user picks from on its page
+// models returns the voice's model picks for its page.
 func (v voice) models(context.Context, *speech.Job) ([]speech.Pick, error) {
 	return modelPicks(v.spec.GetModels()), nil
 }
 
-// Models of a voice or recognizer as a picker lists them
+// modelPicks returns a voice's or recognizer's models in picker form.
 func modelPicks(models []*protocolv1.SpeechModel) []speech.Pick {
 	var out []speech.Pick
 	for _, model := range models {
@@ -154,9 +159,9 @@ func modelPicks(models []*protocolv1.SpeechModel) []speech.Pick {
 	return out
 }
 
-// How the voice gives the Ogg Opus of a voice bubble, and the one format it writes whatever it is asked, from the formats it says it
-// writes: Ogg Opus itself when it writes ogg or opus or any format asked, otherwise made from its files. An opus file is Ogg Opus, so a
-// voice that writes opus alone writes ogg
+// writes returns the voice's Ogg Opus source for a voice bubble, and its only output format regardless of the request, from its stated
+// formats. The Opus is native when the voice writes ogg, opus or any requested format, otherwise it is transcoded from its files. An opus
+// file is Ogg Opus, so a voice that writes only opus writes ogg.
 func writes(formats []string) (speech.Opus, string) {
 	var known []string
 	for _, format := range formats {
@@ -177,8 +182,8 @@ func writes(formats []string) (speech.Opus, string) {
 	return opus, known[0]
 }
 
-// Writes the speech of the request's text as one file the voice makes whole, at the path in the format its ending names, or at that path
-// ending in the format the voice answered with
+// synthesize writes the request's speech as one complete file, at the path in the format of its ending, or at that path with the ending
+// for the voice's reply format.
 func (v voice) synthesize(ctx context.Context, job *speech.Job, request speech.Request) (string, error) {
 	ending := filepath.Ext(request.Path)
 	asked := &protocolv1.Speak{Text: request.Text, Format: strings.TrimPrefix(ending, "."), Instructions: request.Instructions,
@@ -211,8 +216,7 @@ func (v voice) synthesize(ctx context.Context, job *speech.Job, request speech.R
 	return path, fsx.Write(path, audio.GetAudio(), 0o644)
 }
 
-// Opens the stream of one sentence at the extension and polls it for its pieces behind the reader, who plays them in their order as they
-// come
+// open opens one sentence's stream at the extension and polls it for pieces behind the reader, who plays them in order when they arrive.
 func (v voice) open(ctx context.Context, job *speech.Job, text string) (*speech.PCM, error) {
 	start := &protocolv1.SpeechStart{Text: text, Voice: v.picked(job, ""), Model: v.model(job)}
 	if speed, set := job.Speed(speech.Request{}, ""); set {
@@ -237,9 +241,9 @@ func (v voice) open(ctx context.Context, job *speech.Job, text string) (*speech.
 	return pieces.PCM(), nil
 }
 
-// Polls the stream for its pieces until the last, handing each over in its order and asking again only once they were taken, so a voice
-// faster than the speech is played waits at the extension. The stream is let go of at the extension once the pieces were stopped, as the
-// person cuts the speech, a voice stalls or icebath stops listening, and how it ended is told to monitoring
+// pump polls the stream for pieces until the last one, forwards each in order, and asks again only after they were taken, so a voice
+// that is faster than playback waits at the extension. The stream is canceled at the extension after the pieces were stopped, when the
+// user cuts the speech, a voice stalls or icebath stops listening, and monitoring receives the stream's outcome.
 func (v voice) pump(ctx context.Context, handle string, pieces *speech.Pieces, began time.Time) {
 	polling, stop := context.WithCancel(ctx)
 	defer stop()
@@ -313,7 +317,7 @@ func (v voice) pump(ctx context.Context, handle string, pieces *speech.Pieces, b
 	v.s.told.spoke(outcome, time.Since(began), first)
 }
 
-// Why a stream of the voice ended before its last piece, in words a user reads
+// lost returns the user-facing reason that the voice's stream ended before its last piece.
 func (v voice) lost(err error) error {
 	title := v.guest.Extension().Title()
 	switch answered, coded := errors.AsType[*wire.Error](err); {
@@ -325,18 +329,50 @@ func (v voice) lost(err error) error {
 	return fmt.Errorf("The voice %s from the extension %s stopped mid-sentence: %s", v.title, title, strs.Lower(strs.Full(err.Error())))
 }
 
-// Lets go of a stream at the extension while its code runs, so it stops making what nobody plays
+// cancel cancels a stream at the extension while its code runs, so it stops making unplayed speech.
 func (v voice) cancel(handle string) {
 	v.guest.Ask(context.Background(), voiceKind, v.key, &protocolv1.SpeechCancel{Handle: handle}, nil, speechCancel)
 }
 
-// One page of the voices the voice lists for a search, kept a while so a picker opened again or a page of find_voices asked again does not
-// ask the extension each time
-func (v voice) find(ctx context.Context, _ *speech.Job, search speech.Search) (speech.Page, error) {
-	key := listingKey{profile: v.guest.Profile(), extension: v.guest.Extension().Name, voice: v.key, search: search}
-	if page, ok := v.s.listed.get(key); ok {
-		return page, nil
+// find returns one voice page that the voice lists for a search. The page is saved in the profile's cache folder, so a reopened picker
+// or a repeated find_voices page does not ask the extension each time, and a saved page stays in use while the extension can't answer.
+// A page saved before the profile's extensions changed is read again.
+func (v voice) find(ctx context.Context, job *speech.Job, search speech.Search) (speech.Page, error) {
+	read := func(ctx context.Context) ([]speech.Page, error) {
+		page, err := v.ask(ctx, search)
+		if err != nil {
+			return nil, err
+		}
+		return []speech.Page{page}, nil
 	}
+	if job == nil || job.Config == nil {
+		pages, err := read(ctx)
+		if err != nil {
+			return speech.Page{}, err
+		}
+		return pages[0], nil
+	}
+	e := v.guest.Extension()
+	var version string
+	if e.Manifest != nil {
+		version = e.Manifest.Version
+	}
+	key := listing.Key(v.name, "voices", e.Name, e.Dir, e.Record.Digest, version, v.key, search.Query, search.Language, search.Gender,
+		search.Cursor, fmt.Sprint(search.Size))
+	_, at, held := voicePages.Kept(job.Config, key)
+	refresh := held && at.Before(v.s.listed.changed(v.guest.Profile()))
+	pages, err := voicePages.Get(ctx, job.Config, key, listingKept, refresh, read)
+	if err != nil {
+		return speech.Page{}, err
+	}
+	if len(pages) == 0 {
+		return speech.Page{}, nil
+	}
+	return pages[0], nil
+}
+
+// ask asks the extension for one voice page that the voice lists for a search.
+func (v voice) ask(ctx context.Context, search speech.Search) (speech.Page, error) {
 	asked := &protocolv1.VoiceFind{Query: search.Query, Language: search.Language, Gender: search.Gender, Cursor: search.Cursor,
 		Size: int32(min(max(search.Size, 0), 1000))}
 	var found protocolv1.VoiceFound
@@ -348,7 +384,6 @@ func (v voice) find(ctx context.Context, _ *speech.Job, search speech.Search) (s
 		page.Voices = append(page.Voices, speech.Persona{ID: entry.GetId(), Name: entry.GetName(), Languages: entry.GetLanguages(),
 			Gender: entry.GetGender(), Styles: entry.GetStyles(), Rate: int(entry.GetRate()), About: entry.GetAbout(), Preview: entry.GetPreview()})
 	}
-	v.s.listed.put(key, page)
 	return page, nil
 }
 
@@ -357,7 +392,7 @@ func (v voice) warm(ctx context.Context, _ *speech.Job) error {
 	return v.guest.Call(ctx, voiceKind, v.key, &protocolv1.VoiceWarm{}, nil, voiceWarm)
 }
 
-// Lets go of what the voice keeps once nothing holds speech, while its extension runs
+// release releases the voice's loaded model after speech turns off, while its extension runs.
 func (v voice) release(ctx context.Context, _ *speech.Job) error {
 	if !v.guest.Running() {
 		return nil
@@ -365,52 +400,27 @@ func (v voice) release(ctx context.Context, _ *speech.Job) error {
 	return v.guest.Ask(ctx, voiceKind, v.key, &protocolv1.VoiceRelease{}, nil, voiceWarm)
 }
 
-// Pages of the voices the voices of extensions list, by what was asked of which voice of which profile, each with when it was read
+// listings records when each profile's extensions last changed, so a voice page saved before then is read again.
 type listings struct {
-	mu   sync.Mutex
-	kept map[listingKey]listing
+	mu      sync.Mutex
+	changes map[string]time.Time
 }
 
-type listingKey struct {
-	profile, extension, voice string
-	search                    speech.Search
-}
-
-type listing struct {
-	page speech.Page
-	at   time.Time
-}
-
-// Page kept for the key while it is fresh
-func (l *listings) get(key listingKey) (speech.Page, bool) {
+// changed returns when the profile's extensions last changed in this process, the zero time when they did not change.
+func (l *listings) changed(profile string) time.Time {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	kept, ok := l.kept[key]
-	if !ok || time.Since(kept.at) > listingKept {
-		delete(l.kept, key)
-		return speech.Page{}, false
-	}
-	return kept.page, true
+	return l.changes[profile]
 }
 
-func (l *listings) put(key listingKey, page speech.Page) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	l.kept[key] = listing{page: page, at: time.Now()}
-}
-
-// Forgets the pages of a profile, whose extensions changed
+// drop records that the profile's extensions changed now.
 func (l *listings) drop(profile string) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	for key := range l.kept {
-		if key.profile == profile {
-			delete(l.kept, key)
-		}
-	}
+	l.changes[profile] = time.Now()
 }
 
-// What is wrong with a voice an extension registers that its spec reading does not say
+// voiceFaults returns the problems in an extension's voice spec that the spec reader does not report.
 func voiceFaults(spec proto.Message) []string {
 	v, ok := spec.(*protocolv1.Voice)
 	if !ok {
@@ -440,7 +450,7 @@ func voiceFaults(spec proto.Message) []string {
 		}
 	}
 	if fallback := v.GetDefaultModel(); fallback != "" && len(ids) > 0 && !slices.Contains(ids, fallback) {
-		out = append(out, fmt.Sprintf("Its default model %s is none of the models it names.", fallback))
+		out = append(out, fmt.Sprintf("Its default model %s is not one of its listed models.", fallback))
 	}
 	return out
 }

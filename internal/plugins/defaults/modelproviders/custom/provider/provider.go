@@ -55,8 +55,6 @@ func (specs) Specs() []provider.Spec {
 		},
 		DefaultReasoning: defaultReasoning,
 		Shape:            shape,
-		Efforts:          efforts,
 		Carriers:         carriers(""),
-		Native:           func(_ provider.Spec, model string) string { return provider.StripOwn(model, customconfig.Name) },
 	}}
 }

@@ -226,7 +226,7 @@ func carried(env *contexts.Env) *protocolv1.EngineEnv {
 		return &protocolv1.EngineEnv{}
 	}
 	out := &protocolv1.EngineEnv{Session: env.Session, Provider: env.Route.Provider, Model: env.Route.Model, Window: int32(env.Window),
-		Reserve: int32(env.Reserve), Native: env.Native, Ending: env.Ending, StartShare: env.StartShare.Share, StartFloor: env.StartShare.Floor}
+		Reserve: int32(env.Reserve), Native: env.Native, Ending: env.Ending, StartShare: env.StartShare}
 	if env.Location != nil {
 		out.Zone = env.Location.String()
 	}

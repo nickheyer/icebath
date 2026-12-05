@@ -19,7 +19,7 @@ const (
 	name  = "exa"
 	title = "Exa"
 	site  = "https://exa.ai"
-	// Variable of the key, as failures name it
+	// keyEnv is the key's environment variable, which failures mention
 	keyEnv     = "EXA_API_KEY"
 	endpoint   = "https://api.exa.ai"
 	missingKey = keyEnv + " environment variable not set. Get your API key at " + site
@@ -87,7 +87,7 @@ type contentsRequest struct {
 	Text bool     `json:"text"`
 }
 
-// Search returning the passages of each result that bear on the query
+// search searches Exa and returns each result's passages that are relevant to the query.
 func search(ctx context.Context, cfg *config.Config, query string, limit int) (*web.Results, error) {
 	token := key(cfg)
 	if token == "" {
@@ -108,7 +108,7 @@ func search(ctx context.Context, cfg *config.Config, query string, limit int) (*
 	return web.Found(hits), nil
 }
 
-// Text of each page, then the pages Exa could not read as its statuses report them
+// extract returns each page's text, then the pages that Exa could not read, from its statuses.
 func extract(ctx context.Context, cfg *config.Config, urls []string, _ string) ([]*web.Page, error) {
 	token := key(cfg)
 	if token == "" {
@@ -134,7 +134,7 @@ func extract(ctx context.Context, cfg *config.Config, urls []string, _ string) (
 	return pages, nil
 }
 
-// JSON answer of the API to a call for the profile of the settings. A failed status, or a body that is not JSON, is told as it is
+// post returns the API's JSON answer to a call for the settings' profile. A failed status, or a body that is not JSON, is reported directly.
 func post(ctx context.Context, cfg *config.Config, token, path string, payload any) ([]byte, error) {
 	response, err := web.Send(ctx, cfg, web.Request{
 		Method:  http.MethodPost,

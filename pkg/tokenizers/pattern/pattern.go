@@ -1,5 +1,5 @@
 // Package pattern compiles the regular expressions tokenizers cut text with, written for Oniguruma (Hugging Face tokenizers) or for
-// Rust's fancy-regex (tiktoken, Mistral's tekken, llama.cpp), into what regexp2 runs with the same matches
+// Rust's fancy-regex (tiktoken, tekken.json, llama.cpp), into what regexp2 runs with the same matches
 package pattern
 
 import (

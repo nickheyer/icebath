@@ -89,7 +89,7 @@ func (c *Composer) unpasted(err error, quiet bool) tea.Cmd {
 	case errors.Is(err, clipimage.ErrNone):
 		return wm.Notify(lang.Error(err), wm.Info)
 	}
-	return wm.Notify(lang.T("The clipboard image was not attached. %s", strs.Full(lang.Error(err))), wm.Warn)
+	return wm.Notify(lang.T("Could not attach the clipboard image. %s", strs.Full(lang.Error(err))), wm.Warn)
 }
 
 // Takes a paste that is an image rather than text: one of nothing, as a terminal pastes for an image on the clipboard, which reads the
@@ -114,7 +114,7 @@ func (c *Composer) pastedImage(msg tea.PasteMsg) (tea.Cmd, bool) {
 				return nil
 			}
 			if err != nil {
-				return wm.Notify(lang.T("The pasted image was not attached. %s", strs.Full(lang.Error(err))), wm.Warn)
+				return wm.Notify(lang.T("Could not attach the pasted image. %s", strs.Full(lang.Error(err))), wm.Warn)
 			}
 			return c.placeImage(path, img, true)
 		}}
@@ -134,12 +134,12 @@ func (c *Composer) placeImage(path string, img clipimage.Image, pasted bool) tea
 	placed := c.Place(labelOf(path))
 	said := lang.Window()
 	width, height, size := said.Number(img.Width), said.Number(img.Height), said.Size(float64(len(img.PNG)))
-	words := lang.T("Attached the clipboard image, %s by %s pixels, %s.", width, height, size)
+	words := lang.T("Attached clipboard image (%s × %s pixels, %s).", width, height, size)
 	if pasted {
-		words = lang.T("Attached the pasted image, %s by %s pixels, %s.", width, height, size)
+		words = lang.T("Attached pasted image (%s × %s pixels, %s).", width, height, size)
 	}
 	if undo := c.keys.Display("text.undo"); undo != "" {
-		words += " " + lang.T("%s takes it back.", undo)
+		words += " " + lang.T("Press %s to undo.", undo)
 	}
 	return tea.Batch(wm.Notify(words, wm.Success), placed)
 }

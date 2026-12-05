@@ -14,13 +14,8 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/provider"
 )
 
-// What a model nothing knows is taken to be
-func unknownBase() map[string]any {
-	return map[string]any{"limit": map[string]any{"context": float64(200_000)}, "tool_call": true}
-}
-
-// Section of the overrides for the route's provider, under its id in the profile alone: what a user sets for one provider never
-// applies to another of the same kind
+// section returns the overrides for the route's provider, under its id in the profile only, so a setting for one provider never applies to
+// another of the same kind.
 func (m *Models) section(cfg *config.Config, route provider.Route) map[string]any {
 	overrides, _ := cfg.Get(modelsconfig.Overrides).(map[string]any)
 	if len(overrides) == 0 || route.Provider == "" {
@@ -30,7 +25,7 @@ func (m *Models) section(cfg *config.Config, route provider.Route) map[string]an
 	return section
 }
 
-// Override of the route's model by its id, exactly then ignoring case
+// explicit returns the override for the route's model by its id, matched exactly and then regardless of case.
 func (m *Models) explicit(cfg *config.Config, route provider.Route) map[string]any {
 	section := m.section(cfg, route)
 	if section == nil || strings.TrimSpace(route.Model) == "" {
@@ -49,20 +44,21 @@ func (m *Models) explicit(cfg *config.Config, route provider.Route) map[string]a
 	return nil
 }
 
-// Override of every model of the route's provider, its _default, which the model's own override sets over
+// every returns the override for every model of the route's provider, its _default, which the model's own override sets over.
 func (m *Models) every(cfg *config.Config, route provider.Route) map[string]any {
 	entry, _ := m.section(cfg, route)[modelsconfig.EveryModel].(map[string]any)
 	return entry
 }
 
-// Override filling what nothing knows of a model the provider sets nothing for: the _default for every provider
+// fallback returns the _default override for every provider, which fills in for a model that no source knows and its provider's overrides
+// do not mention.
 func (m *Models) fallback(cfg *config.Config) map[string]any {
 	overrides, _ := cfg.Get(modelsconfig.Overrides).(map[string]any)
 	entry, _ := overrides[modelsconfig.EveryModel].(map[string]any)
 	return entry
 }
 
-// Positive whole number an override sets, warned of once when it is something else
+// overrideInt returns the positive whole number an override sets, and warns once when it sets something else.
 func (m *Models) overrideInt(cfg *config.Config, override map[string]any, key string) (int, bool) {
 	raw, ok := override[key]
 	if !ok || raw == nil {
@@ -131,102 +127,13 @@ func whole(raw any) (int, bool) {
 	return 0, false
 }
 
-// Row of a model the kind declares for models the registry has not indexed yet
-func (m *Models) builtin(route provider.Route) map[string]any {
-	return m.Spec(route).ModelMetadata[strings.ToLower(strings.TrimSpace(route.Model))]
-}
-
-// Registry entry of the route's model, or the kind's own row of it, patched by what the kind declares of the model and then by the
-// profile's overrides: the provider's _default, then the model's own. The _default for every provider only for a model nothing knows and
-// the provider sets nothing for. Nil when nothing knows the model at all
-func (m *Models) patched(cfg *config.Config, route provider.Route, entry map[string]any) map[string]any {
-	spec := m.Spec(route)
-	base := entry
-	if base == nil {
-		base = m.builtin(route)
-	}
-	if declared := spec.ModelCapabilities[route.Model]; len(declared) > 0 {
-		if base == nil {
-			base = unknownBase()
-		}
-		base = m.merge(cfg, base, declared)
-	}
-	overrides := []map[string]any{m.every(cfg, route), m.explicit(cfg, route)}
-	if base == nil && overrides[0] == nil && overrides[1] == nil {
-		overrides = []map[string]any{m.fallback(cfg)}
-	}
-	if base == nil && spec.VisionMarked && strings.Contains(strings.ToLower(route.Model), "-vision") {
-		base = unknownBase()
-		base["modalities"] = map[string]any{"input": []any{"text", "image"}, "output": []any{"text"}}
-	}
-	for _, override := range overrides {
-		if override == nil {
-			continue
-		}
-		if base == nil {
-			base = unknownBase()
-		}
-		base = m.merge(cfg, base, override)
-	}
-	return base
-}
-
-// Entry with an override laid over it: its context into the limits, its abilities as the registry names them, and vision added to or taken
-// from the input modalities
-func (m *Models) merge(cfg *config.Config, entry, override map[string]any) map[string]any {
-	merged := maps.Clone(entry)
-	if n, ok := m.overrideInt(cfg, override, modelsconfig.OverrideContext); ok {
-		limits := map[string]any{}
-		if old, ok := entry["limit"].(map[string]any); ok {
-			maps.Copy(limits, old)
-		}
-		limits["context"] = float64(n)
-		merged["limit"] = limits
-	}
-	for from, to := range map[string]string{modelsconfig.OverrideTools: "tool_call", modelsconfig.OverrideReasoning: "reasoning"} {
-		if v, ok := override[from]; ok {
-			merged[to] = config.Truthy(v)
-		}
-	}
-	if v, ok := override[modelsconfig.OverrideVision]; ok {
-		vision := config.Truthy(v)
-		merged["attachment"] = vision
-		modalities := map[string]any{}
-		if old, ok := entry["modalities"].(map[string]any); ok {
-			maps.Copy(modalities, old)
-		}
-		input, _ := modalities["input"].([]any)
-		input = slices.Clone(input)
-		image := slices.Index(input, any("image"))
-		switch {
-		case vision && image < 0:
-			input = append(input, "image")
-		case !vision && image >= 0:
-			input = slices.Delete(input, image, image+1)
-		}
-		if input == nil {
-			input = []any{}
-		}
-		modalities["input"] = input
-		merged["modalities"] = modalities
-	}
-	if v, ok := override[modelsconfig.OverrideFamily]; ok {
-		family := ""
-		if config.Truthy(v) {
-			family = text(v)
-		}
-		merged["family"] = family
-	}
-	return merged
-}
-
-// Text of a decoded value, empty when it is not text
+// text returns a decoded value's text. It is empty when the value is not text.
 func text(v any) string {
 	s, _ := v.(string)
 	return s
 }
 
-// Texts of a decoded list, nil when it is not one
+// texts returns the texts of a decoded list. It is nil when the value is not a list.
 func texts(v any) []string {
 	list, ok := v.([]any)
 	if !ok {

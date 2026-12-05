@@ -72,11 +72,6 @@ func vertexEndpoint(base string) bool {
 	return host == "aiplatform.googleapis.com" || strings.HasSuffix(host, "-aiplatform.googleapis.com")
 }
 
-// Cloud platforms serving Claude with Anthropic's signed thinking
-func claudePlatform(base string) bool {
-	return bedrockRuntime(base) || vertexEndpoint(base) || azureAnthropic(base)
-}
-
 // Setup tokens and OAuth tokens of a Claude subscription, never the Console's API key families
 func oauthToken(key string) bool {
 	if key == "" {
@@ -88,75 +83,4 @@ func oauthToken(key string) bool {
 		}
 	}
 	return strings.HasPrefix(key, "sk-ant-") || strings.HasPrefix(key, "eyJ") || strings.HasPrefix(key, "cc-")
-}
-
-// Kimi or Moonshot Anthropic endpoints, by host or by the model
-func kimiEndpoint(base, model string) bool {
-	return kimiCoding(base) || provider.KimiModel(model) || slices.ContainsFunc([]string{"api.kimi.com", "moonshot.ai", "moonshot.cn"},
-		func(domain string) bool { return provider.BaseHostMatches(base, domain) })
-}
-
-var deepseekThinking = []string{"deepseek-r", "deepseek-v4", "deepseek_v4", "deepseek-pro", "deepseek_pro", "deepseek-flash", "deepseek_flash"}
-
-func deepseekModel(model string) bool {
-	m := provider.BareModel(model)
-	return m != "" && provider.HasPrefix(m, deepseekThinking...)
-}
-
-func deepseekEndpoint(base string) bool {
-	return provider.BaseHostMatches(base, "api.deepseek.com") && strings.Contains(lower(base), "/anthropic")
-}
-
-// Versions of each family from which Anthropic keeps earlier turns' thinking in view
-var (
-	claude3           = regexp.MustCompile(`(?i)claude[-_.]?3(?:[^\d]|$)`)
-	keepsThinkingFrom = map[string][2]int{"opus": {4, 5}, "sonnet": {4, 6}, "haiku": {5, 5}}
-)
-
-// Whether Anthropic keeps the thinking of earlier assistant turns in the model's view
-func keepsPriorThinking(model string) bool {
-	if !strings.Contains(strings.ToLower(model), "claude") || claude3.MatchString(model) {
-		return false
-	}
-	family, version, ok := provider.ClaudeFamily(model)
-	if !ok {
-		return true
-	}
-	floor, known := keepsThinkingFrom[family]
-	if !known {
-		floor = [2]int{5, 0}
-	}
-	return provider.AtLeast(version, floor)
-}
-
-// How an endpoint wants thinking replayed: kimi, deepseek, native, minimax or third_party
-func thinkingRoute(base, model string) string {
-	switch {
-	case kimiEndpoint(base, model):
-		return "kimi"
-	case deepseekEndpoint(base) || thirdParty(base) && deepseekModel(model):
-		return "deepseek"
-	case !thirdParty(base) || claudePlatform(base):
-		return "native"
-	case minimax(base):
-		return "minimax"
-	}
-	return "third_party"
-}
-
-// Whether the route replays the thinking of turns before the current tool loop
-func replaysPriorThinking(route, model string) bool {
-	return route == "minimax" || route == "native" && keepsPriorThinking(model)
-}
-
-// Whether model ids keep their dots: those of kinds whose ids have them, and of the hosts that name their models with them
-func keepsDots(spec provider.Spec, route provider.Route) bool {
-	if spec.DottedModels {
-		return true
-	}
-	base := strings.ToLower(route.BaseURL)
-	host := provider.BaseHost(base)
-	return strings.Contains(host, "dashscope") || provider.BaseHostMatches(base, "aliyuncs.com") || strings.Contains(host, "minimax") ||
-		provider.BaseHostMatches(base, "opencode.ai") && strings.Contains(base, "/zen/") || provider.BaseHostMatches(base, "bigmodel.cn") ||
-		provider.BaseHostMatches(base, "xiaomimimo.com") || provider.BaseHostMatches(base, "aiplatform.googleapis.com") || strings.HasPrefix(host, "bedrock-runtime.")
 }

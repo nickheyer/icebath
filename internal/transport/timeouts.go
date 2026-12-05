@@ -1,17 +1,14 @@
 package transport
 
 import (
-	"cmp"
 	"context"
 	"math"
-	"regexp"
-	"slices"
-	"strings"
 	"time"
 
 	"github.com/spf13/cast"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/models"
 	"github.com/nickheyer/icebath/v2/internal/provider"
 	providerconfig "github.com/nickheyer/icebath/v2/internal/provider/config"
 	transportconfig "github.com/nickheyer/icebath/v2/internal/transport/config"
@@ -32,16 +29,9 @@ type Limits struct {
 	Tokens int
 	// When the run the request is part of must end, zero for none
 	Deadline time.Time
-	// Model id a slow reasoning model's floor is looked up by, such as a Bedrock id without its region and vendor. Model when empty
-	Family string
-}
-
-// Model id the reasoning floor is looked up by
-func (l Limits) family() string {
-	if l.Family != "" {
-		return l.Family
-	}
-	return l.Model
+	// Floor is what the profile observed of the model's pace on the route: the least wait for the first event of a reply and between two
+	// of its events. A zero part takes the kind-wide default.
+	Floor models.Floor
 }
 
 // How long one request may take and stay silent
@@ -54,6 +44,8 @@ type Timeouts struct {
 	Read time.Duration
 	// Longest the reply may stay silent before it is dropped and asked again, Forever for no limit
 	Stale time.Duration
+	// First is the longest wait for the first event of the reply, which the model's observed pace may raise above Stale. 0 waits Stale
+	First time.Duration
 	// Longest one reply may keep streaming, 0 for no limit
 	Lifetime time.Duration
 }
@@ -111,15 +103,27 @@ func (l Limits) request() (time.Duration, bool) {
 	return l.Settings.GetDuration(providerconfig.RequestTimeout), false
 }
 
-// Stale limit of a stream: the provider's own. A local server's own when the silence limit isn't set. Otherwise the silence limit, raised
-// for a large context and to the floor of a slow reasoning model, and capped at half what is left of the run
+// Stale limit of a stream: the provider's own. A local server's own when the silence limit isn't set, raised to the silence the profile
+// observed of the model. Otherwise the silence limit, raised for a large context and to that silence, and capped at half what is left of the
+// run
 func (l Limits) stale(ctx context.Context) time.Duration {
+	return l.raised(ctx, l.Floor.Silence)
+}
+
+// first returns the longest wait for the first event of a stream: the stale limit, raised to the wait the profile observed of the model
+// before its first event.
+func (l Limits) first(ctx context.Context) time.Duration {
+	return l.raised(ctx, l.Floor.FirstEvent)
+}
+
+// raised returns the stale limit of a stream raised to the floor given, as stale describes.
+func (l Limits) raised(ctx context.Context, floor time.Duration) time.Duration {
 	if length, ok := l.provider(providerconfig.ModelStaleTimeout, providerconfig.StaleTimeout); ok {
 		return length
 	}
 	set := l.Config.Present(transportconfig.StreamStaleTimeout)
 	if !set && l.Local {
-		return silence(l.Config.GetDuration(transportconfig.LocalStaleTimeout))
+		return max(silence(l.Config.GetDuration(transportconfig.LocalStaleTimeout)), floor)
 	}
 	timeout := streamStale
 	if set {
@@ -128,10 +132,7 @@ func (l Limits) stale(ctx context.Context) time.Duration {
 	if timeout == Forever {
 		return Forever
 	}
-	timeout = scaled(timeout, l.Tokens)
-	if floor, ok := ReasoningFloor(l.family()); ok && floor > timeout {
-		timeout = floor
-	}
+	timeout = max(scaled(timeout, l.Tokens), floor)
 	if set {
 		return timeout
 	}
@@ -165,7 +166,7 @@ func (l Limits) budgeted(ctx context.Context, timeout time.Duration) time.Durati
 func (l Limits) Stream(ctx context.Context) Timeouts {
 	request, configured := l.request()
 	stale := l.stale(ctx)
-	t := Timeouts{Request: request, Configured: configured, Stale: stale, Lifetime: lifetime(l.Config.GetDuration(transportconfig.StreamMaxLifetime), stale)}
+	t := Timeouts{Request: request, Configured: configured, Stale: stale, First: l.first(ctx), Lifetime: lifetime(l.Config.GetDuration(transportconfig.StreamMaxLifetime), stale)}
 	if configured {
 		t.Read, t.Connect = request, min(request, time.Minute)
 		return t
@@ -197,10 +198,10 @@ func lifetime(length, stale time.Duration) time.Duration {
 	return length
 }
 
-// Silence a request asking high effort or more is waited through, as long as a slow reasoning model takes
+// Silence a request asking high effort or more is waited through
 const highEffortFloor = 300 * time.Second
 
-// Silence the request's effort is waited through at least: a slow reasoning model's patience from high effort up, none below it
+// Silence the request's effort is waited through at least: a long patience from high effort up, none below it
 func EffortFloor(effort string) time.Duration {
 	if effort != "" && provider.Rung(effort) >= provider.Rung("high") {
 		return highEffortFloor
@@ -208,9 +209,9 @@ func EffortFloor(effort string) time.Duration {
 	return 0
 }
 
-// Stale limit of a request that isn't streamed: the provider's own, transports.api_call_stale_timeout, a slow reasoning model's floor,
-// otherwise 90 seconds (none for a server on this network). An implicit one raised for a large context and a high effort, scaled by the
-// hops of a long decode, and capped at half what is left of the run
+// Stale limit of a request that isn't streamed: the provider's own, transports.api_call_stale_timeout, otherwise 90 seconds (none for a
+// server on this network). An implicit one raised for a large context, a high effort and the wait the profile observed of the model before
+// a whole reply, scaled by the hops of a long decode, and capped at half what is left of the run
 func (l Limits) Call(ctx context.Context, effort string, hops int) time.Duration {
 	base, implicit := 90*time.Second, true
 	// An empty Response timeout picks the limit from the model and the request, and 0 turns the limit off
@@ -219,8 +220,6 @@ func (l Limits) Call(ctx context.Context, effort string, hops int) time.Duration
 		base, implicit = length, false
 	} else if given {
 		base, implicit = silence(l.Config.GetDuration(transportconfig.CallStaleTimeout)), false
-	} else if floor, ok := ReasoningFloor(l.family()); ok {
-		base, implicit = floor, false
 	}
 	if implicit && l.Local {
 		return Forever
@@ -239,51 +238,7 @@ func (l Limits) Call(ctx context.Context, effort string, hops int) time.Duration
 	if configured || given {
 		return timeout
 	}
-	timeout = max(timeout, EffortFloor(effort))
+	timeout = max(timeout, EffortFloor(effort), l.Floor.FirstEvent)
 	timeout *= time.Duration(max(hops, 1))
 	return l.budgeted(ctx, timeout)
-}
-
-// Stale limits of slow reasoning models by the slugs their ids start with
-var reasoningFloors = map[time.Duration][]string{
-	600 * time.Second: {"nemotron-3-ultra", "nemotron-3-super", "nemotron-3.5-super-vl", "deepseek-r1", "deepseek-reasoner", "deepseek-flash",
-		"deepseek-v4-flash", "deepseek-v4.1-flash", "deepseek-v4-pro", "o1", "o1-mini", "o1-pro", "o1-preview", "o3", "o3-pro", "gpt-5.6", "gpt-6",
-		"claude-fable", "gemini-4"},
-	300 * time.Second: {"nemotron-3-nano", "nemotron-3.5-lightning", "qwq-32b", "o3-mini", "o4-mini", "grok-4-fast-reasoning", "grok-4.20-reasoning",
-		"grok-4.5", "grok-4.6", "ox-alpha", "x-preview-f-free", "inkling", "minimax-m2"},
-	240 * time.Second: {"claude-opus-4", "claude-opus-5"},
-	180 * time.Second: {"qwen3", "claude-sonnet-5", "claude-sonnet-4.5", "claude-sonnet-4.6", "grok-4-fast-non-reasoning"},
-}
-
-type floor struct {
-	slug    string
-	timeout time.Duration
-	match   *regexp.Regexp
-}
-
-// Floors longest slug first, so the most specific one wins
-var floors = func() []floor {
-	var out []floor
-	for timeout, slugs := range reasoningFloors {
-		for _, slug := range slugs {
-			out = append(out, floor{slug, timeout, regexp.MustCompile(`^` + regexp.QuoteMeta(slug) + `(?:$|[\-._:])`)})
-		}
-	}
-	slices.SortFunc(out, func(a, b floor) int { return cmp.Or(len(b.slug)-len(a.slug), strings.Compare(a.slug, b.slug)) })
-	return out
-}()
-
-// Stale limit a slow reasoning model gets at least, by its id without any vendor prefix
-func ReasoningFloor(model string) (time.Duration, bool) {
-	name := strings.ToLower(strings.TrimSpace(model))
-	if name == "" {
-		return 0, false
-	}
-	name = name[strings.LastIndex(name, "/")+1:]
-	for _, f := range floors {
-		if f.match.MatchString(name) {
-			return f.timeout, true
-		}
-	}
-	return 0, false
 }

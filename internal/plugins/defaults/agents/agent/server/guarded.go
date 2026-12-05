@@ -104,7 +104,7 @@ func (a *Agent) vetPick(ctx context.Context, r *run, values map[string]any) (str
 				if err := host.Allow(a.config.In(r.profileName()), g); err != nil {
 					return "", err
 				}
-				return "icebath won't ask about " + route.Model + " again: it is listed in Models not asked about, under Model guards in /settings.", nil
+				return "icebath won't ask about " + route.Model + " again: it is listed in Approved models, under Model safeguards in /settings.", nil
 			}
 			host.Answered(g, models.AnsweredNo)
 			return "", errors.New("Nothing changed: you chose to keep " + a.modelWords(r) + " rather than " + g.Picked() + ".")
@@ -116,7 +116,7 @@ func (a *Agent) vetPick(ctx context.Context, r *run, values map[string]any) (str
 		return "", errors.New(g.Refusal(stopping, true))
 	}
 	host.Answered(g, models.AnsweredOnce)
-	return "Model guards warn of it (" + warnedOf(g.Warnings) + "), and the settings let a run nobody watches use it.", nil
+	return "Model safeguards warn of it (" + warnedOf(g.Warnings) + "), and the settings let a run nobody watches use it.", nil
 }
 
 // Headings of the warnings, as a list said in words
@@ -176,12 +176,12 @@ func (a *Agent) fallbackGuard(r *run, settings *config.Config, next provider.Rou
 	shown := next.Model + " on " + a.providerTitle(settings, next.Provider)
 	if len(g.Never()) > 0 {
 		host.Answered(g, models.AnsweredRefused)
-		return fallen{skip: true, note: "⚠ Skipped the fallback model " + shown + ": Model guards in /settings never allow it (" +
+		return fallen{skip: true, note: "⚠ Skipped the fallback model " + shown + ": Model safeguards in /settings never allow it (" +
 			warnedOf(g.Never()) + ")."}
 	}
 	if c, ok := a.asked(a.ctx, r); (!ok || !a.approvals.Answerable(c)) && len(g.Stopping()) > 0 {
 		host.Answered(g, models.AnsweredRefused)
 		return fallen{skip: true, note: "⚠ Skipped the fallback model " + shown + ": nobody is here to confirm it (" + warnedOf(g.Stopping()) + ")."}
 	}
-	return fallen{note: " Model guards warn of it: " + warnedOf(g.Warnings) + "."}
+	return fallen{note: " Model safeguards warn of it: " + warnedOf(g.Warnings) + "."}
 }

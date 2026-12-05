@@ -11,24 +11,34 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/speech/elevenlabs/config"
 	"github.com/nickheyer/icebath/v2/internal/speech"
+	"github.com/nickheyer/icebath/v2/internal/speech/listing"
 )
 
-// Live transcription through Scribe realtime, committed by its voice detection. None without a key
+// live opens a live transcription through ElevenLabs' realtime speech to text, committed by its voice detection, with the Live model
+// setting, otherwise the first model ElevenLabs' refusals listed, otherwise no model named. It opens none without a key.
 func live(ctx context.Context, job *speech.Job, hints speech.Hints, partial func(string)) (speech.Live, error) {
 	apiKey := key(job)
 	if apiKey == "" {
 		return nil, nil
 	}
-	query := url.Values{"model_id": {config.RealtimeModel}, "audio_format": {"pcm_" + strconv.Itoa(speech.LiveRate)}, "commit_strategy": {"vad"}}
+	model := taught(job, config.RealtimeModelID, realtimeModels(job))
+	query := url.Values{"audio_format": {"pcm_" + strconv.Itoa(speech.LiveRate)}, "commit_strategy": {"vad"}}
+	if model != "" {
+		query.Set("model_id", model)
+	}
 	if hints.Language != "" {
 		query.Set("language_code", hints.Language)
 	}
 	address := speech.SocketURL(sttBase(job), "/speech-to-text/realtime", query.Encode())
-	return speech.Socketed(ctx, job.Config.Getenv, config.Name, address, http.Header{"Xi-Api-Key": {apiKey}}, speech.LiveRate, &realtime{}, partial), nil
+	return speech.Socketed(ctx, job.Config.Getenv, config.Name, address, http.Header{"Xi-Api-Key": {apiKey}}, speech.LiveRate,
+		&realtime{job: job, model: model}, partial), nil
 }
 
-// Wire of a Scribe realtime session: the text committed so far and the words not yet committed
+// realtime is an ElevenLabs realtime session's wire. It keeps the committed text, the uncommitted words, and the session's model, so the
+// model's refusal can be read.
 type realtime struct {
+	job       *speech.Job
+	model     string
 	committed []string
 	interim   string
 	ending    bool
@@ -74,7 +84,11 @@ func (w *realtime) Event(session *speech.Session, event map[string]any) (*speech
 		return session.Heard(w.text()), nil
 	case kind != "" && kind != "session_started" && kind != "committed_transcript_with_timestamps" && kind != "warning":
 		if failure, ok := event["error"]; ok {
-			return session.Refused(fmt.Sprintf("%s: %s", kind, speech.Text(failure))), nil
+			message := fmt.Sprintf("%s: %s", kind, speech.Text(failure))
+			if _, about := refusedModel(w.job, listing.Read(0, speech.Text(event)), realtimeModels(w.job), speech.KindRealtime, w.model); about {
+				message += fmt.Sprintf(". Set Live model (%s) to a model ElevenLabs accepts.", config.RealtimeModelID)
+			}
+			return session.Refused(message), nil
 		}
 	}
 	return nil, nil

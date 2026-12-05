@@ -22,13 +22,10 @@ const (
 	AutoSpeechTags    = TTS + ".auto_speech_tags"
 	TextNormalization = TTS + ".text_normalization"
 	MaxTextLength     = TTS + "." + speechconfig.MaxTextLength
-	DefaultVoice      = "eve"
 	DefaultLanguage   = "en"
 	DefaultRate       = 24000
 	DefaultBitRate    = 128000
 	DefaultStreaming  = "wss://api.x.ai/v1/tts"
-	// Characters one request takes when its setting is unset
-	DefaultLimit = 15000
 )
 
 // Speech recognition
@@ -40,6 +37,4 @@ const (
 	Format        = STT + ".format"
 	Diarize       = STT + ".diarize"
 	STTBaseURLEnv = "XAI_STT_BASE_URL"
-	// Model a blank setting or the retired grok-stt name stands for
-	DefaultSTTModel = "grok-voice-transcribe-2.0"
 )

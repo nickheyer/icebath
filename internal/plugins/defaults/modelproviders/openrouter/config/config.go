@@ -1,10 +1,9 @@
 package config
 
 const (
-	Name         = "openrouter"
-	Title        = "OpenRouter"
-	BaseURL      = "https://openrouter.ai/api/v1"
-	DefaultModel = ""
+	Name    = "openrouter"
+	Title   = "OpenRouter"
+	BaseURL = "https://openrouter.ai/api/v1"
 )
 
 const (
@@ -17,7 +16,7 @@ const (
 const (
 	// Upstream providers requests may go to: only, ignore, order, sort, require_parameters and data_collection, and the same by model under models
 	Routing = "routing"
-	// Lowest coding score the pareto router picks a model with
+	// MinCodingScore is the lowest coding score a routing model may pick a model with, sent with every request while it is set
 	MinCodingScore = "min_coding_score"
 	// Whether OpenRouter may answer from its cache of identical requests, and for how many seconds it keeps them
 	ResponseCache    = "response_cache"

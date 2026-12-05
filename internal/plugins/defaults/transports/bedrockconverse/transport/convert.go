@@ -15,7 +15,7 @@ import (
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
-// Carrier the Anthropic messages wire keeps its replies under, which Claude turns are replayed from here too
+// Carrier the Anthropic Messages wire keeps its replies under, which turns the same provider made are replayed from here too
 const anthropicCarrier = string(provider.ModeAnthropicMessages)
 
 // Record of the model a turn was made by, among its details
@@ -30,36 +30,19 @@ type carried struct {
 	Blocks  []any `json:"blocks,omitempty"`
 }
 
-// Families by what Converse takes of them
-var (
-	// Models known to refuse a toolConfig. Unknown models are taken to take tools
-	noTools = []string{"deepseek.r1", "deepseek-r1", "stability.", "cohere.embed", "amazon.titan-embed"}
-	// Families that take cachePoint markers. Unknown models get none
-	cacheFamilies = []string{"anthropic.claude", "amazon.nova"}
-	// Grok on Bedrock refuses temperature and topP
-	grokSampling = regexp.MustCompile(`(?i)^(?:[a-z]+\.)?xai\.grok`)
-	// Claude on Bedrock in any regional or global profile form
-	claudeModel = regexp.MustCompile(`(?i)^(?:(?:global|us|eu|apac|ap|au|jp|ca|sa|me|af)\.)?anthropic\.claude`)
-	// Application inference profiles, which wrap the model they serve
-	applicationProfile = regexp.MustCompile(`:application-inference-profile/`)
-)
+// Paths a refusal of a request field is kept under for what only this wire builds: the cachePoint markers of each section, and the
+// reasoning blocks replayed turns carry
+const fieldReplayedReasoning = "messages.content.reasoningContent"
 
-func lowered(model string, parts []string) bool {
-	return provider.Contains(strings.ToLower(model), parts...)
-}
-
-// How a model's reasoning is replayed to it: signed for Claude, issuer for GPT-6 which reads only its own, strip for R1 and Kimi K3,
-// otherwise unsigned text
-func policy(model string) string {
-	switch m := strings.ToLower(model); {
-	case strings.Contains(m, "claude"):
-		return "signed"
-	case strings.Contains(m, "openai.gpt-6"):
-		return "issuer"
-	case provider.Contains(m, "deepseek.r1", "deepseek-r1", "moonshotai.kimi-k3"):
-		return "strip"
+// markerField returns the path a refusal of the cachePoint markers of a section is kept under.
+func markerField(placement string) string {
+	switch placement {
+	case "tools":
+		return "toolConfig.tools.cachePoint"
+	case "system":
+		return "system.cachePoint"
 	}
-	return "unsigned"
+	return "messages.content.cachePoint"
 }
 
 func block(kind string, value any) map[string]any { return map[string]any{kind: value} }
@@ -124,9 +107,9 @@ func userBlocks(m *sessionsv1.Message) []any {
 	return out
 }
 
-// Blocks a turn came in, from the order its reply kept: its own Converse blocks, or for Claude the Anthropic blocks of a turn made over the
-// Anthropic API, tool inputs taken from the turn's calls as they stand now
-func ordered(m *sessionsv1.Message, claude bool) []any {
+// Blocks a turn came in, from the order its reply kept: its own Converse blocks, or the Anthropic blocks of a turn made over the Anthropic
+// API, tool inputs taken from the turn's calls as they stand now
+func ordered(m *sessionsv1.Message) []any {
 	inputs := map[string]any{}
 	for _, call := range m.GetToolCalls() {
 		inputs[call.GetId()] = arguments(call.GetArguments())
@@ -159,7 +142,7 @@ func ordered(m *sessionsv1.Message, claude bool) []any {
 			out = append(out, toolUse(transport.Text(tu["toolUseId"]), transport.Text(tu["name"]), input))
 		}
 	}
-	if len(out) > 0 || !claude {
+	if len(out) > 0 {
 		return out
 	}
 	for _, item := range transport.Carried[carried](m, anthropicCarrier).Blocks {
@@ -194,19 +177,25 @@ func details(m *sessionsv1.Message) []any {
 	return transport.Carried[carried](m, anthropicCarrier).Details
 }
 
-// Model a turn's record says made it, false for a turn with no record
-func issuer(m *sessionsv1.Message) (string, bool) {
+// issued reports whether the provider and model given made a turn: by the record a Converse turn carries, otherwise by the provider an
+// Anthropic Messages turn names.
+func issued(m *sessionsv1.Message, maker, model string) bool {
 	for _, d := range transport.Carried[carried](m, carrier).Details {
 		if detail, ok := d.(map[string]any); ok && detail["type"] == issuerRecord {
-			model, ok := detail["model"].(string)
-			return model, ok
+			return transport.Text(detail["provider"]) == maker && transport.Text(detail["model"]) == model
 		}
 	}
-	return "", false
+	issuer := transport.Carried[anthropicCarried](m, anthropicCarrier).Issuer
+	return issuer != "" && issuer == maker
 }
 
-// Reasoning blocks of a turn's details in their order: signed ones for Claude and the model that made them, readable text for others
-func reasoningBlocks(m *sessionsv1.Message, claude, own bool) []any {
+// anthropicCarried is what the Anthropic Messages wire keeps of a reply, read for the provider that gave it.
+type anthropicCarried struct {
+	Issuer string `json:"issuer,omitempty"`
+}
+
+// Reasoning blocks of a turn's details in their order, as the provider returned them: signed, unsigned and redacted
+func reasoningBlocks(m *sessionsv1.Message) []any {
 	var out []any
 	for _, item := range details(m) {
 		d, ok := item.(map[string]any)
@@ -215,14 +204,8 @@ func reasoningBlocks(m *sessionsv1.Message, claude, own bool) []any {
 		}
 		switch d["type"] {
 		case "thinking":
-			thinking := transport.Text(d["thinking"])
-			if strings.TrimSpace(thinking) == "" {
-				continue
-			}
-			if signature := transport.Text(d["signature"]); (claude || own) && signature != "" {
-				out = append(out, reasoningText(thinking, signature))
-			} else if !claude {
-				out = append(out, reasoningText(thinking, ""))
+			if thinking := transport.Text(d["thinking"]); strings.TrimSpace(thinking) != "" {
+				out = append(out, reasoningText(thinking, transport.Text(d["signature"])))
 			}
 		case "redacted_thinking":
 			data := transport.Text(d["data"])
@@ -232,18 +215,28 @@ func reasoningBlocks(m *sessionsv1.Message, claude, own bool) []any {
 			}
 		}
 	}
-	if reasoning := m.GetReasoning(); len(out) == 0 && !claude && strings.TrimSpace(reasoning) != "" {
+	if reasoning := m.GetReasoning(); len(out) == 0 && strings.TrimSpace(reasoning) != "" {
 		out = append(out, reasoningText(reasoning, ""))
 	}
 	return out
 }
 
-// Blocks of an assistant turn from the first carrier that gives any, otherwise its reasoning, text and calls
-func assistantBlocks(m *sessionsv1.Message, claude, own bool) []any {
-	if blocks := ordered(m, claude); len(blocks) > 0 {
-		return blocks
+// Blocks of an assistant turn: for a turn the model asked made on this provider, those of the first carrier that gives any, otherwise its
+// reasoning, text and calls; for any other turn its text and calls alone, since the reasoning another provider or model returned is not
+// replayed. Without reasoning once the provider refused replayed reasoning for the model
+func assistantBlocks(m *sessionsv1.Message, own, reasons bool) []any {
+	var blocks []any
+	if own {
+		blocks = ordered(m)
+		if len(blocks) == 0 {
+			blocks = reasoningBlocks(m)
+		} else {
+			return withoutReasoningUnless(blocks, reasons)
+		}
 	}
-	blocks := reasoningBlocks(m, claude, own)
+	if !reasons {
+		blocks = nil
+	}
 	if text := m.GetText(); strings.TrimSpace(text) != "" {
 		blocks = append(blocks, textBlock(text))
 	}
@@ -253,63 +246,18 @@ func assistantBlocks(m *sessionsv1.Message, claude, own bool) []any {
 	return blocks
 }
 
-// What a turn's reasoning keeps: everything, readable text only, or none
-type keep func(b map[string]any) map[string]any
-
-func verbatim(b map[string]any) map[string]any { return b }
-
-func withoutReasoning(b map[string]any) map[string]any {
-	if b["reasoningContent"] != nil {
-		return nil
+// withoutReasoningUnless returns the blocks, without their reasoning blocks unless reasons is set.
+func withoutReasoningUnless(blocks []any, reasons bool) []any {
+	if reasons {
+		return blocks
 	}
-	return b
+	return slices.DeleteFunc(slices.Clone(blocks), func(b any) bool { m, _ := b.(map[string]any); return m["reasoningContent"] != nil })
 }
 
-func unsigned(b map[string]any) map[string]any {
-	reasoning, ok := b["reasoningContent"].(map[string]any)
-	if !ok {
-		return b
-	}
-	rt, _ := reasoning["reasoningText"].(map[string]any)
-	if text := transport.Text(rt["text"]); strings.TrimSpace(text) != "" {
-		return reasoningText(text, "")
-	}
-	return nil
-}
-
-// Filters of each policy for turns before the current tool loop and inside it
-var filters = map[string][2]keep{"signed": {verbatim, verbatim}, "strip": {withoutReasoning, verbatim}, "unsigned": {unsigned, verbatim},
-	"issuer": {withoutReasoning, withoutReasoning}}
-
-// Reasoning a turn may replay to the model asked: its own turns all of it, a turn another model made per the policy, a Claude turn made by
-// another family none of its signatures
-func filter(rule, made string, stamped, own, inLoop bool) keep {
-	prior, loop := filters[rule][0], filters[rule][1]
-	switch {
-	case own && (inLoop || rule == "unsigned" || rule == "issuer"):
-		return verbatim
-	case own:
-		return prior
-	case stamped && rule == "signed" && !strings.Contains(strings.ToLower(made), "claude") && !applicationProfile.MatchString(made):
-		return withoutReasoning
-	case stamped:
-		return prior
-	case inLoop:
-		return loop
-	}
-	return prior
-}
-
-// System blocks and strictly alternating turns of the request's messages for the model
-func convert(messages []*sessionsv1.Message, model string) ([]any, []any) {
-	rule := policy(model)
-	start := -1
-	for i := len(messages) - 1; i >= 0; i-- {
-		if messages[i].GetRole() == sessionsv1.Role_ROLE_USER {
-			start = i
-			break
-		}
-	}
+// System blocks and strictly alternating turns of the request's messages for the model on the provider, with what the provider refused for
+// the model left out
+func convert(messages []*sessionsv1.Message, maker, model string, facts provider.Facts) ([]any, []any) {
+	reasons := facts.Sends(fieldReplayedReasoning)
 	var system, turns []any
 	add := func(role string, blocks []any) {
 		if n := len(turns); n > 0 {
@@ -320,7 +268,7 @@ func convert(messages []*sessionsv1.Message, model string) ([]any, []any) {
 		}
 		turns = append(turns, map[string]any{"role": role, "content": blocks})
 	}
-	for i, m := range messages {
+	for _, m := range messages {
 		switch m.GetRole() {
 		case sessionsv1.Role_ROLE_SYSTEM:
 			if strings.TrimSpace(m.GetText()) != "" {
@@ -329,15 +277,7 @@ func convert(messages []*sessionsv1.Message, model string) ([]any, []any) {
 		case sessionsv1.Role_ROLE_TOOL:
 			add("user", []any{block("toolResult", map[string]any{"toolUseId": m.GetToolCallId(), "content": []any{textBlock(safe(m.GetText()))}})})
 		case sessionsv1.Role_ROLE_ASSISTANT:
-			made, stamped := issuer(m)
-			own := stamped && made == model
-			keepFn := filter(rule, made, stamped, own, i >= start)
-			var blocks []any
-			for _, b := range assistantBlocks(m, rule == "signed", own) {
-				if kept := keepFn(b.(map[string]any)); kept != nil {
-					blocks = append(blocks, kept)
-				}
-			}
+			blocks := assistantBlocks(m, issued(m, maker, model), reasons)
 			if len(blocks) == 0 {
 				blocks = []any{textBlock(emptyText)}
 			}
@@ -401,52 +341,6 @@ func refusedPlacement(message string) string {
 	return "tools"
 }
 
-// Blocks without their bare cachePoint entries, and whether any went
-func withoutMarkers(blocks any) ([]any, bool) {
-	list, ok := blocks.([]any)
-	if !ok {
-		return nil, false
-	}
-	out := slices.DeleteFunc(slices.Clone(list), func(b any) bool { m, _ := b.(map[string]any); return len(m) == 1 && m["cachePoint"] != nil })
-	return out, len(out) != len(list)
-}
-
-// Body without the cachePoint of the section, false when it had none
-func stripMarkers(body map[string]any, placement string) (map[string]any, bool) {
-	out := shallow(body)
-	switch placement {
-	case "messages":
-		messages, _ := body["messages"].([]any)
-		changed := false
-		copied := make([]any, len(messages))
-		for i, m := range messages {
-			copied[i] = m
-			message, _ := m.(map[string]any)
-			if content, stripped := withoutMarkers(message["content"]); stripped {
-				next := shallow(message)
-				next["content"] = content
-				copied[i], changed = next, true
-			}
-		}
-		out["messages"] = copied
-		return out, changed
-	case "system":
-		system, stripped := withoutMarkers(body["system"])
-		out["system"] = system
-		return out, stripped
-	case "tools":
-		config, _ := body["toolConfig"].(map[string]any)
-		tools, stripped := withoutMarkers(config["tools"])
-		if stripped {
-			next := shallow(config)
-			next["tools"] = tools
-			out["toolConfig"] = next
-		}
-		return out, stripped
-	}
-	return body, false
-}
-
 func shallow(m map[string]any) map[string]any {
 	out := make(map[string]any, len(m))
 	for k, v := range m {
@@ -489,13 +383,21 @@ func stripRedacted(body map[string]any) (map[string]any, bool) {
 	return next, true
 }
 
-var novaEfforts = map[string]string{"minimal": "low", "low": "low", "medium": "medium"}
+// Reasoning fields a Converse request carries as the model's own: the Anthropic Messages fields first, then a reasoning config with a
+// highest effort once the provider refused those for the model
+const (
+	fieldReasoningConfig = "reasoningConfig"
+	fieldReasoningEffort = "reasoningConfig.maxReasoningEffort"
+)
 
-// Reasoning fields of the model and the inference settings they set, nil ones taken out
-func reasoning(model string, ask provider.Ask, maxTokens int) (map[string]any, map[string]any) {
-	switch {
-	case claudeModel.MatchString(model):
-		thinking := provider.ClaudeThinking(ask, model, maxTokens)
+// Efforts a reasoning config takes when no source names the model's, the ladder's other names moved onto them
+var configEfforts = []string{"low", "medium", "high"}
+
+// Reasoning fields of the model and the inference settings they set, nil ones taken out: the Anthropic Messages thinking fields while the
+// provider takes them for the model, otherwise a reasoning config while it takes that, otherwise none
+func reasoning(facts provider.Facts, ask provider.Ask, maxTokens int) (map[string]any, map[string]any) {
+	if facts.Sends(provider.FieldThinking) {
+		thinking := provider.AnthropicThinking(facts, ask, maxTokens)
 		fields := map[string]any{}
 		for _, k := range []string{"thinking", "output_config"} {
 			if v, ok := thinking[k]; ok {
@@ -504,30 +406,29 @@ func reasoning(model string, ask provider.Ask, maxTokens int) (map[string]any, m
 		}
 		inference := map[string]any{}
 		if t, _ := fields["thinking"].(map[string]any); t["type"] == "enabled" {
-			if !strings.Contains(strings.ToLower(model), "claude-3") {
-				fields["anthropic_beta"] = []any{"interleaved-thinking-2025-05-14"}
-			}
+			fields["anthropic_beta"] = []any{"interleaved-thinking-2025-05-14"}
 			inference["temperature"] = thinking["temperature"]
 			if maxTokens > 0 {
 				inference["maxTokens"] = thinking["max_tokens"]
 			}
 		}
 		return fields, inference
-	case strings.Contains(strings.ToLower(model), "amazon.nova-2-lite"):
-		if !ask.Set || ask.Off {
-			return nil, nil
-		}
-		effort, ok := novaEfforts[strings.ToLower(cmp.Or(ask.Effort, "medium"))]
-		if !ok {
-			effort = "high"
-		}
-		fields := map[string]any{"reasoningConfig": map[string]any{"type": "enabled", "maxReasoningEffort": effort}}
-		if effort == "high" {
-			return fields, map[string]any{"temperature": nil, "topP": nil, "maxTokens": nil}
-		}
-		return fields, nil
 	}
-	return nil, nil
+	fields := provider.ReasoningFields{Switch: fieldReasoningConfig, Effort: fieldReasoningEffort}
+	reasoned := facts.Reasoned(ask, fields)
+	if !reasoned.Send || reasoned.Off {
+		return nil, nil
+	}
+	efforts := facts.EffortsFor(fieldReasoningEffort)
+	if len(efforts) == 0 {
+		efforts = configEfforts
+	}
+	effort := provider.ClampEffort(cmp.Or(reasoned.Effort, "medium"), efforts, nil)
+	config := map[string]any{"type": "enabled"}
+	if facts.Sends(fieldReasoningEffort) {
+		config["maxReasoningEffort"] = effort
+	}
+	return map[string]any{fieldReasoningConfig: config}, nil
 }
 
 // Whether no later request can read a cache of this one: no tools, one user message and no replies
@@ -548,21 +449,23 @@ func oneShot(messages []*sessionsv1.Message, tools []map[string]any) bool {
 }
 
 // Body of a Converse request: its turns and system blocks, inference settings, tools, the model's reasoning, and cachePoint markers on the
-// system prompt, the tools and the second newest turn for the families that take them, those Bedrock refused for the model left off
+// system prompt, the tools and the second newest turn unless a source says the model caches nothing, those Bedrock refused for the model
+// left off
 func (c *client) body(p *prepared, tools []map[string]any) map[string]any {
-	model := p.model
-	system, turns := convert(p.request.Messages, p.foundation)
+	facts := p.call.Facts
+	system, turns := convert(p.request.Messages, c.route.Provider, p.foundation, facts)
 	marked := map[string]bool{}
-	if p.cache && !oneShot(p.request.Messages, tools) && lowered(p.foundation, cacheFamilies) {
+	if p.cache && !oneShot(p.request.Messages, tools) && facts.Caching != provider.No && facts.Sends(transport.FieldCacheMarkers) {
 		for _, placement := range placements {
-			if _, refused := c.r.markers.Load(strings.ToLower(model) + "\x00" + placement); !refused {
+			if facts.Sends(markerField(placement)) {
 				marked[placement] = true
 			}
 		}
 	}
+	p.knowledge.Marked = len(marked) > 0
 	inference := map[string]any{}
 	if p.request.MaxTokens > 0 {
-		inference["maxTokens"] = p.request.MaxTokens
+		inference["maxTokens"] = p.knowledge.OutputCap(p.request.MaxTokens, 0)
 	}
 	body := map[string]any{"messages": turns}
 	if len(system) > 0 {
@@ -571,14 +474,12 @@ func (c *client) body(p *prepared, tools []map[string]any) map[string]any {
 		}
 		body["system"] = system
 	}
-	if !provider.ClaudeSamplingForbidden(p.foundation) && !grokSampling.MatchString(model) {
-		if temperature := p.spec.Temperature(p.foundation, p.request.Temperature); temperature != nil {
-			inference["temperature"] = *temperature
-		}
+	if temperature := p.spec.Temperature(facts, p.request.Temperature); temperature != nil {
+		inference["temperature"] = *temperature
 	}
 	if len(tools) > 0 {
-		if lowered(model, noTools) {
-			log.Warn().Msgf("Model %s does not support tool calling — tools stripped. The agent will operate in text-only mode.", model)
+		if facts.Tools == provider.No {
+			log.Warn().Str("model", p.model).Msg("A model's tools were left out, because its provider refuses tools for it, so it answers in text")
 		} else {
 			specs := toolSpecs(tools)
 			if marked["tools"] {
@@ -593,7 +494,7 @@ func (c *client) body(p *prepared, tools []map[string]any) map[string]any {
 			turn["content"] = append(content, cachePoint())
 		}
 	}
-	fields, settings := reasoning(p.foundation, p.call.Ask, p.request.MaxTokens)
+	fields, settings := reasoning(facts, p.call.Ask, p.request.MaxTokens)
 	if len(fields) > 0 {
 		body["additionalModelRequestFields"] = fields
 	}

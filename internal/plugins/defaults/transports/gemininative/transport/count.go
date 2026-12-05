@@ -23,7 +23,7 @@ const countTimeout = 20 * time.Second
 // The tokens of a request as Google counts them, at the model's countTokens method: the Gemini API's is sent the whole generateContent
 // request the turn would send, Vertex's its contents, system instruction, tools and generation settings
 func (c *client) Count(ctx context.Context, request *provider.Request) (int, error) {
-	p, err := c.prepare(ctx, request)
+	p, err := c.prepare(ctx, request, nil)
 	if err != nil {
 		return 0, err
 	}

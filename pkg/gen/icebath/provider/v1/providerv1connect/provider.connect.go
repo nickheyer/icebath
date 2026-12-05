@@ -60,13 +60,6 @@ const (
 	// ProviderServiceRemoveLimitProcedure is the procedure name of the ProviderService's RemoveLimit
 	// RPC.
 	ProviderServiceRemoveLimitProcedure = "/icebath.provider.v1.ProviderService/RemoveLimit"
-	// ProviderServiceCatalogsProcedure is the procedure name of the ProviderService's Catalogs RPC.
-	ProviderServiceCatalogsProcedure = "/icebath.provider.v1.ProviderService/Catalogs"
-	// ProviderServiceSetCatalogProcedure is the procedure name of the ProviderService's SetCatalog RPC.
-	ProviderServiceSetCatalogProcedure = "/icebath.provider.v1.ProviderService/SetCatalog"
-	// ProviderServiceRemoveCatalogProcedure is the procedure name of the ProviderService's
-	// RemoveCatalog RPC.
-	ProviderServiceRemoveCatalogProcedure = "/icebath.provider.v1.ProviderService/RemoveCatalog"
 	// ProviderServiceUsageProcedure is the procedure name of the ProviderService's Usage RPC.
 	ProviderServiceUsageProcedure = "/icebath.provider.v1.ProviderService/Usage"
 	// ProviderServiceRenewProcedure is the procedure name of the ProviderService's Renew RPC.
@@ -205,27 +198,6 @@ var (
 			Procedure:  ProviderServiceRemoveLimitProcedure,
 		}
 	})
-	providerServiceCatalogsSpec = sync.OnceValue(func() connect.Spec {
-		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_provider_v1_provider_proto.Services().ByName("ProviderService").Methods().ByName("Catalogs"),
-			Procedure:  ProviderServiceCatalogsProcedure,
-		}
-	})
-	providerServiceSetCatalogSpec = sync.OnceValue(func() connect.Spec {
-		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_provider_v1_provider_proto.Services().ByName("ProviderService").Methods().ByName("SetCatalog"),
-			Procedure:  ProviderServiceSetCatalogProcedure,
-		}
-	})
-	providerServiceRemoveCatalogSpec = sync.OnceValue(func() connect.Spec {
-		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_provider_v1_provider_proto.Services().ByName("ProviderService").Methods().ByName("RemoveCatalog"),
-			Procedure:  ProviderServiceRemoveCatalogProcedure,
-		}
-	})
 	providerServiceUsageSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
 			StreamType: connect.StreamTypeUnary,
@@ -309,10 +281,6 @@ type ProviderServiceClient interface {
 	Limits(context.Context, *v1.LimitsRequest) (*v1.LimitsResponse, error)
 	SetLimit(context.Context, *v1.SetLimitRequest) (*v1.SetLimitResponse, error)
 	RemoveLimit(context.Context, *v1.RemoveLimitRequest) (*v1.RemoveLimitResponse, error)
-	// Lists of models of single kinds of provider, read over the online list
-	Catalogs(context.Context, *v1.CatalogsRequest) (*v1.CatalogsResponse, error)
-	SetCatalog(context.Context, *v1.SetCatalogRequest) (*v1.SetCatalogResponse, error)
-	RemoveCatalog(context.Context, *v1.RemoveCatalogRequest) (*v1.RemoveCatalogResponse, error)
 	// What the provider says the account in use may still spend
 	Usage(context.Context, *v1.UsageRequest) (*v1.UsageResponse, error)
 	// Renews the sign-in of an account now, clearing a limit its old token ran into
@@ -366,10 +334,6 @@ type ProviderServiceHandler interface {
 	Limits(context.Context, *v1.LimitsRequest) (*v1.LimitsResponse, error)
 	SetLimit(context.Context, *v1.SetLimitRequest) (*v1.SetLimitResponse, error)
 	RemoveLimit(context.Context, *v1.RemoveLimitRequest) (*v1.RemoveLimitResponse, error)
-	// Lists of models of single kinds of provider, read over the online list
-	Catalogs(context.Context, *v1.CatalogsRequest) (*v1.CatalogsResponse, error)
-	SetCatalog(context.Context, *v1.SetCatalogRequest) (*v1.SetCatalogResponse, error)
-	RemoveCatalog(context.Context, *v1.RemoveCatalogRequest) (*v1.RemoveCatalogResponse, error)
 	// What the provider says the account in use may still spend
 	Usage(context.Context, *v1.UsageRequest) (*v1.UsageResponse, error)
 	// Renews the sign-in of an account now, clearing a limit its old token ran into
@@ -407,9 +371,6 @@ func RegisterProviderServiceHandler(server *connect.Server, svc ProviderServiceH
 		connect.Method{Spec: providerServiceLimitsSpec(), Handler: adapter.limits},
 		connect.Method{Spec: providerServiceSetLimitSpec(), Handler: adapter.setLimit},
 		connect.Method{Spec: providerServiceRemoveLimitSpec(), Handler: adapter.removeLimit},
-		connect.Method{Spec: providerServiceCatalogsSpec(), Handler: adapter.catalogs},
-		connect.Method{Spec: providerServiceSetCatalogSpec(), Handler: adapter.setCatalog},
-		connect.Method{Spec: providerServiceRemoveCatalogSpec(), Handler: adapter.removeCatalog},
 		connect.Method{Spec: providerServiceUsageSpec(), Handler: adapter.usage},
 		connect.Method{Spec: providerServiceRenewSpec(), Handler: adapter.renew},
 		connect.Method{Spec: providerServiceResetSpec(), Handler: adapter.reset},
@@ -489,18 +450,6 @@ func (UnimplementedProviderServiceHandler) SetLimit(context.Context, *v1.SetLimi
 
 func (UnimplementedProviderServiceHandler) RemoveLimit(context.Context, *v1.RemoveLimitRequest) (*v1.RemoveLimitResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.provider.v1.ProviderService.RemoveLimit is not implemented")
-}
-
-func (UnimplementedProviderServiceHandler) Catalogs(context.Context, *v1.CatalogsRequest) (*v1.CatalogsResponse, error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.provider.v1.ProviderService.Catalogs is not implemented")
-}
-
-func (UnimplementedProviderServiceHandler) SetCatalog(context.Context, *v1.SetCatalogRequest) (*v1.SetCatalogResponse, error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.provider.v1.ProviderService.SetCatalog is not implemented")
-}
-
-func (UnimplementedProviderServiceHandler) RemoveCatalog(context.Context, *v1.RemoveCatalogRequest) (*v1.RemoveCatalogResponse, error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.provider.v1.ProviderService.RemoveCatalog is not implemented")
 }
 
 func (UnimplementedProviderServiceHandler) Usage(context.Context, *v1.UsageRequest) (*v1.UsageResponse, error) {
@@ -666,30 +615,6 @@ func (c *providerServiceClient) SetLimit(ctx context.Context, req *v1.SetLimitRe
 func (c *providerServiceClient) RemoveLimit(ctx context.Context, req *v1.RemoveLimitRequest) (*v1.RemoveLimitResponse, error) {
 	var res v1.RemoveLimitResponse
 	if err := c.client.CallUnary(ctx, providerServiceRemoveLimitSpec(), req, &res); err != nil {
-		return nil, err
-	}
-	return &res, nil
-}
-
-func (c *providerServiceClient) Catalogs(ctx context.Context, req *v1.CatalogsRequest) (*v1.CatalogsResponse, error) {
-	var res v1.CatalogsResponse
-	if err := c.client.CallUnary(ctx, providerServiceCatalogsSpec(), req, &res); err != nil {
-		return nil, err
-	}
-	return &res, nil
-}
-
-func (c *providerServiceClient) SetCatalog(ctx context.Context, req *v1.SetCatalogRequest) (*v1.SetCatalogResponse, error) {
-	var res v1.SetCatalogResponse
-	if err := c.client.CallUnary(ctx, providerServiceSetCatalogSpec(), req, &res); err != nil {
-		return nil, err
-	}
-	return &res, nil
-}
-
-func (c *providerServiceClient) RemoveCatalog(ctx context.Context, req *v1.RemoveCatalogRequest) (*v1.RemoveCatalogResponse, error) {
-	var res v1.RemoveCatalogResponse
-	if err := c.client.CallUnary(ctx, providerServiceRemoveCatalogSpec(), req, &res); err != nil {
 		return nil, err
 	}
 	return &res, nil
@@ -951,42 +876,6 @@ func (h providerServiceHandler) removeLimit(ctx context.Context, _ connect.Spec,
 		return err
 	}
 	res, err := h.svc.RemoveLimit(ctx, &req)
-	if err != nil {
-		return err
-	}
-	return stream.Send(res)
-}
-
-func (h providerServiceHandler) catalogs(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
-	var req v1.CatalogsRequest
-	if err := stream.Receive(&req); err != nil {
-		return err
-	}
-	res, err := h.svc.Catalogs(ctx, &req)
-	if err != nil {
-		return err
-	}
-	return stream.Send(res)
-}
-
-func (h providerServiceHandler) setCatalog(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
-	var req v1.SetCatalogRequest
-	if err := stream.Receive(&req); err != nil {
-		return err
-	}
-	res, err := h.svc.SetCatalog(ctx, &req)
-	if err != nil {
-		return err
-	}
-	return stream.Send(res)
-}
-
-func (h providerServiceHandler) removeCatalog(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
-	var req v1.RemoveCatalogRequest
-	if err := stream.Receive(&req); err != nil {
-		return err
-	}
-	res, err := h.svc.RemoveCatalog(ctx, &req)
 	if err != nil {
 		return err
 	}

@@ -326,7 +326,7 @@ type queued struct {
 func (m *Meet) Say(ctx context.Context, cfg *config.Config, text string) (string, error) {
 	text = strings.TrimSpace(text)
 	if text == "" {
-		return "", errors.New("Say what the bot is to say.")
+		return "", errors.New("Enter the text the bot should read aloud.")
 	}
 	ask, ok := active(cfg)
 	if !ok {

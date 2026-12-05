@@ -7,7 +7,7 @@ import (
 	"strings"
 )
 
-// Folder of Nutlope's Hallmark skill among the projects, and of the project's manifest for Claude
+// Folder of Nutlope's Hallmark skill among the projects, and of the project's manifest for Claude Code
 const (
 	HallmarkSkill    = "hallmark/skills/hallmark"
 	hallmarkManifest = "hallmark/.claude-plugin/plugin.json"
@@ -50,7 +50,7 @@ func manifest(rel string) (Manifest, error) {
 	return m, nil
 }
 
-// Hallmark's name, version, licence and home, as its manifest for Claude gives them
+// Hallmark's name, version, licence and home, as its manifest for Claude Code gives them
 func Hallmark() (Manifest, error) {
 	return manifest(hallmarkManifest)
 }

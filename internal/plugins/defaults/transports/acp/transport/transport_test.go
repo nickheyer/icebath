@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/credentials"
+	"github.com/nickheyer/icebath/v2/internal/models"
 	"github.com/nickheyer/icebath/v2/internal/provider"
 	"github.com/nickheyer/icebath/v2/pkg/acp"
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
@@ -25,7 +27,7 @@ type kinds struct{}
 func (kinds) Specs() []provider.Spec {
 	return []provider.Spec{{Name: "robot", DisplayName: "Robot", BaseURL: "acp://robot", Mode: provider.ModeACP, Auth: provider.AuthOAuth,
 		ProcessCommand: "sh", ProcessArgs: []string{"--stdio"},
-		ProcessCommandEnvVars: []string{"ROBOT_COMMAND"}, ProcessArgsEnvVar: "ROBOT_ARGS", StaticModels: []string{"robot"},
+		ProcessCommandEnvVars: []string{"ROBOT_COMMAND"}, ProcessArgsEnvVar: "ROBOT_ARGS",
 		AccountCard: map[string]string{"cli_command": "robot login", "install": "npm install -g robot"}}}
 }
 
@@ -302,21 +304,31 @@ func TestAProgramIsSetToAModelByAnOption(t *testing.T) {
 	if strings.Join(fake.picked, ",") != "option picker=large" {
 		t.Errorf("the program was set to %q", fake.picked)
 	}
-	// The program offers the option's values as models, minus disabled values, read from a session without file access
-	offered, ok := r.Models(context.Background(), cfg, c.route)
-	if !ok || strings.Join(offered, ",") != "large,small" {
-		t.Errorf("the program offers %q, %v", offered, ok)
+	// The program offers the option's values as models, minus disabled values, read from a session without file access: each a chat model
+	// in the program's order, the option's value the default
+	offered, ok := r.List(context.Background(), &models.Env{Config: cfg, Route: c.route})
+	var ids []string
+	for _, row := range offered {
+		ids = append(ids, row.ID)
+		if row.Kind != "chat" || row.Default != (row.ID == "small") || row.Rank != len(ids) {
+			t.Errorf("the program lists %+v", row)
+		}
+	}
+	slices.Sort(ids)
+	if !ok || strings.Join(ids, ",") != "large,small" {
+		t.Errorf("the program offers %q, %v", ids, ok)
 	}
 	if last := fake.hello[len(fake.hello)-1]; last.ClientCapabilities.FS.ReadTextFile || last.ClientCapabilities.FS.WriteTextFile {
 		t.Errorf("a session that lists models was offered files: %+v", last.ClientCapabilities.FS)
 	}
 	// A route of another kind is none this transport lists the models of, and a program that offers none lists none
-	if _, ok := r.Models(context.Background(), cfg, provider.Route{Provider: c.route.Provider, Mode: provider.ModeChatCompletions}); ok {
+	if _, ok := r.List(context.Background(), &models.Env{Config: cfg, Route: provider.Route{Provider: c.route.Provider,
+		Mode: provider.ModeChatCompletions}}); ok {
 		t.Error("the models of a route of another kind were listed")
 	}
 	fake.state = acp.SessionState{SessionID: "s-2"}
-	if offered, ok := r.Models(context.Background(), cfg, c.route); ok || len(offered) != 0 {
-		t.Errorf("a program that offers no models lists %q", offered)
+	if offered, ok := r.List(context.Background(), &models.Env{Config: cfg, Route: c.route}); ok || len(offered) != 0 {
+		t.Errorf("a program that offers no models lists %v", offered)
 	}
 }
 

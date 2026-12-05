@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -190,27 +191,70 @@ func detect(ctx context.Context, env httpx.Env, key string) *zaiconfig.Endpoint 
 	return nil
 }
 
-// Whether the endpoint answers the key for any of its models
+// probe reports whether the endpoint takes the key: its model listing answers the key, and a one-token request with a model it lists is
+// answered. The models are tried in the listing's order until one answers, and an endpoint that refuses the key itself is not asked
+// further.
 func probe(ctx context.Context, client *http.Client, key string, ep zaiconfig.Endpoint) bool {
-	for _, model := range ep.Models {
+	for _, model := range listed(ctx, client, key, ep) {
 		body, _ := json.Marshal(map[string]any{"model": model, "stream": false, "max_tokens": 1, "messages": []any{map[string]any{"role": "user",
 			"content": "ping"}}})
 		request, err := http.NewRequestWithContext(ctx, http.MethodPost, ep.Base+"/chat/completions", bytes.NewReader(body))
 		if err != nil {
-			continue
+			return false
 		}
 		request.Header.Set("Authorization", "Bearer "+key)
 		request.Header.Set("Content-Type", "application/json")
 		response, err := client.Do(request)
 		if err != nil {
-			log.Debug().Str("endpoint", ep.ID).Str("model", model).Err(err).Msg("A probe of a Z.AI endpoint failed")
-			continue
+			log.Debug().Str("endpoint", ep.ID).Str("model", model).Err(err).Msg("A Z.AI endpoint probe failed")
+			return false
 		}
 		response.Body.Close()
-		if response.StatusCode == http.StatusOK {
+		switch response.StatusCode {
+		case http.StatusOK:
 			return true
+		case http.StatusUnauthorized, http.StatusForbidden:
+			log.Debug().Str("endpoint", ep.ID).Int("status", response.StatusCode).Msg("A Z.AI endpoint refused the key")
+			return false
 		}
 		log.Debug().Str("endpoint", ep.ID).Str("model", model).Int("status", response.StatusCode).Msg("A Z.AI endpoint refused the probe")
 	}
 	return false
+}
+
+// listed returns the endpoint's model ids for the key, in its order. It is empty when the endpoint refuses the key or its
+// reply has no data array of models.
+func listed(ctx context.Context, client *http.Client, key string, ep zaiconfig.Endpoint) []string {
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, ep.Base+"/models", nil)
+	if err != nil {
+		return nil
+	}
+	request.Header.Set("Authorization", "Bearer "+key)
+	request.Header.Set("Accept", "application/json")
+	response, err := client.Do(request)
+	if err != nil {
+		log.Debug().Str("endpoint", ep.ID).Err(err).Msg("A Z.AI endpoint's model listing could not be read")
+		return nil
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusOK {
+		log.Debug().Str("endpoint", ep.ID).Int("status", response.StatusCode).Msg("A Z.AI endpoint's model listing refused the key")
+		return nil
+	}
+	var reply struct {
+		Data []struct {
+			ID string `json:"id"`
+		} `json:"data"`
+	}
+	if err := json.NewDecoder(io.LimitReader(response.Body, 1<<20)).Decode(&reply); err != nil {
+		log.Debug().Str("endpoint", ep.ID).Err(err).Msg("A Z.AI endpoint's model listing is not a data array of models")
+		return nil
+	}
+	var ids []string
+	for _, model := range reply.Data {
+		if id := strings.TrimSpace(model.ID); id != "" {
+			ids = append(ids, id)
+		}
+	}
+	return ids
 }

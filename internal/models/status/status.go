@@ -38,31 +38,22 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 			strs.Number(cast.ToFloat64(cfg.Get(modelsconfig.GuardInput))), strs.Number(cast.ToFloat64(cfg.Get(modelsconfig.GuardOutput))))
 		expensive.Mark = status.Good
 	}
-	training := status.Row{Label: "Provider training", Value: status.Chosen(cfg, modelsconfig.GuardTraining), Mark: status.Good}
-	switch cfg.GetString(modelsconfig.GuardTraining) {
-	case modelsconfig.TrainingAllow:
-		training.Mark = status.Warn
-		training.Notes = []string{"Models whose providers may train on your data can run without approval."}
-	case modelsconfig.TrainingAsk:
-		if cfg.GetBool(modelsconfig.GuardTrainingUnattended) {
-			training.Value += ", unattended runs allow these models without approval"
-			training.Mark = status.Warn
-		} else {
-			training.Value += ", unattended runs stop before using these models"
-		}
+	deprecated := status.Row{Label: "Deprecated models", Value: "No warning", Mark: status.Off}
+	if cfg.GetBool(modelsconfig.GuardDeprecated) {
+		deprecated.Value, deprecated.Mark = "Warn before using a model marked as deprecated", status.Good
 	}
 	switched := status.Row{Label: "Model switch warnings", Value: "Disabled", Mark: status.Off}
 	if threshold := cfg.GetInt(modelsconfig.GuardSwitch); threshold > 0 {
 		switched.Value, switched.Mark = "Warn at "+strs.Thousands(threshold)+" context tokens", status.Good
 	}
 	accepted := cfg.GetStringSlice(modelsconfig.GuardAccepted)
-	notAsked := status.Row{Label: "Accepted models", Value: strs.Count(len(accepted), "model")}
+	notAsked := status.Row{Label: "Approved models", Value: strs.Count(len(accepted), "model")}
 	if len(accepted) > 0 {
 		for _, model := range accepted {
 			notAsked.Rows = append(notAsked.Rows, status.Row{Label: model})
 		}
 	}
-	row.Rows = []status.Row{expensive, training, switched, notAsked}
+	row.Rows = []status.Row{expensive, deprecated, switched, notAsked}
 	warned, answered := r.models.Tallies()
 	total := 0
 	for _, n := range warned {

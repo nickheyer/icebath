@@ -244,8 +244,8 @@ func TestContextsAsHookFoldersReadThem(t *testing.T) {
 		!reflect.DeepEqual(step["tools"], []any{map[string]any{"name": "read_file", "result": "body", "arguments": `{"path": "x"}`}}) {
 		t.Fatalf("agent:step %v", step)
 	}
-	command := Context("command:model", map[string]any{"command": "model", "alias_used": "m", "args_raw": "gpt-5", "platform": nil}, chat)
-	if command["command"] != "model" || command["raw_command"] != "m" || command["args"] != "gpt-5" || command["raw_args"] != "gpt-5" ||
+	command := Context("command:model", map[string]any{"command": "model", "alias_used": "m", "args_raw": "model-a", "platform": nil}, chat)
+	if command["command"] != "model" || command["raw_command"] != "m" || command["args"] != "model-a" || command["raw_args"] != "model-a" ||
 		command["platform"] != "telegram" {
 		t.Fatalf("command:model %v", command)
 	}
@@ -272,7 +272,7 @@ func TestCommandAnswers(t *testing.T) {
 		{map[string]any{"decision": "deny", "message": "not now"}, Decision{Verb: Deny, Message: "not now"}},
 		{map[string]any{"decision": " Deny "}, Decision{Verb: Deny}},
 		{map[string]any{"decision": "handled", "message": "done"}, Decision{Verb: Handled, Message: "done"}},
-		{map[string]any{"decision": "rewrite", "command_name": "/model", "raw_args": " gpt-5 "}, Decision{Verb: Rewrite, Command: "model", Args: "gpt-5"}},
+		{map[string]any{"decision": "rewrite", "command_name": "/model", "raw_args": " model-a "}, Decision{Verb: Rewrite, Command: "model", Args: "model-a"}},
 		{map[string]any{"decision": "rewrite"}, Decision{}},
 		{map[string]any{"decision": "allow"}, Decision{}},
 		{map[string]any{}, Decision{}},

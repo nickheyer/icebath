@@ -405,7 +405,11 @@ func (a *Agent) Context(ctx context.Context, id, argument string) (string, error
 		lines = append(lines, "Model: `"+route.Model+"`")
 	}
 	// The bar is a line drawn in blocks, a blank line apart from the words above and under it
-	lines = append(lines, "Window: "+strs.Thousands(window)+" tokens",
+	size := "Window: " + strs.Thousands(window) + " tokens"
+	if a.facts(ctx, settings, route).Window <= 0 {
+		size += ", " + notPublished + " for this model, so icebath assumes this size"
+	}
+	lines = append(lines, size,
 		fmt.Sprintf("In use: %s%s of %s tokens, %.0f%%", mark, strs.Thousands(used), strs.Thousands(window), share), "",
 		strings.Repeat("█", filled)+strings.Repeat("░", 24-filled), "", "Room left: "+mark+strs.Thousands(max(0, window-used))+" tokens", "")
 	if engine != nil {

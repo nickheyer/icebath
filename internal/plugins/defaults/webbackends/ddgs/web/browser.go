@@ -24,7 +24,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Longest one request may take, and one round of engines is waited for
+// patience is the time limit for one request, and the wait for one round of engines.
 const patience = 10 * time.Second
 
 // Most bytes of a page read
@@ -32,7 +32,7 @@ const maxBody = 64 << 20
 
 var errSlow = fmt.Errorf("timed out after %s", patience)
 
-// What an engine reaches the web through: a browser primp impersonates, with cookies of its own
+// browser is an engine's web client: a browser that primp impersonates, with its own cookies.
 type browser struct {
 	client *http.Client
 	header http.Header
@@ -43,7 +43,7 @@ func newBrowser(connections http.RoundTripper) *browser {
 	return &browser{client: &http.Client{Transport: connections, Jar: jar}, header: impersonate()}
 }
 
-// Cookies the site gets from now on
+// cookies sets the cookies that the site receives after this call.
 func (b *browser) cookies(site string, pairs [][2]string) {
 	address, _ := url.Parse(site)
 	cookies := make([]*http.Cookie, len(pairs))
@@ -53,7 +53,7 @@ func (b *browser) cookies(site string, pairs [][2]string) {
 	b.client.Jar.SetCookies(address, cookies)
 }
 
-// Text of the page when it answers 200, empty for any other status
+// page returns the page text when it answers 200, and an empty string for any other status.
 func (b *browser) page(ctx context.Context, method, address string, params, form [][2]string) (string, error) {
 	status, text, err := b.send(ctx, method, address, params, form)
 	if err != nil || status != http.StatusOK {
@@ -101,7 +101,7 @@ func (b *browser) send(ctx context.Context, method, address string, params, form
 	return response.StatusCode, strings.ToValidUTF8(string(web.Decoded(response.Header.Get("Content-Type"), data)), "\uFFFD"), nil
 }
 
-// Failure of the request, said as a timeout when it ran out of time
+// failed returns the request's failure. A request that ran out of time fails with a timeout.
 func failed(ctx context.Context, method, address string, err error) error {
 	_, wrapped := errors.AsType[*url.Error](err)
 	switch {

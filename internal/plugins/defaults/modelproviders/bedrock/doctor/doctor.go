@@ -21,7 +21,7 @@ type checks struct {
 	source    *bedrockcredentials.Source
 }
 
-// Registers the check of the addresses of AWS every Bedrock provider of the profile calls
+// Register adds the check for every AWS address that the profile's Bedrock providers call.
 func Register(registry *doctor.Registry, providers *provider.Registry, source *bedrockcredentials.Source) {
 	registry.Register(checks{providers: providers, source: source})
 }
@@ -31,9 +31,9 @@ func (c checks) Checks(*config.Config) []doctor.Check {
 		Limit: 30 * time.Second, Run: c.hosts}}
 }
 
-// Each Bedrock provider of the profile: every address of AWS it calls, the runtime, the control plane and the sign-in services behind its
-// keys, resolved with FIPS and dual-stack as asked, and whether it answers. An address the user configured while FIPS is asked, and a
-// dual-stack host the proxy rules send through the proxy where the ordinary one would not go
+// hosts checks each of the profile's Bedrock providers: every AWS address it calls, the runtime, the control plane and the sign-in
+// services behind its keys, resolved with FIPS and dual-stack as asked, and whether it answers. An address the user configured while FIPS
+// is asked, and a dual-stack host the proxy rules send through the proxy where the ordinary one would not go
 func (c checks) hosts(ctx context.Context, cfg *config.Config) ([]doctor.Finding, error) {
 	var out []doctor.Finding
 	asked := 0
@@ -69,7 +69,7 @@ func (c checks) hosts(ctx context.Context, cfg *config.Config) ([]doctor.Finding
 			}
 			if through := proxied(cfg, at); through != "" {
 				out = append(out, doctor.Finding{Status: doctor.Note, Text: at.Host() + " goes through the proxy, while " + through + " would not",
-					Detail: "NO_PROXY names the ordinary domain of AWS but not its dual-stack one", Key: key + ":proxy",
+					Detail: "NO_PROXY lists AWS's ordinary domain but not its dual-stack domain", Key: key + ":proxy",
 					Fix: "Add ." + aws.PartitionOf(at.Region).DualStackSuffix + " to NO_PROXY if requests to AWS should not go through the proxy."})
 			}
 			if _, _, err := doctor.Probe(ctx, cfg, http.MethodGet, at.URL+"/", nil, nil); err != nil {
@@ -82,10 +82,10 @@ func (c checks) hosts(ctx context.Context, cfg *config.Config) ([]doctor.Finding
 				Detail: at.Variant.String(), Key: key + ":good"})
 		}
 		if choice.FIPS {
-			if base := cfg.Variable(bedrockconfig.ClaudeBaseURLEnv); base != "" {
-				out = append(out, doctor.Finding{Status: doctor.Note, Text: instance.Label() + " asks for FIPS hosts, but Claude on Bedrock goes to " +
-					base, Detail: "Set by " + bedrockconfig.ClaudeBaseURLEnv, Key: instance.ID + ":claude",
-					Fix: "Make sure that address is a FIPS host, or clear Claude on Bedrock address of the Anthropic messages API in /settings."})
+			if base := cfg.Variable(bedrockconfig.MessagesBaseURLEnv); base != "" {
+				out = append(out, doctor.Finding{Status: doctor.Note, Text: instance.Label() + " asks for FIPS hosts, but its Anthropic Messages " +
+					"requests go to " + base, Detail: "Set by " + bedrockconfig.MessagesBaseURLEnv, Key: instance.ID + ":messages",
+					Fix: "Make sure that address is a FIPS host, or clear the Anthropic Messages API's Bedrock URL in /settings."})
 			}
 		}
 	}

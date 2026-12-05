@@ -39,7 +39,7 @@ func (c *cause) UnmarshalJSON(data []byte) error {
 	return json.Unmarshal(data, (*fields)(c))
 }
 
-// Origin status of a page Exa could not read: the HTTP status it gives when that is one, otherwise the one its crawl tag names
+// origin returns the origin status for a page that Exa could not read: its stated HTTP status, otherwise the status from its crawl tag.
 func (c cause) origin() any {
 	if code, ok := web.Status(c.Code); ok {
 		return code
@@ -65,8 +65,8 @@ func crawlStatus(text string) (int, bool) {
 	return web.Status(match[1])
 }
 
-// Results of an answer, and its statuses when asked for, as exa-py reads them: an object whose cost block can be read, then its
-// statuses, then the list of results it must have, each with entities exa-py can parse
+// read returns an answer's results, and its statuses when requested, with the same checks that exa-py applies: an object with a readable
+// cost block, then its statuses, then its required result list, each result with entities that exa-py can parse.
 func read(body []byte, statuses bool) ([]result, []status, error) {
 	var answer struct {
 		Results     json.RawMessage            `json:"results"`
@@ -125,7 +125,7 @@ func (*entity) UnmarshalJSON(data []byte) error {
 	return web.Object(fields.Properties, properties)
 }
 
-// Nested block of an entity, read when it holds something
+// block is an entity's nested block, read when it is not empty.
 type block = optional[record[struct{}]]
 
 type company struct {

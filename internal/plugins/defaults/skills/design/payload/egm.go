@@ -69,20 +69,20 @@ const (
 	egmGuide = "docs/icebath.md"
 )
 
-// Variable Claude replaces with the folder of a plugin in the bodies of its skills and agents
+// Variable Claude Code replaces with the folder of a plugin in the bodies of its skills and agents
 var pluginRoot = []byte("${CLAUDE_PLUGIN_ROOT}")
 
 // Link of Markdown, its text and its target
 var link = regexp.MustCompile(`\[([^\]]+)\]\(([^\)]+)\)`)
 
-// The line each EGM skill reads its Claude guide by, which the line of icebath's guide follows, and the harnesses its delegation names
+// The line each EGM skill reads its Claude Code guide by, which the line of icebath's guide follows, and the harnesses its delegation names
 const (
-	claudeLine = "In Claude Code or Cowork, read `${CLAUDE_PLUGIN_ROOT}/docs/claude.md` first."
-	subagents  = "Codex: `spawn_agent`)"
+	harnessLine = "In Claude Code or Cowork, read `${CLAUDE_PLUGIN_ROOT}/docs/claude.md` first."
+	subagents   = "Codex: `spawn_agent`)"
 )
 
 // The layout EGM is served in, as alpha lays it out: the project as it is, every skill and persona a folder of its own with the agents
-// and resources beside it, links that break in a copy pointed at the original, and the plugin's folder written where Claude's variable
+// and resources beside it, links that break in a copy pointed at the original, and the plugin's folder written where Claude Code's variable
 // stands. Beside alpha's: the guide of EGM in icebath, which each skill reads first, and delegate_task named among the subagent tools
 func egmLayout(t *Tree, files map[string]file) error {
 	origin := map[string]string{}
@@ -124,8 +124,8 @@ func egmLayout(t *Tree, files map[string]file) error {
 			data = bytes.ReplaceAll(data, pluginRoot, root)
 		}
 		if strings.HasPrefix(name, host+"/skills/") && strings.HasSuffix(name, "/SKILL.md") && strings.Count(name, "/") == 4 {
-			claude := bytes.ReplaceAll([]byte(claudeLine), pluginRoot, root)
-			data = bytes.Replace(data, claude, append(append(claude, "\nIn icebath, read `"...), []byte(filepath.ToSlash(guide)+"` first.")...), 1)
+			harness := bytes.ReplaceAll([]byte(harnessLine), pluginRoot, root)
+			data = bytes.Replace(data, harness, append(append(harness, "\nIn icebath, read `"...), []byte(filepath.ToSlash(guide)+"` first.")...), 1)
 			data = bytes.ReplaceAll(data, []byte(subagents), []byte("Codex: `spawn_agent`; icebath: `delegate_task`)"))
 		}
 		if !bytes.Equal(data, f.data) {
@@ -183,7 +183,7 @@ func has(files map[string]file, p string) bool {
 	return false
 }
 
-// Whether a file of the layout is the body of a skill or of an agent, where Claude's variable is replaced
+// Whether a file of the layout is the body of a skill or of an agent, where Claude Code's variable is replaced
 func promptBody(name string) bool {
 	host := "host/" + EGMHost
 	if !strings.HasPrefix(name, host+"/skills/") && !strings.HasPrefix(name, host+"/personas/") {

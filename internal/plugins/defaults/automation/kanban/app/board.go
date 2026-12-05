@@ -61,7 +61,7 @@ func wakeOf(text string) (time.Time, bool) {
 // What is wrong with a wake time as typed, empty for one to come or none
 func wake(value string) string {
 	if _, ok := wakeOf(value); !ok {
-		return "A wake time is a time to come in RFC 3339, or a length from now in m, h or d."
+		return "Enter a future RFC 3339 timestamp or a delay such as 30m, 2h or 3d."
 	}
 	return ""
 }
@@ -71,7 +71,7 @@ func (p *page) stopping(task *kanbanv1.Row, on *cards.List, verb string, change 
 	if task.GetStatus() != running || !task.GetLive() {
 		return change()
 	}
-	on.Confirm(cards.Question{Text: "A worker is running " + task.GetTitle() + " now, and it stops once the task moves on.", Verb: verb}, change)
+	on.Confirm(cards.Question{Text: "Moving " + task.GetTitle() + " will stop its running worker.", Verb: verb}, change)
 	return p.hub.PopTo(on)
 }
 

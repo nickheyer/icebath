@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"maps"
 	"net/http"
-	"regexp"
 	"slices"
 	"strings"
 
@@ -45,6 +44,8 @@ type prepared struct {
 	tokens        int
 	limits        transport.Limits
 	refused       transport.Refused
+	// What is known of the model, and where the request's replies and refusals teach about it
+	knowledge *transport.Model
 	// The body asks for every turn's reasoning, which a model may refuse
 	allTurns bool
 	// The body is compressed, as the official Codex backend takes it
@@ -66,7 +67,12 @@ func azure(base string) bool {
 	return provider.BaseHostMatches(base, "openai.azure.com") || provider.BaseHostMatches(base, "services.ai.azure.com")
 }
 
-func (c *client) prepare(ctx context.Context, request *provider.Request) (*prepared, error) {
+// fieldTurns is the field that asks for every turn's reasoning, which a refusal of it takes out of the requests for the model.
+const fieldTurns = "reasoning.context"
+
+// prepare builds the request from what is known of its model: known when it is built again after a refusal taught something, otherwise
+// what the models host knows now.
+func (c *client) prepare(ctx context.Context, request *provider.Request, known *transport.Model) (*prepared, error) {
 	cfg := cmp.Or(request.Config, c.r.config)
 	spec := c.kind(cfg)
 	hosted := spec
@@ -84,15 +90,17 @@ func (c *client) prepare(ctx context.Context, request *provider.Request) (*prepa
 	p.xai = hosted.ResponsesIssuer == "xai_responses" || spec.ResponsesIssuer == "xai_responses" || provider.BaseHost(base) == "api.x.ai"
 	p.issuer = issuerOf(p)
 	model := cmp.Or(request.Model, c.route.Model)
-	wire := model
-	if override, _ := request.Extra["model"].(string); override != "" {
-		wire = override
+	if known == nil {
+		known = transport.Know(ctx, c.r.models, cfg, c.route, model)
 	}
-	p.model = identity(wire)
+	p.knowledge = known
+	p.model = model
+	if override, _ := request.Extra["model"].(string); override != "" {
+		p.model = override
+	}
 	p.call = &provider.Call{Context: ctx, Route: c.route, Model: model, Settings: settings, Config: cfg, SessionID: request.SessionID, Source: request.Source,
 		Scope: transport.Scope(request), Affinity: transport.Affinity(ctx, request), Ask: request.Reasoning.Ask(), UserTurn: request.UserTurn,
-		Kind: c.r.providers.Spec}
-	p.call.Thinking, _ = c.r.models.Thinking(ctx, cfg, c.route)
+		Kind: c.r.providers.Spec, Facts: known.Facts}
 
 	instructions, payload := "", request.Messages
 	if len(payload) > 0 && payload[0].GetRole() == sessionsv1.Role_ROLE_SYSTEM {
@@ -113,6 +121,9 @@ func (c *client) prepare(ctx context.Context, request *provider.Request) (*prepa
 		items = pruneCheckpointed(items)
 	}
 	tools, aliases := c.tools(p, request.Tools)
+	if known.Facts.Tools == provider.No {
+		tools = nil
+	}
 	p.aliases = aliases
 	body := map[string]any{"model": p.model, "instructions": sanitize(instructions), "input": items, "store": false}
 	if len(tools) > 0 {
@@ -123,16 +134,18 @@ func (c *client) prepare(ctx context.Context, request *provider.Request) (*prepa
 	if !hosted.ResponsesOmitPromptCacheKey && !p.xai && key != "" {
 		body["prompt_cache_key"] = key
 	}
-	if retention := cacheRetention(model, c.route.BaseURL); retention != "" {
+	if retention := cacheRetention(cfg, request, c.route.BaseURL); retention != "" {
 		body["prompt_cache_retention"] = retention
 	}
-	effort, enabled := c.reasoning(ctx, p, model)
-	p.allTurns = enabled && !p.codex && provider.BaseHost(base) == "api.openai.com" && allTurnsFamily(p.model) != "" && !c.r.rejectsAllTurns(p.model)
+	effort, enabled := c.reasoning(p, model)
+	p.allTurns = enabled && !p.codex && provider.BaseHost(base) == "api.openai.com" && known.Facts.Sends(fieldTurns)
 	maps.Copy(body, c.reasoningFields(p, effort, enabled, encrypted))
-	if verbosity := cfg.GetString(codexconfig.TextVerbosity); verbosity != "" && !p.xai {
+	// A listing that states the model takes no text verbosity leaves the field out
+	takes, stated := known.Facts.Extra["support_verbosity"].(bool)
+	if verbosity := cfg.GetString(codexconfig.TextVerbosity); verbosity != "" && !p.xai && (takes || !stated) {
 		body["text"] = map[string]any{"verbosity": verbosity}
 	}
-	if temperature := spec.Temperature(model, request.Temperature); temperature != nil {
+	if temperature := spec.Temperature(known.Facts, request.Temperature); temperature != nil {
 		body["temperature"] = *temperature
 	}
 	if format := request.Format; format != nil {
@@ -169,7 +182,6 @@ func (c *client) prepare(ctx context.Context, request *provider.Request) (*prepa
 		delete(body, "prompt_cache_options")
 		log.Warn().Msg("Dropped prompt_cache_options: not a Responses field (use extra_body for wire-only fields).")
 	}
-	astra(body, model, c.route.BaseURL)
 	if key, ok := body["prompt_cache_key"].(string); ok {
 		if bounded := transport.BoundedKey(key); bounded != "" {
 			body["prompt_cache_key"] = bounded
@@ -177,8 +189,8 @@ func (c *client) prepare(ctx context.Context, request *provider.Request) (*prepa
 			delete(body, "prompt_cache_key")
 		}
 	}
-	if p.xai && !(provider.Grok46(model) && body["service_tier"] == "priority") {
-		delete(body, "service_tier")
+	if tier := known.Facts.AskedTier(body); tier != "" && known.Facts.TierRefused(provider.ModeCodexResponses, tier) {
+		body = known.Facts.WithoutTier(body)
 	}
 	p.flex = body["service_tier"] == "flex"
 	switch {
@@ -196,7 +208,7 @@ func (c *client) prepare(ctx context.Context, request *provider.Request) (*prepa
 			log.Warn().Msgf("Dropped unsupported prompt_cache_retention at consumer Codex wire boundary (model=%s).", p.model)
 		}
 	case request.MaxTokens > 0:
-		body["max_output_tokens"] = request.MaxTokens
+		body["max_output_tokens"] = known.OutputCap(request.MaxTokens, 0)
 	}
 	if p.xai && request.SessionID != "" {
 		headers["x-grok-conv-id"] = scope
@@ -207,6 +219,7 @@ func (c *client) prepare(ctx context.Context, request *provider.Request) (*prepa
 	if spec.Finish != nil {
 		spec.Finish(p.call, body)
 	}
+	body = known.Facts.ApplyRefused(body)
 	p.body = body
 	p.tokens = transport.Tokens(body)
 	address, err := transport.Endpoint(c.route.BaseURL, "/responses")
@@ -220,8 +233,9 @@ func (c *client) prepare(ctx context.Context, request *provider.Request) (*prepa
 		return nil, err
 	}
 	p.header = header
-	p.limits = transport.Limits{Config: cfg, Settings: settings, Model: model, Local: c.route.Local, Tokens: p.tokens, Deadline: request.Deadline}
-	p.refused = transport.Refused{Route: c.route, Model: model, Spec: spec, Classify: request.Classify}
+	p.limits = transport.Limits{Config: cfg, Settings: settings, Model: model, Local: c.route.Local, Tokens: p.tokens, Deadline: request.Deadline,
+		Floor: known.Floor()}
+	p.refused = transport.Refused{Route: c.route, Model: model, Spec: spec, Classify: request.Classify, Sent: body}
 	return p, nil
 }
 
@@ -313,54 +327,31 @@ func (c *client) tools(p *prepared, defs []map[string]any) ([]map[string]any, ma
 	return renamed, aliases
 }
 
-// Effort a request reasons at and whether it reasons: medium unless asked otherwise, clamped onto what the route takes, which on xAI is the
-// kind's list, otherwise the kind's own declared list, otherwise OpenAI's for the model's generation. Off when asked none and the route
-// takes none
-func (c *client) reasoning(ctx context.Context, p *prepared, model string) (string, bool) {
-	ask := p.call.Ask
-	effort := cmp.Or(ask.Effort, "medium")
-	var supported []string
-	declared := false
-	official := p.codex || provider.BaseHost(p.route.BaseURL) == "api.openai.com"
-	for _, spec := range []provider.Spec{p.hosted, p.spec} {
-		if spec.Efforts != nil && (p.xai || !official) && !declared {
-			supported, declared = spec.Efforts(ctx, model)
-		}
+// Effort a request reasons at and whether it reasons, from what is known of the model: the provider's default, otherwise medium, unless
+// asked otherwise, moved onto the efforts the model takes when a source or a refusal names them, sent as asked otherwise. No reasoning field
+// for a model a source says reasons not, or once the provider refused it. On xAI the effort goes only when a source names the efforts the
+// model takes. Off when asked none and the model can turn its reasoning off
+func (c *client) reasoning(p *prepared, model string) (string, bool) {
+	facts, ask := p.call.Facts, p.call.Ask
+	if !ask.Set {
+		ask = provider.Ask{Set: true, Effort: cmp.Or(facts.Reasoning.Default, "medium")}
 	}
+	reasoned := facts.Reasoned(ask, provider.ResponsesFields)
 	switch {
-	case p.xai:
-		if len(supported) == 0 {
-			return "", !ask.Off
-		}
-	case declared:
-	case !p.codex && provider.BaseHost(p.route.BaseURL) == "api.openai.com" && rejectsReasoning(model):
-		supported = nil
-	default:
-		supported = provider.ResponsesEfforts(model, p.codex || provider.BaseHost(p.route.BaseURL) == "api.openai.com")
-	}
-	if len(supported) == 0 && !p.xai {
-		return "", false
-	}
-	if ask.Off {
-		if slices.Contains(supported, "none") {
-			return "none", false
-		}
-		if _, warned := c.r.warned.LoadOrStore(model, true); !warned {
-			log.Warn().Msgf("reasoning_effort: none cannot be sent for %s — its route accepts only %s, so the model's default effort "+
-				"stays on (an omitted reasoning field does not disable it).", model, strings.Join(supported, ", "))
+	case !reasoned.Send:
+		if ask.Off && !facts.TurnsOff(provider.ResponsesFields) && (facts.Reasoning.Takes || !facts.Reasoning.Known) {
+			if _, warned := c.r.warned.LoadOrStore(model, true); !warned {
+				log.Warn().Str("model", model).Strs("efforts", facts.EffortsFor(provider.FieldReasoningObjectEffort)).
+					Msg("A model's reasoning could not be turned off, because the model always reasons, so its default effort stays on")
+			}
 		}
 		return "", false
+	case reasoned.Off:
+		return "none", false
+	case p.xai && len(facts.EffortsFor(provider.FieldReasoningObjectEffort)) == 0:
+		return "", true
 	}
-	return provider.ClampEffort(effort, supported, nil), true
-}
-
-// Whether an OpenAI model of the chat era refuses any reasoning field: gpt-3.5, gpt-4 with no digit after it, chatgpt-, fine tunes of them too
-func rejectsReasoning(model string) bool {
-	name := strings.TrimPrefix(provider.BareModel(model), "ft:")
-	if rest, ok := strings.CutPrefix(name, "gpt-4"); ok {
-		return rest == "" || rest[0] < '0' || rest[0] > '9'
-	}
-	return strings.HasPrefix(name, "gpt-3.5") || strings.HasPrefix(name, "chatgpt-")
+	return reasoned.Effort, true
 }
 
 // reasoningFields returns the body's reasoning and include fields. It asks for the effort with a summary and for the encrypted reasoning
@@ -392,7 +383,10 @@ func (c *client) reasoningFields(p *prepared, effort string, enabled, encrypted 
 			}
 		}
 	case enabled:
-		reasoning := map[string]any{"effort": effort, "summary": "auto"}
+		reasoning := map[string]any{"summary": "auto"}
+		if effort != "" {
+			reasoning["effort"] = effort
+		}
 		if p.allTurns {
 			reasoning["context"] = "all_turns"
 		}
@@ -407,44 +401,11 @@ func (c *client) reasoningFields(p *prepared, effort string, enabled, encrypted 
 	return fields
 }
 
-// Models whose prompts Bedrock Mantle keeps cached for a day when asked
-var extendedCache = regexp.MustCompile(`(?:^|[./:])(?:gpt-5\.5-pro|gpt-5\.5|gpt-5\.4|gpt-5\.2|gpt-5\.1-codex-max|gpt-5\.1-codex-mini|gpt-5\.1-chat-latest|` +
-	`gpt-5\.1-codex|gpt-5\.1|gpt-5-codex|gpt-5|gpt-4\.1)(?:-\d{4}-\d{2}-\d{2})?$`)
-
-// Prompt cache retention of a request: a day on Meta's API and for the models Bedrock Mantle keeps that long, the endpoint's own elsewhere
-func cacheRetention(model, base string) string {
-	host := provider.BaseHost(base)
-	if host == "api.meta.ai" {
-		return "24h"
-	}
-	parts := strings.Split(host, ".")
-	if len(parts) == 4 && parts[0] == "bedrock-mantle" && parts[1] != "" && parts[2] == "api" && parts[3] == "aws" &&
-		extendedCache.MatchString(strings.ReplaceAll(strings.ToLower(strings.TrimSpace(model)), "_", "-")) {
+// Prompt cache retention of a request: a day on Meta's API, and a day wherever the cache duration setting asks the longer cache, which a
+// refusal of the field takes out for the model; the endpoint's own otherwise
+func cacheRetention(cfg *config.Config, request *provider.Request, base string) string {
+	if provider.BaseHost(base) == "api.meta.ai" || transport.LongCache(cfg, request) {
 		return "24h"
 	}
 	return ""
-}
-
-// The official API's terms for GPT-6 Astra: its effort clamped onto the efforts it takes, low when none, and no sampling, logprobs or cache
-// retention
-func astra(body map[string]any, model, base string) {
-	if !provider.Astra(model) || provider.BaseHost(base) != "api.openai.com" {
-		return
-	}
-	if reasoning, ok := body["reasoning"].(map[string]any); ok {
-		if requested, _ := reasoning["effort"].(string); strings.TrimSpace(requested) != "" {
-			reasoning["effort"] = provider.ClampEffort(strings.ToLower(strings.TrimSpace(requested)), provider.CodexEfforts(model), nil)
-		} else {
-			reasoning["effort"] = "low"
-		}
-	}
-	for _, key := range []string{"temperature", "top_p", "top_logprobs", "logprobs", "prompt_cache_retention"} {
-		delete(body, key)
-	}
-	if include, ok := body["include"].([]any); ok {
-		body["include"] = slices.DeleteFunc(slices.Clone(include), func(item any) bool {
-			s, _ := item.(string)
-			return strings.Contains(strings.ToLower(s), "logprob")
-		})
-	}
 }

@@ -31,53 +31,6 @@ const requestDeadline = 15 * time.Second
 // Most of a body read
 const bodyLimit = 64 << 20
 
-// Kind whose routes list their models at a fixed address, or at the models path of their base URL when none is given. A public list is
-// asked for without the route's key
-type Listed struct {
-	Provider string
-	URL      string
-	Public   bool
-}
-
-func (l Listed) Models(ctx context.Context, cfg *config.Config, route provider.Route) ([]string, bool) {
-	if route.Spec != l.Provider {
-		return nil, false
-	}
-	if l.Public {
-		route.APIKey = ""
-	}
-	return List(ctx, cfg, route, l.URL)
-}
-
-// Chat model ids of an OpenAI style models listing, at the address or at the models path of the route's base URL, asked through the
-// proxy and authorities of the profile's environment
-func List(ctx context.Context, cfg *config.Config, route provider.Route, modelsURL string) ([]string, bool) {
-	target := strings.TrimSpace(modelsURL)
-	if target == "" {
-		if route.BaseURL == "" {
-			return nil, false
-		}
-		target = strings.TrimRight(route.BaseURL, "/") + "/models"
-	}
-	headers := map[string]string{"Accept": "application/json", "User-Agent": provider.UserAgent("icebath-cli")}
-	if route.APIKey != "" {
-		headers["Authorization"] = "Bearer " + route.APIKey
-	}
-	maps.Copy(headers, route.Headers)
-	data, err := GetJSON(Routed(ctx, cfg, route), cfg, target, 8*time.Second, headers)
-	if err != nil {
-		return nil, false
-	}
-	items := data
-	if document, ok := data.(map[string]any); ok {
-		items = document["data"]
-	} else if _, ok := data.([]any); !ok {
-		noted(ctx, func(u *Unlisted) { u.URL, u.Shape = target, true })
-		return nil, false
-	}
-	return ChatCatalogIDs(items), true
-}
-
 // What the requests of a route's provider made outside its transport carry to the provider's own host, such as a listing of its models
 // or a probe of its windows: the route's headers, which hold what the provider adds (ANTHROPIC_CUSTOM_HEADERS, OpenAI-Project, its own
 // Headers), and its Query parameters
@@ -131,6 +84,8 @@ type Unlisted struct {
 	Status int
 	Err    error
 	Shape  bool
+	// None is true when no plugin lists the models of the route's kind and the route has no address to ask.
+	None bool
 }
 
 // Context key of the Unlisted a listing notes what its requests met in
@@ -160,6 +115,8 @@ func (u Unlisted) Reason(name string) string {
 		at = " at " + u.URL
 	}
 	switch {
+	case u.None:
+		return fmt.Sprintf("icebath can't read a model list from %s. Type the model's id instead.", name)
 	case u.Err != nil:
 		return fmt.Sprintf("icebath could not reach %s%s, because %s. Check its address and that the server runs, then try again.", name, at,
 			unreached(u.Err))

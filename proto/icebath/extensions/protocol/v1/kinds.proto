@@ -1606,10 +1606,7 @@ message EngineEnv {
   bool ending = 7;
   // Time zone the dates of a summary are told in, as the IANA database names it
   string zone = 8;
-  // The window share at which the model's provider wants the session summarized in place of the profile's Start at. It is 0 when the provider
-  // follows the setting. start_floor is set when a Start at that is later than the share stays in force
   double start_share = 9;
-  bool start_floor = 10;
 }
 
 // Figures of an engine, which every answer of it carries, for the views of a session's context
@@ -2018,10 +2015,8 @@ message ModelProvider {
   string auth = 11;
   // Headers every request carries
   map<string, string> headers = 12;
-  // Model a provider of the kind starts with, and those tried after it
-  string default_model = 13;
-  repeated string fallback_models = 14;
-  // Models it offers, with what is known of each
+  // Every model the provider serves, with the facts the provider states for each, when it does not list them (lists is not set) or its
+  // listing can't be read. The default model is the one marked default
   repeated ProviderModel models = 15;
   // It lists the models a route serves now
   bool lists = 16;
@@ -2033,8 +2028,6 @@ message ModelProvider {
   // Requests are sent with no temperature, and with this many output tokens at most when they ask none
   bool omit_temperature = 20;
   int32 default_max_tokens = 21;
-  // Model ids it takes under other names, by the name a user writes
-  map<string, string> model_aliases = 22;
   // Tool names it keeps for its own tools, and whether it takes only nine character ids of tool calls
   repeated string reserved_tools = 23;
   bool short_tool_ids = 24;
@@ -2049,11 +2042,20 @@ message ModelProvider {
   bool rewrites = 30;
 }
 
-// A model a provider offers
+// Whether a model accepts a part of a request, as its provider states it
+enum Support {
+  // The provider does not state it, so icebath sends the plain request and learns from a refusal
+  SUPPORT_UNSPECIFIED = 0;
+  SUPPORT_YES = 1;
+  SUPPORT_NO = 2;
+}
+
+// A model a provider serves, with the facts the provider states for it. A fact left at its zero value is not stated
 message ProviderModel {
+  // The id requests send, exactly as the provider lists it, and the name a user reads
   string id = 1;
   string title = 2;
-  // Tokens it takes in at once and writes at most, 0 when not known
+  // Tokens it takes in at once and writes at most
   int32 context = 3;
   int32 output = 4;
   // It sees images
@@ -2061,10 +2063,28 @@ message ProviderModel {
   // Efforts of reasoning it takes, none for a model that takes none
   repeated string efforts = 6;
   ProviderPrice price = 7;
-  // The window share at which its sessions are summarized in place of the profile's Start at. It is 0 when the model follows the setting.
-  // start_floor is set when a Start at that is later than the share stays in force
-  double start_share = 8;
-  bool start_floor = 9;
+  // What it outputs: chat, embedding, image, video, speech, transcription or rerank. Empty counts as chat
+  string kind = 10;
+  // Its maker, such as the organization the provider lists it under
+  string vendor = 11;
+  // Tokens of input it takes at most, when the provider states a limit below context
+  int32 max_input = 12;
+  // The provider lists it but does not offer it for picking, or retires it soon
+  bool hidden = 13;
+  bool deprecated = 14;
+  // The provider's default model, which a provider of the kind starts with when the user picks none
+  bool default = 15;
+  // Its place in the provider's own order, 1 first. 0 when the provider gives no order
+  int32 rank = 16;
+  // The provider refuses a request that turns its reasoning off, and the effort it reasons at when a request asks none
+  bool reasoning_mandatory = 17;
+  string default_effort = 18;
+  // Whether it calls tools, takes a sampling temperature and takes a schema for a structured reply
+  Support tools = 19;
+  Support temperature = 20;
+  Support structured_output = 21;
+  // Tokens of a session at which the provider wants the session compacted, 0 when it states none
+  int32 compact_at = 22;
 }
 
 // Price of a model in USD for a million tokens, as decimal text, and of each request. Empty for what is not known

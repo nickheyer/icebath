@@ -2,9 +2,13 @@ package provider
 
 import "github.com/nickheyer/icebath/v2/internal/provider"
 
-// Thinking config of the request in the snake case google block Vertex's OpenAI compatible surface takes
+// extraBody returns the request's thinking config in the snake case google block that Vertex's OpenAI compatible surface takes, for a
+// model the listing states Google publishes, or one no listing states a publisher for. Nothing is sent when the request sends no reasoning.
 func extraBody(call *provider.Call) map[string]any {
-	thinking := provider.GeminiSnake(provider.GeminiThinking(call.Model, call.Ask))
+	if call.Facts.Vendor != "" && call.Facts.Vendor != "google" {
+		return nil
+	}
+	thinking := provider.GeminiSnake(provider.GeminiThinking(call.Facts, call.Ask))
 	if thinking == nil {
 		return nil
 	}

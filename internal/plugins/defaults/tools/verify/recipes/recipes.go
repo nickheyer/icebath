@@ -63,7 +63,8 @@ func (r *Recipe) MarshalJSON() ([]byte, error) {
 	return json.Marshal(out)
 }
 
-// First of the keys whose value is set and not empty, as a manifest may name a field the way grok writes it
+// field returns the value of the first key that is set and not empty, because a manifest may give a field under another agent program's
+// name for it.
 func field(raw map[string]any, keys ...string) any {
 	var value any
 	for _, key := range keys {
@@ -110,7 +111,8 @@ func lines(value any) []string {
 	return out
 }
 
-// Recipe a manifest holds, its fields under these names or those grok writes. nil without a name
+// parse returns the recipe in a manifest, its fields under icebath's names or another agent program's names. It is nil when the manifest
+// has no name.
 func parse(raw map[string]any) *Recipe {
 	name, _ := field(raw, "name", "appLabel").(string)
 	if strings.TrimSpace(name) == "" {

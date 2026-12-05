@@ -118,6 +118,8 @@ type pool struct {
 	count   Sessions
 	ledgers ledgers
 	told    *hooks.Hooks
+	// known answers for the providers' models: the model a route takes when the caller asks for no model, and each model's served APIs
+	known provider.Knower
 }
 
 func newPool() *pool {
@@ -506,7 +508,7 @@ type Viewed struct {
 // a provider whose API is none that icebath sends is not ready either. Nil while a request can go to the provider, otherwise why not in
 // words a user acts on
 func (r *Registry) View(instance provider.Instance, model, held string, wires map[provider.APIMode]provider.Factory) (Viewed, error) {
-	route := base(instance, model)
+	route := r.base(instance, model)
 	if !instance.Known {
 		return Viewed{Route: route}, unknown(instance)
 	}
@@ -525,7 +527,7 @@ func (r *Registry) View(instance provider.Instance, model, held string, wires ma
 			return Viewed{Route: route, Account: account, Credential: credential}, err
 		}
 	}
-	viewed, err := r.routed(instance, route, account, credential, nil, &episode{renewals: map[string]int{}})
+	viewed, err := r.routed(context.WithValue(context.Background(), viewing{}, true), instance, route, account, credential, nil, &episode{renewals: map[string]int{}})
 	viewed.Keeper = nil
 	return Viewed{Route: viewed, Account: account, Credential: credential}, err
 }
@@ -757,7 +759,7 @@ type episode struct {
 // choice allows it and it can take the request, otherwise with one chosen again, which the seat keeps on the session's record. A nil seat
 // is a request of no session, which goes out with the account the choice gives now
 func (r *Registry) Route(ctx context.Context, instance provider.Instance, model string, seat *Seat) (provider.Route, error) {
-	route := base(instance, model)
+	route := r.base(instance, model)
 	if !instance.Known {
 		return route, unknown(instance)
 	}
@@ -765,7 +767,7 @@ func (r *Registry) Route(ctx context.Context, instance provider.Instance, model 
 	if err != nil {
 		return route, err
 	}
-	return r.routed(instance, route, account, credential, seat, &episode{renewals: map[string]int{}})
+	return r.routed(ctx, instance, route, account, credential, seat, &episode{renewals: map[string]int{}})
 }
 
 // Account a request of the seat goes out with on the provider: the one it holds while it can take the request, otherwise one chosen again
@@ -811,15 +813,24 @@ func (r *Registry) seated(ctx context.Context, instance provider.Instance, model
 	return account, credential, nil
 }
 
-// Route of the kind as the provider has it, before any credential, its model named as the kind names it
-func base(instance provider.Instance, model string) provider.Route {
+// base returns the provider's route before any credential. Its model is the requested model, otherwise the provider's default model from
+// the models host: the default model setting, then the listing's default. The model is empty when neither source gives one.
+func (r *Registry) base(instance provider.Instance, model string) provider.Route {
 	spec := instance.Spec
-	return provider.Route{Provider: instance.ID, Spec: spec.Name, Model: spec.NativeModel(cmp.Or(model, spec.DefaultModel)), BaseURL: spec.BaseURL,
-		Address: instance.Address, Headers: spec.Headers, Mode: spec.Mode, Auth: spec.Auth, Local: spec.Local, Resolved: &spec}
+	model = strings.TrimSpace(model)
+	if model == "" {
+		model = instance.Model.Read
+		if known, cfg := r.knower(), instance.Settings.Config(); known != nil && cfg != nil {
+			model = known.DefaultModel(cfg, instance)
+		}
+	}
+	return provider.Route{Provider: instance.ID, Spec: spec.Name, Model: model, BaseURL: spec.BaseURL, Address: instance.Address,
+		Headers: spec.Headers, Mode: spec.Mode, Auth: spec.Auth, Local: spec.Local, Resolved: &spec}
 }
 
 // The route with the account's credential and the keeper of both
-func (r *Registry) routed(instance provider.Instance, route provider.Route, account Account, credential Credential, seat *Seat, ep *episode) (provider.Route, error) {
+func (r *Registry) routed(ctx context.Context, instance provider.Instance, route provider.Route, account Account, credential Credential, seat *Seat,
+	ep *episode) (provider.Route, error) {
 	route.APIKey = credential.APIKey
 	route.BaseURL = cmp.Or(credential.BaseURL, route.BaseURL)
 	// An address the account's own settings give is shown as they write it. One made from the provider's keeps the provider's
@@ -841,7 +852,7 @@ func (r *Registry) routed(instance provider.Instance, route provider.Route, acco
 		}
 		route.Headers = headers
 	}
-	route.Mode = mode(instance, route.Model, route.Mode)
+	route.Mode = r.mode(ctx, instance, route)
 	if instance.Spec.Route != nil {
 		route = instance.Spec.Route(route, instance.Settings)
 	}
@@ -891,24 +902,32 @@ func (r *Registry) routed(instance provider.Instance, route provider.Route, acco
 	return route, nil
 }
 
-// API a request for the model takes: the Agent Client Protocol for a provider that is a program, which answers the one way its program
-// does whatever a setting names. Otherwise the one the provider's settings name, unless that is Responses for a model its kind serves only
-// over chat completions. Otherwise the kind's for the model, otherwise the route's
-func mode(instance provider.Instance, model string, current provider.APIMode) provider.APIMode {
+// viewing marks the context of a route read for a view, which fetches nothing to decide the route.
+type viewing struct{}
+
+// Mode returns the API that a request for the route's model uses on the provider. It follows the rules of a new route, for a caller that
+// changes the model of an existing route.
+func (r *Registry) Mode(ctx context.Context, instance provider.Instance, route provider.Route) provider.APIMode {
+	route.Mode = instance.Spec.Mode
+	return r.mode(ctx, instance, route)
+}
+
+// mode returns the API that a request for the route's model uses. A provider that is a program uses the Agent Client Protocol regardless
+// of its settings. Otherwise the API in the provider's settings applies while the model's facts list it or list no API, then the first API
+// the model's listing gives, then the kind's API. A route read for a view fetches nothing, so it does not read the model's APIs.
+func (r *Registry) mode(ctx context.Context, instance provider.Instance, route provider.Route) provider.APIMode {
 	if instance.Spec.Mode == provider.ModeACP {
 		return provider.ModeACP
 	}
-	var perModel provider.APIMode
-	if instance.Spec.PerModelMode != nil && model != "" {
-		perModel = instance.Spec.PerModelMode(model)
+	var configured provider.APIMode
+	if written := instance.Settings.GetString(providerconfig.APIMode); provider.KnownMode(written) {
+		configured = provider.APIMode(written)
 	}
-	if configured := instance.Settings.GetString(providerconfig.APIMode); provider.KnownMode(configured) {
-		if provider.APIMode(configured) == provider.ModeCodexResponses && perModel == provider.ModeChatCompletions {
-			return provider.ModeChatCompletions
-		}
-		return provider.APIMode(configured)
+	var facts provider.Facts
+	if known, cfg := r.knower(), instance.Settings.Config(); ctx.Value(viewing{}) == nil && known != nil && cfg != nil && route.Model != "" {
+		facts = known.Facts(ctx, cfg, route)
 	}
-	return cmp.Or(perModel, current)
+	return facts.API(configured, route.Mode)
 }
 
 // Route to send a refused request again with: the account's credential renewed after a 401 or a stale credential, otherwise the next
@@ -995,7 +1014,7 @@ func (r *Registry) renewed(ctx context.Context, instance provider.Instance, mode
 	if !ok {
 		return provider.Route{}, false
 	}
-	route, err := r.routed(instance, base(instance, model), account, credential, seat, ep)
+	route, err := r.routed(ctx, instance, r.base(instance, model), account, credential, seat, ep)
 	return route, err == nil
 }
 
@@ -1006,16 +1025,20 @@ func (r *Registry) next(ctx context.Context, instance provider.Instance, model s
 		return provider.Route{}, false
 	}
 	log.Info().Str("provider", instance.ID).Str("from", failed.Name).Str("to", account.Name).Msg("Moved on to the next account")
-	route, err := r.routed(instance, base(instance, model), account, credential, seat, ep)
+	route, err := r.routed(ctx, instance, r.base(instance, model), account, credential, seat, ep)
 	return route, err == nil
 }
+
+// subscribed lists the kinds that refuse for lack of resources or permission because of the account's subscription, which no renewal
+// restores.
+var subscribed = []string{"xai", "xai-oauth"}
 
 // Whether a refusal says the account lacks a subscription or permission that no renewal brings back
 func entitlement(instance provider.Instance, status int, text string) bool {
 	if strings.Contains(text, "[wke=unauthenticated:") || strings.Contains(text, "oauth2 access token could not be validated") {
 		return false
 	}
-	if strings.Contains(text, "do not have an active grok subscription") || strings.Contains(text, "grok") &&
+	if strings.Contains(text, "do not have an active") && strings.Contains(text, "subscription") || slices.Contains(subscribed, instance.Spec.Name) &&
 		(strings.Contains(text, "out of available resources") || strings.Contains(text, "does not have permission")) {
 		return true
 	}

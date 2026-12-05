@@ -1,18 +1,9 @@
 package provider
 
-import (
-	"slices"
+import "github.com/nickheyer/icebath/v2/internal/provider"
 
-	"github.com/nickheyer/icebath/v2/internal/provider"
-)
-
-// Effort at the top on the OpenAI compatible vocabulary, none the only way to turn thinking off and an unasked effort left out
+// shape returns the request's effort as reasoning_effort at the top of the body. The value "none" is the only way to turn thinking off,
+// and a request without a reasoning ask sends nothing.
 func shape(call *provider.Call) (map[string]any, map[string]any) {
-	if call.Ask.Set && call.Ask.Off {
-		return nil, map[string]any{"reasoning_effort": "none"}
-	}
-	if clamped := provider.ClampEffort(call.Ask.Requested(), provider.Efforts, nil); slices.Contains(provider.Efforts, clamped) {
-		return nil, map[string]any{"reasoning_effort": clamped}
-	}
-	return nil, nil
+	return nil, provider.ChatReasoning(call.Facts, call.Ask)
 }

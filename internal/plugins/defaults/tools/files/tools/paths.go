@@ -15,7 +15,7 @@ import (
 
 const windows = runtime.GOOS == "windows"
 
-// Clean POSIX path, keeping exactly two leading slashes as POSIX allows
+// posixClean cleans a POSIX path and keeps exactly two leading slashes, which POSIX allows.
 func posixClean(p string) string {
 	if p == "" {
 		return "."
@@ -26,7 +26,7 @@ func posixClean(p string) string {
 	return path.Clean(p)
 }
 
-// Clean path in the style of this machine
+// hostClean cleans a path in this machine's style.
 func hostClean(p string) string {
 	if windows {
 		return filepath.Clean(p)
@@ -45,7 +45,7 @@ func posixJoin(base, p string) string {
 	return base + "/" + p
 }
 
-// Parent folder in the path style of this machine, keeping a root of slashes whole
+// dirname returns the parent folder in this machine's path style, and keeps a root of slashes intact.
 func dirname(p string) string {
 	if windows {
 		return filepath.Dir(p)
@@ -58,7 +58,7 @@ func dirname(p string) string {
 	return head
 }
 
-// Last element after the final separator of this machine's path style, empty after a trailing one
+// basename returns the last element after the final separator in this machine's path style. A trailing separator returns "".
 func basename(p string) string {
 	cut := strings.LastIndexByte(p, '/')
 	if windows {
@@ -70,7 +70,7 @@ func basename(p string) string {
 	return p[cut+1:]
 }
 
-// Joins a folder and a name in the path style of this machine
+// join joins a folder and a name in this machine's path style.
 func join(dir, name string) string {
 	if windows {
 		return filepath.Join(dir, name)
@@ -78,7 +78,8 @@ func join(dir, name string) string {
 	return posixJoin(dir, name)
 }
 
-// Parent and last element of a path, trailing separators and dots dropped, for an entry whose own link must not be followed
+// splitEntry returns a path's parent and last element without trailing separators and dots, for an entry with a link that must not be
+// followed.
 func splitEntry(p string) (string, string) {
 	volume := filepath.VolumeName(p)
 	tail := p[len(volume):]
@@ -97,12 +98,12 @@ func splitEntry(p string) (string, string) {
 	return parent, leaf
 }
 
-// Extension of the last element, lower case with its dot, none when the name holds no dot past its leading ones
+// ext returns the last element's lower case extension with its dot. A name without a dot after its leading dots returns "".
 func ext(p string) string {
 	return strings.ToLower(p[len(stem(p)):])
 }
 
-// Path without the extension of its last element
+// stem returns the path without its last element's extension.
 func stem(p string) string {
 	sep := strings.LastIndex(p, "/")
 	if windows {
@@ -142,7 +143,7 @@ func ntNamespace(p string) bool {
 	return false
 }
 
-// Refusal of an NT or device namespace path for the verb, empty for any other path
+// ntRefusal refuses an NT or device namespace path for the verb. Any other path returns "".
 func ntRefusal(p, verb string) string {
 	if !ntNamespace(p) {
 		return ""
@@ -156,7 +157,7 @@ var msysDrive = regexp.MustCompile(`^/(?:(?:cygdrive|mnt)/)?([a-zA-Z])(/.*)?$`)
 
 var nativeDrive = regexp.MustCompile(`^([A-Za-z]):[\\/]?(.*)$`)
 
-// Git Bash drive path in its native Windows form, unchanged elsewhere
+// msysToWindows returns a Git Bash drive path in native Windows form, and other paths unchanged.
 func msysToWindows(p string) string {
 	if !windows || p == "" {
 		return p
@@ -172,7 +173,7 @@ func msysToWindows(p string) string {
 	return strings.ToUpper(m[1]) + ":" + tail
 }
 
-// Native Windows drive path in the form Git Bash takes, slashes forward, unchanged elsewhere
+// bashPath returns a native Windows drive path in Git Bash form with forward slashes, and other paths unchanged.
 func bashPath(p string) string {
 	if !windows || p == "" {
 		return p
@@ -183,7 +184,7 @@ func bashPath(p string) string {
 	return strings.ReplaceAll(p, `\`, "/")
 }
 
-// Expands a leading ~ with the home commands of the profile get, otherwise the user's, and ~name with that user's
+// hostTilde expands a leading ~ with the profile's command home, otherwise the user's home, and ~name with that user's home.
 func (o *ops) hostTilde(p string) string {
 	if !strings.HasPrefix(p, "~") {
 		return p
@@ -208,8 +209,8 @@ func (o *ops) hostTilde(p string) string {
 	return strings.TrimRight(home, `/\`) + tail
 }
 
-// Path as the session's commands see it: on this machine with ~ expanded and links resolved, in a sandbox with a mounted host path moved
-// to where the sandbox sees it and ~ the sandbox user's home. A relative path joined onto the folder the commands run in
+// resolve returns the path in the session's command view: locally with ~ expanded and links resolved, and in a sandbox with a mounted
+// host path at its sandbox location and ~ as the sandbox user's home. A relative path is joined to the commands' working folder.
 func (o *ops) resolve(p string) string {
 	if o.host {
 		text := o.hostTilde(msysToWindows(p))
@@ -235,7 +236,7 @@ func (o *ops) resolve(p string) string {
 	return head + "/" + tail
 }
 
-// Path of the entry itself: its folder resolved, its own last element kept even when it is a link
+// resolveEntry returns the entry's own path: its folder resolved, and its last element kept even when it is a link.
 func (o *ops) resolveEntry(p string) string {
 	parent, name := splitEntry(p)
 	if name == "" || name == "." || name == ".." || parent == "" && strings.HasPrefix(name, "~") {
@@ -251,7 +252,7 @@ func (o *ops) resolveEntry(p string) string {
 	return filepath.Join(base, name)
 }
 
-// Path as the commands of the environment take it: on this machine with ~ expanded, in a sandbox through sandboxPath
+// expand returns the path in the environment's command format: locally with ~ expanded, and in a sandbox through sandboxPath.
 func (o *ops) expand(p string) string {
 	if o.host {
 		return o.hostTilde(p)
@@ -290,7 +291,7 @@ func (o *ops) sandboxPath(p string) string {
 
 var userName = regexp.MustCompile(`^[a-zA-Z0-9._-]+$`)
 
-// Home of the sandbox user: what its backend declared, otherwise what $HOME says inside it, asked once
+// sandboxHome returns the sandbox user's home: its backend's declared home, otherwise $HOME inside the sandbox, asked once.
 func (o *ops) sandboxHome() string {
 	if home := o.env.SandboxHome(); home != "" {
 		return home
@@ -304,7 +305,7 @@ func (o *ops) sandboxHome() string {
 	})
 }
 
-// Whether a sandbox path still starting with ~ climbs above the home it is relative to
+// escapesHome reports whether a sandbox path that still starts with ~ climbs above its home.
 func escapesHome(resolved string) bool {
 	if !strings.HasPrefix(resolved, "~") {
 		return false

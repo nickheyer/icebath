@@ -3,19 +3,19 @@ package transport
 import (
 	"maps"
 	"slices"
-	"strings"
 
+	"github.com/nickheyer/icebath/v2/internal/provider"
 	"github.com/nickheyer/icebath/v2/internal/transport"
 )
 
-// Tools of the request shaped for the route: those whose names the kind keeps for its own sent under other names, and Moonshot models given
-// the schema subset they take. With the names sent mapped to their own
+// Tools of the request shaped for the route: those whose names the kind keeps for its own sent under other names, and their schemas in the
+// plain subset once the provider refused the full schemas for the model. With the names sent mapped to their own
 func (c *client) tools(p *prepared, tools []map[string]any) ([]map[string]any, map[string]string) {
 	if len(tools) == 0 {
 		return nil, nil
 	}
 	tools, aliases := transport.Reserved(tools, slices.Concat(p.spec.ReservedTools, p.hosted.ReservedTools))
-	if moonshot(c.route.Model) {
+	if remedy, ok := p.call.Facts.Remedy(transport.FieldToolSchema); ok && remedy.Kind == provider.RemedyOff {
 		repaired := make([]map[string]any, 0, len(tools))
 		for _, tool := range tools {
 			if _, ok := tool["function"].(map[string]any); !ok {
@@ -23,7 +23,7 @@ func (c *client) tools(p *prepared, tools []map[string]any) ([]map[string]any, m
 				continue
 			}
 			repaired = append(repaired, withFunction(tool, func(function map[string]any) {
-				function["parameters"] = moonshotParameters(function["parameters"])
+				function["parameters"] = plainParameters(function["parameters"])
 			}))
 		}
 		tools = repaired
@@ -44,17 +44,6 @@ func withFunction(tool map[string]any, change func(map[string]any)) map[string]a
 	return copied
 }
 
-// Whether the model is a Moonshot Kimi model, which takes a subset of JSON schema in its tools
-func moonshot(model string) bool {
-	if model == "" {
-		return false
-	}
-	name := strings.ToLower(strings.TrimSpace(model))
-	tail := name[strings.LastIndex(name, "/")+1:]
-	return strings.HasPrefix(tail, "kimi-") || tail == "kimi" || tail == "k3" || strings.HasPrefix(tail, "k3.") || strings.HasPrefix(tail, "k3-") ||
-		strings.Contains(name, "moonshot") || strings.Contains(name, "/kimi") || strings.HasPrefix(name, "kimi")
-}
-
 var (
 	schemaMaps    = []string{"properties", "patternProperties", "$defs", "definitions"}
 	schemaLists   = []string{"anyOf", "oneOf", "allOf", "prefixItems"}
@@ -62,28 +51,28 @@ var (
 	scalarSchemas = []string{"string", "integer", "number", "boolean"}
 )
 
-// Parameters of a tool in the subset of JSON schema Moonshot takes, an object always. The original left as it was
-func moonshotParameters(parameters any) map[string]any {
+// Parameters of a tool in the plain subset of JSON schema, an object always. The original left as it was
+func plainParameters(parameters any) map[string]any {
 	object, ok := transport.DeepCopy(parameters).(map[string]any)
 	if !ok {
 		return map[string]any{"type": "object", "properties": map[string]any{}, "required": []any{}}
 	}
-	repaired, _ := moonshotRepair(object).(map[string]any)
+	repaired, _ := plainRepair(object).(map[string]any)
 	repaired["type"] = "object"
 	if _, ok := repaired["properties"]; !ok {
 		repaired["properties"] = map[string]any{}
 	}
-	return moonshotRequired(repaired)
+	return plainRequired(repaired)
 }
 
-// One schema node rewritten into Moonshot's subset: nullable unions collapsed, a type filled in where it is missing, empty enum values
+// One schema node rewritten into the plain subset: nullable unions collapsed, a type filled in where it is missing, empty enum values
 // dropped and object nodes given their required list
-func moonshotRepair(node any) any {
+func plainRepair(node any) any {
 	switch n := node.(type) {
 	case []any:
 		out := make([]any, len(n))
 		for i, item := range n {
-			out[i] = moonshotRepair(item)
+			out[i] = plainRepair(item)
 		}
 		return out
 	case map[string]any:
@@ -95,11 +84,11 @@ func moonshotRepair(node any) any {
 			case slices.Contains(schemaMaps, key) && isMap:
 				sub := map[string]any{}
 				for name, child := range value.(map[string]any) {
-					sub[name] = moonshotRepair(child)
+					sub[name] = plainRepair(child)
 				}
 				repaired[key] = sub
 			case slices.Contains(schemaLists, key) && isList, slices.Contains(schemaNodes, key) && isMap:
-				repaired[key] = moonshotRepair(value)
+				repaired[key] = plainRepair(value)
 			default:
 				repaired[key] = value
 			}
@@ -131,7 +120,7 @@ func moonshotRepair(node any) any {
 		}
 		delete(repaired, "nullable")
 		if _, ref := repaired["$ref"]; !ref {
-			moonshotType(repaired)
+			plainType(repaired)
 		}
 		if enum, ok := repaired["enum"].([]any); ok && slices.Contains(scalarSchemas, transport.Text(repaired["type"])) {
 			var cleaned []any
@@ -147,7 +136,7 @@ func moonshotRepair(node any) any {
 			}
 		}
 		if transport.Text(repaired["type"]) == "object" {
-			return moonshotRequired(repaired)
+			return plainRequired(repaired)
 		}
 		return repaired
 	}
@@ -155,7 +144,7 @@ func moonshotRepair(node any) any {
 }
 
 // Object node whose required list names only properties it has, an empty one when it had none
-func moonshotRequired(node map[string]any) map[string]any {
+func plainRequired(node map[string]any) map[string]any {
 	properties, hasProperties := node["properties"].(map[string]any)
 	required, ok := node["required"].([]any)
 	if !ok {
@@ -177,7 +166,7 @@ func moonshotRequired(node map[string]any) map[string]any {
 }
 
 // Type of a node that has none, told from what it holds: an object, an array, its enum values, otherwise a string
-func moonshotType(node map[string]any) {
+func plainType(node map[string]any) {
 	if list, ok := node["type"].([]any); ok {
 		concrete := "string"
 		for _, t := range list {

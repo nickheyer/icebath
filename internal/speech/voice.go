@@ -73,17 +73,6 @@ func Fixed(setting string, values ...string) Choices {
 	return Choices{Setting: setting, List: func(context.Context, *Job) ([]Pick, error) { return picks, nil }}
 }
 
-// Values of a setting read when the list is opened, such as the models a catalog holds
-func Listed(setting string, list func(ctx context.Context, job *Job) []string) Choices {
-	return Choices{Setting: setting, List: func(ctx context.Context, job *Job) ([]Pick, error) {
-		var picks []Pick
-		for _, value := range list(ctx, job) {
-			picks = append(picks, Pick{Value: value})
-		}
-		return picks, nil
-	}}
-}
-
 // Voices the model may pick from, per call
 type Picker struct {
 	// What the tool's description says of picking, in place of the line saying the user picks
@@ -126,7 +115,7 @@ type Setup struct {
 	Link string
 	// What it costs and whether it is the one to start with, as the setup lists it: recommended · free, paid, free tier, free
 	Badge string
-	// What it needs to run when none of the rest says, after Needs, such as a whisper program. Empty for a service that runs once the rest
+	// What it needs to run when none of the rest says, after Needs, such as a transcription program. Empty for a service that runs once the rest
 	// is there
 	Needs string
 }
@@ -140,7 +129,7 @@ type Request struct {
 	Speed float64
 	// How to speak, which the services that take voice design follow
 	Instructions string
-	// Voice the call picked, such as an ElevenLabs voice id, empty for the configured one
+	// Voice the call picked, empty for the configured one
 	Voice string
 }
 

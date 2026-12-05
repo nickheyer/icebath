@@ -1,17 +1,11 @@
 package provider
 
 import (
-	"regexp"
-	"strconv"
-	"strings"
-
 	"github.com/nickheyer/icebath/v2/internal/config"
 	githubcopilotconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/githubcopilot/config"
 	"github.com/nickheyer/icebath/v2/internal/provider"
 	providerconfig "github.com/nickheyer/icebath/v2/internal/provider/config"
 )
-
-var responsesFamily = regexp.MustCompile(`^gpt-(\d+)`)
 
 type specs struct{}
 
@@ -23,46 +17,36 @@ func (specs) Specs() []provider.Spec {
 	base := githubcopilotconfig.CopilotBaseURL
 	acpBase := githubcopilotconfig.ACPBaseURL
 	return []provider.Spec{{
-		Name:               githubcopilotconfig.CopilotName,
-		SignIn:             true,
-		Shape:              shape,
-		ReasoningPayload:   reasoningPayload,
-		RequestHeaders:     headers,
-		OutputField:        outputField,
-		Replay:             replay,
-		FunctionSignatures: functionSignatures,
-		Native:             native,
-		RejectionHint:      rejectionHint,
-		RefreshNotice:      refreshNotice,
-		DisplayName:        githubcopilotconfig.CopilotTitle,
-		Rank:               5,
-		Description:        "Your Copilot plan's models, with a GitHub sign-in or token",
+		Name:             githubcopilotconfig.CopilotName,
+		SignIn:           true,
+		Shape:            shape,
+		ReasoningPayload: reasoningPayload,
+		RequestHeaders:   headers,
+		Replay:           replay,
+		RejectionHint:    rejectionHint,
+		RefreshNotice:    refreshNotice,
+		DisplayName:      githubcopilotconfig.CopilotTitle,
+		Rank:             5,
+		Description:      "Your Copilot plan's models, with a GitHub sign-in or token",
 		Account: []config.Setting{{Key: providerconfig.APIKeyField, Title: "GitHub token", About: "Your GitHub token for an account with Copilot.",
 			Help: "A GitHub token starts with gho_, github_pat_ or ghu_.", Default: "", Secret: true}},
-		BaseURL:                   base,
-		BaseURLEnv:                githubcopilotconfig.CopilotBaseURLEnv,
-		ModelsURL:                 provider.ModelsURL(base),
-		Mode:                      provider.ModeChatCompletions,
-		Auth:                      provider.AuthAPIKey,
-		KeyEnv:                    []string{githubcopilotconfig.CopilotTokenEnv, githubcopilotconfig.GHTokenEnv, githubcopilotconfig.GitHubTokenEnv},
-		Aliases:                   []string{"github-copilot", "github-models", "github-model", "github"},
-		DefaultModel:              githubcopilotconfig.CopilotDefaultModel,
-		Aggregator:                true,
-		VisionToolMessages:        true,
-		ModelsDevID:               "github-copilot",
-		Hostnames:                 []string{"githubcopilot.com", "models.github.ai"},
-		PerModelMode:              mode,
-		AmbientCredentials:        true,
-		AccountCard:               map[string]string{"name": "GitHub Copilot", "docs_url": "https://docs.github.com/en/copilot"},
-		MetadataHostnames:         []string{"models.inference.ai.azure.com"},
-		MessageCarrierOpaque:      "reasoning_opaque",
-		MessageCarrierText:        "reasoning_text",
-		ReplaysToolCallSignatures: true,
-		StaticModels: []string{
-			"gpt-5.4", "gpt-5.4-mini", "gpt-5-mini", "gpt-5.3-codex", "gpt-5.2-codex", "gpt-4.1", "gpt-4o", "gpt-4o-mini",
-			"claude-sonnet-4.6", "claude-sonnet-5", "claude-sonnet-4", "claude-sonnet-4.5", "claude-haiku-4.5",
-			"gemini-3.1-pro-preview", "gemini-3-pro-preview", "gemini-3-flash-preview", "gemini-2.5-pro",
-		},
+		BaseURL:                          base,
+		BaseURLEnv:                       githubcopilotconfig.CopilotBaseURLEnv,
+		ModelsURL:                        provider.ModelsURL(base),
+		Mode:                             provider.ModeChatCompletions,
+		Auth:                             provider.AuthAPIKey,
+		KeyEnv:                           []string{githubcopilotconfig.CopilotTokenEnv, githubcopilotconfig.GHTokenEnv, githubcopilotconfig.GitHubTokenEnv},
+		Aliases:                          []string{"github-copilot", "github-models", "github-model", "github"},
+		Aggregator:                       true,
+		VisionToolMessages:               true,
+		ModelsDevID:                      "github-copilot",
+		Hostnames:                        []string{"githubcopilot.com", "models.github.ai"},
+		AmbientCredentials:               true,
+		AccountCard:                      map[string]string{"name": "GitHub Copilot", "docs_url": "https://docs.github.com/en/copilot"},
+		MetadataHostnames:                []string{"models.inference.ai.azure.com"},
+		MessageCarrierOpaque:             "reasoning_opaque",
+		MessageCarrierText:               "reasoning_text",
+		ReplaysToolCallSignatures:        true,
 		ResponsesDropReplayItemIDs:       true,
 		ResponsesOmitPromptCacheKey:      true,
 		ResponsesIssuer:                  "github_responses",
@@ -79,25 +63,13 @@ func (specs) Specs() []provider.Spec {
 		Mode:                  provider.ModeACP,
 		Auth:                  provider.AuthOAuth,
 		Aliases:               []string{"github-copilot-acp", "copilot-acp-agent"},
-		DefaultModel:          githubcopilotconfig.ACPDefaultModel,
 		VisionToolMessages:    true,
 		ProcessCommand:        "copilot",
 		ProcessArgs:           []string{"--acp", "--stdio"},
 		ProcessCommandEnvVars: []string{"ICEBATH_COPILOT_ACP_COMMAND", "COPILOT_CLI_PATH"},
 		ProcessArgsEnvVar:     "ICEBATH_COPILOT_ACP_ARGS",
+		ModelsDevID:           "github-copilot",
 		AccountCard: map[string]string{"name": "GitHub Copilot (ACP)", "flow": "external", "cli_command": "copilot login",
 			"install": "npm install -g @github/copilot", "docs_url": "https://docs.github.com/en/copilot"},
-		StaticModels: []string{"copilot-acp"},
 	}}
-}
-
-func mode(model string) provider.APIMode {
-	match := responsesFamily.FindStringSubmatch(model)
-	if match == nil {
-		return provider.ModeChatCompletions
-	}
-	if version, err := strconv.Atoi(match[1]); err == nil && version >= 5 && !strings.HasPrefix(model, "gpt-5-mini") {
-		return provider.ModeCodexResponses
-	}
-	return provider.ModeChatCompletions
 }

@@ -1874,7 +1874,7 @@ type UsageWindow struct {
 	// When the window starts over, unset when not known
 	Resets *timestamppb.Timestamp `protobuf:"bytes,3,opt,name=resets,proto3" json:"resets,omitempty"`
 	Detail string                 `protobuf:"bytes,4,opt,name=detail,proto3" json:"detail,omitempty"`
-	// Whether it caps one family of models rather than the whole account
+	// Whether it caps some of the account's models rather than the whole account
 	Model         bool `protobuf:"varint,5,opt,name=model,proto3" json:"model,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -2895,8 +2895,6 @@ type Limit struct {
 	Tools     *bool `protobuf:"varint,4,opt,name=tools,proto3,oneof" json:"tools,omitempty"`
 	Vision    *bool `protobuf:"varint,5,opt,name=vision,proto3,oneof" json:"vision,omitempty"`
 	Reasoning *bool `protobuf:"varint,6,opt,name=reasoning,proto3,oneof" json:"reasoning,omitempty"`
-	// Family its requests are shaped for, empty for what icebath finds
-	Family string `protobuf:"bytes,7,opt,name=family,proto3" json:"family,omitempty"`
 	// Name the provider is shown by
 	ProviderTitle string `protobuf:"bytes,8,opt,name=provider_title,json=providerTitle,proto3" json:"provider_title,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -2975,13 +2973,6 @@ func (x *Limit) GetReasoning() bool {
 	return false
 }
 
-func (x *Limit) GetFamily() string {
-	if x != nil {
-		return x.Family
-	}
-	return ""
-}
-
 func (x *Limit) GetProviderTitle() string {
 	if x != nil {
 		return x.ProviderTitle
@@ -3035,10 +3026,8 @@ func (x *LimitsRequest) GetProfile() string {
 }
 
 type LimitsResponse struct {
-	state  protoimpl.MessageState `protogen:"open.v1"`
-	Limits []*Limit               `protobuf:"bytes,1,rep,name=limits,proto3" json:"limits,omitempty"`
-	// Model families a limit may name, in the order offered
-	Families      []string `protobuf:"bytes,2,rep,name=families,proto3" json:"families,omitempty"`
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Limits        []*Limit               `protobuf:"bytes,1,rep,name=limits,proto3" json:"limits,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -3076,13 +3065,6 @@ func (*LimitsResponse) Descriptor() ([]byte, []int) {
 func (x *LimitsResponse) GetLimits() []*Limit {
 	if x != nil {
 		return x.Limits
-	}
-	return nil
-}
-
-func (x *LimitsResponse) GetFamilies() []string {
-	if x != nil {
-		return x.Families
 	}
 	return nil
 }
@@ -3281,336 +3263,6 @@ func (*RemoveLimitResponse) Descriptor() ([]byte, []int) {
 	return file_icebath_provider_v1_provider_proto_rawDescGZIP(), []int{41}
 }
 
-// List of models of one kind of provider, read over the online list
-type Catalog struct {
-	state protoimpl.MessageState `protogen:"open.v1"`
-	// Kind, by the name of its spec
-	Kind    string `protobuf:"bytes,1,opt,name=kind,proto3" json:"kind,omitempty"`
-	Address string `protobuf:"bytes,2,opt,name=address,proto3" json:"address,omitempty"`
-	// Name the kind is shown by
-	Title         string `protobuf:"bytes,3,opt,name=title,proto3" json:"title,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *Catalog) Reset() {
-	*x = Catalog{}
-	mi := &file_icebath_provider_v1_provider_proto_msgTypes[42]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *Catalog) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*Catalog) ProtoMessage() {}
-
-func (x *Catalog) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_provider_v1_provider_proto_msgTypes[42]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use Catalog.ProtoReflect.Descriptor instead.
-func (*Catalog) Descriptor() ([]byte, []int) {
-	return file_icebath_provider_v1_provider_proto_rawDescGZIP(), []int{42}
-}
-
-func (x *Catalog) GetKind() string {
-	if x != nil {
-		return x.Kind
-	}
-	return ""
-}
-
-func (x *Catalog) GetAddress() string {
-	if x != nil {
-		return x.Address
-	}
-	return ""
-}
-
-func (x *Catalog) GetTitle() string {
-	if x != nil {
-		return x.Title
-	}
-	return ""
-}
-
-type CatalogsRequest struct {
-	state protoimpl.MessageState `protogen:"open.v1"`
-	// Profile to act on, the one in use when empty
-	Profile       string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *CatalogsRequest) Reset() {
-	*x = CatalogsRequest{}
-	mi := &file_icebath_provider_v1_provider_proto_msgTypes[43]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *CatalogsRequest) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*CatalogsRequest) ProtoMessage() {}
-
-func (x *CatalogsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_provider_v1_provider_proto_msgTypes[43]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use CatalogsRequest.ProtoReflect.Descriptor instead.
-func (*CatalogsRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_provider_v1_provider_proto_rawDescGZIP(), []int{43}
-}
-
-func (x *CatalogsRequest) GetProfile() string {
-	if x != nil {
-		return x.Profile
-	}
-	return ""
-}
-
-type CatalogsResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Catalogs      []*Catalog             `protobuf:"bytes,1,rep,name=catalogs,proto3" json:"catalogs,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *CatalogsResponse) Reset() {
-	*x = CatalogsResponse{}
-	mi := &file_icebath_provider_v1_provider_proto_msgTypes[44]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *CatalogsResponse) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*CatalogsResponse) ProtoMessage() {}
-
-func (x *CatalogsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_provider_v1_provider_proto_msgTypes[44]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use CatalogsResponse.ProtoReflect.Descriptor instead.
-func (*CatalogsResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_provider_v1_provider_proto_rawDescGZIP(), []int{44}
-}
-
-func (x *CatalogsResponse) GetCatalogs() []*Catalog {
-	if x != nil {
-		return x.Catalogs
-	}
-	return nil
-}
-
-type SetCatalogRequest struct {
-	state   protoimpl.MessageState `protogen:"open.v1"`
-	Catalog *Catalog               `protobuf:"bytes,1,opt,name=catalog,proto3" json:"catalog,omitempty"`
-	// Profile to act on, the one in use when empty
-	Profile       string `protobuf:"bytes,2,opt,name=profile,proto3" json:"profile,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *SetCatalogRequest) Reset() {
-	*x = SetCatalogRequest{}
-	mi := &file_icebath_provider_v1_provider_proto_msgTypes[45]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *SetCatalogRequest) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*SetCatalogRequest) ProtoMessage() {}
-
-func (x *SetCatalogRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_provider_v1_provider_proto_msgTypes[45]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use SetCatalogRequest.ProtoReflect.Descriptor instead.
-func (*SetCatalogRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_provider_v1_provider_proto_rawDescGZIP(), []int{45}
-}
-
-func (x *SetCatalogRequest) GetCatalog() *Catalog {
-	if x != nil {
-		return x.Catalog
-	}
-	return nil
-}
-
-func (x *SetCatalogRequest) GetProfile() string {
-	if x != nil {
-		return x.Profile
-	}
-	return ""
-}
-
-type SetCatalogResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *SetCatalogResponse) Reset() {
-	*x = SetCatalogResponse{}
-	mi := &file_icebath_provider_v1_provider_proto_msgTypes[46]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *SetCatalogResponse) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*SetCatalogResponse) ProtoMessage() {}
-
-func (x *SetCatalogResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_provider_v1_provider_proto_msgTypes[46]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use SetCatalogResponse.ProtoReflect.Descriptor instead.
-func (*SetCatalogResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_provider_v1_provider_proto_rawDescGZIP(), []int{46}
-}
-
-type RemoveCatalogRequest struct {
-	state protoimpl.MessageState `protogen:"open.v1"`
-	Kind  string                 `protobuf:"bytes,1,opt,name=kind,proto3" json:"kind,omitempty"`
-	// Profile to act on, the one in use when empty
-	Profile       string `protobuf:"bytes,2,opt,name=profile,proto3" json:"profile,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *RemoveCatalogRequest) Reset() {
-	*x = RemoveCatalogRequest{}
-	mi := &file_icebath_provider_v1_provider_proto_msgTypes[47]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *RemoveCatalogRequest) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*RemoveCatalogRequest) ProtoMessage() {}
-
-func (x *RemoveCatalogRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_provider_v1_provider_proto_msgTypes[47]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use RemoveCatalogRequest.ProtoReflect.Descriptor instead.
-func (*RemoveCatalogRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_provider_v1_provider_proto_rawDescGZIP(), []int{47}
-}
-
-func (x *RemoveCatalogRequest) GetKind() string {
-	if x != nil {
-		return x.Kind
-	}
-	return ""
-}
-
-func (x *RemoveCatalogRequest) GetProfile() string {
-	if x != nil {
-		return x.Profile
-	}
-	return ""
-}
-
-type RemoveCatalogResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *RemoveCatalogResponse) Reset() {
-	*x = RemoveCatalogResponse{}
-	mi := &file_icebath_provider_v1_provider_proto_msgTypes[48]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *RemoveCatalogResponse) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*RemoveCatalogResponse) ProtoMessage() {}
-
-func (x *RemoveCatalogResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_provider_v1_provider_proto_msgTypes[48]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use RemoveCatalogResponse.ProtoReflect.Descriptor instead.
-func (*RemoveCatalogResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_provider_v1_provider_proto_rawDescGZIP(), []int{48}
-}
-
 type UseAccountRequest struct {
 	state    protoimpl.MessageState `protogen:"open.v1"`
 	Provider string                 `protobuf:"bytes,1,opt,name=provider,proto3" json:"provider,omitempty"`
@@ -3623,7 +3275,7 @@ type UseAccountRequest struct {
 
 func (x *UseAccountRequest) Reset() {
 	*x = UseAccountRequest{}
-	mi := &file_icebath_provider_v1_provider_proto_msgTypes[49]
+	mi := &file_icebath_provider_v1_provider_proto_msgTypes[42]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3635,7 +3287,7 @@ func (x *UseAccountRequest) String() string {
 func (*UseAccountRequest) ProtoMessage() {}
 
 func (x *UseAccountRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_provider_v1_provider_proto_msgTypes[49]
+	mi := &file_icebath_provider_v1_provider_proto_msgTypes[42]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3648,7 +3300,7 @@ func (x *UseAccountRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UseAccountRequest.ProtoReflect.Descriptor instead.
 func (*UseAccountRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_provider_v1_provider_proto_rawDescGZIP(), []int{49}
+	return file_icebath_provider_v1_provider_proto_rawDescGZIP(), []int{42}
 }
 
 func (x *UseAccountRequest) GetProvider() string {
@@ -3680,7 +3332,7 @@ type UseAccountResponse struct {
 
 func (x *UseAccountResponse) Reset() {
 	*x = UseAccountResponse{}
-	mi := &file_icebath_provider_v1_provider_proto_msgTypes[50]
+	mi := &file_icebath_provider_v1_provider_proto_msgTypes[43]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3692,7 +3344,7 @@ func (x *UseAccountResponse) String() string {
 func (*UseAccountResponse) ProtoMessage() {}
 
 func (x *UseAccountResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_provider_v1_provider_proto_msgTypes[50]
+	mi := &file_icebath_provider_v1_provider_proto_msgTypes[43]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3705,7 +3357,7 @@ func (x *UseAccountResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UseAccountResponse.ProtoReflect.Descriptor instead.
 func (*UseAccountResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_provider_v1_provider_proto_rawDescGZIP(), []int{50}
+	return file_icebath_provider_v1_provider_proto_rawDescGZIP(), []int{43}
 }
 
 type RenewRequest struct {
@@ -3721,7 +3373,7 @@ type RenewRequest struct {
 
 func (x *RenewRequest) Reset() {
 	*x = RenewRequest{}
-	mi := &file_icebath_provider_v1_provider_proto_msgTypes[51]
+	mi := &file_icebath_provider_v1_provider_proto_msgTypes[44]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3733,7 +3385,7 @@ func (x *RenewRequest) String() string {
 func (*RenewRequest) ProtoMessage() {}
 
 func (x *RenewRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_provider_v1_provider_proto_msgTypes[51]
+	mi := &file_icebath_provider_v1_provider_proto_msgTypes[44]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3746,7 +3398,7 @@ func (x *RenewRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RenewRequest.ProtoReflect.Descriptor instead.
 func (*RenewRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_provider_v1_provider_proto_rawDescGZIP(), []int{51}
+	return file_icebath_provider_v1_provider_proto_rawDescGZIP(), []int{44}
 }
 
 func (x *RenewRequest) GetProvider() string {
@@ -3779,7 +3431,7 @@ type RenewResponse struct {
 
 func (x *RenewResponse) Reset() {
 	*x = RenewResponse{}
-	mi := &file_icebath_provider_v1_provider_proto_msgTypes[52]
+	mi := &file_icebath_provider_v1_provider_proto_msgTypes[45]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3791,7 +3443,7 @@ func (x *RenewResponse) String() string {
 func (*RenewResponse) ProtoMessage() {}
 
 func (x *RenewResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_provider_v1_provider_proto_msgTypes[52]
+	mi := &file_icebath_provider_v1_provider_proto_msgTypes[45]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3804,7 +3456,7 @@ func (x *RenewResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RenewResponse.ProtoReflect.Descriptor instead.
 func (*RenewResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_provider_v1_provider_proto_rawDescGZIP(), []int{52}
+	return file_icebath_provider_v1_provider_proto_rawDescGZIP(), []int{45}
 }
 
 func (x *RenewResponse) GetAccount() *Account {
@@ -3827,7 +3479,7 @@ type ResetRequest struct {
 
 func (x *ResetRequest) Reset() {
 	*x = ResetRequest{}
-	mi := &file_icebath_provider_v1_provider_proto_msgTypes[53]
+	mi := &file_icebath_provider_v1_provider_proto_msgTypes[46]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3839,7 +3491,7 @@ func (x *ResetRequest) String() string {
 func (*ResetRequest) ProtoMessage() {}
 
 func (x *ResetRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_provider_v1_provider_proto_msgTypes[53]
+	mi := &file_icebath_provider_v1_provider_proto_msgTypes[46]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3852,7 +3504,7 @@ func (x *ResetRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ResetRequest.ProtoReflect.Descriptor instead.
 func (*ResetRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_provider_v1_provider_proto_rawDescGZIP(), []int{53}
+	return file_icebath_provider_v1_provider_proto_rawDescGZIP(), []int{46}
 }
 
 func (x *ResetRequest) GetProvider() string {
@@ -3886,7 +3538,7 @@ type ResetResponse struct {
 
 func (x *ResetResponse) Reset() {
 	*x = ResetResponse{}
-	mi := &file_icebath_provider_v1_provider_proto_msgTypes[54]
+	mi := &file_icebath_provider_v1_provider_proto_msgTypes[47]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3898,7 +3550,7 @@ func (x *ResetResponse) String() string {
 func (*ResetResponse) ProtoMessage() {}
 
 func (x *ResetResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_provider_v1_provider_proto_msgTypes[54]
+	mi := &file_icebath_provider_v1_provider_proto_msgTypes[47]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3911,7 +3563,7 @@ func (x *ResetResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ResetResponse.ProtoReflect.Descriptor instead.
 func (*ResetResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_provider_v1_provider_proto_rawDescGZIP(), []int{54}
+	return file_icebath_provider_v1_provider_proto_rawDescGZIP(), []int{47}
 }
 
 func (x *ResetResponse) GetCleared() int32 {
@@ -3935,7 +3587,7 @@ type MoveAccountRequest struct {
 
 func (x *MoveAccountRequest) Reset() {
 	*x = MoveAccountRequest{}
-	mi := &file_icebath_provider_v1_provider_proto_msgTypes[55]
+	mi := &file_icebath_provider_v1_provider_proto_msgTypes[48]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3947,7 +3599,7 @@ func (x *MoveAccountRequest) String() string {
 func (*MoveAccountRequest) ProtoMessage() {}
 
 func (x *MoveAccountRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_provider_v1_provider_proto_msgTypes[55]
+	mi := &file_icebath_provider_v1_provider_proto_msgTypes[48]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3960,7 +3612,7 @@ func (x *MoveAccountRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MoveAccountRequest.ProtoReflect.Descriptor instead.
 func (*MoveAccountRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_provider_v1_provider_proto_rawDescGZIP(), []int{55}
+	return file_icebath_provider_v1_provider_proto_rawDescGZIP(), []int{48}
 }
 
 func (x *MoveAccountRequest) GetProvider() string {
@@ -4001,7 +3653,7 @@ type MoveAccountResponse struct {
 
 func (x *MoveAccountResponse) Reset() {
 	*x = MoveAccountResponse{}
-	mi := &file_icebath_provider_v1_provider_proto_msgTypes[56]
+	mi := &file_icebath_provider_v1_provider_proto_msgTypes[49]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4013,7 +3665,7 @@ func (x *MoveAccountResponse) String() string {
 func (*MoveAccountResponse) ProtoMessage() {}
 
 func (x *MoveAccountResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_provider_v1_provider_proto_msgTypes[56]
+	mi := &file_icebath_provider_v1_provider_proto_msgTypes[49]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4026,7 +3678,7 @@ func (x *MoveAccountResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MoveAccountResponse.ProtoReflect.Descriptor instead.
 func (*MoveAccountResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_provider_v1_provider_proto_rawDescGZIP(), []int{56}
+	return file_icebath_provider_v1_provider_proto_rawDescGZIP(), []int{49}
 }
 
 func (x *MoveAccountResponse) GetPriority() int32 {
@@ -4050,7 +3702,7 @@ type RenameAccountRequest struct {
 
 func (x *RenameAccountRequest) Reset() {
 	*x = RenameAccountRequest{}
-	mi := &file_icebath_provider_v1_provider_proto_msgTypes[57]
+	mi := &file_icebath_provider_v1_provider_proto_msgTypes[50]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4062,7 +3714,7 @@ func (x *RenameAccountRequest) String() string {
 func (*RenameAccountRequest) ProtoMessage() {}
 
 func (x *RenameAccountRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_provider_v1_provider_proto_msgTypes[57]
+	mi := &file_icebath_provider_v1_provider_proto_msgTypes[50]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4075,7 +3727,7 @@ func (x *RenameAccountRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RenameAccountRequest.ProtoReflect.Descriptor instead.
 func (*RenameAccountRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_provider_v1_provider_proto_rawDescGZIP(), []int{57}
+	return file_icebath_provider_v1_provider_proto_rawDescGZIP(), []int{50}
 }
 
 func (x *RenameAccountRequest) GetProvider() string {
@@ -4115,7 +3767,7 @@ type RenameAccountResponse struct {
 
 func (x *RenameAccountResponse) Reset() {
 	*x = RenameAccountResponse{}
-	mi := &file_icebath_provider_v1_provider_proto_msgTypes[58]
+	mi := &file_icebath_provider_v1_provider_proto_msgTypes[51]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4127,7 +3779,7 @@ func (x *RenameAccountResponse) String() string {
 func (*RenameAccountResponse) ProtoMessage() {}
 
 func (x *RenameAccountResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_provider_v1_provider_proto_msgTypes[58]
+	mi := &file_icebath_provider_v1_provider_proto_msgTypes[51]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4140,7 +3792,7 @@ func (x *RenameAccountResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RenameAccountResponse.ProtoReflect.Descriptor instead.
 func (*RenameAccountResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_provider_v1_provider_proto_rawDescGZIP(), []int{58}
+	return file_icebath_provider_v1_provider_proto_rawDescGZIP(), []int{51}
 }
 
 func (x *RenameAccountResponse) GetAccount() *Account {
@@ -4163,7 +3815,7 @@ type StatusRequest struct {
 
 func (x *StatusRequest) Reset() {
 	*x = StatusRequest{}
-	mi := &file_icebath_provider_v1_provider_proto_msgTypes[59]
+	mi := &file_icebath_provider_v1_provider_proto_msgTypes[52]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4175,7 +3827,7 @@ func (x *StatusRequest) String() string {
 func (*StatusRequest) ProtoMessage() {}
 
 func (x *StatusRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_provider_v1_provider_proto_msgTypes[59]
+	mi := &file_icebath_provider_v1_provider_proto_msgTypes[52]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4188,7 +3840,7 @@ func (x *StatusRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StatusRequest.ProtoReflect.Descriptor instead.
 func (*StatusRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_provider_v1_provider_proto_rawDescGZIP(), []int{59}
+	return file_icebath_provider_v1_provider_proto_rawDescGZIP(), []int{52}
 }
 
 func (x *StatusRequest) GetProvider() string {
@@ -4225,7 +3877,7 @@ type StatusResponse struct {
 
 func (x *StatusResponse) Reset() {
 	*x = StatusResponse{}
-	mi := &file_icebath_provider_v1_provider_proto_msgTypes[60]
+	mi := &file_icebath_provider_v1_provider_proto_msgTypes[53]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4237,7 +3889,7 @@ func (x *StatusResponse) String() string {
 func (*StatusResponse) ProtoMessage() {}
 
 func (x *StatusResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_provider_v1_provider_proto_msgTypes[60]
+	mi := &file_icebath_provider_v1_provider_proto_msgTypes[53]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4250,7 +3902,7 @@ func (x *StatusResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StatusResponse.ProtoReflect.Descriptor instead.
 func (*StatusResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_provider_v1_provider_proto_rawDescGZIP(), []int{60}
+	return file_icebath_provider_v1_provider_proto_rawDescGZIP(), []int{53}
 }
 
 func (x *StatusResponse) GetLoggedIn() bool {
@@ -4284,7 +3936,7 @@ type Detail struct {
 
 func (x *Detail) Reset() {
 	*x = Detail{}
-	mi := &file_icebath_provider_v1_provider_proto_msgTypes[61]
+	mi := &file_icebath_provider_v1_provider_proto_msgTypes[54]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4296,7 +3948,7 @@ func (x *Detail) String() string {
 func (*Detail) ProtoMessage() {}
 
 func (x *Detail) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_provider_v1_provider_proto_msgTypes[61]
+	mi := &file_icebath_provider_v1_provider_proto_msgTypes[54]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4309,7 +3961,7 @@ func (x *Detail) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Detail.ProtoReflect.Descriptor instead.
 func (*Detail) Descriptor() ([]byte, []int) {
-	return file_icebath_provider_v1_provider_proto_rawDescGZIP(), []int{61}
+	return file_icebath_provider_v1_provider_proto_rawDescGZIP(), []int{54}
 }
 
 func (x *Detail) GetName() string {
@@ -4338,7 +3990,7 @@ type KeepKeyRequest struct {
 
 func (x *KeepKeyRequest) Reset() {
 	*x = KeepKeyRequest{}
-	mi := &file_icebath_provider_v1_provider_proto_msgTypes[62]
+	mi := &file_icebath_provider_v1_provider_proto_msgTypes[55]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4350,7 +4002,7 @@ func (x *KeepKeyRequest) String() string {
 func (*KeepKeyRequest) ProtoMessage() {}
 
 func (x *KeepKeyRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_provider_v1_provider_proto_msgTypes[62]
+	mi := &file_icebath_provider_v1_provider_proto_msgTypes[55]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4363,7 +4015,7 @@ func (x *KeepKeyRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use KeepKeyRequest.ProtoReflect.Descriptor instead.
 func (*KeepKeyRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_provider_v1_provider_proto_rawDescGZIP(), []int{62}
+	return file_icebath_provider_v1_provider_proto_rawDescGZIP(), []int{55}
 }
 
 func (x *KeepKeyRequest) GetProvider() string {
@@ -4396,7 +4048,7 @@ type KeepKeyResponse struct {
 
 func (x *KeepKeyResponse) Reset() {
 	*x = KeepKeyResponse{}
-	mi := &file_icebath_provider_v1_provider_proto_msgTypes[63]
+	mi := &file_icebath_provider_v1_provider_proto_msgTypes[56]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4408,7 +4060,7 @@ func (x *KeepKeyResponse) String() string {
 func (*KeepKeyResponse) ProtoMessage() {}
 
 func (x *KeepKeyResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_provider_v1_provider_proto_msgTypes[63]
+	mi := &file_icebath_provider_v1_provider_proto_msgTypes[56]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4421,7 +4073,7 @@ func (x *KeepKeyResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use KeepKeyResponse.ProtoReflect.Descriptor instead.
 func (*KeepKeyResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_provider_v1_provider_proto_rawDescGZIP(), []int{63}
+	return file_icebath_provider_v1_provider_proto_rawDescGZIP(), []int{56}
 }
 
 func (x *KeepKeyResponse) GetAccount() *Account {
@@ -4668,25 +4320,23 @@ const file_icebath_provider_v1_provider_proto_rawDesc = "" +
 	"\x02on\x18\x02 \x01(\bR\x02on\x12\x18\n" +
 	"\aprofile\x18\x03 \x01(\tR\aprofile\"(\n" +
 	"\x12SetOfferedResponse\x12\x12\n" +
-	"\x04said\x18\x01 \x01(\tR\x04said\"\x9d\x02\n" +
+	"\x04said\x18\x01 \x01(\tR\x04said\"\x93\x02\n" +
 	"\x05Limit\x12\x1a\n" +
 	"\bprovider\x18\x01 \x01(\tR\bprovider\x12\x14\n" +
 	"\x05model\x18\x02 \x01(\tR\x05model\x12%\n" +
 	"\x0econtext_window\x18\x03 \x01(\x03R\rcontextWindow\x12\x19\n" +
 	"\x05tools\x18\x04 \x01(\bH\x00R\x05tools\x88\x01\x01\x12\x1b\n" +
 	"\x06vision\x18\x05 \x01(\bH\x01R\x06vision\x88\x01\x01\x12!\n" +
-	"\treasoning\x18\x06 \x01(\bH\x02R\treasoning\x88\x01\x01\x12\x16\n" +
-	"\x06family\x18\a \x01(\tR\x06family\x12%\n" +
+	"\treasoning\x18\x06 \x01(\bH\x02R\treasoning\x88\x01\x01\x12%\n" +
 	"\x0eprovider_title\x18\b \x01(\tR\rproviderTitleB\b\n" +
 	"\x06_toolsB\t\n" +
 	"\a_visionB\f\n" +
 	"\n" +
-	"_reasoning\")\n" +
+	"_reasoningJ\x04\b\a\x10\bR\x06family\")\n" +
 	"\rLimitsRequest\x12\x18\n" +
-	"\aprofile\x18\x01 \x01(\tR\aprofile\"`\n" +
+	"\aprofile\x18\x01 \x01(\tR\aprofile\"T\n" +
 	"\x0eLimitsResponse\x122\n" +
-	"\x06limits\x18\x01 \x03(\v2\x1a.icebath.provider.v1.LimitR\x06limits\x12\x1a\n" +
-	"\bfamilies\x18\x02 \x03(\tR\bfamilies\"]\n" +
+	"\x06limits\x18\x01 \x03(\v2\x1a.icebath.provider.v1.LimitR\x06limitsJ\x04\b\x02\x10\x03R\bfamilies\"]\n" +
 	"\x0fSetLimitRequest\x120\n" +
 	"\x05limit\x18\x01 \x01(\v2\x1a.icebath.provider.v1.LimitR\x05limit\x12\x18\n" +
 	"\aprofile\x18\x02 \x01(\tR\aprofile\"D\n" +
@@ -4696,23 +4346,7 @@ const file_icebath_provider_v1_provider_proto_rawDesc = "" +
 	"\bprovider\x18\x01 \x01(\tR\bprovider\x12\x14\n" +
 	"\x05model\x18\x02 \x01(\tR\x05model\x12\x18\n" +
 	"\aprofile\x18\x03 \x01(\tR\aprofile\"\x15\n" +
-	"\x13RemoveLimitResponse\"M\n" +
-	"\aCatalog\x12\x12\n" +
-	"\x04kind\x18\x01 \x01(\tR\x04kind\x12\x18\n" +
-	"\aaddress\x18\x02 \x01(\tR\aaddress\x12\x14\n" +
-	"\x05title\x18\x03 \x01(\tR\x05title\"+\n" +
-	"\x0fCatalogsRequest\x12\x18\n" +
-	"\aprofile\x18\x01 \x01(\tR\aprofile\"L\n" +
-	"\x10CatalogsResponse\x128\n" +
-	"\bcatalogs\x18\x01 \x03(\v2\x1c.icebath.provider.v1.CatalogR\bcatalogs\"e\n" +
-	"\x11SetCatalogRequest\x126\n" +
-	"\acatalog\x18\x01 \x01(\v2\x1c.icebath.provider.v1.CatalogR\acatalog\x12\x18\n" +
-	"\aprofile\x18\x02 \x01(\tR\aprofile\"\x14\n" +
-	"\x12SetCatalogResponse\"D\n" +
-	"\x14RemoveCatalogRequest\x12\x12\n" +
-	"\x04kind\x18\x01 \x01(\tR\x04kind\x12\x18\n" +
-	"\aprofile\x18\x02 \x01(\tR\aprofile\"\x17\n" +
-	"\x15RemoveCatalogResponse\"c\n" +
+	"\x13RemoveLimitResponse\"c\n" +
 	"\x11UseAccountRequest\x12\x1a\n" +
 	"\bprovider\x18\x01 \x01(\tR\bprovider\x12\x18\n" +
 	"\aaccount\x18\x02 \x01(\tR\aaccount\x12\x18\n" +
@@ -4766,7 +4400,7 @@ const file_icebath_provider_v1_provider_proto_rawDesc = "" +
 	"\fORIGIN_SAVED\x10\x01\x12\x16\n" +
 	"\x12ORIGIN_ENVIRONMENT\x10\x02\x12\x13\n" +
 	"\x0fORIGIN_EXTERNAL\x10\x03\x12\x13\n" +
-	"\x0fORIGIN_UNNEEDED\x10\x042\xd6\x12\n" +
+	"\x0fORIGIN_UNNEEDED\x10\x042\xb6\x10\n" +
 	"\x0fProviderService\x12K\n" +
 	"\x04List\x12 .icebath.provider.v1.ListRequest\x1a!.icebath.provider.v1.ListResponse\x12N\n" +
 	"\x05Specs\x12!.icebath.provider.v1.SpecsRequest\x1a\".icebath.provider.v1.SpecsResponse\x12Q\n" +
@@ -4787,11 +4421,7 @@ const file_icebath_provider_v1_provider_proto_rawDesc = "" +
 	"SetOffered\x12&.icebath.provider.v1.SetOfferedRequest\x1a'.icebath.provider.v1.SetOfferedResponse\x12Q\n" +
 	"\x06Limits\x12\".icebath.provider.v1.LimitsRequest\x1a#.icebath.provider.v1.LimitsResponse\x12W\n" +
 	"\bSetLimit\x12$.icebath.provider.v1.SetLimitRequest\x1a%.icebath.provider.v1.SetLimitResponse\x12`\n" +
-	"\vRemoveLimit\x12'.icebath.provider.v1.RemoveLimitRequest\x1a(.icebath.provider.v1.RemoveLimitResponse\x12W\n" +
-	"\bCatalogs\x12$.icebath.provider.v1.CatalogsRequest\x1a%.icebath.provider.v1.CatalogsResponse\x12]\n" +
-	"\n" +
-	"SetCatalog\x12&.icebath.provider.v1.SetCatalogRequest\x1a'.icebath.provider.v1.SetCatalogResponse\x12f\n" +
-	"\rRemoveCatalog\x12).icebath.provider.v1.RemoveCatalogRequest\x1a*.icebath.provider.v1.RemoveCatalogResponse\x12N\n" +
+	"\vRemoveLimit\x12'.icebath.provider.v1.RemoveLimitRequest\x1a(.icebath.provider.v1.RemoveLimitResponse\x12N\n" +
 	"\x05Usage\x12!.icebath.provider.v1.UsageRequest\x1a\".icebath.provider.v1.UsageResponse\x12N\n" +
 	"\x05Renew\x12!.icebath.provider.v1.RenewRequest\x1a\".icebath.provider.v1.RenewResponse\x12N\n" +
 	"\x05Reset\x12!.icebath.provider.v1.ResetRequest\x1a\".icebath.provider.v1.ResetResponse\x12`\n" +
@@ -4814,7 +4444,7 @@ func file_icebath_provider_v1_provider_proto_rawDescGZIP() []byte {
 }
 
 var file_icebath_provider_v1_provider_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
-var file_icebath_provider_v1_provider_proto_msgTypes = make([]protoimpl.MessageInfo, 65)
+var file_icebath_provider_v1_provider_proto_msgTypes = make([]protoimpl.MessageInfo, 58)
 var file_icebath_provider_v1_provider_proto_goTypes = []any{
 	(Origin)(0),                   // 0: icebath.provider.v1.Origin
 	(*Account)(nil),               // 1: icebath.provider.v1.Account
@@ -4859,35 +4489,28 @@ var file_icebath_provider_v1_provider_proto_goTypes = []any{
 	(*SetLimitResponse)(nil),      // 40: icebath.provider.v1.SetLimitResponse
 	(*RemoveLimitRequest)(nil),    // 41: icebath.provider.v1.RemoveLimitRequest
 	(*RemoveLimitResponse)(nil),   // 42: icebath.provider.v1.RemoveLimitResponse
-	(*Catalog)(nil),               // 43: icebath.provider.v1.Catalog
-	(*CatalogsRequest)(nil),       // 44: icebath.provider.v1.CatalogsRequest
-	(*CatalogsResponse)(nil),      // 45: icebath.provider.v1.CatalogsResponse
-	(*SetCatalogRequest)(nil),     // 46: icebath.provider.v1.SetCatalogRequest
-	(*SetCatalogResponse)(nil),    // 47: icebath.provider.v1.SetCatalogResponse
-	(*RemoveCatalogRequest)(nil),  // 48: icebath.provider.v1.RemoveCatalogRequest
-	(*RemoveCatalogResponse)(nil), // 49: icebath.provider.v1.RemoveCatalogResponse
-	(*UseAccountRequest)(nil),     // 50: icebath.provider.v1.UseAccountRequest
-	(*UseAccountResponse)(nil),    // 51: icebath.provider.v1.UseAccountResponse
-	(*RenewRequest)(nil),          // 52: icebath.provider.v1.RenewRequest
-	(*RenewResponse)(nil),         // 53: icebath.provider.v1.RenewResponse
-	(*ResetRequest)(nil),          // 54: icebath.provider.v1.ResetRequest
-	(*ResetResponse)(nil),         // 55: icebath.provider.v1.ResetResponse
-	(*MoveAccountRequest)(nil),    // 56: icebath.provider.v1.MoveAccountRequest
-	(*MoveAccountResponse)(nil),   // 57: icebath.provider.v1.MoveAccountResponse
-	(*RenameAccountRequest)(nil),  // 58: icebath.provider.v1.RenameAccountRequest
-	(*RenameAccountResponse)(nil), // 59: icebath.provider.v1.RenameAccountResponse
-	(*StatusRequest)(nil),         // 60: icebath.provider.v1.StatusRequest
-	(*StatusResponse)(nil),        // 61: icebath.provider.v1.StatusResponse
-	(*Detail)(nil),                // 62: icebath.provider.v1.Detail
-	(*KeepKeyRequest)(nil),        // 63: icebath.provider.v1.KeepKeyRequest
-	(*KeepKeyResponse)(nil),       // 64: icebath.provider.v1.KeepKeyResponse
-	nil,                           // 65: icebath.provider.v1.ConnectRequest.FieldsEntry
-	(*timestamppb.Timestamp)(nil), // 66: google.protobuf.Timestamp
+	(*UseAccountRequest)(nil),     // 43: icebath.provider.v1.UseAccountRequest
+	(*UseAccountResponse)(nil),    // 44: icebath.provider.v1.UseAccountResponse
+	(*RenewRequest)(nil),          // 45: icebath.provider.v1.RenewRequest
+	(*RenewResponse)(nil),         // 46: icebath.provider.v1.RenewResponse
+	(*ResetRequest)(nil),          // 47: icebath.provider.v1.ResetRequest
+	(*ResetResponse)(nil),         // 48: icebath.provider.v1.ResetResponse
+	(*MoveAccountRequest)(nil),    // 49: icebath.provider.v1.MoveAccountRequest
+	(*MoveAccountResponse)(nil),   // 50: icebath.provider.v1.MoveAccountResponse
+	(*RenameAccountRequest)(nil),  // 51: icebath.provider.v1.RenameAccountRequest
+	(*RenameAccountResponse)(nil), // 52: icebath.provider.v1.RenameAccountResponse
+	(*StatusRequest)(nil),         // 53: icebath.provider.v1.StatusRequest
+	(*StatusResponse)(nil),        // 54: icebath.provider.v1.StatusResponse
+	(*Detail)(nil),                // 55: icebath.provider.v1.Detail
+	(*KeepKeyRequest)(nil),        // 56: icebath.provider.v1.KeepKeyRequest
+	(*KeepKeyResponse)(nil),       // 57: icebath.provider.v1.KeepKeyResponse
+	nil,                           // 58: icebath.provider.v1.ConnectRequest.FieldsEntry
+	(*timestamppb.Timestamp)(nil), // 59: google.protobuf.Timestamp
 }
 var file_icebath_provider_v1_provider_proto_depIdxs = []int32{
 	0,  // 0: icebath.provider.v1.Account.credential_origin:type_name -> icebath.provider.v1.Origin
-	66, // 1: icebath.provider.v1.Account.resets:type_name -> google.protobuf.Timestamp
-	66, // 2: icebath.provider.v1.Account.expires:type_name -> google.protobuf.Timestamp
+	59, // 1: icebath.provider.v1.Account.resets:type_name -> google.protobuf.Timestamp
+	59, // 2: icebath.provider.v1.Account.expires:type_name -> google.protobuf.Timestamp
 	0,  // 3: icebath.provider.v1.Provider.credential_origin:type_name -> icebath.provider.v1.Origin
 	1,  // 4: icebath.provider.v1.Provider.accounts:type_name -> icebath.provider.v1.Account
 	18, // 5: icebath.provider.v1.Provider.account_usage:type_name -> icebath.provider.v1.AccountUsage
@@ -4898,81 +4521,73 @@ var file_icebath_provider_v1_provider_proto_depIdxs = []int32{
 	10, // 10: icebath.provider.v1.ModelsResponse.details:type_name -> icebath.provider.v1.Model
 	13, // 11: icebath.provider.v1.GuardResponse.warnings:type_name -> icebath.provider.v1.ModelWarning
 	18, // 12: icebath.provider.v1.UsageResponse.usage:type_name -> icebath.provider.v1.AccountUsage
-	66, // 13: icebath.provider.v1.AccountUsage.fetched:type_name -> google.protobuf.Timestamp
+	59, // 13: icebath.provider.v1.AccountUsage.fetched:type_name -> google.protobuf.Timestamp
 	19, // 14: icebath.provider.v1.AccountUsage.windows:type_name -> icebath.provider.v1.UsageWindow
-	66, // 15: icebath.provider.v1.UsageWindow.resets:type_name -> google.protobuf.Timestamp
+	59, // 15: icebath.provider.v1.UsageWindow.resets:type_name -> google.protobuf.Timestamp
 	2,  // 16: icebath.provider.v1.AddResponse.provider:type_name -> icebath.provider.v1.Provider
 	2,  // 17: icebath.provider.v1.RenameResponse.provider:type_name -> icebath.provider.v1.Provider
-	65, // 18: icebath.provider.v1.ConnectRequest.fields:type_name -> icebath.provider.v1.ConnectRequest.FieldsEntry
+	58, // 18: icebath.provider.v1.ConnectRequest.fields:type_name -> icebath.provider.v1.ConnectRequest.FieldsEntry
 	1,  // 19: icebath.provider.v1.ConnectResponse.account:type_name -> icebath.provider.v1.Account
 	36, // 20: icebath.provider.v1.LimitsResponse.limits:type_name -> icebath.provider.v1.Limit
 	36, // 21: icebath.provider.v1.SetLimitRequest.limit:type_name -> icebath.provider.v1.Limit
 	36, // 22: icebath.provider.v1.SetLimitResponse.limit:type_name -> icebath.provider.v1.Limit
-	43, // 23: icebath.provider.v1.CatalogsResponse.catalogs:type_name -> icebath.provider.v1.Catalog
-	43, // 24: icebath.provider.v1.SetCatalogRequest.catalog:type_name -> icebath.provider.v1.Catalog
-	1,  // 25: icebath.provider.v1.RenewResponse.account:type_name -> icebath.provider.v1.Account
-	1,  // 26: icebath.provider.v1.RenameAccountResponse.account:type_name -> icebath.provider.v1.Account
-	62, // 27: icebath.provider.v1.StatusResponse.details:type_name -> icebath.provider.v1.Detail
-	1,  // 28: icebath.provider.v1.KeepKeyResponse.account:type_name -> icebath.provider.v1.Account
-	4,  // 29: icebath.provider.v1.ProviderService.List:input_type -> icebath.provider.v1.ListRequest
-	6,  // 30: icebath.provider.v1.ProviderService.Specs:input_type -> icebath.provider.v1.SpecsRequest
-	8,  // 31: icebath.provider.v1.ProviderService.Models:input_type -> icebath.provider.v1.ModelsRequest
-	11, // 32: icebath.provider.v1.ProviderService.Guard:input_type -> icebath.provider.v1.GuardRequest
-	14, // 33: icebath.provider.v1.ProviderService.Allow:input_type -> icebath.provider.v1.AllowRequest
-	20, // 34: icebath.provider.v1.ProviderService.Add:input_type -> icebath.provider.v1.AddRequest
-	22, // 35: icebath.provider.v1.ProviderService.Remove:input_type -> icebath.provider.v1.RemoveRequest
-	24, // 36: icebath.provider.v1.ProviderService.Rename:input_type -> icebath.provider.v1.RenameRequest
-	26, // 37: icebath.provider.v1.ProviderService.Connect:input_type -> icebath.provider.v1.ConnectRequest
-	28, // 38: icebath.provider.v1.ProviderService.RemoveAccount:input_type -> icebath.provider.v1.RemoveAccountRequest
-	50, // 39: icebath.provider.v1.ProviderService.UseAccount:input_type -> icebath.provider.v1.UseAccountRequest
-	30, // 40: icebath.provider.v1.ProviderService.SetTurns:input_type -> icebath.provider.v1.SetTurnsRequest
-	32, // 41: icebath.provider.v1.ProviderService.SetOutside:input_type -> icebath.provider.v1.SetOutsideRequest
-	34, // 42: icebath.provider.v1.ProviderService.SetOffered:input_type -> icebath.provider.v1.SetOfferedRequest
-	37, // 43: icebath.provider.v1.ProviderService.Limits:input_type -> icebath.provider.v1.LimitsRequest
-	39, // 44: icebath.provider.v1.ProviderService.SetLimit:input_type -> icebath.provider.v1.SetLimitRequest
-	41, // 45: icebath.provider.v1.ProviderService.RemoveLimit:input_type -> icebath.provider.v1.RemoveLimitRequest
-	44, // 46: icebath.provider.v1.ProviderService.Catalogs:input_type -> icebath.provider.v1.CatalogsRequest
-	46, // 47: icebath.provider.v1.ProviderService.SetCatalog:input_type -> icebath.provider.v1.SetCatalogRequest
-	48, // 48: icebath.provider.v1.ProviderService.RemoveCatalog:input_type -> icebath.provider.v1.RemoveCatalogRequest
-	16, // 49: icebath.provider.v1.ProviderService.Usage:input_type -> icebath.provider.v1.UsageRequest
-	52, // 50: icebath.provider.v1.ProviderService.Renew:input_type -> icebath.provider.v1.RenewRequest
-	54, // 51: icebath.provider.v1.ProviderService.Reset:input_type -> icebath.provider.v1.ResetRequest
-	56, // 52: icebath.provider.v1.ProviderService.MoveAccount:input_type -> icebath.provider.v1.MoveAccountRequest
-	58, // 53: icebath.provider.v1.ProviderService.RenameAccount:input_type -> icebath.provider.v1.RenameAccountRequest
-	60, // 54: icebath.provider.v1.ProviderService.Status:input_type -> icebath.provider.v1.StatusRequest
-	63, // 55: icebath.provider.v1.ProviderService.KeepKey:input_type -> icebath.provider.v1.KeepKeyRequest
-	5,  // 56: icebath.provider.v1.ProviderService.List:output_type -> icebath.provider.v1.ListResponse
-	7,  // 57: icebath.provider.v1.ProviderService.Specs:output_type -> icebath.provider.v1.SpecsResponse
-	9,  // 58: icebath.provider.v1.ProviderService.Models:output_type -> icebath.provider.v1.ModelsResponse
-	12, // 59: icebath.provider.v1.ProviderService.Guard:output_type -> icebath.provider.v1.GuardResponse
-	15, // 60: icebath.provider.v1.ProviderService.Allow:output_type -> icebath.provider.v1.AllowResponse
-	21, // 61: icebath.provider.v1.ProviderService.Add:output_type -> icebath.provider.v1.AddResponse
-	23, // 62: icebath.provider.v1.ProviderService.Remove:output_type -> icebath.provider.v1.RemoveResponse
-	25, // 63: icebath.provider.v1.ProviderService.Rename:output_type -> icebath.provider.v1.RenameResponse
-	27, // 64: icebath.provider.v1.ProviderService.Connect:output_type -> icebath.provider.v1.ConnectResponse
-	29, // 65: icebath.provider.v1.ProviderService.RemoveAccount:output_type -> icebath.provider.v1.RemoveAccountResponse
-	51, // 66: icebath.provider.v1.ProviderService.UseAccount:output_type -> icebath.provider.v1.UseAccountResponse
-	31, // 67: icebath.provider.v1.ProviderService.SetTurns:output_type -> icebath.provider.v1.SetTurnsResponse
-	33, // 68: icebath.provider.v1.ProviderService.SetOutside:output_type -> icebath.provider.v1.SetOutsideResponse
-	35, // 69: icebath.provider.v1.ProviderService.SetOffered:output_type -> icebath.provider.v1.SetOfferedResponse
-	38, // 70: icebath.provider.v1.ProviderService.Limits:output_type -> icebath.provider.v1.LimitsResponse
-	40, // 71: icebath.provider.v1.ProviderService.SetLimit:output_type -> icebath.provider.v1.SetLimitResponse
-	42, // 72: icebath.provider.v1.ProviderService.RemoveLimit:output_type -> icebath.provider.v1.RemoveLimitResponse
-	45, // 73: icebath.provider.v1.ProviderService.Catalogs:output_type -> icebath.provider.v1.CatalogsResponse
-	47, // 74: icebath.provider.v1.ProviderService.SetCatalog:output_type -> icebath.provider.v1.SetCatalogResponse
-	49, // 75: icebath.provider.v1.ProviderService.RemoveCatalog:output_type -> icebath.provider.v1.RemoveCatalogResponse
-	17, // 76: icebath.provider.v1.ProviderService.Usage:output_type -> icebath.provider.v1.UsageResponse
-	53, // 77: icebath.provider.v1.ProviderService.Renew:output_type -> icebath.provider.v1.RenewResponse
-	55, // 78: icebath.provider.v1.ProviderService.Reset:output_type -> icebath.provider.v1.ResetResponse
-	57, // 79: icebath.provider.v1.ProviderService.MoveAccount:output_type -> icebath.provider.v1.MoveAccountResponse
-	59, // 80: icebath.provider.v1.ProviderService.RenameAccount:output_type -> icebath.provider.v1.RenameAccountResponse
-	61, // 81: icebath.provider.v1.ProviderService.Status:output_type -> icebath.provider.v1.StatusResponse
-	64, // 82: icebath.provider.v1.ProviderService.KeepKey:output_type -> icebath.provider.v1.KeepKeyResponse
-	56, // [56:83] is the sub-list for method output_type
-	29, // [29:56] is the sub-list for method input_type
-	29, // [29:29] is the sub-list for extension type_name
-	29, // [29:29] is the sub-list for extension extendee
-	0,  // [0:29] is the sub-list for field type_name
+	1,  // 23: icebath.provider.v1.RenewResponse.account:type_name -> icebath.provider.v1.Account
+	1,  // 24: icebath.provider.v1.RenameAccountResponse.account:type_name -> icebath.provider.v1.Account
+	55, // 25: icebath.provider.v1.StatusResponse.details:type_name -> icebath.provider.v1.Detail
+	1,  // 26: icebath.provider.v1.KeepKeyResponse.account:type_name -> icebath.provider.v1.Account
+	4,  // 27: icebath.provider.v1.ProviderService.List:input_type -> icebath.provider.v1.ListRequest
+	6,  // 28: icebath.provider.v1.ProviderService.Specs:input_type -> icebath.provider.v1.SpecsRequest
+	8,  // 29: icebath.provider.v1.ProviderService.Models:input_type -> icebath.provider.v1.ModelsRequest
+	11, // 30: icebath.provider.v1.ProviderService.Guard:input_type -> icebath.provider.v1.GuardRequest
+	14, // 31: icebath.provider.v1.ProviderService.Allow:input_type -> icebath.provider.v1.AllowRequest
+	20, // 32: icebath.provider.v1.ProviderService.Add:input_type -> icebath.provider.v1.AddRequest
+	22, // 33: icebath.provider.v1.ProviderService.Remove:input_type -> icebath.provider.v1.RemoveRequest
+	24, // 34: icebath.provider.v1.ProviderService.Rename:input_type -> icebath.provider.v1.RenameRequest
+	26, // 35: icebath.provider.v1.ProviderService.Connect:input_type -> icebath.provider.v1.ConnectRequest
+	28, // 36: icebath.provider.v1.ProviderService.RemoveAccount:input_type -> icebath.provider.v1.RemoveAccountRequest
+	43, // 37: icebath.provider.v1.ProviderService.UseAccount:input_type -> icebath.provider.v1.UseAccountRequest
+	30, // 38: icebath.provider.v1.ProviderService.SetTurns:input_type -> icebath.provider.v1.SetTurnsRequest
+	32, // 39: icebath.provider.v1.ProviderService.SetOutside:input_type -> icebath.provider.v1.SetOutsideRequest
+	34, // 40: icebath.provider.v1.ProviderService.SetOffered:input_type -> icebath.provider.v1.SetOfferedRequest
+	37, // 41: icebath.provider.v1.ProviderService.Limits:input_type -> icebath.provider.v1.LimitsRequest
+	39, // 42: icebath.provider.v1.ProviderService.SetLimit:input_type -> icebath.provider.v1.SetLimitRequest
+	41, // 43: icebath.provider.v1.ProviderService.RemoveLimit:input_type -> icebath.provider.v1.RemoveLimitRequest
+	16, // 44: icebath.provider.v1.ProviderService.Usage:input_type -> icebath.provider.v1.UsageRequest
+	45, // 45: icebath.provider.v1.ProviderService.Renew:input_type -> icebath.provider.v1.RenewRequest
+	47, // 46: icebath.provider.v1.ProviderService.Reset:input_type -> icebath.provider.v1.ResetRequest
+	49, // 47: icebath.provider.v1.ProviderService.MoveAccount:input_type -> icebath.provider.v1.MoveAccountRequest
+	51, // 48: icebath.provider.v1.ProviderService.RenameAccount:input_type -> icebath.provider.v1.RenameAccountRequest
+	53, // 49: icebath.provider.v1.ProviderService.Status:input_type -> icebath.provider.v1.StatusRequest
+	56, // 50: icebath.provider.v1.ProviderService.KeepKey:input_type -> icebath.provider.v1.KeepKeyRequest
+	5,  // 51: icebath.provider.v1.ProviderService.List:output_type -> icebath.provider.v1.ListResponse
+	7,  // 52: icebath.provider.v1.ProviderService.Specs:output_type -> icebath.provider.v1.SpecsResponse
+	9,  // 53: icebath.provider.v1.ProviderService.Models:output_type -> icebath.provider.v1.ModelsResponse
+	12, // 54: icebath.provider.v1.ProviderService.Guard:output_type -> icebath.provider.v1.GuardResponse
+	15, // 55: icebath.provider.v1.ProviderService.Allow:output_type -> icebath.provider.v1.AllowResponse
+	21, // 56: icebath.provider.v1.ProviderService.Add:output_type -> icebath.provider.v1.AddResponse
+	23, // 57: icebath.provider.v1.ProviderService.Remove:output_type -> icebath.provider.v1.RemoveResponse
+	25, // 58: icebath.provider.v1.ProviderService.Rename:output_type -> icebath.provider.v1.RenameResponse
+	27, // 59: icebath.provider.v1.ProviderService.Connect:output_type -> icebath.provider.v1.ConnectResponse
+	29, // 60: icebath.provider.v1.ProviderService.RemoveAccount:output_type -> icebath.provider.v1.RemoveAccountResponse
+	44, // 61: icebath.provider.v1.ProviderService.UseAccount:output_type -> icebath.provider.v1.UseAccountResponse
+	31, // 62: icebath.provider.v1.ProviderService.SetTurns:output_type -> icebath.provider.v1.SetTurnsResponse
+	33, // 63: icebath.provider.v1.ProviderService.SetOutside:output_type -> icebath.provider.v1.SetOutsideResponse
+	35, // 64: icebath.provider.v1.ProviderService.SetOffered:output_type -> icebath.provider.v1.SetOfferedResponse
+	38, // 65: icebath.provider.v1.ProviderService.Limits:output_type -> icebath.provider.v1.LimitsResponse
+	40, // 66: icebath.provider.v1.ProviderService.SetLimit:output_type -> icebath.provider.v1.SetLimitResponse
+	42, // 67: icebath.provider.v1.ProviderService.RemoveLimit:output_type -> icebath.provider.v1.RemoveLimitResponse
+	17, // 68: icebath.provider.v1.ProviderService.Usage:output_type -> icebath.provider.v1.UsageResponse
+	46, // 69: icebath.provider.v1.ProviderService.Renew:output_type -> icebath.provider.v1.RenewResponse
+	48, // 70: icebath.provider.v1.ProviderService.Reset:output_type -> icebath.provider.v1.ResetResponse
+	50, // 71: icebath.provider.v1.ProviderService.MoveAccount:output_type -> icebath.provider.v1.MoveAccountResponse
+	52, // 72: icebath.provider.v1.ProviderService.RenameAccount:output_type -> icebath.provider.v1.RenameAccountResponse
+	54, // 73: icebath.provider.v1.ProviderService.Status:output_type -> icebath.provider.v1.StatusResponse
+	57, // 74: icebath.provider.v1.ProviderService.KeepKey:output_type -> icebath.provider.v1.KeepKeyResponse
+	51, // [51:75] is the sub-list for method output_type
+	27, // [27:51] is the sub-list for method input_type
+	27, // [27:27] is the sub-list for extension type_name
+	27, // [27:27] is the sub-list for extension extendee
+	0,  // [0:27] is the sub-list for field type_name
 }
 
 func init() { file_icebath_provider_v1_provider_proto_init() }
@@ -4989,7 +4604,7 @@ func file_icebath_provider_v1_provider_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_icebath_provider_v1_provider_proto_rawDesc), len(file_icebath_provider_v1_provider_proto_rawDesc)),
 			NumEnums:      1,
-			NumMessages:   65,
+			NumMessages:   58,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

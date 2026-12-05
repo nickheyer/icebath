@@ -17,17 +17,17 @@ const (
 	name  = "parallel"
 	title = "Parallel"
 	site  = "https://parallel.ai"
-	// Variable of the key, as failures name it
+	// keyEnv is the key's environment variable, which failures mention
 	keyEnv     = "PARALLEL_API_KEY"
 	missingKey = keyEnv + " environment variable not set. Get your API key at " + site
-	// Most results the API gives a search
+	// maxResults is the API's result limit for a search
 	maxResults = 20
 )
 
 type backends struct {
-	// Transports of the API by the transport of the profiles they are made from, kept from call to call
+	// transports has the API transports by their source profile transport, kept between calls
 	transports *sync.Map
-	// Correlation id of the free plan's rate limit, new for each run and never kept
+	// session is the free plan's rate limit correlation id, new for each run and never saved
 	session string
 }
 
@@ -74,7 +74,7 @@ func key(cfg *config.Config) string {
 	return strings.TrimSpace(cfg.GetString(parallelconfig.APIKey))
 }
 
-// Search mode set, agentic for none or one the API does not know
+// mode returns the set search mode, or agentic when the setting is empty or unknown to the API.
 func mode(cfg *config.Config) string {
 	switch mode := strings.ToLower(strings.TrimSpace(cfg.GetString(parallelconfig.SearchMode))); mode {
 	case parallelconfig.Agentic, parallelconfig.OneShot, parallelconfig.Fast:
@@ -113,7 +113,7 @@ func (b backends) search(ctx context.Context, cfg *config.Config, query string, 
 	return web.Found(hits), nil
 }
 
-// Hits of a search answer as the SDK's models read it
+// found returns a search answer's hits in the SDK model format.
 func found(body []byte) ([]web.Hit, error) {
 	var answer struct {
 		Results json.RawMessage `json:"results"`
@@ -142,7 +142,7 @@ func found(body []byte) ([]web.Hit, error) {
 	return hits, nil
 }
 
-// Full content of each page, its excerpts when it has none, then the pages Parallel could not read as its errors report them
+// extract returns each page's full content, or its excerpts without full content, then the pages that Parallel could not read, from its errors.
 func (b backends) extract(ctx context.Context, cfg *config.Config, urls []string, _ string) ([]*web.Page, error) {
 	token := key(cfg)
 	if token == "" {
@@ -159,7 +159,7 @@ func (b backends) extract(ctx context.Context, cfg *config.Config, urls []string
 	return pages, nil
 }
 
-// Pages of an extract answer as the SDK's models read it
+// read returns an extract answer's pages in the SDK model format.
 func read(body []byte) ([]*web.Page, error) {
 	var answer struct {
 		Results json.RawMessage `json:"results"`

@@ -1,8 +1,6 @@
 package tiktoken
 
 import (
-	"os"
-	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
@@ -30,25 +28,6 @@ NDU= 2548 MzQ= 3020 77yB 3393 cmw= 3398 6IA= 3918 aGVs 4161 ZWxsbw== 6053 5Lu2 6
 6L2v 9486 6L2v5Lu2 9941 6K+3 10394 aGVsbA== 10844 IHdv 11281 IGhlbGw= 15760 6ICD 18056 MjM0 20771 6K+V 21644 MzQ1 22901 d29ybGQ= 24169
 aGVsbG8= 24912 eHh4eA== 30950 b3Js 32204 IGhlbGxv 40617 eHh4 49993 d29y 56090 5oiR55qE 61932 bGxv 72807 eHh4eHh4eHg= 92984
 6ICD6K+V 111782 eHh4eHg= 162711 55qE6L2v5Lu2 181632`
-	// The first 276 lines of r50k_base.tiktoken: the 256 single bytes and the first 20 merges
-	r50kHead = `IQ== 0 Ig== 1 Iw== 2 JA== 3 JQ== 4 Jg== 5 Jw== 6 KA== 7 KQ== 8 Kg== 9 Kw== 10 LA== 11 LQ== 12 Lg== 13 Lw== 14 MA== 15 MQ== 16
-Mg== 17 Mw== 18 NA== 19 NQ== 20 Ng== 21 Nw== 22 OA== 23 OQ== 24 Og== 25 Ow== 26 PA== 27 PQ== 28 Pg== 29 Pw== 30 QA== 31 QQ== 32 Qg== 33
-Qw== 34 RA== 35 RQ== 36 Rg== 37 Rw== 38 SA== 39 SQ== 40 Sg== 41 Sw== 42 TA== 43 TQ== 44 Tg== 45 Tw== 46 UA== 47 UQ== 48 Ug== 49 Uw== 50
-VA== 51 VQ== 52 Vg== 53 Vw== 54 WA== 55 WQ== 56 Wg== 57 Ww== 58 XA== 59 XQ== 60 Xg== 61 Xw== 62 YA== 63 YQ== 64 Yg== 65 Yw== 66 ZA== 67
-ZQ== 68 Zg== 69 Zw== 70 aA== 71 aQ== 72 ag== 73 aw== 74 bA== 75 bQ== 76 bg== 77 bw== 78 cA== 79 cQ== 80 cg== 81 cw== 82 dA== 83 dQ== 84
-dg== 85 dw== 86 eA== 87 eQ== 88 eg== 89 ew== 90 fA== 91 fQ== 92 fg== 93 oQ== 94 og== 95 ow== 96 pA== 97 pQ== 98 pg== 99 pw== 100
-qA== 101 qQ== 102 qg== 103 qw== 104 rA== 105 rg== 106 rw== 107 sA== 108 sQ== 109 sg== 110 sw== 111 tA== 112 tQ== 113 tg== 114 tw== 115
-uA== 116 uQ== 117 ug== 118 uw== 119 vA== 120 vQ== 121 vg== 122 vw== 123 wA== 124 wQ== 125 wg== 126 ww== 127 xA== 128 xQ== 129 xg== 130
-xw== 131 yA== 132 yQ== 133 yg== 134 yw== 135 zA== 136 zQ== 137 zg== 138 zw== 139 0A== 140 0Q== 141 0g== 142 0w== 143 1A== 144 1Q== 145
-1g== 146 1w== 147 2A== 148 2Q== 149 2g== 150 2w== 151 3A== 152 3Q== 153 3g== 154 3w== 155 4A== 156 4Q== 157 4g== 158 4w== 159 5A== 160
-5Q== 161 5g== 162 5w== 163 6A== 164 6Q== 165 6g== 166 6w== 167 7A== 168 7Q== 169 7g== 170 7w== 171 8A== 172 8Q== 173 8g== 174 8w== 175
-9A== 176 9Q== 177 9g== 178 9w== 179 +A== 180 +Q== 181 +g== 182 +w== 183 /A== 184 /Q== 185 /g== 186 /w== 187 AA== 188 AQ== 189 Ag== 190
-Aw== 191 BA== 192 BQ== 193 Bg== 194 Bw== 195 CA== 196 CQ== 197 Cg== 198 Cw== 199 DA== 200 DQ== 201 Dg== 202 Dw== 203 EA== 204 EQ== 205
-Eg== 206 Ew== 207 FA== 208 FQ== 209 Fg== 210 Fw== 211 GA== 212 GQ== 213 Gg== 214 Gw== 215 HA== 216 HQ== 217 Hg== 218 Hw== 219 IA== 220
-fw== 221 gA== 222 gQ== 223 gg== 224 gw== 225 hA== 226 hQ== 227 hg== 228 hw== 229 iA== 230 iQ== 231 ig== 232 iw== 233 jA== 234 jQ== 235
-jg== 236 jw== 237 kA== 238 kQ== 239 kg== 240 kw== 241 lA== 242 lQ== 243 lg== 244 lw== 245 mA== 246 mQ== 247 mg== 248 mw== 249 nA== 250
-nQ== 251 ng== 252 nw== 253 oA== 254 rQ== 255 IHQ= 256 IGE= 257 aGU= 258 aW4= 259 cmU= 260 b24= 261 IHRoZQ== 262 ZXI= 263 IHM= 264
-YXQ= 265 IHc= 266 IG8= 267 ZW4= 268 IGM= 269 aXQ= 270 aXM= 271 YW4= 272 b3I= 273 ZXM= 274 IGI= 275`
 )
 
 // Ranks of an excerpt, read as a rank file is: one token and its rank on each line
@@ -82,10 +61,10 @@ func encoding(t *testing.T, name, pairs string) *Encoding {
 
 func repeat(s string, n int) string { return strings.Repeat(s, n) }
 
-// tiktoken's tests/test_encoding.py test_simple, test_simple_repeated and test_basic_encode, for gpt2, r50k_base and p50k_base (whose
-// ranks agree for these texts, as tiktoken's tests show by expecting the same ids of each)
-func TestThePublishedIDsOfTheGPT2Family(t *testing.T) {
-	for _, name := range []string{"gpt2", "r50k_base", "p50k_base"} {
+// tiktoken's tests/test_encoding.py test_simple, test_simple_repeated and test_basic_encode, for r50k_base and p50k_base (whose ranks
+// agree for these texts, as tiktoken's tests show by expecting the same ids of each)
+func TestThePublishedIDsOfR50kAndP50k(t *testing.T) {
+	for _, name := range []string{"r50k_base", "p50k_base"} {
 		enc := encoding(t, name, r50kExcerpt)
 		if got := enc.Encode("hello world", false); !slices.Equal(got, []int{31373, 995}) {
 			t.Errorf("%s encodes hello world as %v", name, got)
@@ -97,7 +76,7 @@ func TestThePublishedIDsOfTheGPT2Family(t *testing.T) {
 			t.Errorf("%s encodes hello and the end of text as %v", name, got)
 		}
 	}
-	enc := encoding(t, "gpt2", r50kExcerpt)
+	enc := encoding(t, "r50k_base", r50kExcerpt)
 	for zeros, want := range map[int][]int{1: {15}, 2: {405}, 3: {830}, 4: {2388}, 5: {20483}, 6: {10535}, 7: {24598}, 8: {8269},
 		9: {10535, 830}, 10: {8269, 405}, 11: {8269, 830}, 12: {8269, 2388}, 13: {8269, 20483}, 14: {8269, 10535}, 15: {8269, 24598},
 		16: {25645}, 17: {8269, 10535, 830}} {
@@ -153,7 +132,7 @@ func TestRepetitiveTextRoundTrips(t *testing.T) {
 	}
 }
 
-// tiktoken's test_basic_roundtrip and test_large_repeated for o200k_base, and the special tokens of o200k_harmony as tiktoken names them
+// tiktoken's test_basic_roundtrip and test_large_repeated for o200k_base, and the special tokens of o200k_harmony as tiktoken lists them
 func TestO200kRoundTripsAndHarmonySpecials(t *testing.T) {
 	enc := encoding(t, "o200k_base", o200kExcerpt)
 	for _, value := range []string{"hello", "hello ", "hello  ", " hello", " hello ", " hello  ", "hello world", "请考试我的软件！12345"} {
@@ -167,33 +146,10 @@ func TestO200kRoundTripsAndHarmonySpecials(t *testing.T) {
 	harmony := encoding(t, "o200k_harmony", o200kExcerpt)
 	got := harmony.Encode("<|start|>user<|message|>hello<|end|>", true)
 	if len(got) < 4 || got[0] != 200006 || got[len(got)-1] != 200007 || !slices.Contains(got, 200008) {
-		t.Errorf("a harmony message encodes as %v", got)
+		t.Errorf("a message in the harmony encoding's specials encodes as %v", got)
 	}
 	if token, _ := harmony.Token(200018); token != "<|reserved_200018|>" || harmony.Size() != 201088 {
 		t.Errorf("200018 decodes as %q of %d ids", token, harmony.Size())
-	}
-}
-
-// tiktoken's load.py data_gym_to_mergeable_bpe_ranks on the head of GPT-2's files gives the head of r50k_base.tiktoken
-func TestDataGymGivesTheRanksOfR50k(t *testing.T) {
-	vocab, err := os.ReadFile(filepath.Join("testdata", "gpt2", "vocab.bpe"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	encoder, err := os.ReadFile(filepath.Join("testdata", "gpt2", "encoder.json"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	ranks, err := DataGym(vocab, encoder)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if want := excerpt(t, r50kHead); !reflect.DeepEqual(ranks, want) {
-		t.Errorf("the data-gym ranks differ from r50k_base's in %d places", len(want)-len(ranks))
-	}
-	broken := strings.Replace(string(encoder), `"he": 258`, `"he": 259`, 1)
-	if _, err := DataGym(vocab, []byte(broken)); err == nil {
-		t.Error("an encoder.json that disagrees with vocab.bpe was taken")
 	}
 }
 
@@ -221,9 +177,14 @@ func TestRankFileErrors(t *testing.T) {
 	}
 }
 
-// Every encoding's pattern compiles and its specials sit apart from its ranks
+// Every encoding's pattern compiles, its specials sit apart from its ranks, and the cookbook's chat counts are given for the encodings the
+// cookbook counts chats in
 func TestEverySpecBuilds(t *testing.T) {
+	cookbook := map[string]*[6]int{"cl100k_base": {10, 3, 3, -3, 3, 12}, "o200k_base": {7, 3, 3, -3, 3, 12}}
 	for _, spec := range Specs() {
+		if want := cookbook[spec.Name]; !reflect.DeepEqual(spec.Cookbook, want) {
+			t.Errorf("%s gives the cookbook counts %v, want %v", spec.Name, spec.Cookbook, want)
+		}
 		if _, err := New(spec.Name, spec.Pattern, map[string]int{"a": 0}, spec.Specials); err != nil {
 			t.Errorf("%s: %v", spec.Name, err)
 		}

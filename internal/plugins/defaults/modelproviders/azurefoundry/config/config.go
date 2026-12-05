@@ -3,10 +3,9 @@ package config
 import "github.com/nickheyer/icebath/v2/internal/config"
 
 const (
-	Name         = "azure-foundry"
-	Title        = "Azure Foundry"
-	BaseURL      = ""
-	DefaultModel = ""
+	Name    = "azure-foundry"
+	Title   = "Azure Foundry"
+	BaseURL = ""
 )
 
 const (
@@ -14,24 +13,36 @@ const (
 	BaseURLEnv = "AZURE_FOUNDRY_BASE_URL"
 )
 
-// Settings of a provider, below its name. An account may set AuthMode too, which then wins over the provider's. Deployment names the type of
-// the provider's deployments, which sets the share of the listed prices their requests bill at
+// These are provider setting keys, below the provider's name. An account can set AuthMode too, and the account's value then wins.
+// Deployment is the provider's deployment type and Region is its resource's Azure region. Together they pick the Azure Retail Prices API
+// meters for the provider's requests.
 const (
 	AuthMode   = "auth_mode"
 	EntraScope = "entra_scope"
 	Deployment = "deployment"
+	Region     = "region"
 )
 
-// Ways AuthMode signs in
+// APIKey and EntraID are the AuthMode setting's values.
 const (
 	APIKey  = "api_key"
 	EntraID = "entra_id"
 )
 
+// These are the Deployment setting's values: Global standard, Data Zone standard in the United States or in the European Union, and
+// Regional standard. Azure bills each type at its own meters.
+const (
+	Global   = "global_standard"
+	ZoneUS   = "data_zone_us"
+	ZoneEU   = "data_zone_eu"
+	Regional = "regional_standard"
+)
+
 // DefaultScope is Azure AI Foundry's Entra token scope and the default scope.
 const DefaultScope = "https://ai.azure.com/.default"
 
-// Fields of an account that signs in with a service principal of its own, each standing in for the AZURE_ variable of the same meaning
+// These are the account fields for an account with its own service principal. Each field replaces the AZURE_ variable with the same
+// meaning.
 const (
 	TenantID            = "tenant_id"
 	ClientID            = "client_id"
@@ -40,7 +51,6 @@ const (
 	CertificatePassword = "certificate_password"
 )
 
-// Field of an account that names the certificate of its service principal: the file its sign-in reads, which the account keeps by its
-// whole path
+// CertificateFile is the account field for the service principal's certificate file. The account saves the file's absolute path.
 var CertificateFile = config.Setting{Key: CertificatePath, Title: "Certificate", About: "PEM or PFX certificate for the service principal.",
 	Help: "Leave empty to use AZURE_CLIENT_CERTIFICATE_PATH.", Default: "", Empty: true, Path: &config.Path{Kind: config.PathFile, Exists: true}}

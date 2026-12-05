@@ -36,10 +36,6 @@ service ProviderService {
   rpc Limits(LimitsRequest) returns (LimitsResponse);
   rpc SetLimit(SetLimitRequest) returns (SetLimitResponse);
   rpc RemoveLimit(RemoveLimitRequest) returns (RemoveLimitResponse);
-  // Lists of models of single kinds of provider, read over the online list
-  rpc Catalogs(CatalogsRequest) returns (CatalogsResponse);
-  rpc SetCatalog(SetCatalogRequest) returns (SetCatalogResponse);
-  rpc RemoveCatalog(RemoveCatalogRequest) returns (RemoveCatalogResponse);
   // What the provider says the account in use may still spend
   rpc Usage(UsageRequest) returns (UsageResponse);
   // Renews the sign-in of an account now, clearing a limit its old token ran into
@@ -348,7 +344,7 @@ message UsageWindow {
   // When the window starts over, unset when not known
   google.protobuf.Timestamp resets = 3;
   string detail = 4;
-  // Whether it caps one family of models rather than the whole account
+  // Whether it caps some of the account's models rather than the whole account
   bool model = 5;
 }
 
@@ -479,8 +475,8 @@ message Limit {
   optional bool tools = 4;
   optional bool vision = 5;
   optional bool reasoning = 6;
-  // Family its requests are shaped for, empty for what icebath finds
-  string family = 7;
+  reserved 7;
+  reserved "family";
   // Name the provider is shown by
   string provider_title = 8;
 }
@@ -492,8 +488,8 @@ message LimitsRequest {
 
 message LimitsResponse {
   repeated Limit limits = 1;
-  // Model families a limit may name, in the order offered
-  repeated string families = 2;
+  reserved 2;
+  reserved "families";
 }
 
 message SetLimitRequest {
@@ -514,40 +510,6 @@ message RemoveLimitRequest {
 }
 
 message RemoveLimitResponse {}
-
-// List of models of one kind of provider, read over the online list
-message Catalog {
-  // Kind, by the name of its spec
-  string kind = 1;
-  string address = 2;
-  // Name the kind is shown by
-  string title = 3;
-}
-
-message CatalogsRequest {
-  // Profile to act on, the one in use when empty
-  string profile = 1;
-}
-
-message CatalogsResponse {
-  repeated Catalog catalogs = 1;
-}
-
-message SetCatalogRequest {
-  Catalog catalog = 1;
-  // Profile to act on, the one in use when empty
-  string profile = 2;
-}
-
-message SetCatalogResponse {}
-
-message RemoveCatalogRequest {
-  string kind = 1;
-  // Profile to act on, the one in use when empty
-  string profile = 2;
-}
-
-message RemoveCatalogResponse {}
 
 message UseAccountRequest {
   string provider = 1;

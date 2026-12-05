@@ -1,10 +1,9 @@
 package config
 
 const (
-	Name         = "deepseek"
-	Title        = "DeepSeek"
-	BaseURL      = "https://api.deepseek.com/v1"
-	DefaultModel = "deepseek-flash"
+	Name    = "deepseek"
+	Title   = "DeepSeek"
+	BaseURL = "https://api.deepseek.com/v1"
 )
 
 const (

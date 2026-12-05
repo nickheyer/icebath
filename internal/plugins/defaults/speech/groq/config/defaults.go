@@ -8,7 +8,8 @@ import (
 func Register(cfg *config.Config) {
 	cfg.Register(config.Sections{{Key: Key, Parent: speechconfig.STT, Title: "Groq", About: "Transcription through Groq, with a free tier",
 		Order: 20, Settings: []config.Setting{
-			{Key: Model, Title: "Model", About: "Groq transcription model.", Default: DefaultModel, Env: []string{ModelEnv}},
+			{Key: Model, Title: "Model", About: "Groq transcription model.", Help: "Leave empty to use the first model the service accepts.",
+				Default: "", Empty: true, Env: []string{ModelEnv}},
 			{Key: Language, Title: "Language", About: "Spoken language for transcription.", Default: "", Empty: true, Follows: speechconfig.Language},
 			{Key: BaseURL, Title: "Address", About: "Groq API base URL.", Default: DefaultBase, Env: []string{BaseURLEnv}, Advanced: true},
 		}}})

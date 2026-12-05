@@ -9,10 +9,10 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/web"
 )
 
-// Provider kind whose sign in the Codex Responses transport runs on
+// codex is the provider kind with the sign-in that the Codex Responses transport uses.
 const codex = "openai-codex"
 
-// Answer of a client side search, reached only when the transport could not hand web_search to OpenAI
+// unsupported is the client-side search answer, used only when the transport could not send web_search to OpenAI.
 const unsupported = "openai-native declares OpenAI's server-side web_search tool, which cannot run as a client-side search and requires the " +
 	"Codex Responses transport (provider openai-codex). For client-side search, ask the user to pick Firecrawl or another service in /web."
 

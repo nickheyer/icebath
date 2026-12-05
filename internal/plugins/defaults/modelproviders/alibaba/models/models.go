@@ -5,9 +5,9 @@ import (
 	alibabaconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/alibaba/config"
 )
 
+// Register lists each DashScope kind's models from the kind's OpenAI compatible models listing. The host reads every fact an item states.
 func Register(registry *models.Registry) {
-	registry.Register(models.Listed{Provider: alibabaconfig.IntlName})
-	registry.Register(models.Listed{Provider: alibabaconfig.CNName})
-	registry.Register(models.Listed{Provider: alibabaconfig.TokenPlanName})
-	registry.Register(models.Listed{Provider: alibabaconfig.TokenPlanCNName})
+	for _, kind := range []string{alibabaconfig.IntlName, alibabaconfig.CNName, alibabaconfig.TokenPlanName, alibabaconfig.TokenPlanCNName} {
+		registry.Register(models.Listing{Provider: kind})
+	}
 }

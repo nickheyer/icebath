@@ -13,6 +13,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/git"
 	agentconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/config"
 	"github.com/nickheyer/icebath/v2/internal/prompt"
+	"github.com/nickheyer/icebath/v2/internal/provider"
 	"github.com/nickheyer/icebath/v2/internal/tools"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
@@ -44,16 +45,24 @@ const (
 	noTodoSentence = "- Reference code as `path:line` instead of pasting whole files."
 )
 
-// The edit format each model family handles best, said only when the patch tool takes a mode
-var editFormats = []struct {
-	families []string
-	line     string
-}{
-	{[]string{"gpt", "codex"},
-		"- Edit format: author new files with `write_file`. For edits to existing code use `patch` with `mode='patch'` (V4A diff), including single-file edits. It's the edit format you handle most reliably."},
-	{[]string{"claude", "sonnet", "opus", "haiku", "gemini", "gemma", "deepseek", "qwen", "kimi", "glm", "grok", "llama", "mistral", "devstral", "minimax"},
-		"- Edit format: author new files with `write_file`. For edits to existing code prefer `patch` in `mode='replace'`: match a unique snippet and swap it. Reach for `mode='patch'` (V4A) only when an edit genuinely spans several files at once."},
-}
+// EditFormat is the Facts.Extra key under which a kind's plugin records the edit format that the provider's listing states for a model:
+// EditPatch when the listing states the model edits through an apply_patch tool, EditReplace when it states exact snippet replacement.
+const EditFormat = "edit_format"
+
+// Edit formats that a listing can state under EditFormat
+const (
+	EditPatch   = "patch"
+	EditReplace = "replace"
+)
+
+// Edit format lines of the coding brief, said only when the patch tool accepts a mode: the patch format for a model with a listing that
+// states it, otherwise the exact replacement every model handles
+const (
+	patchFormatLine = "- Edit format: author new files with `write_file`. For edits to existing code use `patch` with `mode='patch'` (V4A diff), " +
+		"including single-file edits. It's the edit format you handle most reliably."
+	replaceFormatLine = "- Edit format: author new files with `write_file`. For edits to existing code prefer `patch` in `mode='replace'`: match a " +
+		"unique snippet and swap it. Reach for `mode='patch'` (V4A) only when an edit genuinely spans several files at once."
+)
 
 // Surfaces where a code folder turns the coding posture on by itself
 var interactive = []string{"cli", "tui", "acp", ""}
@@ -86,16 +95,7 @@ func posture(ctx context.Context, env *prompt.Env) coding {
 		brief = strings.ReplaceAll(brief, todoSentence, noTodoSentence)
 	}
 	if env.Takes("patch", "mode") {
-		model := strings.ToLower(env.Model)
-	found:
-		for _, format := range editFormats {
-			for _, family := range format.families {
-				if model != "" && strings.Contains(model, family) {
-					brief += "\n" + format.line
-					break found
-				}
-			}
-		}
+		brief += "\n" + editFormat(env.Facts)
 	}
 	out := coding{guidance: brief}
 	out.workspace = env.Kept("workspace:"+cwd, func() string { return workspace(ctx, cwd) })
@@ -109,6 +109,15 @@ func posture(ctx context.Context, env *prompt.Env) coding {
 		out.instructions = "Operator instructions (from config):\n" + strings.Join(rules, "\n")
 	}
 	return out
+}
+
+// editFormat returns the edit format line for the model: the patch format when its listing states the model edits that way, otherwise exact
+// replacement.
+func editFormat(facts provider.Facts) string {
+	if format, _ := facts.Extra[EditFormat].(string); strings.EqualFold(strings.TrimSpace(format), EditPatch) {
+		return patchFormatLine
+	}
+	return replaceFormatLine
 }
 
 // Whether the coding posture is on for a session in the folder on the surface: as the coding mode says, otherwise when the folder is in a

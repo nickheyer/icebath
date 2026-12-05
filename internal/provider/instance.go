@@ -25,7 +25,7 @@ import (
 type Instance struct {
 	// Name in the profile
 	ID string
-	// Kind of the provider, with the title, base URL and default model the provider sets
+	// Kind of the provider, with the title and base URL the provider sets
 	Spec Spec
 	// Whether a plugin registers its kind
 	Known bool
@@ -33,9 +33,10 @@ type Instance struct {
 	Models []string
 	// The model list offers none of its models, as its Models setting says with NoModels
 	Hidden bool
-	// Its address and default model as the user wrote them, every ${NAME} kept, each beside what Spec reads it as for use. And the models
-	// picked for it as written, item by item with Models, or for a hidden provider NoModels and the models kept for when it is listed
-	// again: what is shown of it and what a change of them starts from. Its title is only ever shown, so Spec holds it as written
+	// Its address and default model as the user wrote them, every ${NAME} kept, each beside what it reads as for use: the address Spec
+	// holds, and in Model.Read the default_model setting, empty when it names none. And the models picked for it as written, item by item
+	// with Models, or for a hidden provider NoModels and the models kept for when it is listed again: what is shown of it and what a change
+	// of them starts from. Its title is only ever shown, so Spec holds it as written
 	Address, Model Written
 	Listed         []string
 	// Account in use, empty while it has none: the one the profile holds it to, otherwise the first the way it chooses would take. The name
@@ -177,9 +178,8 @@ func (r *Registry) instance(cfg, reading *config.Config, id string) Instance {
 	own := spec.Own()
 	spec.DisplayName = read.WrittenString(providerconfig.Title)
 	spec.BaseURL = read.GetString(providerconfig.BaseURL)
-	spec.DefaultModel = read.GetString(providerconfig.DefaultModel)
 	address := Written{As: read.WrittenString(providerconfig.BaseURL), Read: spec.BaseURL}
-	model := Written{As: read.WrittenString(providerconfig.DefaultModel), Read: spec.DefaultModel}
+	model := Written{As: read.WrittenString(providerconfig.DefaultModel), Read: read.GetString(providerconfig.DefaultModel)}
 	if mode := read.GetString(providerconfig.APIMode); KnownMode(mode) {
 		spec.Mode = APIMode(mode)
 	}
@@ -793,8 +793,8 @@ func (s Spec) Keyed() bool {
 }
 
 // A provider of the profile as the settings file keeps it, read without looking through any section, as sections made of the profile's
-// providers are: its key, the kind it is of with that kind's spec, the name it is shown by, and the model written for it, otherwise the one
-// its kind starts with, otherwise the first of the kind's own models, as the one default-model rule starts
+// providers are: its key, the kind it is of with that kind's spec, the name it is shown by, and the model its default_model setting names,
+// empty when it names none
 type Kept struct {
 	ID, Kind, Label, Model string
 	Spec                   Spec
@@ -810,12 +810,7 @@ func (r *Registry) Kept(values *config.Config) []Kept {
 		spec, _ := r.named(kind)
 		title, _ := settings.Stored(providerconfig.Title).(string)
 		model, _ := settings.Stored(providerconfig.DefaultModel).(string)
-		first := ""
-		if len(spec.StaticModels) > 0 {
-			first = spec.StaticModels[0]
-		}
-		kept = append(kept, Kept{ID: id, Kind: kind, Label: shown(spec, id, title), Model: cmp.Or(strings.TrimSpace(model), spec.DefaultModel, first),
-			Spec: spec})
+		kept = append(kept, Kept{ID: id, Kind: kind, Label: shown(spec, id, title), Model: strings.TrimSpace(model), Spec: spec})
 	}
 	slices.SortStableFunc(kept, func(a, b Kept) int {
 		return cmp.Or(strings.Compare(strings.ToLower(a.Label), strings.ToLower(b.Label)), strings.Compare(a.ID, b.ID))
@@ -836,8 +831,7 @@ func (s sections) Sections(values *config.Config) []config.Section {
 		settings := all.View(p.ID)
 		accounts := settings.View(providerconfig.Accounts)
 		names := accounts.Names()
-		instance := providerconfig.Instance(p.Kind, shown(p.Spec, p.ID, ""), p.Spec.BaseURL, p.Spec.BaseURLEnv, p.Spec.DefaultModel, p.Spec.Own(),
-			titled(accounts, names))
+		instance := providerconfig.Instance(p.Kind, shown(p.Spec, p.ID, ""), p.Spec.BaseURL, p.Spec.BaseURLEnv, p.Spec.Own(), titled(accounts, names))
 		out = append(out,
 			config.Section{Key: settings.Prefix(), Parent: providerconfig.Key, Title: p.Label, About: "This provider's models, accounts and limits",
 				Order:    (place + 1) * 10,

@@ -277,6 +277,20 @@ func (c *Credentials) Keep(cfg *config.Config) {
 	c.pool.config = cfg
 }
 
+// Know makes routes read the providers' model facts from known: the model a route takes when the caller asks for no model, and the API a
+// request for the model uses.
+func (c *Credentials) Know(known provider.Knower) {
+	c.pool.known = known
+}
+
+// knower returns the source of the providers' model facts. It is nil for a registry without a host, or before Know.
+func (r *Registry) knower() provider.Knower {
+	if r.pool == nil {
+		return nil
+	}
+	return r.pool.known
+}
+
 // Nothing runs behind the credentials, so closing them ends nothing
 func (c *Credentials) Close() error {
 	return nil

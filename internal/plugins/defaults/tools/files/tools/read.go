@@ -28,7 +28,7 @@ const (
 // Past this size a wide read gets a hint toward reading what it needs
 const largeFile = 512_000
 
-// Bytes in a row of the hex view of a binary file
+// hexRow is the byte count per row in a binary file's hex view.
 const hexRow = 16
 
 var (
@@ -36,7 +36,7 @@ var (
 	conflictClose = regexp.MustCompile(`(?m)^` + space + `*[0-9]+\|>>>>>>> `)
 )
 
-// Number an argument gives for paging, the default when it gives none or one that is not a number
+// paging returns an argument's paging number, or the default when the argument is missing or not a number.
 func paging(value any, fallback int) int {
 	switch v := value.(type) {
 	case float64:
@@ -57,7 +57,7 @@ func paging(value any, fallback int) int {
 	return fallback
 }
 
-// Merge conflict blocks of a numbered page, those with both their markers
+// conflicts counts a numbered page's merge conflict blocks that have both markers.
 func conflicts(page string) int {
 	opens := len(conflictOpen.FindAllStringIndex(page, -1))
 	if opens == 0 {
@@ -96,10 +96,10 @@ func cutToBudget(content string, budget int) (string, int, bool) {
 	return strings.Join(kept, "\n"), len(kept), true
 }
 
-// Most characters one read returns
+// budget returns the character limit for one read.
 func (o *ops) budget() int { return o.cfg.GetInt(filesconfig.ReadMaxChars) }
 
-// Hint of a read cut at the character budget, and whether its first line alone was cut short
+// budgetHint returns the hint for a read cut at the character budget, and whether only its first line was cut short.
 func budgetHint(budget, kept, offset int, total string, firstLine string) (string, bool) {
 	next := offset + kept
 	hint := fmt.Sprintf("Output truncated at the %s-char read budget after %s (showing lines %d-%d of %s). Use offset=%d to continue.",
@@ -123,7 +123,7 @@ func (o *ops) redact(text, resolved string) string {
 	return redact.File(text, secret)
 }
 
-// Hex view of a binary file in rows of 16 bytes with their printable characters, offset and limit counting rows
+// hexView returns a binary file's hex view in rows of 16 bytes with their printable characters. offset and limit count rows.
 func (o *ops) hexView(resolved string, offset, limit int) string {
 	r := o.readRange(resolved, int64(offset-1)*hexRow, limit*hexRow)
 	if r.Error != "" {
@@ -186,8 +186,8 @@ func (o *ops) hexView(resolved string, offset, limit int) string {
 	return result(view)
 }
 
-// Document read as paginated text: by its extension, or by its leading bytes when byContent. Handled false hands the read back to the
-// plain read
+// document reads a document as paginated text, detected by its extension, or by its leading bytes when byContent is set. A false second
+// result returns the read to the plain read.
 func (o *ops) document(raw, resolved string, offset, limit int, byContent bool) (string, bool) {
 	bin := o.readBytes(resolved, document.MaxBytes)
 	if byContent && (bin.Error != "" || !bin.IsBinary) {
@@ -270,7 +270,7 @@ func (o *ops) document(raw, resolved string, offset, limit int, byContent bool) 
 	return result(out), true
 }
 
-// Answer to a read of a region read before and unchanged since: the unchanged stub, and after two of them a refusal
+// stub answers when an unchanged region is read again: the unchanged stub, and a refusal after two stubs.
 func (o *ops) stub(key dedupKey, raw string) string {
 	m := o.r.memory
 	m.mu.Lock()
@@ -293,10 +293,10 @@ func (o *ops) stub(key dedupKey, raw string) string {
 	}{"unchanged", unchangedMessage, raw, true, false})
 }
 
-// Bookkeeping of a read that returned content: what may be stubbed, what the session holds whole, and how many times in a row the same
-// region was read. Only a read of a file settled before it (fsx.Settled) may be answered with the unchanged stub later, as one changed a
-// moment ago may change again without its version moving. The read is known by the version looked at before it, none when the file did not
-// hold it through the read, so a write after it is told the file changed
+// noteRead records a read that returned content: the stub candidates, the session's complete reads, and the consecutive read count for
+// the same region. Only a file that settled before the read (fsx.Settled) can get the unchanged stub later, because a file
+// that changed a moment ago can change again without a new version. The read stores the version from before it, or no version when the
+// file changed during the read, so a later write learns that the file changed.
 func (o *ops) noteRead(raw, resolved string, offset, limit int, key dedupKey, partial, redacted bool, end, total int, before fileMeta, hasBefore,
 	settled bool, snapshot *fileVersion) int {
 	m := o.r.memory
@@ -361,7 +361,7 @@ func (o *ops) noteRead(raw, resolved string, offset, limit int, key dedupKey, pa
 	return count
 }
 
-// Reads a page of a file behind the device, namespace, credential and document guards, with the unchanged stub for a region read before
+// read reads a file page behind the device, namespace, credential and document guards, with the unchanged stub for a repeated region.
 func (o *ops) read(raw string, offset, limit int) string {
 	if o.device(raw) {
 		return failure(fmt.Sprintf("Cannot read '%s': this is a device file that would block or produce infinite output.", raw))

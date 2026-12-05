@@ -22,11 +22,11 @@ func previewWords(p *cronv1.PreviewResponse) string {
 // The next three runs as a sentence, or that none is to come
 func runsWords(next []*timestamppb.Timestamp) string {
 	if len(next) == 0 {
-		return "It has no run to come."
+		return "No upcoming runs."
 	}
 	at := make([]string, 0, 3)
 	for _, n := range next[:min(3, len(next))] {
 		at = append(at, n.AsTime().Local().Format("Mon 2 Jan 15:04"))
 	}
-	return "Next " + strs.And(at) + "."
+	return "Next: " + strs.And(at) + "."
 }

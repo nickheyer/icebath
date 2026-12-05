@@ -41,7 +41,7 @@ var managedLinters = map[string][]string{".js": {"node", "--check"}, ".ts": {"np
 // Per file checks that flood phantom errors, left out when a language server checks the file
 var serverChecked = strs.Set(".ts", ".go", ".rs")
 
-// Checks that run the toolchain of the checkout they run in
+// projectToolchain has the checks that run their checkout's own toolchain.
 var projectToolchain = strs.Set(".ts", ".rs")
 
 // Lower case output fragments saying a check's program is there but could not run
@@ -51,16 +51,16 @@ var unusable = map[string][]string{
 	"go":      {"cannot find package", "go: cannot find main module"},
 }
 
-// What a check run in this process says when the program it needs is missing
+// lintSkip is an in-process check's result when its required program is missing.
 const lintSkip = "__SKIP__"
 
-// Parsers of structured files, whose write is refused when the content does not parse
+// parsers parse structured files. A write is refused when its content does not parse.
 var parsers = map[string]func(content string) (bool, string){".json": lintJSON, ".yaml": lintYAML, ".yml": lintYAML, ".toml": lintTOML}
 
 // Whether the extension's check runs on the content itself rather than on the file, so a write keeps the content it replaces
 func contentChecked(extension string) bool { return parsers[extension] != nil || extension == ".py" }
 
-// Line and column of a byte offset of the text, both counted from one
+// position returns the line and column for a byte offset in the text, both counted from 1.
 func position(text string, offset int) (int, int) {
 	offset = min(max(offset, 0), len(text))
 	line := strings.Count(text[:offset], "\n") + 1
@@ -68,7 +68,7 @@ func position(text string, offset int) (int, int) {
 	return line, utf8.RuneCountInString(text[start:offset]) + 1
 }
 
-// JSON with NaN, Infinity and -Infinity outside strings blanked to numbers of the same length, as a reader that accepts them sees it
+// plainConstants replaces NaN, Infinity and -Infinity outside strings with same-length numbers, matching a permissive JSON reader.
 func plainConstants(text string) string {
 	out := []byte(text)
 	for i := 0; i < len(out); i++ {
@@ -93,7 +93,8 @@ func plainConstants(text string) string {
 	return string(out)
 }
 
-// JSON verdict at any depth and number length, NaN and Infinity taken as values. The error names the mistake with its line and column
+// lintJSON checks JSON at any depth and number length, with NaN and Infinity accepted as values. The error gives the mistake's line and
+// column.
 func lintJSON(content string) (bool, string) {
 	if strings.HasPrefix(content, utf8BOM) {
 		return false, "invalid JSON: unexpected byte order mark (U+FEFF) at the start of the text (line 1, column 1)"
@@ -123,7 +124,7 @@ func lintJSON(content string) (bool, string) {
 	return false, "invalid JSON: " + message + " (line " + strconv.Itoa(line) + ", column " + strconv.Itoa(column) + ")"
 }
 
-// YAML verdict over every document of the stream
+// lintYAML checks every document in the YAML stream.
 func lintYAML(content string) (bool, string) {
 	decoder := yaml.NewDecoder(strings.NewReader(content))
 	for {
@@ -138,7 +139,7 @@ func lintYAML(content string) (bool, string) {
 	}
 }
 
-// TOML verdict, the error naming the first problem with its line and column
+// lintTOML checks TOML. The error gives the first problem's line and column.
 func lintTOML(content string) (bool, string) {
 	var document map[string]any
 	err := toml.Unmarshal([]byte(content), &document)
@@ -153,7 +154,8 @@ func lintTOML(content string) (bool, string) {
 	return false, err.Error()
 }
 
-// Python source parsed by the Python where commands run, the error giving its kind, message and position. Skipped where there is none
+// lintPython parses Python source with the command environment's Python. The error gives its kind, message and position. The check is
+// skipped without a Python.
 func (o *ops) lintPython(content string) (bool, string) {
 	code := "import sys, ast\n" +
 		"src = sys.stdin.buffer.read()\n" +
@@ -178,7 +180,7 @@ func (o *ops) lintPython(content string) (bool, string) {
 	out := clean(result.output)
 	at := strings.LastIndex(out, "ICEBATH_LINT:")
 	if at < 0 {
-		// No Python where commands run: the content is checked here, as it is the content and not the file that is checked
+		// The command environment does not have Python, so the content is checked here because the check reads the content, not the file
 		out = o.lintHere(code, content)
 		if at = strings.LastIndex(out, "ICEBATH_LINT:"); at < 0 {
 			return true, lintSkip
@@ -191,8 +193,8 @@ func (o *ops) lintPython(content string) (bool, string) {
 	return false, verdict
 }
 
-// What the Python check printed run by this machine's Python 3.8 or newer, otherwise icebath's own, installed when the profile allows it;
-// empty when there is none
+// lintHere returns the Python check's output from this machine's Python 3.8 or newer, otherwise from icebath's Python, installed when
+// the profile allows it. It returns "" when neither Python is available.
 func (o *ops) lintHere(code, content string) string {
 	env := o.r.terminal.ChildEnv(o.cfg, nil)
 	python, err := o.r.packages.Python(o.ctx, o.cfg, env, "Checking Python syntax")
@@ -209,7 +211,7 @@ func (o *ops) lintHere(code, content string) string {
 	return strings.ToValidUTF8(string(output), "�")
 }
 
-// First NaN, Infinity or -Infinity of otherwise valid JSON, empty when it has none
+// jsonConstant returns the first NaN, Infinity or -Infinity in otherwise valid JSON. It returns "" when the JSON does not contain one.
 func jsonConstant(text string) string {
 	if !strings.Contains(text, "NaN") && !strings.Contains(text, "Infinity") {
 		return ""
@@ -239,7 +241,7 @@ func jsonConstant(text string) string {
 	return ""
 }
 
-// Refusal of a JSON write that brings in a constant JSON has not, when the content it replaces had none
+// refuseConstant refuses a JSON write that adds a non-standard constant to content without non-standard constants.
 func refuseConstant(path, content string, before *string) string {
 	constant := jsonConstant(content)
 	if constant == "" || before != nil && jsonConstant(*before) != "" {
@@ -249,7 +251,7 @@ func refuseConstant(path, content string, before *string) string {
 		"modified. Use null or a string instead and retry."
 }
 
-// Refusal of JSON, YAML or TOML content that does not parse, before anything is written
+// refuseUnparsed refuses JSON, YAML or TOML content that does not parse, before anything is written.
 func refuseUnparsed(path, content string) string {
 	extension := ext(path)
 	parse := parsers[extension]
@@ -264,7 +266,7 @@ func refuseUnparsed(path, content string) string {
 		"created or modified. Fix the content and retry."
 }
 
-// Syntax check of the content of a path, through the check run in this process for its extension, otherwise one run where commands run
+// lint checks a path's content with the in-process check for its extension, otherwise with a check in the command environment.
 func (o *ops) lint(path string, content *string) *lintResult {
 	extension := ext(path)
 	check := parsers[extension]
@@ -415,8 +417,8 @@ func (o *ops) lintDelta(path string, before, after *string) *lintResult {
 	return &lintResult{output: "New lint errors introduced by this edit (pre-existing errors filtered out):\n" + strings.Join(added, "\n")}
 }
 
-// Folders the user works in that vouch for a workspace: the session's, unless its surface is one whose folder vouches for nothing, such
-// as a scheduled job or a kanban worker
+// working returns the user's working folders that vouch for a workspace: the session's folder, unless its surface does not vouch for
+// folders, such as a scheduled job or a kanban worker.
 func (o *ops) working() []string {
 	if !tools.Vouches(o.call.Env.Platform) {
 		return nil

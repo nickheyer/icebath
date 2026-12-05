@@ -12,6 +12,7 @@ import (
 	auxiliaryconfig "github.com/nickheyer/icebath/v2/internal/auxiliary/config"
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/credentials"
+	"github.com/nickheyer/icebath/v2/internal/models"
 	"github.com/nickheyer/icebath/v2/internal/provider"
 	"github.com/nickheyer/icebath/v2/internal/provider/target"
 	"github.com/nickheyer/icebath/v2/internal/tools/schema"
@@ -208,7 +209,7 @@ func (c *Client) pinned(ctx context.Context, request Request) (provider.Route, e
 		}
 		return route, nil
 	}
-	main, ok := c.main(request.Model, false)
+	main, ok := c.main(ctx, request.Model, false)
 	if !ok {
 		return provider.Route{}, errors.New("The session has no main model to run the task on.")
 	}
@@ -225,14 +226,26 @@ func (c *Client) Route(ctx context.Context, name string) (provider.Route, error)
 	return routes[0].route, nil
 }
 
-// Model the provider of the id runs side jobs on when a task names none, empty when it has none or the profile has no such provider
+// Helper returns the model that the provider with the id runs side jobs on when a task leaves its model empty: the cheapest model its
+// listing prices that calls tools, otherwise the session's main model on the session's provider, otherwise the provider's default model.
+// It is empty when the profile has no such provider or nothing is known about its models.
 func (c *Client) Helper(id string) string {
 	instance, ok := c.Providers.Instance(c.Config, id)
 	if !ok {
 		return ""
 	}
+	return c.helper(context.Background(), instance, c.viewed(instance), false)
+}
+
+// viewed returns the provider's route for the session's account, with nothing renewed. On the session's provider the route has
+// the session's main model, so a provider with no helper model runs side jobs on that model.
+func (c *Client) viewed(instance provider.Instance) provider.Route {
 	viewed, _ := c.Credentials.View(instance, "", c.Seat.AccountOn(instance.ID), nil)
-	return c.helper(instance.Spec, viewed.Route, false)
+	route := viewed.Route
+	if c.Main.Provider == instance.ID && c.Main.Model != "" {
+		route.Model = c.Main.Model
+	}
+	return route
 }
 
 // Entries of the task's own fallback chain, each "<provider id>:<model>", in the order they are tried
@@ -318,26 +331,36 @@ func (c *Client) routes(ctx context.Context, task Task, s settings, model string
 	return nil, err
 }
 
-// Kinds whose providers see images for any model, which a vision task falls to when the session's model can't
-var seeing = []string{"openrouter", "deepinfra"}
-
-// Routes when icebath picks: the session's main model, then for a vision task the providers of the profile that see images
+// auto returns the routes for a task when icebath picks: the session's main model, then for a vision task every other provider in the
+// profile with a listed model that sees images.
 func (c *Client) auto(ctx context.Context, task Task, model string) []candidate {
 	var routes []candidate
-	if main, ok := c.main(model, task.Vision); ok && !c.down(main) {
+	if main, ok := c.main(ctx, model, task.Vision); ok && !c.down(main) {
 		if spec, _ := c.Providers.RouteSpec(main.route); !task.Vision || !spec.Blind && c.mayAnswer(ctx, main.route) {
 			routes = append(routes, main)
 		}
 	}
-	if task.Vision {
-		for _, kind := range seeing {
-			instance, _, ok := c.Credentials.Adopt(c.Providers, c.Config, kind)
-			if !ok {
-				continue
-			}
-			if route, err := c.named(ctx, instance.ID, model, true, false); err == nil && !c.down(candidate{route: route}) {
-				routes = append(routes, candidate{route: route})
-			}
+	if !task.Vision {
+		return routes
+	}
+	catalog := c.Tasks.catalog()
+	if catalog == nil {
+		return routes
+	}
+	for _, instance := range c.Providers.Instances(c.Config) {
+		if !instance.Known || instance.ID == c.Main.Provider || instance.Spec.Blind {
+			continue
+		}
+		viewed, err := c.Credentials.View(instance, "", c.Seat.AccountOn(instance.ID), nil)
+		if err != nil {
+			continue
+		}
+		seen, ok := catalog.VisionModel(ctx, c.Config, viewed.Route)
+		if !ok {
+			continue
+		}
+		if route, err := c.named(ctx, instance.ID, cmp.Or(model, seen), true, false); err == nil && !c.down(candidate{route: route}) {
+			routes = append(routes, candidate{route: route})
 		}
 	}
 	return routes
@@ -349,29 +372,43 @@ func (c *Client) mayAnswer(ctx context.Context, route provider.Route) bool {
 	return sees || !known
 }
 
-// main returns the session's main model, replaced by the task's model when the task sets a model. A vision task without a model uses the
-// vision helper model for the main model's provider kind.
-func (c *Client) main(model string, vision bool) (candidate, bool) {
+// main returns the session's main model, replaced by the task's model when the task sets a model that the main provider serves. A vision
+// task without a model uses the main provider's image model: the main model when it sees images, otherwise the listed model that sees
+// images.
+func (c *Client) main(ctx context.Context, model string, vision bool) (candidate, bool) {
 	route := c.Main
 	if route.Model == "" {
 		return candidate{}, false
 	}
-	if spec, _ := c.Providers.RouteSpec(route); vision {
-		model = cmp.Or(model, spec.VisionHelper)
-	}
-	// A vendor/model name only means something to an aggregator
-	if model != "" && !(strings.Contains(model, "/") && !c.aggregator(route.Spec)) {
-		route.Model = model
-		if spec, ok := c.Providers.RouteSpec(route); ok && spec.PerModelMode != nil {
-			route.Mode = cmp.Or(spec.PerModelMode(model), route.Mode)
+	catalog := c.Tasks.catalog()
+	if vision && model == "" && catalog != nil {
+		if seen, ok := catalog.VisionModel(ctx, c.Config, route); ok {
+			model = seen
 		}
+	}
+	if model == "" || model == route.Model || !c.serves(ctx, route, model) {
+		return candidate{route: route}, true
+	}
+	route.Model = model
+	if instance, ok := c.Providers.Instance(c.Config, route.Provider); ok {
+		route.Mode = c.Credentials.Mode(ctx, instance, route)
 	}
 	return candidate{route: route}, true
 }
 
-func (c *Client) aggregator(kind string) bool {
-	spec, ok := c.Providers.Spec(kind)
-	return ok && spec.Aggregator
+// serves reports whether the route's provider serves the model: its listing has the model, or its listing is unreadable and the provider's
+// reply decides.
+func (c *Client) serves(ctx context.Context, route provider.Route, model string) bool {
+	catalog := c.Tasks.catalog()
+	if catalog == nil {
+		return true
+	}
+	rows, listed := catalog.Listing(ctx, c.Config, route, false)
+	if !listed {
+		return true
+	}
+	_, found := models.Find(rows, model)
+	return found
 }
 
 // Routes a failed call goes on to: the task's fallback chain, then for a route icebath picked the session's fallback models and, while the
@@ -384,7 +421,7 @@ func (c *Client) fallbacks(ctx context.Context, task Task, s settings, explicit 
 		}
 	}
 	if explicit {
-		if main, ok := c.main("", false); ok && (!task.Vision || c.mayAnswer(ctx, main.route)) {
+		if main, ok := c.main(ctx, "", false); ok && (!task.Vision || c.mayAnswer(ctx, main.route)) {
 			routes = append(routes, main)
 		}
 		return routes
@@ -425,11 +462,16 @@ func (c *Client) discover(ctx context.Context, model string, vision bool) []cand
 		add(instance.ID, model)
 	}
 	for _, instance := range instances {
-		if instance.Known && instance.Spec.Keyed() && instance.Spec.DefaultAuxModel != "" {
-			if _, err := c.Credentials.View(instance, "", "", nil); err == nil {
-				add(instance.ID, model)
-				break
-			}
+		if !instance.Known || !instance.Spec.Keyed() || instance.Spec.Local {
+			continue
+		}
+		if _, err := c.Credentials.View(instance, "", "", nil); err != nil {
+			continue
+		}
+		before := len(routes)
+		add(instance.ID, model)
+		if len(routes) > before {
+			break
 		}
 	}
 	return routes
@@ -445,8 +487,8 @@ func (c *Client) entry(ctx context.Context, entry string, vision bool) (provider
 	return route, err == nil
 }
 
-// Route to the provider of the profile with the id. With no model the kind's own model for side jobs is taken, then when allowed the
-// session's
+// named returns the route to the profile's provider with the id. With no model, it takes the provider's helper model, then the session's
+// main model when mainModel allows it.
 func (c *Client) named(ctx context.Context, id, model string, vision, mainModel bool) (provider.Route, error) {
 	instance, ok := c.Providers.Instance(c.Config, id)
 	if !ok {
@@ -454,8 +496,7 @@ func (c *Client) named(ctx context.Context, id, model string, vision, mainModel 
 			"Helper models in /settings.", c.Config.Profile(), id)
 	}
 	if model == "" {
-		viewed, _ := c.Credentials.View(instance, "", c.Seat.AccountOn(instance.ID), nil)
-		model = c.helper(instance.Spec, viewed.Route, vision)
+		model = c.helper(ctx, instance, c.viewed(instance), vision)
 	}
 	if model == "" && mainModel && c.Main.Provider == instance.ID {
 		model = c.Main.Model
@@ -464,12 +505,12 @@ func (c *Client) named(ctx context.Context, id, model string, vision, mainModel 
 		return provider.Route{}, fmt.Errorf("No model is set for %s. Pick a model for the job under Helper models in /settings.",
 			instance.Label())
 	}
-	if err := c.free(instance.Spec, model); err != nil {
-		return provider.Route{}, err
-	}
 	_, route, err := c.resolver().At(c.Config, target.Target{Provider: instance.ID, Model: model}, c.read(ctx))
 	if err != nil {
 		return route, missing(instance.Label(), instance.Spec)
+	}
+	if err := c.free(ctx, instance, route); err != nil {
+		return provider.Route{}, err
 	}
 	// Model guards judge a helper model as they judge any model the settings pick, nobody there to ask
 	if err := c.Tasks.catalog().Unattended(ctx, c.Config, route, ""); err != nil {
@@ -478,34 +519,46 @@ func (c *Client) named(ctx context.Context, id, model string, vision, mainModel 
 	return route, nil
 }
 
-// Model a kind runs side jobs on when the task names none: for one on images, the one its plugin names that sees them, on the route its
-// account takes
-func (c *Client) helper(spec provider.Spec, route provider.Route, vision bool) string {
-	if vision {
-		if spec.VisionHelper != "" {
-			return spec.VisionHelper
+// helper returns the model that a provider runs side jobs on when the task's model is empty, on its account's route. For an image job it is
+// the listed model that sees images. Otherwise it is the OpenRouter model setting on OpenRouter, then the cheapest listed model that calls
+// tools and accepts a long enough context, then the route's own model.
+func (c *Client) helper(ctx context.Context, instance provider.Instance, route provider.Route, vision bool) string {
+	var set string
+	if instance.Spec.Name == openRouter {
+		set = strings.TrimSpace(c.Config.GetString(auxiliaryconfig.OpenRouterModel))
+	}
+	catalog := c.Tasks.catalog()
+	if catalog == nil {
+		return cmp.Or(set, route.Model)
+	}
+	route.Spec = instance.Spec.Name
+	if vision && set == "" {
+		seeing := route
+		// Held to free models, the route's own model gives way to the cheapest that sees images
+		if instance.Spec.Name == openRouter && c.Config.GetBool(auxiliaryconfig.FreeOnly) {
+			seeing.Model = ""
 		}
-		if catalog := c.Tasks.catalog(); catalog != nil {
-			route.Spec = spec.Name
-			if model, named := catalog.VisionModel(context.Background(), c.Config, route); named {
-				return model
-			}
+		if model, named := catalog.VisionModel(ctx, c.Config, seeing); named {
+			return model
 		}
 	}
-	if spec.Name == "openrouter" {
-		return strings.TrimSpace(c.Config.GetString(auxiliaryconfig.OpenRouterModel))
-	}
-	return spec.DefaultAuxModel
+	return catalog.HelperModel(ctx, c.Config, route, set)
 }
 
-// Refusal of a paid OpenRouter model while side jobs may only use free ones
-func (c *Client) free(spec provider.Spec, model string) error {
-	if spec.Name != "openrouter" || !c.Config.GetBool(auxiliaryconfig.FreeOnly) || strings.HasSuffix(model, ":free") || strings.HasPrefix(model, "stealth/") {
+// openRouter is the only kind that Free models only restricts.
+const openRouter = "openrouter"
+
+// free refuses an OpenRouter model that OpenRouter does not price at zero while Free models only is on. It returns nil for any other
+// route.
+func (c *Client) free(ctx context.Context, instance provider.Instance, route provider.Route) error {
+	if instance.Spec.Name != openRouter || !c.Config.GetBool(auxiliaryconfig.FreeOnly) {
 		return nil
 	}
-	return fmt.Errorf("Free models only is on, but the OpenRouter model %s is not free, so OpenRouter is skipped. Pick a free one, such as "+
-		"%s, as OpenRouter model under Helper models in /settings, or turn off Free models only there.", model,
-		auxiliaryconfig.DefaultOpenRouterModel)
+	if catalog := c.Tasks.catalog(); catalog != nil && models.Free(catalog.Facts(ctx, c.Config, route).Price) {
+		return nil
+	}
+	return fmt.Errorf("Free models only is on, but OpenRouter does not list %s as free, so OpenRouter was skipped. Set OpenRouter model "+
+		"under Helper models in /settings to a free model, or turn off Free models only there.", route.Model)
 }
 
 // Error of a provider the task names that can't take the call, the provider named as a user knows it

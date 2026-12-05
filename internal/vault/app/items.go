@@ -28,7 +28,7 @@ var fieldWords = map[string]struct{ title, help string }{
 	"cardholder_name":     {"Name on the card", ""},
 	"exp_month":           {"Expiry month", ""},
 	"exp_year":            {"Expiry year", ""},
-	"cvc":                 {"Security code", "The three or four digits on the back of the card. It is never shown again."},
+	"cvc":                 {"Security code", "Enter the three- or four-digit code on your card. The vault won't show it again."},
 	"billing_postal_code": {"Billing postal code", ""},
 	"address_line1":       {"Address line 1", "The street and number."},
 	"address_line2":       {"Address line 2", "The flat, floor or building."},
@@ -44,10 +44,10 @@ var steps = map[string][]struct {
 	intro string
 	keys  []string
 }{
-	"login": {{"What you sign in with, and the password.", []string{"identifier", "password", "otp_secret"}}},
+	"login": {{"Enter your sign-in details.", []string{"identifier", "password", "otp_secret"}}},
 	"payment": {
-		{"The card.", []string{"card_number", "cardholder_name", "billing_postal_code"}},
-		{"When the card runs out, and its security code.", []string{"exp_month", "exp_year", "cvc"}},
+		{"Enter your card and billing details.", []string{"card_number", "cardholder_name", "billing_postal_code"}},
+		{"Enter the expiration date and security code.", []string{"exp_month", "exp_year", "cvc"}},
 	},
 	"address": {
 		{"The street and the town.", []string{"address_line1", "address_line2", "city"}},
@@ -168,7 +168,7 @@ func (p *page) itemPage(listed *vaultv1.Item) tea.Cmd {
 			r := shown[i]
 			switch {
 			case r.remove:
-				return []string{"Take " + item.GetItem().GetLabel() + " out of the vault for good."}
+				return []string{"Permanently remove " + item.GetItem().GetLabel() + " from this vault."}
 			case r.key == "identifier" && fieldWords[identifier()].help != "":
 				return []string{fieldWords[identifier()].help}
 			case r.key == "identifier" || fieldWords[r.key].help == "":

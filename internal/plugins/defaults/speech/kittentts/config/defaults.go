@@ -8,8 +8,10 @@ import (
 func Register(cfg *config.Config) {
 	cfg.Register(config.Sections{{Key: Key, Parent: speechconfig.TTS, Title: "KittenTTS", About: "Compact speech model running locally",
 		Order: 100, Settings: []config.Setting{
-			{Key: Voice, Title: "Voice", About: "KittenTTS voice to use.", Default: DefaultVoice},
-			{Key: Model, Title: "Model", About: "KittenTTS speech model.", Default: DefaultModel},
+			{Key: Voice, Title: "Voice", About: "KittenTTS voice to use.", Help: "Leave empty to use the model's first voice.", Default: "",
+				Empty: true},
+			{Key: Model, Title: "Model", About: "KittenTTS speech model.",
+				Help: "A Hugging Face repository with a KittenTTS model. Leave empty to use the first listed model.", Default: "", Empty: true},
 			{Key: Speed, Title: "Speed", About: "Speech speed multiplier.",
 				Help: "1 is normal speed.", Default: 0.0, Empty: true, Follows: speechconfig.Speed, Least: config.Num(0.1)},
 			{Key: CleanText, Title: "Normalize text", About: "Normalize text before speech generation.", Default: true},

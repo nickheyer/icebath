@@ -2,17 +2,20 @@ package provider
 
 import "github.com/nickheyer/icebath/v2/internal/provider"
 
-// Host of Vercel's gateway, which takes reasoning for every model it serves
+// Host of Vercel's gateway, which takes the reasoning object for every model it serves
 const gatewayHost = "ai-gateway.vercel.sh"
 
-// Reasoning passed through as asked, on at medium when unasked. Nothing at an address whose models don't take it
+// defaultReasoning returns the reasoning for a request without a reasoning ask: medium on Vercel's gateway, and medium at another address
+// for a model that a source says reasons. Otherwise it returns an empty ask.
+func defaultReasoning(call *provider.Call) provider.Ask {
+	if provider.BaseHostMatches(call.Route.BaseURL, gatewayHost) || call.Facts.Reasoning.Takes {
+		return *provider.Effort("medium")
+	}
+	return provider.Ask{}
+}
+
+// shape returns the gateway's reasoning object for the ask: enabled with the effort, or enabled false to turn reasoning off. Nothing for
+// a model that a source describes as not reasoning.
 func shape(call *provider.Call) (map[string]any, map[string]any) {
-	if !call.Thinking.Takes && !provider.BaseHostMatches(call.Route.BaseURL, gatewayHost) {
-		return nil, nil
-	}
-	reasoning := map[string]any{"enabled": true, "effort": "medium"}
-	if call.Ask.Set {
-		reasoning = call.Ask.Object()
-	}
-	return map[string]any{"reasoning": reasoning}, nil
+	return provider.NestedReasoning(call.Facts, call.Ask), nil
 }

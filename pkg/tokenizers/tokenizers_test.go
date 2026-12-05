@@ -3,6 +3,7 @@ package tokenizers
 import (
 	"bytes"
 	"encoding/binary"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -37,7 +38,7 @@ func cuts(t *testing.T, raw string, input string) []cut {
 	return out
 }
 
-// tk-encode's pre_tokenizers whitespace.rs, bert.rs, punctuation.rs and digits.rs tests
+// tk-encode's pre_tokenizers tests of the Whitespace, WhitespaceSplit, BertPreTokenizer, Punctuation and Digits components
 func TestPreTokenizersCutAsTheReferenceDoes(t *testing.T) {
 	cases := []struct {
 		raw, input string
@@ -373,26 +374,26 @@ func TestAddedTokensAreFoundWhereTheyStart(t *testing.T) {
 	}
 }
 
-// The converter's lowering of BertProcessing and RobertaProcessing into templates, tokenizers' tk-convert convert.rs lower_bert_like
-func TestBertAndRobertaFramesAsTheConverterWritesThem(t *testing.T) {
+// The converter's lowering of the BertProcessing and RobertaProcessing components into templates, tokenizers' tk-convert convert.rs
+func TestProcessingComponentsFrameAsTheConverterWritesThem(t *testing.T) {
 	doc := func(post string) string {
 		return `{"pre_tokenizer":{"type":"Whitespace"},"post_processor":` + post + `,"model":{"type":"WordLevel","vocab":{"[CLS]":0,"[SEP]":1,"a":2,"b":3},"unk_token":"[CLS]"}}`
 	}
-	bert, err := FromJSON([]byte(doc(`{"type":"BertProcessing","cls":["[CLS]",0],"sep":["[SEP]",1]}`)))
+	typed, err := FromJSON([]byte(doc(`{"type":"BertProcessing","cls":["[CLS]",0],"sep":["[SEP]",1]}`)))
 	if err != nil {
 		t.Fatal(err)
 	}
-	e, err := bert.EncodePair("a", "b", Options{Frame: true})
+	e, err := typed.EncodePair("a", "b", Options{Frame: true})
 	if err != nil || !slices.Equal(e.IDs, []int{0, 2, 1, 3, 1}) || !slices.Equal(e.TypeIDs, []int{0, 0, 0, 1, 1}) {
-		t.Errorf("Bert pair: %v %v %v", e.IDs, e.TypeIDs, err)
+		t.Errorf("BertProcessing pair: %v %v %v", e.IDs, e.TypeIDs, err)
 	}
-	roberta, err := FromJSON([]byte(doc(`{"type":"RobertaProcessing","cls":["[CLS]",0],"sep":["[SEP]",1],"trim_offsets":true,"add_prefix_space":false}`)))
+	doubled, err := FromJSON([]byte(doc(`{"type":"RobertaProcessing","cls":["[CLS]",0],"sep":["[SEP]",1],"trim_offsets":true,"add_prefix_space":false}`)))
 	if err != nil {
 		t.Fatal(err)
 	}
-	e, err = roberta.EncodePair("a", "b", Options{Frame: true})
+	e, err = doubled.EncodePair("a", "b", Options{Frame: true})
 	if err != nil || !slices.Equal(e.IDs, []int{0, 2, 1, 1, 3, 1}) || !slices.Equal(e.TypeIDs, []int{0, 0, 0, 0, 0, 0}) {
-		t.Errorf("Roberta pair: %v %v %v", e.IDs, e.TypeIDs, err)
+		t.Errorf("RobertaProcessing pair: %v %v %v", e.IDs, e.TypeIDs, err)
 	}
 	canonical, err := FromJSON([]byte(`{"version":"2.0","pre_tokenizer":{"type":"Whitespace"},"post_processor":{"type":"TemplateProcessing",` +
 		`"single":[{"ids":[0]},{"seq":"A"},{"ids":[1]}],"pair":[{"ids":[0]},{"seq":"A"},{"ids":[1]},{"seq":"B","type_id":1},{"ids":[1],"type_id":1}]},` +
@@ -460,7 +461,7 @@ func TestLoadPrefersTokenizerJSONAndAddsDeclaredTokens(t *testing.T) {
 // alpha's load_test.go: a snapshot of no tokenizer file says which files are read
 func TestLoadNamesTheFormatsWhenASnapshotShipsNone(t *testing.T) {
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "tokenizer_config.json"), []byte(`{"tokenizer_class":"ByT5Tokenizer"}`), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "tokenizer_config.json"), []byte(`{"tokenizer_class":"TokenizerA"}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := Load(Dir(dir)); err == nil || !strings.Contains(err.Error(), Formats) {
@@ -482,8 +483,8 @@ func TestGGUFHeaderReads(t *testing.T) {
 	put(uint64(4))
 	str("general.architecture")
 	put(uint32(ggufString))
-	str("llama")
-	str("llama.context_length")
+	str("arch-a")
+	str("arch-a.context_length")
 	put(uint32(ggufUint32))
 	put(uint32(131072))
 	str("tokenizer.chat_template")
@@ -496,7 +497,238 @@ func TestGGUFHeaderReads(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if g.Architecture() != "llama" || g.ContextLength() != 131072 || g.ChatTemplate() != "{{ messages[0].content }}" {
+	if g.Architecture() != "arch-a" || g.ContextLength() != 131072 || g.ChatTemplate() != "{{ messages[0].content }}" {
 		t.Errorf("read %+v", g.Meta)
+	}
+}
+
+// A GGUF file written key by key, as ggml's docs/gguf.md lays it out
+type ggufFile struct {
+	b     bytes.Buffer
+	pairs int
+	body  bytes.Buffer
+}
+
+func (f *ggufFile) put(v any) { _ = binary.Write(&f.body, binary.LittleEndian, v) }
+
+func (f *ggufFile) str(s string) {
+	f.put(uint64(len(s)))
+	f.body.WriteString(s)
+}
+
+func (f *ggufFile) key(name string, kind uint32) {
+	f.pairs++
+	f.str(name)
+	f.put(kind)
+}
+
+func (f *ggufFile) text(name, value string) {
+	f.key(name, ggufString)
+	f.str(value)
+}
+
+func (f *ggufFile) number(name string, value uint32) {
+	f.key(name, ggufUint32)
+	f.put(value)
+}
+
+func (f *ggufFile) flag(name string, value bool) {
+	f.key(name, ggufBool)
+	f.put(value)
+}
+
+func (f *ggufFile) texts(name string, values ...string) {
+	f.key(name, ggufArray)
+	f.put(uint32(ggufString))
+	f.put(uint64(len(values)))
+	for _, v := range values {
+		f.str(v)
+	}
+}
+
+func (f *ggufFile) numbers(name string, values ...int32) {
+	f.key(name, ggufArray)
+	f.put(uint32(ggufInt32))
+	f.put(uint64(len(values)))
+	for _, v := range values {
+		f.put(v)
+	}
+}
+
+func (f *ggufFile) read(t *testing.T) *GGUF {
+	t.Helper()
+	f.b.WriteString("GGUF")
+	_ = binary.Write(&f.b, binary.LittleEndian, uint32(3))
+	_ = binary.Write(&f.b, binary.LittleEndian, uint64(0))
+	_ = binary.Write(&f.b, binary.LittleEndian, uint64(f.pairs))
+	f.b.Write(f.body.Bytes())
+	g, err := ReadGGUF(&f.b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return g
+}
+
+// A byte-level vocabulary of a, b, a space and their merges, with a start token of the control type at id 5
+func byteLevelGGUF(pre string, addBOS *bool) *ggufFile {
+	f := &ggufFile{}
+	f.text("tokenizer.ggml.model", "gpt2")
+	if pre != "" {
+		f.text("tokenizer.ggml.pre", pre)
+	}
+	f.texts("tokenizer.ggml.tokens", "a", "b", "Ġ", "ab", "Ġab", "<start-a>")
+	f.numbers("tokenizer.ggml.token_type", 1, 1, 1, 1, 1, 3)
+	f.texts("tokenizer.ggml.merges", "a b", "Ġ ab")
+	f.number("tokenizer.ggml.bos_token_id", 5)
+	if addBOS != nil {
+		f.flag("tokenizer.ggml.add_bos_token", *addBOS)
+	}
+	return f
+}
+
+// A byte-level GGUF vocabulary is cut by the split rules of the pre-tokenizer the file states, the default rules when it states none, and
+// framed only as the file asks
+func TestGGUFByteLevelVocabularyReadsWhatTheFileStates(t *testing.T) {
+	yes := true
+	for _, tc := range []struct {
+		pre    string
+		addBOS *bool
+		framed []int
+	}{{"", nil, []int{3, 4}}, {"default", nil, []int{3, 4}}, {"default", &yes, []int{5, 3, 4}}} {
+		snapshot, err := byteLevelGGUF(tc.pre, tc.addBOS).read(t).Tokenizer()
+		if err != nil {
+			t.Fatalf("pre %q: %v", tc.pre, err)
+		}
+		e, err := snapshot.Tokenizer.Encode("ab ab", Options{Frame: true})
+		if err != nil || !slices.Equal(e.IDs, tc.framed) {
+			t.Errorf("pre %q add_bos %v: %v %v, want %v", tc.pre, tc.addBOS, e.IDs, err, tc.framed)
+		}
+		if role := snapshot.Tokenizer.Roles()["bos"]; role != "<start-a>" {
+			t.Errorf("pre %q: the start token is %q", tc.pre, role)
+		}
+		if snapshot.AddBOS != (tc.addBOS != nil && *tc.addBOS) {
+			t.Errorf("pre %q: AddBOS %t", tc.pre, snapshot.AddBOS)
+		}
+	}
+	if _, err := byteLevelGGUF("pre-a", nil).read(t).Tokenizer(); err == nil || !strings.Contains(err.Error(), `"pre-a"`) {
+		t.Errorf("a pre-tokenizer no rules are known for gave %v", err)
+	}
+}
+
+// Every split rule of a stated pre-tokenizer compiles
+func TestEveryGGUFPreTokenizerCompiles(t *testing.T) {
+	for stated, pre := range ggufPre {
+		splits := make([]part, 0, len(pre.splits))
+		for _, expr := range pre.splits {
+			splits = append(splits, part{"type": "Split", "pattern": part{"Regex": expr}, "behavior": "Isolated", "invert": false})
+		}
+		doc := part{"version": "2.0", "pre_tokenizer": part{"type": "Sequence", "pretokenizers": splits},
+			"model": part{"type": "WordLevel", "vocab": part{"a": 0}, "unk_token": "a"}}
+		data, err := json.Marshal(doc)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := FromJSON(data); err != nil {
+			t.Errorf("%s: %v", stated, err)
+		}
+	}
+}
+
+// A snapshot folder with the files given
+func snapshotDir(t *testing.T, files map[string]string) Dir {
+	t.Helper()
+	dir := t.TempDir()
+	for name, content := range files {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return Dir(dir)
+}
+
+// The rank file of a, b, a space and ab
+const ranksA = "YQ== 0\nYg== 1\nIA== 2\nYWI= 3\n"
+
+// The Python tokenizer module of a snapshot with a tiktoken rank file: its split pattern joined from a list, its reserved ids, and a call
+// that passes pat_str on as a keyword argument
+const moduleA = `import tiktoken
+
+TIKTOKEN_MAX_ENCODE_CHARS = 400_000
+MAX_NO_WHITESPACES_CHARS = 25_000
+
+
+class TokenizerA:
+    num_reserved_special_tokens = 4
+    pat_str = "|".join(
+        [
+            r"""[a-z]+""",  # words
+            r"""\s+""",
+        ]
+    )
+
+    def __init__(self, path):
+        self.model = tiktoken.Encoding(
+            pat_str=self.pat_str,
+            name=path,
+        )
+`
+
+// A tiktoken rank file is cut by the split pattern its snapshot's Python module states, with the ids the module reserves after the ranks
+func TestRankFileReadsThePatternItsModuleStates(t *testing.T) {
+	config := `{"auto_map":{"AutoTokenizer":["tokenization_a.TokenizerA",null]},"added_tokens_decoder":{"4":{"content":"<|a|>","special":true}}}`
+	snapshot, err := Load(snapshotDir(t, map[string]string{"tiktoken.model": ranksA, "tokenization_a.py": moduleA, "tokenizer_config.json": config}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	tok := snapshot.Tokenizer
+	if e, err := tok.Encode("ab ab", Options{}); err != nil || !slices.Equal(e.IDs, []int{3, 2, 3}) {
+		t.Errorf("ab ab encodes as %v %v", e.IDs, err)
+	}
+	if e, err := tok.Encode("<|a|>ab", Options{Specials: true}); err != nil || !slices.Equal(e.IDs, []int{4, 3}) {
+		t.Errorf("the special token and ab encode as %v %v", e.IDs, err)
+	}
+	if tok.Size() != 8 {
+		t.Errorf("%d ids, want the 4 ranks and 4 reserved ids", tok.Size())
+	}
+	if rt, ok := tok.(*rankTokenizer); !ok || rt.chunk != 400_000 || rt.run != 25_000 {
+		t.Errorf("the module's bounds were read as %+v", tok)
+	}
+	if _, err := Load(snapshotDir(t, map[string]string{"tiktoken.model": ranksA})); err == nil || !strings.Contains(err.Error(), "split pattern") {
+		t.Errorf("a rank file without a module gave %v", err)
+	}
+}
+
+// Python string expressions read as Python reads them, and expressions that need running are refused
+func TestPythonStringsReadAsPythonReadsThem(t *testing.T) {
+	for expr, want := range map[string]string{
+		`"a" 'b'`:                   "ab",
+		`("a" + r"\d")`:             `a\d`,
+		`"|".join(["x", 'y',])`:     "x|y",
+		`"-".join(("x" "z", "y"))`:  "xz-y",
+		`"\x41\n\q"`:                "A\n\\q",
+		`r"""a"b"""`:                `a"b`,
+		"\"a\" \\\n  \"b\"  # tail": "ab",
+	} {
+		if got, err := pythonString(expr); err != nil || got != want {
+			t.Errorf("%s reads as %q %v, want %q", expr, got, err, want)
+		}
+	}
+	for _, expr := range []string{`f"a{b}"`, `self.pat_str,`, `"a".upper()`, `"a`} {
+		if got, err := pythonString(expr); err == nil {
+			t.Errorf("%s read as %q", expr, got)
+		}
+	}
+}
+
+// A repository's file belongs to its tokenizer snapshot when Load reads it or it is a Python tokenizer module at the top
+func TestWantedFiles(t *testing.T) {
+	for name, want := range map[string]bool{"tokenizer.json": true, "tokenization_a.py": true, "sub/tokenization_a.py": false,
+		"modeling_a.py": false, "config.json": false, "model-a.safetensors": false} {
+		if Wanted(name) != want {
+			t.Errorf("Wanted(%q) is %t", name, !want)
+		}
+	}
+	if !Readable([]string{"vocab.json", "merges.txt"}) || Readable([]string{"vocab.json", "tokenizer_config.json"}) {
+		t.Error("Readable does not match the files Load reads")
 	}
 }

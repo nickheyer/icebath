@@ -19,7 +19,7 @@ func Register(registry *backup.Registry, e *engine.Engine) {
 
 // The record of the models downloaded, which builds of which models from where, kept by every backup. The models themselves never, as
 // they are downloaded again and run to many gigabytes, nor what the server of this computer keeps of itself: its record, key, presets,
-// failures and the catalog read from icebath.app
+// failures and what it learned of each architecture
 func (k kept) Keeps(cfg *config.Config) []backup.Kept {
 	out := []backup.Kept{
 		{Path: "localmodels", Shared: true, Kind: backup.Never},

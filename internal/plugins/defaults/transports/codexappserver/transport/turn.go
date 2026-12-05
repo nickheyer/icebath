@@ -72,8 +72,11 @@ func (t *thread) stream(ctx context.Context, cfg *config.Config, route provider.
 		return nil, own(route, provider.ErrInvalidRequest, err.Error())
 	}
 	model := request.Model
-	if spec, ok := t.c.providers.RouteSpec(route); ok {
-		model = spec.NativeModel(model)
+	var efforts []string
+	if t.c.listing != nil && t.c.listing.Host() != nil {
+		asked := route
+		asked.Model = model
+		efforts = t.c.listing.Host().Facts(ctx, cfg, asked).EffortsFor(provider.FieldReasoningObjectEffort)
 	}
 	folder := request.Session.Folder
 	said := instructions(request.Messages)
@@ -100,7 +103,7 @@ func (t *thread) stream(ctx context.Context, cfg *config.Config, route provider.
 	t.route, t.cfg, t.host = route, cfg, request.Session
 	t.mu.Unlock()
 	run := &pass{t: t, prog: prog, cfg: cfg, route: route, request: request, fn: fn, model: model, names: names, started: map[string]*sessionsv1.ToolCall{},
-		output: map[string]*progressed{}}
+		output: map[string]*progressed{}, efforts: efforts}
 	if err := run.open(ctx, p, said, offered, mark, shape); err != nil {
 		return nil, err
 	}
@@ -174,6 +177,8 @@ type pass struct {
 	request *provider.Request
 	fn      provider.StreamFunc
 	model   string
+	// Efforts the model takes as the program listed them, nil when none is known
+	efforts []string
 	// Names of icebath's tools by the names the thread was offered them under
 	names map[string]string
 	// The turn under way
@@ -375,6 +380,9 @@ func (p *pass) begin(ctx context.Context, texts []string, media []*sessionsv1.Me
 		params.Effort = "xhigh"
 	case slices.Contains(higher, effort):
 		params.Effort = effort
+	}
+	if params.Effort != "" && len(p.efforts) > 0 {
+		params.Effort = provider.ClampEffort(params.Effort, p.efforts, nil)
 	}
 	if changed {
 		value := json.RawMessage("null")
@@ -979,7 +987,7 @@ func (c *Codex) Compact(ctx context.Context, cfg *config.Config, route provider.
 
 // Has Codex shorten the thread and waits until it did: what it says of it as it goes, and a sentence of what came of it
 func (p *pass) compact(ctx context.Context) (string, error) {
-	inner := &pass{t: p.t, prog: p.prog, cfg: p.cfg, route: p.route, request: p.request, fn: p.fn, model: p.model, names: p.names,
+	inner := &pass{t: p.t, prog: p.prog, cfg: p.cfg, route: p.route, request: p.request, fn: p.fn, model: p.model, efforts: p.efforts, names: p.names,
 		started: map[string]*sessionsv1.ToolCall{}, output: map[string]*progressed{}, compacting: true}
 	t := p.t
 	t.mu.Lock()

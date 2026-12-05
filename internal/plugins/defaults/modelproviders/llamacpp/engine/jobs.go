@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -15,9 +16,7 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/packages"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/llamacpp/catalog"
 	llamacppconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/llamacpp/config"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/llamacpp/gguf"
 	"github.com/nickheyer/icebath/v2/internal/provider"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
@@ -56,7 +55,7 @@ const diskMargin = int64(1) << 30
 // One job of this process, as the screens show it
 type Job struct {
 	ID, Kind, Title string
-	// Model it is for, on disk or of the catalog by its id. Empty for an engine's install and a download of files of Hugging Face
+	// Model is the model it is for, on disk by its id or on Hugging Face by its repository. It is empty for an engine's install.
 	Model string
 	// What it does now, and more of it
 	Phase, Detail string
@@ -256,9 +255,9 @@ func (e *Engine) InstallNow(ctx context.Context, cfg *config.Config) (string, er
 	return fmt.Sprintf("Installed the %s engine of llama.cpp, build %s.", pick.Backend.Title, pick.Version), nil
 }
 
-// What a download brings: a model of the catalog by its id, or files of a build of a Hugging Face repository
+// Wanted is what a download brings: files of a build of a Hugging Face repository, or with no paths the build of the repository that
+// fits this computer best.
 type Wanted struct {
-	Entry string
 	Repo  string
 	Paths []string
 }
@@ -270,88 +269,163 @@ type row struct {
 	optional          bool
 }
 
-// Files a download fetches and the model it brings, each with the sha256 Hugging Face keeps of it and the size the catalog gives it
+// rowOf returns the row that fetches a file of a repository to the destination.
+func rowOf(repo, revision string, f HubFile, dest string, optional bool) row {
+	return row{url: resolve(repo, revision, f.Path), dest: dest, sha256: f.SHA256, size: f.Size, optional: optional}
+}
+
+// wantedBuild returns the build of a study a download brings: the one with the paths asked for, otherwise the one that fits this computer
+// best.
+func (e *Engine) wantedBuild(ctx context.Context, cfg *config.Config, s *Study, paths []string) (remoteFile, error) {
+	if len(paths) > 0 {
+		wanted := slices.Sorted(slices.Values(paths))
+		for _, f := range s.Builds {
+			if slices.Equal(slices.Sorted(slices.Values(f.Paths)), wanted) {
+				return f, nil
+			}
+		}
+		for _, p := range wanted {
+			if _, ok := s.Files[p]; !ok || !strings.EqualFold(path.Ext(p), ".gguf") {
+				return remoteFile{}, fmt.Errorf("%s has no model file %s.", s.Repo, p)
+			}
+		}
+		f := remoteFile{Repo: s.Repo, Revision: s.Revision, Paths: wanted}
+		for _, p := range wanted {
+			f.Digests, f.Size = append(f.Digests, s.Files[p].SHA256), f.Size+s.Files[p].Size
+		}
+		return f, nil
+	}
+	if len(s.Builds) == 0 {
+		return remoteFile{}, fmt.Errorf("%s has no model file llama.cpp runs.", s.Repo)
+	}
+	b := e.Budget(true)
+	network, known := e.networkSketch(ctx, cfg, s, b)
+	o := Offer{Repo: Repo{ID: s.Repo}, Builds: s.Builds, Projector: s.Projector()}
+	if known {
+		o.Sketch = &network
+	}
+	c, _ := e.choose(o, readHeaders(cfg).Sketches, b, e.Architectures(), e.specs()["draft-mtp"])
+	if c.plan.Decision == nil {
+		return remoteFile{}, fmt.Errorf("%s needs more memory than this computer has, even in its smallest build.", s.Repo)
+	}
+	return c.build, nil
+}
+
+// draftFor returns a draft model for the build from Hugging Face: a model file of another network, smaller than the build, in the build's
+// own repository or in one that names the model's base as its base, whose vocabulary the headers show is the build's own. ok is false
+// when the hub states no such file.
+func (e *Engine) draftFor(ctx context.Context, cfg *config.Config, s *Study, model Sketch) (remoteFile, bool) {
+	if model.Vocab == "" {
+		return remoteFile{}, false
+	}
+	c, _ := e.card(ctx, cfg, s.Repo)
+	bases := slices.Clone(c.Base)
+	for _, repo := range model.Repos {
+		if !slices.Contains(bases, repo) {
+			bases = append(bases, repo)
+		}
+	}
+	studies := []*Study{s}
+	for i, repo := range related(ctx, cfg, s.Repo, bases) {
+		if i >= 6 {
+			break
+		}
+		if other, err := e.study(ctx, cfg, repo); err == nil {
+			studies = append(studies, other)
+		}
+	}
+	var candidates []remoteFile
+	for _, study := range studies {
+		groups := map[string][]remoteFile{}
+		var order []string
+		for _, f := range append(slices.Clone(study.Builds), study.Others...) {
+			if f.Head.Projector || f.Head.Network == "" || f.Head.Network == model.Head.Network || f.Size >= model.Size {
+				continue
+			}
+			if _, seen := groups[f.Head.Network]; !seen {
+				order = append(order, f.Head.Network)
+			}
+			groups[f.Head.Network] = append(groups[f.Head.Network], f)
+		}
+		for _, network := range order {
+			candidates = append(candidates, draftBuild(groups[network], model.Size))
+		}
+	}
+	for i, f := range candidates {
+		if i >= 6 {
+			break
+		}
+		if sk, err := e.sketch(ctx, cfg, f); err == nil && sk.Vocab == model.Vocab {
+			return f, true
+		}
+	}
+	return remoteFile{}, false
+}
+
+// draftBuild returns the build of a draft network to fetch: the largest at most an eighth of the model's size, otherwise the smallest.
+func draftBuild(builds []remoteFile, model int64) remoteFile {
+	var best *remoteFile
+	for i := range builds {
+		f := &builds[i]
+		if f.Size <= model/8 && (best == nil || f.Size > best.Size) {
+			best = f
+		}
+	}
+	if best != nil {
+		return *best
+	}
+	return slices.MinFunc(builds, func(x, y remoteFile) int { return cmp.Compare(x.Size, y.Size) })
+}
+
+// rows returns the files a download fetches and the model it brings, each with the sha256 and size Hugging Face lists: the build's parts,
+// the repository's projector of images, and a draft model the hub relates to it, which is optional. A build whose architecture the engine
+// in use refused is refused with the update path.
 func (e *Engine) rows(ctx context.Context, cfg *config.Config, wanted Wanted) ([]row, Downloaded, string, error) {
-	if wanted.Entry != "" {
-		entry, ok := e.Catalog().Entry(wanted.Entry)
-		if !ok {
-			return nil, Downloaded{}, "", fmt.Errorf("The catalog of local models has no model %s.", wanted.Entry)
-		}
-		if build := e.build(); build > 0 && !runs(build, entry.MinEngine) {
-			return nil, Downloaded{}, "", fmt.Errorf("%s needs llama.cpp %s or newer. Update the engine in /programs first.", entry.Name,
-				entry.MinEngine)
-		}
-		variant, _, fits := choose(entry, e.Budget(true))
-		if !fits {
-			return nil, Downloaded{}, "", fmt.Errorf("%s needs more memory than this computer has.", entry.Name)
-		}
-		var rows []row
-		record := Downloaded{Entry: entry.ID, Quant: variant.Quant, Repo: entry.Repo, At: time.Now()}
-		add := func(f catalog.File, dir string, optional bool) error {
-			files, err := e.tree(ctx, cfg, entry.RepoOf(f), f.At())
-			if err != nil {
-				return err
-			}
-			found, ok := files[f.Path]
-			switch {
-			case !ok:
-				return fmt.Errorf("Hugging Face has no file %s in %s, which the catalog names. The catalog may be out of date.", f.Path,
-					entry.RepoOf(f))
-			case found.Size != f.Size:
-				return fmt.Errorf("On Hugging Face %s is %s, but the catalog lists %s. The catalog may be out of date.", f.Path,
-					Size(found.Size), Size(f.Size))
-			}
-			r := row{url: resolve(entry.RepoOf(f), f.At(), f.Path), dest: filepath.Join(dir, f.Name()), sha256: found.SHA256, size: f.Size,
-				optional: optional}
-			rows = append(rows, r)
-			record.Files = append(record.Files, Fetched{Path: r.dest, Size: r.size, SHA256: r.sha256})
-			return nil
-		}
-		for _, f := range variant.Files {
-			if err := add(f, e.ModelsDir(), false); err != nil {
-				return nil, Downloaded{}, "", err
-			}
-		}
-		for _, f := range []*catalog.File{entry.Projector, entry.MTPHead} {
-			if f != nil {
-				if err := add(*f, e.AssetsDir(), false); err != nil {
-					return nil, Downloaded{}, "", err
-				}
-			}
-		}
-		if entry.Draft != nil {
-			if err := add(*entry.Draft, e.AssetsDir(), true); err != nil {
-				log.Warn().Err(err).Str("model", entry.ID).Msg("The draft of a local model is left out of its download")
-			}
-		}
-		return rows, record, variant.Model(), nil
+	if wanted.Repo == "" {
+		return nil, Downloaded{}, "", errors.New("Give a Hugging Face repository to download. Add one build's files to pick that build.")
 	}
-	if wanted.Repo == "" || len(wanted.Paths) == 0 {
-		return nil, Downloaded{}, "", errors.New("Name a model of the catalog, or a repository of Hugging Face with the files of one of its builds.")
-	}
-	files, err := e.tree(ctx, cfg, wanted.Repo, "main")
+	s, err := e.study(ctx, cfg, wanted.Repo)
 	if err != nil {
 		return nil, Downloaded{}, "", err
 	}
-	paths := slices.Sorted(slices.Values(wanted.Paths))
-	model := gguf.ModelOf(paths[0])
-	record := Downloaded{Repo: wanted.Repo, Quant: quantOf(paths[0]), At: time.Now()}
+	build, err := e.wantedBuild(ctx, cfg, s, wanted.Paths)
+	if err != nil {
+		return nil, Downloaded{}, "", err
+	}
+	model := build.Model()
+	sketch, err := e.sketch(ctx, cfg, build)
+	if err != nil {
+		return nil, Downloaded{}, "", err
+	}
+	if needs := e.Architectures()[sketch.Head.Architecture].Needs(e.build()); needs != "" {
+		return nil, Downloaded{}, "", fmt.Errorf("%s needs llama.cpp %s or newer for its %s architecture. Update the engine in Programs first.",
+			wanted.Repo, needs, sketch.Head.Architecture)
+	}
+	c, _ := e.card(ctx, cfg, wanted.Repo)
+	record := Downloaded{Repo: wanted.Repo, Quant: cmp.Or(build.Head.Quant, sketch.Head.Quant), Revision: c.SHA, At: time.Now()}
 	var rows []row
-	for _, p := range paths {
-		found, ok := files[p]
-		if !ok || !strings.EqualFold(path.Ext(p), ".gguf") {
-			return nil, Downloaded{}, "", fmt.Errorf("%s has no model file %s.", wanted.Repo, p)
-		}
-		r := row{url: resolve(wanted.Repo, "main", p), dest: filepath.Join(e.ModelsDir(), path.Base(p)), sha256: found.SHA256, size: found.Size}
+	add := func(r row) {
 		rows = append(rows, r)
 		record.Files = append(record.Files, Fetched{Path: r.dest, Size: r.size, SHA256: r.sha256})
 	}
-	if projector := projectorOf(files); projector != "" {
-		found := files[projector]
-		r := row{url: resolve(wanted.Repo, "main", projector), dest: filepath.Join(e.AssetsDir(), "mmproj-"+model+".gguf"), sha256: found.SHA256,
-			size: found.Size}
-		rows = append(rows, r)
-		record.Files = append(record.Files, Fetched{Path: r.dest, Size: r.size, SHA256: r.sha256})
+	for _, p := range build.Paths {
+		add(rowOf(wanted.Repo, s.Revision, s.Files[p], filepath.Join(e.ModelsDir(), path.Base(p)), false))
+	}
+	if projector := s.Projector(); projector != nil {
+		record.Projector = projectorPath(e.AssetsDir(), model)
+		add(rowOf(wanted.Repo, s.Revision, s.Files[projector.Paths[0]], record.Projector, false))
+	}
+	if draft, ok := e.draftFor(ctx, cfg, s, sketch); ok && len(draft.Paths) == 1 {
+		files, err := e.tree(ctx, cfg, draft.Repo, draft.Revision)
+		if f, listed := files[draft.Paths[0]]; err == nil && listed {
+			record.Draft, record.DraftRepo = draftPath(e.AssetsDir(), model), draft.Repo
+			add(rowOf(draft.Repo, draft.Revision, f, record.Draft, true))
+		}
+	}
+	for _, repo := range append(slices.Clone(c.Base), sketch.Repos...) {
+		if record.Sampling = generation(ctx, cfg, repo); len(record.Sampling) > 0 {
+			break
+		}
 	}
 	return rows, record, model, nil
 }
@@ -432,6 +506,14 @@ func (e *Engine) download(ctx context.Context, cfg *config.Config, wanted Wanted
 	if err := e.fetch(ctx, cfg, rows, step); err != nil {
 		return "", err
 	}
+	for _, r := range rows {
+		if r.optional && !there(r) {
+			record.Files = slices.DeleteFunc(record.Files, func(f Fetched) bool { return f.Path == r.dest })
+			if record.Draft == r.dest {
+				record.Draft, record.DraftRepo = "", ""
+			}
+		}
+	}
 	if err := e.keepDownload(model, &record); err != nil {
 		log.Warn().Err(err).Msg("A local model download's record could not be saved")
 	}
@@ -445,15 +527,9 @@ func (e *Engine) download(ctx context.Context, cfg *config.Config, wanted Wanted
 	return model, nil
 }
 
-// Starts a download of a model
+// Download starts a download of a model from Hugging Face.
 func (e *Engine) Download(cfg *config.Config, wanted Wanted) Job {
-	title := wanted.Entry
-	if entry, ok := e.Catalog().Entry(wanted.Entry); ok {
-		title = entry.Name
-	} else if wanted.Repo != "" {
-		title = wanted.Repo
-	}
-	return e.start(Download, title, wanted.Entry, func(ctx context.Context, step func(func(*Job))) error {
+	return e.start(Download, wanted.Repo, wanted.Repo, func(ctx context.Context, step func(func(*Job))) error {
 		model, err := e.download(ctx, cfg, wanted, step)
 		if err == nil {
 			step(func(j *Job) {
@@ -464,15 +540,12 @@ func (e *Engine) Download(cfg *config.Config, wanted Wanted) Job {
 	})
 }
 
-// Makes a model the one of new sessions of the profile: the engine installed and the model downloaded where they are missing, the server let
-// start by itself, a provider of the local models added to the profile where it has none, the model set for new sessions, the server started
-// and the model loaded. The model is one on disk by its id, or one of the catalog by its id
+// Use makes a model the one of new sessions of the profile: the engine installed and the model downloaded where they are missing, the
+// server allowed to start automatically, a provider of the local models added to the profile where it has none, the model set for new
+// sessions, the server started and the model loaded. The model is one on disk by its id, or a Hugging Face repository, whose build that
+// fits this computer is downloaded.
 func (e *Engine) Use(cfg *config.Config, model string) Job {
-	title := model
-	if entry, ok := e.Catalog().Entry(model); ok {
-		title = entry.Name
-	}
-	return e.start(Use, title, model, func(ctx context.Context, step func(func(*Job))) error {
+	return e.start(Use, model, model, func(ctx context.Context, step func(func(*Job))) error {
 		if _, ok := e.Pick(); !ok {
 			if _, err := e.installEngine(ctx, cfg, step); err != nil {
 				return err
@@ -480,10 +553,11 @@ func (e *Engine) Use(cfg *config.Config, model string) Job {
 		}
 		id := model
 		if _, ok := e.Model(model); !ok {
-			if _, known := e.Catalog().Entry(model); !known {
-				return fmt.Errorf("There is no local model %s on this computer or in the catalog.", model)
+			if !strings.Contains(model, "/") {
+				return fmt.Errorf("There is no local model %s on this computer. Give a model from /local models, or a Hugging Face repository "+
+					"from /local catalog.", model)
 			}
-			downloaded, err := e.download(ctx, cfg, Wanted{Entry: model}, step)
+			downloaded, err := e.download(ctx, cfg, Wanted{Repo: model}, step)
 			if err != nil {
 				return err
 			}

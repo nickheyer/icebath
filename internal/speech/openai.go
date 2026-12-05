@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -26,7 +27,7 @@ import (
 // Address of OpenAI's API, where an audio client goes when given none
 const OpenAIBase = "https://api.openai.com/v1"
 
-// Audio endpoints of OpenAI and the services that copy them, such as Groq and DeepInfra, tried again as OpenAI's SDK tries
+// Audio endpoints of OpenAI and the services that copy them, tried again as OpenAI's SDK tries
 type OpenAI struct {
 	Key     string
 	BaseURL string
@@ -255,7 +256,7 @@ type ReplyError struct{ Message string }
 
 func (e *ReplyError) Error() string { return e.Message }
 
-// Text some services wrap a transcript in, such as Qwen's ASR
+// Text that some services wrap a transcript in: a language line and the transcript inside asr_text tags
 var asrText = regexp2.MustCompile(`^\s*language\s+[\w.-]+(?:\s*<audio_language>[^<]*</audio_language>)?\s*<asr_text>\s*(?<text>.*)`,
 	regexp2.IgnoreCase|regexp2.Singleline|regexp2.Unicode)
 
@@ -283,29 +284,49 @@ func TranscriptOf(reply any) (string, error) {
 	return text, nil
 }
 
-// Transcribes through an OpenAI style transcriptions API with the language and prompt hinted. A file the API refuses as unsupported,
-// corrupted or invalid, or that a failing service could not take, is sent once more transcoded to compact m4a
-func (j *Job) OpenAITranscribe(ctx context.Context, r Recognizer, client OpenAI, path, model string, hints Hints, label string) Transcript {
+// Transcribes through an OpenAI style transcriptions API with the language and prompt hinted. The request asks for the reply with segment
+// scores, so silence the model wrote words for is left out, and takes the shape the service's refusals taught for the model: a refused
+// reply format or language field is changed the way the refusal says, tried once more and remembered. A refusal that lists the models the
+// service accepts keeps them as the models list. A file the API refuses as unsupported, corrupted or invalid, or that a failing service
+// could not take, is sent once more transcoded to compact m4a
+func (j *Job) OpenAITranscribe(ctx context.Context, r Recognizer, client OpenAI, path, model string, hints Hints, label string, models List) Transcript {
 	create := func(file string) (any, error) {
-		format := "json"
-		if model == "whisper-1" {
-			format = "text"
+		learned := j.Learned(r.Name, model)
+		format, formatRefused := learned.Refused["response_format"]
+		if !formatRefused {
+			format = "verbose_json"
 		}
-		fields := [][2]string{{"model", model}, {"response_format", format}}
+		var fields [][2]string
+		if model != "" {
+			fields = append(fields, [2]string{"model", model})
+		}
+		if format != "" {
+			fields = append(fields, [2]string{"response_format", format})
+		}
 		if hints.Language != "" {
-			name := "language"
-			if model == "gpt-transcribe" {
-				name = "languages[]"
-			}
+			name := cmp.Or(learned.Refused["language"], "language")
 			fields = append(fields, [2]string{name, hints.Language})
-			log.Debug().Msgf("Using language hint '%s' for OpenAI STT", hints.Language)
+			log.Debug().Msgf("Using language hint '%s' for %s STT", hints.Language, label)
 		}
-		if hints.Prompt != "" {
-			fields = append(fields, [2]string{"prompt", hints.Prompt})
+		if prompt := []rune(hints.Prompt); len(prompt) > 0 {
+			if learned.Prompt > 0 && len(prompt) > learned.Prompt {
+				prompt = prompt[len(prompt)-learned.Prompt:]
+			}
+			fields = append(fields, [2]string{"prompt", string(prompt)})
 		}
 		return client.Transcription(ctx, file, fields)
 	}
-	reply, err := create(path)
+	send := func(file string) (any, error) {
+		reply, err := create(file)
+		for range 2 {
+			if err == nil || !j.reshaped(r, model, hints, err, models) {
+				break
+			}
+			reply, err = create(file)
+		}
+		return reply, err
+	}
+	reply, err := send(path)
 	if refused, ok := errors.AsType[*APIError](err); ok {
 		failing := refused.Status >= 500
 		lower := strings.ToLower(refused.Error())
@@ -322,12 +343,20 @@ func (j *Job) OpenAITranscribe(ctx context.Context, r Recognizer, client OpenAI,
 			case why == "":
 				log.Info().
 					Msgf("Retrying %s STT after transcoding %s to m4a (API rejected the original container)", label, filepath.Base(path))
-				reply, err = create(converted)
+				reply, err = send(converted)
 			}
 		}
 	}
 	if err != nil {
 		return r.OpenAIFailure(err, path, label)
+	}
+	if text, filtered, scored := Scored(reply); scored {
+		if filtered {
+			log.Info().Msgf("%s marked every segment of %s as silence", label, filepath.Base(path))
+			return Transcript{Success: true, Filtered: true, Provider: label}
+		}
+		Transcribed(path, label, model, text)
+		return Transcript{Success: true, Text: text, Provider: label}
 	}
 	text, err := TranscriptOf(reply)
 	if err != nil {
@@ -335,6 +364,82 @@ func (j *Job) OpenAITranscribe(ctx context.Context, r Recognizer, client OpenAI,
 	}
 	Transcribed(path, label, model, text)
 	return Transcript{Success: true, Text: text, Provider: label}
+}
+
+// reshaped reads a refusal of a transcription request and records how the next request is shaped for the model: the reply format or the
+// language field the service takes, the part of a prompt it reads, the upload caps it states, and the models it lists as accepted. It
+// reports whether the request should be sent again now.
+func (j *Job) reshaped(r Recognizer, model string, hints Hints, err error, models List) bool {
+	refusal, ok := Refusal(err)
+	if !ok || refusal.Status < 400 || refusal.Status >= 500 {
+		return false
+	}
+	learned := j.Learned(r.Name, model)
+	switch {
+	case refusal.Names("model") && len(refusal.Accepted) > 0 && models.Service != "":
+		j.Taught(models, KindTranscription, refusal.Accepted)
+		return false
+	case refusal.Names("response_format"):
+		if _, done := learned.Refused["response_format"]; done && learned.Refused["response_format"] == "" {
+			return false
+		}
+		format := ""
+		for _, accepted := range refusal.Accepted {
+			if accepted == "json" || accepted == "verbose_json" {
+				format = accepted
+				break
+			}
+		}
+		j.Learn(r.Name, model, func(learned *Row) { refuse(learned, "response_format", format) })
+		return true
+	case hints.Language != "" && (refusal.Names("language") || refusal.Names("languages") || refusal.Names("languages[]")):
+		sent := cmp.Or(learned.Refused["language"], "language")
+		next := ""
+		for _, accepted := range append(slices.Clone(refusal.Accepted), refusal.Field) {
+			if strings.HasPrefix(accepted, "language") && accepted != sent {
+				next = accepted
+				break
+			}
+		}
+		if next == "" {
+			next = map[bool]string{true: "languages[]", false: "language"}[sent == "language"]
+		}
+		if next == "languages" {
+			next = "languages[]"
+		}
+		if next == sent {
+			return false
+		}
+		j.Learn(r.Name, model, func(learned *Row) { refuse(learned, "language", next) })
+		return true
+	case hints.Prompt != "" && refusal.Names("prompt") && refusal.Ceiling > 0:
+		most, isChars := refusal.Characters()
+		if tokens, isTokens := refusal.Tokens(); isTokens {
+			most, isChars = tokens*charsPerToken, true
+		}
+		if !isChars || learned.Prompt == most {
+			return false
+		}
+		j.Learn(r.Name, model, func(learned *Row) { learned.Prompt = most })
+		return true
+	}
+	if seconds, isTime := refusal.Seconds(); isTime && learned.Seconds != seconds {
+		j.Learn(r.Name, model, func(learned *Row) { learned.Seconds = seconds })
+	} else if size, isSize := refusal.Bytes(); isSize && learned.Bytes != size {
+		j.Learn(r.Name, model, func(learned *Row) { learned.Bytes = size })
+	}
+	return false
+}
+
+// charsPerToken is the characters one token of a prompt is counted as, when a refusal states a prompt cap in tokens.
+const charsPerToken = 4
+
+// refuse records that the service refused a request field for the model, and the value or the field name to send in its place.
+func refuse(learned *Row, field, remedy string) {
+	if learned.Refused == nil {
+		learned.Refused = map[string]string{}
+	}
+	learned.Refused[field] = remedy
 }
 
 // Transcript of a failed call to an OpenAI style transcription API: the file's permission, the reply's own message, the connection, the

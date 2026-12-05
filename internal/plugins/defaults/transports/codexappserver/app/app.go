@@ -227,7 +227,7 @@ func (p *page) acts() []*act {
 	}
 	out := []*act{
 		{"Sign in", "Opens the ChatGPT sign-in for Codex in a browser on this computer.", "sign in", func(*cards.List) tea.Cmd { return p.signIn(false) }},
-		{"Sign in by code", "Gives a code to type at a page you open on any device, for a computer with no browser.", "sign in",
+		{"Sign in by code", "Use a code to sign in from a browser on another device.", "sign in",
 			func(*cards.List) tea.Cmd { return p.signIn(true) }},
 	}
 	if p.account.GetSigned() {
@@ -303,25 +303,25 @@ func (p *page) detail(r row) []string {
 			}
 			lines = append(lines, where)
 		}
-		lines = append(lines, render.Dim("Codex "+p.status.GetLeast()+" or later. Install puts in the release icebath was made with.", t),
+		lines = append(lines, render.Dim("Requires Codex "+p.status.GetLeast()+" or later. Choose Install to get the version icebath was built with.", t),
 			render.Dim("Codex keeps its threads in "+p.status.GetFolder()+".", t))
 		return lines
 	case r.provider != nil:
 		if r.provider.GetOn() {
-			return []string{"Codex does " + r.provider.GetTitle() + "'s work in every session in the profile.",
-				render.Dim("Turning it off has icebath's own agent do it again from the next message.", t)}
+			return []string{"Codex handles " + r.provider.GetTitle() + " in all sessions for this profile.",
+				render.Dim("Turn this off to switch back to the icebath agent on the next message.", t)}
 		}
-		return []string{"icebath's own agent does " + r.provider.GetTitle() + "'s work.",
-			render.Dim("Turning it on has Codex do it from the next message, reaching the model over the OpenAI responses API.", t)}
+		return []string{"The icebath agent handles " + r.provider.GetTitle() + ".",
+			render.Dim("Turn this on to use Codex from the next message. Codex connects to the model through the OpenAI Responses API.", t)}
 	case r.account:
 		return p.accountLines()
 	case r.act != nil:
 		return []string{r.act.about}
 	case r.live:
 		return []string{"The Codex app servers running for the profile's sessions, one for each session.",
-			render.Dim("A server that stays idle for as long as Idle stop says shuts down automatically.", t)}
+			render.Dim("Idle stop sets how long an inactive server waits before shutting down.", t)}
 	case r.extras:
-		return []string{"The plugins and MCP servers that Codex itself provides, from Codex's own list."}
+		return []string{"Plugins and MCP servers available through Codex."}
 	case r.setting != nil:
 		return p.options.Detail(r.setting)
 	}
@@ -333,7 +333,7 @@ func (p *page) accountLines() []string {
 	t := p.kit.Env.Theme
 	switch {
 	case p.account == nil:
-		return []string{"Codex's own sign-in, which it keeps in its folder."}
+		return []string{"Codex stores its sign-in details in its own folder."}
 	case !p.account.GetSigned():
 		return []string{"Codex is not signed in, so sessions on the Codex app can't run.", render.Dim("Sign in below.", t)}
 	}
@@ -440,9 +440,9 @@ func (p *page) signIn(device bool) tea.Cmd {
 	return tui.Call(p.hub, func() (*codexappserverv1.SignInResponse, error) {
 		return p.service.SignIn(p.kit.Env.Ctx, &codexappserverv1.SignInRequest{Profile: p.profile, Device: device})
 	}, func(started *codexappserverv1.SignInResponse) tea.Cmd {
-		told := "Open " + started.GetUrl() + " in a browser on this computer, copied for you. Refresh once you signed in."
+		told := "Open the copied link on this computer: " + started.GetUrl() + ". After signing in, refresh this screen."
 		if code := started.GetCode(); code != "" {
-			told = "Open " + started.GetUrl() + ", copied for you, and type " + code + " there. Refresh once you signed in."
+			told = "Open the copied link on any device: " + started.GetUrl() + " and enter the code " + code + ". After signing in, refresh this screen."
 		}
 		return tea.Batch(clip.Copy(started.GetUrl()), p.hub.Done(told))
 	})
@@ -500,7 +500,7 @@ func (p *page) servers() tea.Cmd {
 			}
 			return lines
 		},
-		Empty: func() string { return "No app servers yet." },
+		Empty: func() string { return "No Codex app servers are running for this profile." },
 	})
 	list.ToggleDetail()
 	return p.hub.Push(list)
@@ -508,7 +508,7 @@ func (p *page) servers() tea.Cmd {
 
 // Lists Codex's own plugins and MCP servers, read from Codex
 func (p *page) extras() tea.Cmd {
-	p.hub.Busy("Asking Codex what it brings...")
+	p.hub.Busy("Loading Codex plugins and MCP servers...")
 	return tui.Call(p.hub, func() (*codexappserverv1.ExtrasResponse, error) {
 		return p.service.Extras(p.kit.Env.Ctx, &codexappserverv1.ExtrasRequest{Profile: p.profile})
 	}, func(extras *codexappserverv1.ExtrasResponse) tea.Cmd {

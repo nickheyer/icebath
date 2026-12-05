@@ -22,9 +22,3 @@ const (
 )
 
 const Name = "openrouter"
-
-// Default models of images and of videos.
-const (
-	DefaultImageModel = "openai/gpt-5.4-image-2"
-	DefaultVideoModel = "minimax/hailuo-3-max"
-)

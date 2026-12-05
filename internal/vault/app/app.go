@@ -41,8 +41,8 @@ var (
 	kinds    = map[string]string{"login": "account", "payment": "card", "address": "address"}
 	titles   = map[string]string{"login": "Account", "payment": "Card", "address": "Address"}
 	headings = map[string]string{"login": "Accounts", "payment": "Cards", "address": "Addresses"}
-	purposes = map[string]string{"login": "A name and a password the agent may sign in with on a site", "payment": "A card the agent may pay with on a site",
-		"address": "An address the agent may type into the forms of a site"}
+	purposes = map[string]string{"login": "Sign in to a site with a saved username and password", "payment": "Fill in card details at checkout",
+		"address": "Fill in an address on a web form"}
 )
 
 const managersHeading = "Password managers"
@@ -61,7 +61,7 @@ func (screens) Screens(conn *connect.Client) []tui.Screen {
 		Group: tui.GroupSecrets,
 		Order: 20,
 		Title: "Autofill vault",
-		Short: "Manage accounts and cards for agent autofill",
+		Short: "Manage accounts, cards and addresses for autofill",
 		Slash: []string{"vault"},
 		Usage: "[@profile] [password manager, key or words to search]",
 		Area:  vaultconfig.Key,
@@ -120,7 +120,7 @@ func (p *page) open(target string) tea.Cmd {
 		Context: cards.HubContext,
 		Primary: "hub.use",
 		Intro: func() []string {
-			return []string{"Accounts and cards the agent may fill into web pages. It never sees them."}
+			return []string{"The agent can fill web forms with saved accounts, cards and addresses without seeing your passwords or card numbers."}
 		},
 		Columns: configapp.Columns,
 		Rows: func() [][]string {
@@ -285,7 +285,7 @@ func keyWords(key *vaultv1.Key) string {
 	case "keychain":
 		return "In the keychain"
 	}
-	return "Not made yet"
+	return "Not created yet"
 }
 
 // Lines under the rows about the row in hand
@@ -296,20 +296,20 @@ func (p *page) detail(r row) []string {
 		item := r.item
 		lines := []string{withArticle(kinds[item.GetKind()]) + " the agent may fill in on " + item.GetOrigin() + "."}
 		if item.GetOtp() {
-			lines = append(lines, "It fills the authenticator code too.")
+			lines = append(lines, "Autofill can also enter the authenticator code.")
 		}
 		if !item.GetLocal() {
-			lines = append(lines, render.Dim("Kept in "+item.GetSource()+". It is changed there.", t))
+			lines = append(lines, render.Dim("Edit this item in "+item.GetSource()+".", t))
 		}
 		return lines
 	case r.add:
-		return []string{"Save an account, a card or an address the agent may fill in."}
+		return []string{"Save an account, card or address for autofill."}
 	case r.source != nil:
-		return []string{"The accounts kept in " + r.source.GetDisplayName() + ", which the agent may fill in while it is in use."}
+		return []string{"Manage autofill for accounts saved in " + r.source.GetDisplayName() + "."}
 	case r.lock:
-		return []string{"Forget every unlock, so the agent asks you again when it needs to sign in."}
+		return []string{"Lock all password managers. The agent will ask you to unlock them when needed."}
 	}
-	return []string{"The key that encrypts what this vault keeps."}
+	return []string{"Choose where to store the key that encrypts this vault."}
 }
 
 func (p *page) hints(r row) []wm.Hint {
@@ -392,7 +392,7 @@ func (p *page) load(then func() tea.Cmd) tea.Cmd {
 
 // Reads the vault and the option rows again at the user's asking, the hub saying so until the vault answers
 func (p *page) again() tea.Cmd {
-	p.note = p.hub.Busy("Reading the vault again...")
+	p.note = p.hub.Busy("Refreshing the vault...")
 	cmd := p.load(nil)
 	p.told = p.asked
 	return tea.Batch(cmd, p.options.Load(nil))

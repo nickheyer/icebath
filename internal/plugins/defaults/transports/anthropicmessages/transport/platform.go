@@ -18,7 +18,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/transport"
 )
 
-// Where a Messages request is served: Anthropic's API or an endpoint speaking it, Claude on Bedrock, or Claude on Vertex AI
+// Where a Messages request is served: Anthropic's API or an endpoint speaking it, Bedrock's runtime, or Vertex AI
 const (
 	direct    = "direct"
 	onBedrock = "bedrock"
@@ -223,5 +223,5 @@ func streamless(err error, where string) bool {
 		return true
 	}
 	return where == onBedrock && strings.Contains(text, "invokemodelwithresponsestream") &&
-		provider.Contains(text, "accessdeniedexception", "unauthorizedexception", "not authorized", "accessdenied")
+		anyIn(text, "accessdeniedexception", "unauthorizedexception", "not authorized", "accessdenied")
 }

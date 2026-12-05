@@ -42,7 +42,7 @@ func (s *storage) exportFlow() tea.Cmd {
 	}
 	fields := []cards.Field{
 		{ID: "format", Label: "Format", Kind: cards.FieldChoice, Value: export.FormatMD, Choices: formats},
-		{ID: "session", Label: "Session", Help: "One session by its title or id."},
+		{ID: "session", Label: "Session", Help: "Enter a session title or ID to export just that session."},
 	}
 	fields = append(fields, conditions("")...)
 	fields = append(fields,
@@ -50,20 +50,20 @@ func (s *storage) exportFlow() tea.Cmd {
 			Help: "A folder for the files, or a file path for a JSONL export, a web page or a single session."},
 		cards.Field{ID: "redact", Label: "Redact", Kind: cards.FieldBool, Value: "true", Help: "Hide API keys, tokens and passwords in the files."},
 		cards.Field{ID: "preview", Label: "Preview", Kind: cards.FieldBool, Value: "false", More: true,
-			Help: "List the sessions it would save, writing nothing."},
+			Help: "List matching sessions without exporting them."},
 		cards.Field{ID: "prompts", Label: "Prompts", Kind: cards.FieldBool, Value: "false", More: true,
 			Help: "Save only what you wrote, as Markdown or JSONL."},
 		cards.Field{ID: "lineage", Label: "Lineage", Kind: cards.FieldBool, Value: "false", More: true,
-			Help: "Put the sessions each one continues into its Markdown, Quarto or trajectory file."},
+			Help: "Include earlier sessions in the same conversation when exporting to Markdown, Quarto or trajectory format."},
 		cards.Field{ID: "force", Label: "Replace", Kind: cards.FieldBool, Value: "false", More: true,
-			Help: "Write over a Markdown or Quarto file that is there already."},
+			Help: "Overwrite existing Markdown or Quarto files."},
 		cards.Field{ID: "delete", Label: "Delete", Kind: cards.FieldBool, Value: "false", More: true,
-			Help: "Delete the one session named once its Markdown or Quarto file checks out."},
+			Help: "Delete the selected session after verifying its Markdown or Quarto export."},
 		cards.Field{ID: "upload", Label: "Upload", Kind: cards.FieldBool, Value: "false", More: true,
-			Help: "As a trace or a trajectory, send the session named, otherwise the newest that matches, to your Hugging Face dataset instead " +
-				"of a file."},
+			Help: "Upload a trace or trajectory to your Hugging Face dataset instead of saving a file. If you leave Session empty, " +
+				"the newest matching session is uploaded."},
 		cards.Field{ID: "public", Label: "Public", Kind: cards.FieldBool, Value: "false", More: true,
-			Help: "Make that Hugging Face dataset public. It is private otherwise."})
+			Help: "Make the Hugging Face dataset public. The default is private."})
 	f := s.kit.Flow(s.hub, "Export")
 	return f.Ask("", fields, "Export", func(values map[string]string) tea.Cmd {
 		request := &sessionsv1.SaveRequest{Format: values["format"], Session: strings.TrimSpace(values["session"]), Profile: s.profile,
@@ -76,11 +76,11 @@ func (s *storage) exportFlow() tea.Cmd {
 		case strings.TrimSpace(values["output"]) == "-":
 			return s.hub.Fail("Output must be a folder or a file. Leave it empty to use the exports folder.")
 		case request.GetUpload() && request.GetFormat() != export.FormatTrace && request.GetFormat() != export.FormatTrajectory:
-			return s.hub.Fail("Only a trace or a trajectory goes to Hugging Face. Pick Trace or Trajectory as the format.")
+			return s.hub.Fail("Choose Trace or Trajectory to upload to Hugging Face.")
 		case request.GetPrompts() && request.GetFormat() != export.FormatMD && request.GetFormat() != export.FormatJSONL:
-			return s.hub.Fail("Only Markdown and JSONL can hold just your messages.")
+			return s.hub.Fail("Choose Markdown or JSONL to export only your messages.")
 		case request.GetDeleteAfter() && (!page || request.GetSession() == ""):
-			return s.hub.Fail("Delete works with one session named and saved as Markdown or Quarto.")
+			return s.hub.Fail("To delete after export, enter one session title or ID and choose Markdown or Quarto.")
 		}
 		filter, narrowed, err := s.filtered(values)
 		if err != nil {
@@ -117,7 +117,7 @@ func (s *storage) withToken(f *tui.Flow, request *sessionsv1.SaveRequest) tea.Cm
 		if found {
 			return tea.Batch(f.End(), s.export(request))
 		}
-		return f.Ask("Make a token that may write at https://huggingface.co/settings/tokens: choose New token, then the type Write.",
+		return f.Ask("At https://huggingface.co/settings/tokens, choose New token, then select Write.",
 			[]cards.Field{{ID: "token", Label: "Token", Kind: cards.FieldSecret, Required: true, Help: "The Hugging Face token to upload with."},
 				{ID: "keep", Label: "Keep", Kind: cards.FieldBool, Value: "true",
 					Help: "Save it as " + export.TokenVariables[0] + " in this profile's keys file."}},

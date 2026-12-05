@@ -29,7 +29,7 @@ func (c checks) Checks(*config.Config) []doctor.Check {
 
 // Side jobs whose Speed asks for a tier the model they are held to does not have on its provider, whose calls then go at the usual tier,
 // and a Speed that names no speed. A job whose model is picked at each call, the session's first, says the tier of its last call in Status
-func (c checks) speeds(_ context.Context, cfg *config.Config) ([]doctor.Finding, error) {
+func (c checks) speeds(ctx context.Context, cfg *config.Config) ([]doctor.Finding, error) {
 	var out []doctor.Finding
 	for _, task := range c.auxiliary.Of(cfg) {
 		word := strings.ToLower(strings.TrimSpace(cfg.GetString(task.Key(auxiliaryconfig.Speed))))
@@ -45,7 +45,7 @@ func (c checks) speeds(_ context.Context, cfg *config.Config) ([]doctor.Finding,
 		case tier == "":
 			continue
 		}
-		if model, where, untiered := c.untiered(cfg, task, word, tier); untiered {
+		if model, where, untiered := c.untiered(ctx, cfg, task, word); untiered {
 			out = append(out, doctor.Finding{Status: doctor.Note, Text: task.Title + " asks for the " + provider.TierWord(tier) + " tier, which " +
 				model + " does not have on " + where, Detail: "its calls go at the usual tier", Key: "untiered:" + task.Name,
 				Fix: "Pick a model that has it for " + strs.Lower(task.Title) + " under Helper models in /settings, or set its Speed to Normal."})
@@ -60,7 +60,7 @@ func (c checks) speeds(_ context.Context, cfg *config.Config) ([]doctor.Finding,
 // The model and where the task's calls go when they lack the tier there, as its settings hold them and its calls name them: a provider of
 // the profile with its model, the profile's own model for a job run as a session that names none. false where the model has the tier, or
 // the route is picked at each call, the session's model first
-func (c checks) untiered(cfg *config.Config, task auxiliary.Task, word, tier string) (string, string, bool) {
+func (c checks) untiered(ctx context.Context, cfg *config.Config, task auxiliary.Task, word string) (string, string, bool) {
 	model := strings.TrimSpace(cfg.GetString(task.Key(auxiliaryconfig.Model)))
 	name := strings.TrimSpace(cfg.GetString(task.Key(auxiliaryconfig.Provider)))
 	switch name {
@@ -72,7 +72,11 @@ func (c checks) untiered(cfg *config.Config, task auxiliary.Task, word, tier str
 		}
 		name = ""
 	}
-	return c.providers.Untiered(cfg, name, model, word)
+	catalog := c.auxiliary.Catalog()
+	if catalog == nil {
+		return "", "", false
+	}
+	return c.providers.Untiered(ctx, cfg, catalog, name, model, word)
 }
 
 // Side jobs whose settings name a provider the profile does not have, which then run on the main model. The setting is cleared on repair,

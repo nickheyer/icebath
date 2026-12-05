@@ -130,8 +130,8 @@ func TestQuotaHoldUnderTheFakeClock(t *testing.T) {
 			t.Fatal("the hold lasted past its end")
 		}
 		// A new hold drops those that ended. A user lifts one
-		book.Hold(Hold{Provider: "mistral", Until: time.Now().Add(time.Hour)}, time.Now())
-		if len(book.Holds) != 1 || !book.Lift("mistral") || book.Lift("mistral") || len(book.Holds) != 0 {
+		book.Hold(Hold{Provider: "provider-a", Until: time.Now().Add(time.Hour)}, time.Now())
+		if len(book.Holds) != 1 || !book.Lift("provider-a") || book.Lift("provider-a") || len(book.Holds) != 0 {
 			t.Fatalf("holds after the ended ones were dropped and one lifted: %+v", book.Holds)
 		}
 		if len(Read([]byte("{")).Holds) != 0 || len(Read([]byte(`{"holds":[{"until":"2030-01-01T00:00:00Z"},null]}`)).Holds) != 0 {

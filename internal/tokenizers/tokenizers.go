@@ -1,7 +1,8 @@
-// Package tokenizers counts the tokens of a text or a request for a model with the model's own tokenizer: it learns from the provider
-// plugins which tokenizer each model counts with, keeps the tokenizers it fetched in icebath's folder, loads them once, and counts with
-// them, the provider's own counting or the estimate icebath always had standing in where no tokenizer is at hand. Counting never waits
-// on a download: a tokenizer missing is fetched in the background and counts from the next time on
+// Package tokenizers counts a text's or a request's tokens for a model. A decision that needs the exact number asks the provider to count
+// the request first. Otherwise the model's facts lead to its tokenizer: the Hugging Face repository in the provider's listing, a model
+// file on this computer, the model's owner/name id as a hub repository, or the encoding that the provider's kind declares for all its
+// models. The host saves fetched tokenizers in icebath's folder, loads each one once, and estimates from the text's length when
+// no tokenizer is available. Counting never waits on a download: a missing tokenizer is fetched in the background and counts after that.
 package tokenizers
 
 import (
@@ -53,7 +54,8 @@ type Request struct {
 	Tools    []map[string]any
 }
 
-// A number of tokens with how it was had and what counted it, such as o200k_base or Qwen/Qwen3-8B. By is empty for an estimate
+// Count is a number of tokens, how it was counted, and what counted it: an encoding, a hub repository, a file or the provider. By is
+// empty when the count is an estimate.
 type Count struct {
 	Tokens int
 	How    How
@@ -101,9 +103,10 @@ func (s Source) key() string {
 	return fmt.Sprintf("%s|%s|%s|%s|%d", s.Encoding, s.Repo, s.Revision, s.Path, s.Chat)
 }
 
-// What a provider knows of the tokenizers the models of its kind count with
+// Registrant is a plugin that states tokenizers for a route's model beyond the model's facts, such as a local server's loaded model file
+// or the tokenizers that an extension's provider declares.
 type Registrant interface {
-	// Tokenizers the route's model counts with, the most exact first. None for a route of another kind
+	// Tokenizers returns tokenizers for the route's model, the most exact first. It returns an empty list for a route of another kind.
 	Tokenizers(ctx context.Context, cfg *config.Config, route provider.Route) []Source
 }
 
@@ -136,6 +139,9 @@ type Tokenizers struct {
 	config     *config.Config
 	packages   *packages.Packages
 	transports *transport.Registry
+	catalog    Catalog
+	// checks keeps the hub's answers about candidate repositories.
+	checks hubChecks
 
 	mu      sync.Mutex
 	loaded  map[string]*Model
@@ -147,6 +153,9 @@ type Tokenizers struct {
 	// Sources whose download a session agreed to, and those a session said no to, by session and source (Offer)
 	agreed   map[string]bool
 	declined map[string]bool
+	// resolved keeps the tokenizers found for each route's model, and resolving marks the routes being resolved now (sources.go).
+	resolved  map[string]resolution
+	resolving map[string]bool
 }
 
 // Why a source failed and when
@@ -158,10 +167,12 @@ type failure struct {
 // How long a source that failed to load is left before it is tried again
 const retryAfter = 10 * time.Minute
 
-func New(cfg *config.Config, pk *packages.Packages, transports *transport.Registry) *Tokenizers {
+// New returns the host. The catalog states each route's model's facts and its provider's kind, which *models.Models does.
+func New(cfg *config.Config, pk *packages.Packages, transports *transport.Registry, catalog Catalog) *Tokenizers {
 	tokenizersconfig.Register(cfg)
-	t := &Tokenizers{config: cfg, packages: pk, transports: transports, loaded: map[string]*Model{}, loading: map[string]chan struct{}{},
-		failed: map[string]failure{}, uncounted: map[string]bool{}, agreed: map[string]bool{}, declined: map[string]bool{}}
+	t := &Tokenizers{config: cfg, packages: pk, transports: transports, catalog: catalog, loaded: map[string]*Model{},
+		loading: map[string]chan struct{}{}, failed: map[string]failure{}, uncounted: map[string]bool{}, agreed: map[string]bool{},
+		declined: map[string]bool{}, resolved: map[string]resolution{}, resolving: map[string]bool{}}
 	t.Registry.host = t
 	return t
 }
@@ -178,7 +189,7 @@ func (t *Tokenizers) Register(registrant Registrant) {
 // nor failed a short while ago starts loading in the background, so a more exact one counts from a later time on
 func (t *Tokenizers) ready(ctx context.Context, cfg *config.Config, route provider.Route) *Model {
 	started := false
-	for _, s := range t.Registry.Tokenizers(ctx, cfg, route) {
+	for _, s := range t.sources(ctx, cfg, route, false) {
 		if m := t.held(s); m != nil {
 			return m
 		}
@@ -210,7 +221,7 @@ func (t *Tokenizers) Request(ctx context.Context, cfg *config.Config, route prov
 // tokenizer a model file of this computer carries. One that must be downloaded starts in the background and the request is estimated
 // meanwhile. For a choice the exact number decides before the request goes out, such as the window a local model is loaded with
 func (t *Tokenizers) Local(ctx context.Context, cfg *config.Config, route provider.Route, request Request) Count {
-	for _, s := range t.Registry.Tokenizers(ctx, cfg, route) {
+	for _, s := range t.sources(ctx, cfg, route, true) {
 		m, err := t.wait(ctx, cfg, s, true)
 		if err == nil {
 			return Count{Tokens: m.Request(request), How: Exact, By: m.Name()}
@@ -226,30 +237,38 @@ func (t *Tokenizers) Local(ctx context.Context, cfg *config.Config, route provid
 	return Count{Tokens: contexts.Size(request.System, request.Messages, request.Tools), How: Estimated}
 }
 
-// Tokens of a request as Request counts them, the provider asked to count it where no tokenizer of the model is loaded and the settings
-// allow, within the context's deadline
+// Measure counts a request's tokens for a decision that needs the exact number. The provider counts the request when Provider counting is
+// on and the provider has a count endpoint, within the context's deadline. Otherwise Request counts it.
 func (t *Tokenizers) Measure(ctx context.Context, cfg *config.Config, route provider.Route, request Request) Count {
-	count := t.Request(ctx, cfg, route, request)
-	if count.How == Exact || !cfg.GetBool(tokenizersconfig.AskProvider) || t.transports == nil {
+	if count, ok := t.asked(ctx, cfg, route, request); ok {
 		return count
+	}
+	return t.Request(ctx, cfg, route, request)
+}
+
+// asked returns the provider's own count of a request. It returns false when Provider counting is off, the provider has no count
+// endpoint, or the count failed.
+func (t *Tokenizers) asked(ctx context.Context, cfg *config.Config, route provider.Route, request Request) (Count, bool) {
+	if !cfg.GetBool(tokenizersconfig.AskProvider) || t.transports == nil {
+		return Count{}, false
 	}
 	key := route.Spec + "|" + strings.TrimRight(route.BaseURL, "/") + "|" + route.Model
 	t.mu.Lock()
 	none := t.uncounted[key]
 	t.mu.Unlock()
 	if none {
-		return count
+		return Count{}, false
 	}
 	client, err := t.transports.Client(route)
 	if err != nil {
-		return count
+		return Count{}, false
 	}
 	counter, ok := client.(provider.Counter)
 	if !ok {
 		t.mu.Lock()
 		t.uncounted[key] = true
 		t.mu.Unlock()
-		return count
+		return Count{}, false
 	}
 	messages := request.Messages
 	if request.System != "" {
@@ -260,12 +279,12 @@ func (t *Tokenizers) Measure(ctx context.Context, cfg *config.Config, route prov
 		t.mu.Lock()
 		t.uncounted[key] = true
 		t.mu.Unlock()
-		return count
+		return Count{}, false
 	}
 	if err != nil || n <= 0 {
-		return count
+		return Count{}, false
 	}
-	return Count{Tokens: n, How: Provider, By: route.Provider}
+	return Count{Tokens: n, How: Provider, By: route.Provider}, true
 }
 
 // Ask puts a question through a session's approval gate under the key, nil once the user agreed.
@@ -277,7 +296,10 @@ func (t *Tokenizers) Offer(ctx context.Context, cfg *config.Config, route provid
 	if ask == nil || !cfg.GetBool(tokenizersconfig.Fetch) {
 		return
 	}
-	for _, s := range t.Registry.Tokenizers(ctx, cfg, route) {
+	finding, cancel := context.WithTimeout(ctx, offerWait)
+	sources := t.sources(finding, cfg, route, true)
+	cancel()
+	for _, s := range sources {
 		if t.held(s) != nil {
 			return
 		}
@@ -315,6 +337,9 @@ func (t *Tokenizers) Offer(ctx context.Context, cfg *config.Config, route provid
 	}
 }
 
+// offerWait is the time limit for reading a model's facts and the hub's answers before Offer asks.
+const offerWait = 10 * time.Second
+
 // What the question of a source's download says of it: what it counts, where it comes from, and its size where known
 func (t *Tokenizers) offered(s Source) string {
 	if spec, ok := tiktoken.Lookup(s.Encoding); ok {
@@ -322,11 +347,11 @@ func (t *Tokenizers) offered(s Source) string {
 		for _, f := range spec.Files {
 			size += f.Size
 		}
-		about := "OpenAI's tiktoken encoding " + spec.Name + ", from OpenAI"
+		about := "The tiktoken encoding " + spec.Name + ", from OpenAI"
 		if size > 0 {
 			about += ", " + strs.Size(float64(size))
 		}
-		return about + ". It counts this model's tokens exactly."
+		return about + ". It counts this model's tokens."
 	}
 	return "Tokenizer files for " + s.Name() + ", from the model hub. They count this model's tokens exactly."
 }
@@ -355,7 +380,7 @@ func (t *Tokenizers) isAgreed(key string) bool {
 // The loaded tokenizer of the route's model, loading it now, downloaded where a session agreed. An error when none of the sources the
 // providers name loads
 func (t *Tokenizers) Model(ctx context.Context, cfg *config.Config, route provider.Route) (*Model, error) {
-	sources := t.Registry.Tokenizers(ctx, cfg, route)
+	sources := t.sources(ctx, cfg, route, true)
 	if len(sources) == 0 {
 		return nil, fmt.Errorf("No tokenizer is known for the model %s on %s, so its tokens can only be estimated.", route.Model, route.Provider)
 	}

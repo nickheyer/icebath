@@ -15,8 +15,7 @@ const (
 	CUDA          = Key + ".use_cuda"
 	SpeakerID     = Key + ".speaker_id"
 	MaxTextLength = Key + "." + speechconfig.MaxTextLength
-	DefaultVoice  = "en_US-lessac-medium"
-	// Characters one request takes when its setting is unset
+	// DefaultLimit is the character limit for one request when its setting is unset
 	DefaultLimit = 5000
 	// VoicesFolder is the default voices folder, relative to the profile's folder.
 	VoicesFolder = "cache/piper-voices"

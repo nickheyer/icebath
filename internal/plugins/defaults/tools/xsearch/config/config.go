@@ -9,6 +9,3 @@ const (
 	Retries         = Key + ".retries"
 	TimeoutSeconds  = Key + ".timeout_seconds"
 )
-
-// Model of a search when tools.x_search.model is blank
-const DefaultModel = "grok-4.5"

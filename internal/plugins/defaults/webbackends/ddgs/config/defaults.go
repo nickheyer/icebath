@@ -22,7 +22,7 @@ func Register(cfg *config.Config) {
 				config.Option{Value: "off", Title: "Off", About: "Disable filtering"},
 			)},
 			{Key: TimeLimit, Title: "Recency", About: "Date range for results.",
-				Help: "Applies where the search engine supports date filters. Leave empty for results of any date.",
+				Help:    "Applies where the search engine supports date filters. Leave empty for results of any date.",
 				Default: "", Empty: true, Options: config.Options(
 					config.Option{Value: "d", Title: "Past day"},
 					config.Option{Value: "w", Title: "Past week"},

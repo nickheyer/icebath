@@ -12,7 +12,6 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/lmstudio/provider"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/lmstudio/runner"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/lmstudio/status"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/lmstudio/tokenizers"
 )
 
 func Register(registries *plugins.Registries) {
@@ -21,7 +20,6 @@ func Register(registries *plugins.Registries) {
 	provider.Register(registries.Provider, l)
 	credentials.Register(registries.Credentials)
 	models.Register(registries.Models)
-	tokenizers.Register(registries.Tokenizers)
 	runner.Register(registries.Runner, l)
 	doctor.Register(registries.Doctor, registries.Provider, registries.Credentials)
 	status.Register(registries.Status, registries.Provider, registries.Credentials, l)

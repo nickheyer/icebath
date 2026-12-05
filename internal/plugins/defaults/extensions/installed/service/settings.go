@@ -11,9 +11,9 @@ import (
 	protocolv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/extensions/protocol/v1"
 )
 
-// Sections of what the voices and recognizers of a profile's extensions speak and hear with, under the settings of each extension that has
-// any to pick: a section of each voice holding the voice and the model a user picked, and of each recognizer holding its model and
-// language. They are made while settings are read, so only the extensions running already are asked
+// settings provides the pick sections for a profile's extension voices and recognizers, under each extension's settings when it has
+// something to pick: a section for each voice with the user's voice and model picks, and for each recognizer with its model and language
+// picks. They are created while settings are read, so only the running extensions are asked.
 type settings struct {
 	host *extensions.Extensions
 }
@@ -27,7 +27,7 @@ func (s settings) Sections(values *config.Config) []config.Section {
 	return out
 }
 
-// Sections of what the voices of the guest's extension speak with, none when it has none to pick
+// voiceSections returns the pick sections for the guest extension's voices. It returns nil when the voices do not have any picks.
 func voiceSections(guest *extensions.Guest) []config.Section {
 	e := guest.Extension()
 	var voices []config.Section
@@ -58,7 +58,8 @@ func voiceSections(guest *extensions.Guest) []config.Section {
 		About: "Voice and model choices for " + e.Title() + " voices", Into: extensionsconfig.Key}}, voices...)
 }
 
-// Sections of what the recognizers of the guest's extension hear with, none when it has none to pick
+// recognizerSections returns the pick sections for the guest extension's recognizers. It returns nil when the recognizers do not have any
+// picks.
 func recognizerSections(guest *extensions.Guest) []config.Section {
 	e := guest.Extension()
 	var recognizers []config.Section

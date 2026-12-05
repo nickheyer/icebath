@@ -54,11 +54,11 @@ func TestSplit(t *testing.T) {
 
 func TestCommand(t *testing.T) {
 	for text, want := range map[string][2]string{
-		"/new":               {"new", ""},
-		"/Stop@icebath_bot":  {"stop", ""},
-		"/model gpt-5 fast":  {"model", "gpt-5 fast"},
-		"hello /new":         {"", "hello /new"},
-		"  /reset\nand more": {"reset", ""},
+		"/new":                {"new", ""},
+		"/Stop@icebath_bot":   {"stop", ""},
+		"/model model-a fast": {"model", "model-a fast"},
+		"hello /new":          {"", "hello /new"},
+		"  /reset\nand more":  {"reset", ""},
 	} {
 		word, rest := command(text)
 		if word != want[0] || (want[0] == "" || want[1] != "") && rest != want[1] {

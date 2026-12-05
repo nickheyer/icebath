@@ -23,7 +23,6 @@ import (
 func (s *service) guard() {
 	s.config.Guard(providerconfig.Key, config.Guard{Check: s.checkProvider, Write: s.writeProvider, Rename: s.renameProvider})
 	s.config.Guard(modelsconfig.Overrides, config.Guard{Check: s.checkLimits, Write: s.writeLimits, Rename: s.renameLimits})
-	s.config.Guard(modelsconfig.CatalogProviders, config.Guard{Check: s.checkCatalogs})
 }
 
 // Parts of a key below providers: the provider, the setting, and for a field of an account the account and the field
@@ -333,7 +332,8 @@ func (s *service) checkModel(ctx context.Context, cfg *config.Config, instance p
 	return nil
 }
 
-// Default model of the provider, checked as /model checks one. Empty puts the kind's own back
+// Default model of the provider, checked as /model checks one. Empty clears it, and the models host then takes one from the provider's
+// list
 func (s *service) setDefaultModel(ctx context.Context, cfg *config.Config, instance provider.Instance, model string) error {
 	if model = strings.TrimSpace(model); model == "" {
 		return instance.Settings.Set(providerconfig.DefaultModel, nil)
@@ -508,8 +508,7 @@ func checkEntry(model string, value any) error {
 }
 
 // Fields an entry of limits and abilities sets
-var overrideFields = []string{modelsconfig.OverrideContext, modelsconfig.OverrideTools, modelsconfig.OverrideVision, modelsconfig.OverrideReasoning,
-	modelsconfig.OverrideFamily}
+var overrideFields = []string{modelsconfig.OverrideContext, modelsconfig.OverrideTools, modelsconfig.OverrideVision, modelsconfig.OverrideReasoning}
 
 // Why a field of an entry of limits and abilities can't take the value
 func checkField(field string, value any) error {
@@ -525,40 +524,8 @@ func checkField(field string, value any) error {
 		if _, ok := value.(bool); !ok {
 			return fmt.Errorf("%s takes true or false.", field)
 		}
-	case modelsconfig.OverrideFamily:
-		if _, ok := value.(string); !ok {
-			return errors.New("The model family is a name, such as claude-sonnet.")
-		}
 	default:
 		return fmt.Errorf("%s is not something a limit sets. A limit sets %s.", field, strings.Join(overrideFields, ", "))
-	}
-	return nil
-}
-
-// Why the lists of models of single kinds can't be kept: a kind no plugin registers, an address that is no address
-func (s *service) checkCatalogs(cfg *config.Config, key string, value any) error {
-	parts := strings.Split(key, ".")[3:]
-	switch {
-	case len(parts) == 0 && value != nil:
-		table, ok := value.(map[string]any)
-		if !ok {
-			return errors.New("Lists of models are kept for each kind of provider, each by its address.")
-		}
-		for _, kind := range slices.Sorted(maps.Keys(table)) {
-			if err := s.checkCatalog(cfg, kind, table[kind]); err != nil {
-				return err
-			}
-		}
-	case len(parts) == 1 && value != nil:
-		return s.checkCatalog(cfg, parts[0], value)
-	case len(parts) > 1 && parts[1] == catalogURL:
-		if _, ok := s.providers.Spec(parts[0]); !ok {
-			return fmt.Errorf("There is no kind of provider named %s.", parts[0])
-		}
-		address, _ := value.(string)
-		return provider.WrittenAddress(cfg, strings.TrimSpace(address))
-	case len(parts) > 1:
-		return fmt.Errorf("A model list is keyed only by its address, not %s.", parts[1])
 	}
 	return nil
 }

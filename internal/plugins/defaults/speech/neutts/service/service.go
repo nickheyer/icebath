@@ -18,10 +18,10 @@ import (
 
 // Sample voice the model copies when none is set, with the words it speaks
 //
-//go:embed samples/jo.wav samples/jo.txt
+//go:embed samples/sample.wav samples/sample.txt
 var samples embed.FS
 
-// Helper that speaks the text in the voice of the sample into a WAV at 24 kHz
+// script is the helper that speaks the text in the sample's voice into a WAV at 24 kHz
 const script = `import argparse
 import struct
 import sys
@@ -46,7 +46,7 @@ def main():
     parser.add_argument("--out", required=True, help="Output WAV path")
     parser.add_argument("--ref-audio", required=True, help="Reference voice audio path")
     parser.add_argument("--ref-text", required=True, help="Reference voice transcript path")
-    parser.add_argument("--model", default="neuphonic/neutts-air-q4-gguf", help="HuggingFace backbone model repo")
+    parser.add_argument("--model", required=True, help="HuggingFace backbone model repo")
     parser.add_argument("--device", default="cpu", help="Device (cpu/cuda/mps)")
     args = parser.parse_args()
     ref_audio = Path(args.ref_audio).expanduser()
@@ -72,13 +72,18 @@ def main():
         tts = NeuTTS(
             backbone_repo=args.model,
             backbone_device="gpu" if args.device == "cuda" else args.device,
-            codec_repo="neuphonic/neucodec",
             codec_device=args.device)
     except Exception as exc:
         if type(exc).__name__ != "GatedRepoError":
             raise
-        print(f"Error: Hugging Face serves {args.model} and neuphonic/neucodec only to signed in accounts. Accept their terms at "
-              f"https://huggingface.co/{args.model} and https://huggingface.co/neuphonic/neucodec, then set HF_TOKEN to a token of that account.", file=sys.stderr)
+        import inspect
+        codec = inspect.signature(NeuTTS.__init__).parameters.get("codec_repo")
+        repos = [args.model]
+        if codec is not None and isinstance(codec.default, str) and codec.default:
+            repos.append(codec.default)
+        pages = " and ".join(f"https://huggingface.co/{repo}" for repo in repos)
+        print(f"Error: Hugging Face serves {' and '.join(repos)} only to signed in accounts. Accept their terms at {pages}, then set HF_TOKEN "
+              f"to a token from that account.", file=sys.stderr)
         sys.exit(1)
     wav = tts.infer(args.text, tts.encode_reference(str(ref_audio)), ref_text)
     out_path = Path(args.out)
@@ -94,25 +99,28 @@ def main():
 main()
 `
 
-// Longest one synthesis may take
+// deadline is the time limit for one synthesis
 const deadline = 120 * time.Second
 
 func Register(registry *speech.Registry) {
 	registry.Register(speech.Services{Speakers: []speech.Voice{{
-		Name: config.Name, Title: "NeuTTS", Label: "NeuTTS (local)", About: "Speaks in the voice of a sample, on this computer",
+		Name: config.Name, Title: "NeuTTS", Label: "NeuTTS (local)", About: "Speaks in a sample's voice, on this computer",
 		Local:      true,
 		Ready:      func(job *speech.Job) bool { return job.Provisioned(config.Extra) },
 		Limit:      func(*speech.Job) int { return config.DefaultLimit },
 		Synthesize: synthesize,
 		Opus:       speech.TranscodedOpus,
 		Setup:      speech.Setup{Extra: config.Extra, Programs: []string{"espeak-ng"}},
+		Choices: []speech.Choices{speech.Offered(config.Model, func(ctx context.Context, job *speech.Job) ([]speech.Row, error) {
+			return job.Rows(ctx, models(job), false)
+		}, nil)},
 	}}})
 }
 
 // writeSample writes the bundled sample to the profile's cache when it is missing or changed.
 func writeSample(job *speech.Job) error {
 	dir := filepath.Join(job.Config.ProfileDir(job.Config.Profile()), config.SampleFolder)
-	for _, name := range []string{"jo.wav", "jo.txt"} {
+	for _, name := range []string{"sample.wav", "sample.txt"} {
 		data, err := samples.ReadFile("samples/" + name)
 		if err != nil {
 			return err
@@ -135,10 +143,14 @@ func synthesize(ctx context.Context, job *speech.Job, request speech.Request) (s
 	if err := writeSample(job); err != nil {
 		return "", err
 	}
+	backbone, err := model(ctx, job)
+	if err != nil {
+		return "", err
+	}
 	wav := speech.WAVPath(request.Path)
 	args := []string{"-c", "import os\n" + speech.ShortEspeak + script, "--text", request.Text, "--out", wav,
 		"--ref-audio", job.Config.GetPath(config.RefAudio), "--ref-text", job.Config.GetPath(config.RefText),
-		"--model", job.Text(config.Model, config.DefaultModel), "--device", job.Text(config.Device, config.DefaultDevice)}
+		"--model", backbone, "--device", job.Text(config.Device, config.DefaultDevice)}
 	_, stderr, code, err := job.Helper(ctx, config.Extra, args, deadline)
 	if err != nil {
 		return "", err

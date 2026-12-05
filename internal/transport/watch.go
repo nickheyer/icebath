@@ -37,6 +37,9 @@ type Watch struct {
 	Tokens int
 	// Where the lines shown go
 	Emit provider.StreamFunc
+	// Known is the model of the request, told the pace of a reply that ends well and the silence a cut one reached, so the next request
+	// waits as long as the model takes. nil tells nothing
+	Known *Model
 
 	mu      sync.Mutex
 	started time.Time
@@ -132,19 +135,37 @@ func (w *Watch) killed() (string, float64) {
 	return w.kill, w.after
 }
 
-// Arms the watch over the wait for the answer's headers, which the cancel cuts: the stale limit counted from the attempt's start and the read
-// limit. The stop it gives ends the wait
+// firstWait returns the longest wait for the first event of the reply: the stale limit, raised to the first event wait when that is longer.
+func (t Timeouts) firstWait() time.Duration {
+	if t.Stale == Forever || t.First <= t.Stale {
+		return t.Stale
+	}
+	return t.First
+}
+
+// observe tells the model of the request the pace of its reply, nothing for a watch of no model.
+func (w *Watch) observe(first, silence time.Duration) {
+	if w.Known != nil {
+		w.Known.Observe(first, silence)
+	}
+}
+
+// Arms the watch over the wait for the answer's headers, which the cancel cuts: the wait for a first event counted from the attempt's start
+// and the read limit. The stop it gives ends the wait
 func (w *Watch) Headers(cancel context.CancelFunc) func() {
 	w.mu.Lock()
 	w.started, w.cancel = time.Now(), cancel
 	w.mu.Unlock()
-	log.Debug().Msgf("stream watchdog armed: stale=%s cap=%s model=%s", window(w.Timeouts.Stale), window(w.Timeouts.Lifetime), w.model())
+	first := w.Timeouts.firstWait()
+	log.Debug().Msgf("stream watchdog armed: stale=%s first=%s cap=%s model=%s", window(w.Timeouts.Stale), window(first),
+		window(w.Timeouts.Lifetime), w.model())
 	read := time.AfterFunc(w.Timeouts.Read, func() { w.fire("read", w.Timeouts.Read.Seconds()) })
 	stale := func() {}
-	if w.Timeouts.Stale > 0 && w.Timeouts.Stale != Forever {
-		timer := time.AfterFunc(w.Timeouts.Stale, func() {
+	if first > 0 && first != Forever {
+		timer := time.AfterFunc(first, func() {
 			elapsed := time.Since(w.started)
 			w.stalled(elapsed)
+			w.observe(elapsed, 0)
 			w.fire("stale", elapsed.Seconds())
 		})
 		stale = func() { timer.Stop() }
@@ -218,7 +239,8 @@ func (w *Watch) Run(ctx context.Context, next func() (*Frame, error), handle fun
 			}
 		}
 	}()
-	stale := time.NewTimer(w.Timeouts.Stale)
+	firstWait := w.Timeouts.firstWait()
+	stale := time.NewTimer(firstWait)
 	defer stale.Stop()
 	readTimer := time.NewTimer(w.Timeouts.Read)
 	defer readTimer.Stop()
@@ -234,10 +256,17 @@ func (w *Watch) Run(ctx context.Context, next func() (*Frame, error), handle fun
 		defer timer.Stop()
 		life = timer.C
 	}
-	stale.Reset(w.Timeouts.Stale - time.Since(started))
+	stale.Reset(firstWait - time.Since(started))
 	ticker := time.NewTicker(poll)
 	defer ticker.Stop()
 	last, beat, first := started, time.Now(), time.Time{}
+	// Longest silence between two events of the reply, which a reply that ends well tells the model's pace with
+	var gap time.Duration
+	paced := func() {
+		if !first.IsZero() {
+			w.observe(first.Sub(started), gap)
+		}
+	}
 	var notice wait
 	noticeAt := time.Time{}
 	for {
@@ -263,8 +292,11 @@ func (w *Watch) Run(ctx context.Context, next func() (*Frame, error), handle fun
 				phase = "post_chunk"
 			}
 			var deadline *Deadline
-			if w.Timeouts.Stale != Forever {
-				deadline = &Deadline{Label: "stream stale", Remaining: w.Timeouts.Stale - silence}
+			if limit := w.Timeouts.Stale; limit != Forever {
+				if first.IsZero() {
+					limit = firstWait
+				}
+				deadline = &Deadline{Label: "stream stale", Remaining: limit - silence}
 			}
 			if !notice.emits(phase, deadline) {
 				w.emit(provider.EventActivity, "waiting for the reply, "+fmt.Sprintf(waitPhases[phase], strs.Span(seconds(silence))))
@@ -275,13 +307,18 @@ func (w *Watch) Run(ctx context.Context, next func() (*Frame, error), handle fun
 		case <-stale.C:
 			silence := time.Since(last)
 			w.stalled(silence)
+			if first.IsZero() {
+				w.observe(silence, 0)
+			} else {
+				w.observe(0, silence)
+			}
 			w.fire("stale", silence.Seconds())
 			return w.Failed(ctx, nil)
 		case <-readTimer.C:
 			w.fire("read", w.Timeouts.Read.Seconds())
 			return w.Failed(ctx, nil)
 		case now := <-life:
-			if now.Sub(last) >= w.Timeouts.Stale {
+			if now.Sub(last) >= w.Timeouts.Stale && (!first.IsZero() || now.Sub(last) >= firstWait) {
 				w.stalled(now.Sub(last))
 				w.fire("stale", now.Sub(last).Seconds())
 				return w.Failed(ctx, nil)
@@ -296,6 +333,7 @@ func (w *Watch) Run(ctx context.Context, next func() (*Frame, error), handle fun
 		case r := <-frames:
 			if r.err != nil {
 				if errors.Is(r.err, io.EOF) {
+					paced()
 					return nil
 				}
 				return w.Failed(ctx, r.err)
@@ -303,14 +341,20 @@ func (w *Watch) Run(ctx context.Context, next func() (*Frame, error), handle fun
 			reset(readTimer, w.Timeouts.Read)
 			live, stop, err := handle(r.frame)
 			if live {
-				last = time.Now()
+				now := time.Now()
 				if first.IsZero() {
-					first = last
+					first = now
+				} else {
+					gap = max(gap, now.Sub(last))
 				}
+				last = now
 				reset(stale, w.Timeouts.Stale)
 			}
 			if err != nil || stop {
 				w.fire("", 0)
+				if err == nil {
+					paced()
+				}
 				return err
 			}
 		}
@@ -403,6 +447,9 @@ func Await[T any](ctx context.Context, w *Watch, call func(context.Context) (T, 
 	for {
 		select {
 		case r := <-done:
+			if r.err == nil {
+				w.observe(time.Since(w.started), 0)
+			}
 			return r.value, r.err
 		case now := <-ticker.C:
 			silence := now.Sub(w.started)
@@ -425,6 +472,7 @@ func Await[T any](ctx context.Context, w *Watch, call func(context.Context) (T, 
 			}
 			log.Warn().Msgf("Non-streaming API call stale for %.0fs (threshold %.0fs). model=%s context=~%s tokens. Killing connection.",
 				silence.Seconds(), w.Timeouts.Stale.Seconds(), w.model(), strs.Thousands(w.Tokens))
+			w.observe(silence, 0)
 			w.emit(provider.EventStatus, fmt.Sprintf("%s sent nothing for %s, so the request is stopped.", w.subject(), strs.Span(seconds(silence))))
 			w.emit(provider.EventActivity, fmt.Sprintf("stopped a request silent for %s", strs.Span(seconds(silence))))
 			cancel()

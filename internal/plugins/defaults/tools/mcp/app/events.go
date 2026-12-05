@@ -102,8 +102,8 @@ func (s *subscriptions) open() tea.Cmd {
 				if sub == nil {
 					return nil
 				}
-				l.Confirm(cards.Question{Text: "Remove the subscription to " + sub.GetEvent() + " of the " + sub.GetServer() + " server? Its runs stop " +
-					"and the server is asked to end it.", Verb: "Remove", Deletes: true}, func() tea.Cmd { return s.act(sub, "remove") })
+				l.Confirm(cards.Question{Text: "Unsubscribe from " + sub.GetEvent() + " on " + sub.GetServer() + "? Icebath stops this subscription's runs " +
+					"and asks the server to cancel the subscription.", Verb: "Remove", Deletes: true}, func() tea.Cmd { return s.act(sub, "remove") })
 				return nil
 			},
 			"mcp.events.forget": func(_ *cards.List, i int) tea.Cmd {

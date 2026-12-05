@@ -2,53 +2,52 @@ package provider
 
 import (
 	"cmp"
-	"regexp"
-	"slices"
+	"path/filepath"
 	"strings"
+	"sync"
+
+	"github.com/rs/zerolog/log"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/credentials/aws"
 	bedrockconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/bedrock/config"
 	"github.com/nickheyer/icebath/v2/internal/provider"
 	providerconfig "github.com/nickheyer/icebath/v2/internal/provider/config"
+	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
-// OpenAI models Bedrock Mantle serves over the Responses API, by their bare in region ids
-var MantleModels = []string{"openai.gpt-6-astra", "openai.gpt-6.1-sol", "openai.gpt-6-sol", "openai.gpt-6-luna", "openai.gpt-5.5", "openai.gpt-5.6-sol",
-	"openai.gpt-5.6-terra", "openai.gpt-5.6-luna"}
-
-// Claude on Bedrock in any regional or global profile form
-var claudeModel = regexp.MustCompile(`(?i)^(?:(?:global|us|eu|apac|ap|au|jp|ca|sa|me|af)\.)?anthropic\.claude`)
-
-// API and address a Bedrock request takes for its model: a bare OpenAI id goes to the Responses API, Claude signed with AWS to the
-// Anthropic Messages API of the runtime, every other model to Converse. The API the provider is set to when it is set
+// route returns a Bedrock request's API and address. The API set in the provider's settings comes first. Without that setting, the
+// route keeps the API that the host chose from the model's listed facts: the Responses API at its own address, the runtime's Anthropic
+// Messages API for a route signed with AWS (a Bedrock API key sends Converse instead), and Converse for every other API.
 func route(r provider.Route, settings config.View) provider.Route {
 	if configured := settings.GetString(providerconfig.APIMode); provider.KnownMode(configured) {
 		if r.Mode = provider.APIMode(configured); r.Mode == provider.ModeCodexResponses {
-			r = responses(r)
+			r = responses(r, settings)
 		}
 		return r
 	}
 	switch {
-	case slices.Contains(MantleModels, strings.ToLower(strings.TrimSpace(r.Model))):
-		r.Mode = provider.ModeCodexResponses
-		r = responses(r)
-	case claudeModel.MatchString(r.Model) && r.Auth == provider.AuthAWSSigV4:
-		r.Mode = provider.ModeAnthropicMessages
+	case r.Mode == provider.ModeCodexResponses:
+		r = responses(r, settings)
+	case r.Mode == provider.ModeAnthropicMessages && r.Auth == provider.AuthAWSSigV4:
 	default:
 		r.Mode = provider.ModeBedrockConverse
 	}
 	return r
 }
 
-// Address of the Responses API for the route: Mantle's in the region while the runtime is AWS's ordinary host there. The runtime's own
-// /openai/v1, where Bedrock serves the same API, while the runtime is a FIPS host, which Mantle has none of, or an address the user
-// configured, such as a VPC endpoint the requests must not leave
-func responses(r provider.Route) provider.Route {
+// responses returns the route at the Responses API's address. That is Mantle's address in the region while the runtime is AWS's
+// ordinary host there, under the path that Mantle's listing gave for the model. It is the runtime's own /openai/v1 path while the runtime
+// is a FIPS host, because Mantle has no FIPS host, or an address the user configured, such as a VPC endpoint that the requests must not
+// leave.
+func responses(r provider.Route, settings config.View) provider.Route {
 	region, variant, published := aws.BedrockRuntime.Owns(r.BaseURL)
 	if strings.TrimSpace(r.BaseURL) == "" || published && !variant.FIPS {
 		r.Region = cmp.Or(r.Region, region, aws.EndpointRegion(r.BaseURL), "us-east-1")
 		r.BaseURL = aws.MantleURL(r.Region)
+		if path := mantlePath(settings.Config(), r.Region, r.Model); path != "" {
+			r.BaseURL = MantleHost(r.Region) + path
+		}
 		return r
 	}
 	r.Region = cmp.Or(r.Region, region, aws.EndpointRegion(r.BaseURL))
@@ -58,7 +57,53 @@ func responses(r provider.Route) provider.Route {
 	return r
 }
 
-// The provider's guardrail, nil unless its id and version are both set
+// MantleHost returns Bedrock Mantle's host address in the region, without an API path.
+func MantleHost(region string) string {
+	return strings.TrimSuffix(strings.TrimRight(aws.MantleURL(region), "/"), "/openai/v1")
+}
+
+// mantleCache is the file in the profile's cache folder that saves, by region and then model id, the path that Bedrock Mantle's listing
+// gave for each model.
+const mantleCache = "bedrock_mantle_paths.json"
+
+// mantleLock serializes the writes to every profile's Mantle path file.
+var mantleLock sync.Mutex
+
+// SaveMantlePaths saves the path that Bedrock Mantle's listing gave for each model in the region, by model id, in the profile's cache
+// folder. A Mantle model's Responses API address ends in its path.
+func SaveMantlePaths(cfg *config.Config, region string, paths map[string]string) {
+	mantleLock.Lock()
+	defer mantleLock.Unlock()
+	err := fsx.UpdateJSON(filepath.Join(cfg.ProfileDir(cfg.Profile()), "cache", mantleCache), 0o600, func(all *map[string]map[string]string) error {
+		if *all == nil {
+			*all = map[string]map[string]string{}
+		}
+		(*all)[region] = paths
+		return nil
+	})
+	if err != nil {
+		log.Debug().Err(err).Str("region", region).Msg("A region's Bedrock Mantle paths could not be saved")
+	}
+}
+
+// mantlePath returns the path that Bedrock Mantle's listing gave for the model in the region. It is empty when the profile's cache does
+// not have a path for the model.
+func mantlePath(cfg *config.Config, region, model string) string {
+	if cfg == nil || model == "" {
+		return ""
+	}
+	saved, _ := fsx.ReadJSON[map[string]map[string]string](filepath.Join(cfg.ProfileDir(cfg.Profile()), "cache", mantleCache))
+	return saved[region][model]
+}
+
+// MantleListed reports whether Bedrock Mantle answers for the runtime address: the address is empty or AWS's ordinary runtime host, not a
+// FIPS host and not an address the user configured.
+func MantleListed(runtime string) bool {
+	_, variant, published := aws.BedrockRuntime.Owns(runtime)
+	return strings.TrimSpace(runtime) == "" || published && !variant.FIPS
+}
+
+// configured returns the provider's guardrail. It is nil unless its id and version are both set.
 func configured(call *provider.Call) map[string]any {
 	id, version := call.Settings.GetString(bedrockconfig.Guardrail), call.Settings.GetString(bedrockconfig.GuardrailVersion)
 	if id == "" || version == "" {
@@ -68,7 +113,7 @@ func configured(call *provider.Call) map[string]any {
 		"streamProcessingMode": call.Settings.GetString(bedrockconfig.GuardrailStreaming), "trace": call.Settings.GetString(bedrockconfig.GuardrailTrace)}
 }
 
-// Guardrail of a Converse request, in its body
+// guardrail puts the provider's guardrail in a Converse request's body.
 func guardrail(call *provider.Call) (map[string]any, map[string]any) {
 	if call.Route.Mode != provider.ModeBedrockConverse {
 		return nil, nil
@@ -79,7 +124,8 @@ func guardrail(call *provider.Call) (map[string]any, map[string]any) {
 	return nil, nil
 }
 
-// Guardrail of an InvokeModel request of the Anthropic Messages API, in its headers, the only place that API takes it
+// guardrailHeaders puts the provider's guardrail in an Anthropic Messages InvokeModel request's headers, the only place where that API
+// accepts it.
 func guardrailHeaders(call *provider.Call) map[string]string {
 	g := configured(call)
 	if call.Route.Mode != provider.ModeAnthropicMessages || g == nil {

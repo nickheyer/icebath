@@ -1,26 +1,23 @@
 package provider
 
 import (
-	"strings"
-
 	"github.com/nickheyer/icebath/v2/internal/config"
 	azurefoundryconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/azurefoundry/config"
 	"github.com/nickheyer/icebath/v2/internal/provider"
 )
 
-var responsesPrefixes = []string{"gpt-5", "codex", "gpt-codex", "o1", "o3", "o4"}
-
-// Ways of signing in to Azure Foundry
+// modes lists the Azure Foundry sign-in methods.
 var modes = []config.Option{
 	{Value: azurefoundryconfig.APIKey, Title: "API key"},
 	{Value: azurefoundryconfig.EntraID, Title: "Entra ID"},
 }
 
-// Types of deployment Microsoft prices the models at, by the share of the listed prices each bills at
+// deployments lists the deployment types. Azure bills each type at its own meters.
 var deployments = []config.Option{
-	{Value: provider.AzureGlobal, Title: "Global standard", About: "Billed at the prices Microsoft lists"},
-	{Value: provider.AzureZoneUS, Title: "Data Zone US", About: "Billed at 1.1 times the listed prices"},
-	{Value: provider.AzureZoneEU, Title: "Data Zone EU", About: "Billed at 1.1 times the listed prices, 1.2 times for GPT-6 models"},
+	{Value: azurefoundryconfig.Global, Title: "Global standard", About: "Billed at the Global meters"},
+	{Value: azurefoundryconfig.ZoneUS, Title: "Data Zone US", About: "Billed at a US region's Data Zone meters"},
+	{Value: azurefoundryconfig.ZoneEU, Title: "Data Zone EU", About: "Billed at an EU region's Data Zone meters"},
+	{Value: azurefoundryconfig.Regional, Title: "Regional standard", About: "Billed at the regional meters"},
 }
 
 type specs struct{}
@@ -43,23 +40,24 @@ func (specs) Specs() []provider.Spec {
 		Auth:               provider.AuthAPIKey,
 		KeyEnv:             []string{azurefoundryconfig.APIKeyEnv},
 		Aliases:            []string{"azure", "azure-ai-foundry", "azure-ai"},
-		DefaultModel:       azurefoundryconfig.DefaultModel,
 		VisionToolMessages: true,
-		PerModelMode:       mode,
+		ModelsDevID:        "azure",
 		Resolve:            resolve,
-		// A request bills at the tier its answer's service_tier names: default at Prices, priority at its own meters, flex at half of
-		// Prices, "Flex input and output tokens receive a 50% discount compared with the corresponding Standard token rates"
-		// (learn.microsoft.com/en-us/azure/foundry/openai/how-to/flex-processing, fetched Dec 1, 2026), which every flex meter of the Azure
-		// Retail Prices API bears out
-		Prices:     provider.AzurePrices,
-		TierPrices: provider.AzureTierPrices,
-		TierShares: map[string]string{"flex": "0.5"},
-		Billed:     billed,
+		// A request bills at the tier its answer's service_tier names. Flex is half the standard price: "Flex input and output tokens
+		// receive a 50% discount compared with the corresponding Standard token rates"
+		// (learn.microsoft.com/en-us/azure/foundry/openai/how-to/flex-processing, fetched Dec 1, 2026). The Azure Retail Prices API's flex
+		// meters agree
+		TierShares:  map[string]string{"flex": "0.5"},
+		PriceSource: Prices,
 		Settings: []config.Setting{
 			{Key: azurefoundryconfig.AuthMode, Title: "Sign-in method", About: "How icebath signs in to Azure Foundry.", Default: azurefoundryconfig.APIKey,
 				Options: config.Options(modes...)},
 			{Key: azurefoundryconfig.Deployment, Title: "Deployment type", About: "Sets the price of requests to your deployments.",
-				Default: provider.AzureGlobal, Options: config.Options(deployments...)},
+				Help: "Leave empty to use the type your deployment list states, or Global standard.", Default: "", Empty: true,
+				Options: config.Options(deployments...)},
+			{Key: azurefoundryconfig.Region, Title: "Azure region", About: "Region of your Foundry resource, such as eastus2.",
+				Help:    "Sets which regional and Data Zone prices apply. Leave empty to use East US 2, or West Europe for Data Zone EU.",
+				Default: "", Empty: true, Advanced: true},
 			{Key: azurefoundryconfig.EntraScope, Title: "Entra scope", About: "Token scope requested from Microsoft Entra ID.",
 				Default: azurefoundryconfig.DefaultScope, Advanced: true},
 		},
@@ -80,30 +78,11 @@ func (specs) Specs() []provider.Spec {
 	}}
 }
 
-// Share of the listed prices a request of the provider bills at, by the type of deployment its settings name
-func billed(settings config.View, model string) string {
-	return provider.AzureShare(settings.GetString(azurefoundryconfig.Deployment), model)
-}
-
-func mode(model string) provider.APIMode {
-	raw := strings.ToLower(strings.TrimSpace(model))
-	raw = raw[strings.LastIndex(raw, "/")+1:]
-	if raw == "" {
-		return ""
-	}
-	for _, prefix := range responsesPrefixes {
-		if strings.HasPrefix(raw, prefix) {
-			return provider.ModeCodexResponses
-		}
-	}
-	return ""
-}
-
-// The kind as one provider has it: a Foundry endpoint of Claude, which its address names with an anthropic path or its API setting names,
-// speaks the Anthropic Messages API whatever the model. Every other takes chat completions and the Responses API by the model
+// resolve returns the kind for one provider. An endpoint with an Anthropic path in its address, or with the Anthropic Messages API set in
+// its API setting, uses that API for every deployment. Every other endpoint uses the API that the deployment list gives each deployment.
 func resolve(spec provider.Spec, _ config.View) provider.Spec {
 	if spec.Mode == provider.ModeAnthropicMessages || provider.ModeForURL(spec.BaseURL) == provider.ModeAnthropicMessages {
-		spec.Mode, spec.PerModelMode = provider.ModeAnthropicMessages, nil
+		spec.Mode = provider.ModeAnthropicMessages
 	}
 	return spec
 }

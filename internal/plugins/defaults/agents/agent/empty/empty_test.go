@@ -14,7 +14,7 @@ func dollars(text string) *big.Rat {
 
 // An attempt of the model that said it took a prompt and generated nothing
 func zero() Attempt {
-	return Attempt{Model: "anthropic/claude-fable-5", Provider: "openrouter", Finish: "stop", Counted: true, Nothing: true}
+	return Attempt{Model: "vendor/model-a", Provider: "openrouter", Finish: "stop", Counted: true, Nothing: true}
 }
 
 // Records the attempts in a row, each asked again after it
@@ -33,7 +33,7 @@ func TestDeterministic(t *testing.T) {
 	length := zero()
 	length.Finish = "length"
 	other := zero()
-	other.Model = "openai/gpt-5"
+	other.Model = "vendor/model-b"
 	cases := []struct {
 		name     string
 		on       bool

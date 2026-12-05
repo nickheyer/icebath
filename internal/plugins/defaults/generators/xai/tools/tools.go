@@ -13,7 +13,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Tools of xAI's own video workflows, which video_generate does not cover
+// Tools for xAI's own video edits and extensions, which video_generate does not cover
 const (
 	Edit   = "xai_video_edit"
 	Extend = "xai_video_extend"
@@ -21,7 +21,7 @@ const (
 
 type registrant struct {
 	services *xaigenerate.Services
-	// Tools whose guards refuse the files a model may not hand a service, such as credential stores
+	// guard is the tools registry with the guards that refuse forbidden files, such as credential stores
 	guard *tools.Registry
 }
 
@@ -29,9 +29,9 @@ func Register(registry *tools.Registry, services *xaigenerate.Services) {
 	registry.Register(registrant{services: services, guard: registry})
 }
 
-var videoURL = tools.Property("string", "Public HTTPS MP4 URL of the source video: the `video` or `public_url` from a prior xAI Imagine result.")
+var videoURL = tools.Property("string", "The source video's public HTTPS MP4 URL: the `video` or `public_url` from an earlier xAI result.")
 
-// Schema of an operation on a stored video
+// schema returns the schema for an operation on a stored video.
 func schema(verb, noun, action string, extra map[string]any) map[string]any {
 	properties := map[string]any{
 		"prompt":    tools.Property("string", "Instruction for how xAI should "+action+" the source video."),
@@ -40,8 +40,18 @@ func schema(verb, noun, action string, extra map[string]any) map[string]any {
 	for name, property := range extra {
 		properties[name] = property
 	}
-	return tools.Schema(fmt.Sprintf("%s an existing video with xAI Imagine. This is separate from `video_generate` because video %s is provider-specific. "+
-		"`video_url` must be the public HTTPS MP4 URL from a prior Imagine result (`video` or `public_url` on files-cdn).", verb, noun), []string{"prompt", "video_url"}, properties)
+	return tools.Schema(fmt.Sprintf("%s an existing video with xAI. This is separate from `video_generate` because video %s is provider-specific. "+
+		"`video_url` must be the public HTTPS MP4 URL from an earlier xAI result (`video` or `public_url` on files-cdn).", verb, noun), []string{"prompt", "video_url"}, properties)
+}
+
+// extensionDuration returns an extension's duration property: the range that a refusal stated, otherwise any length, which xAI's
+// refusal then limits.
+func extensionDuration(most int) map[string]any {
+	if most > 0 {
+		return map[string]any{"type": "integer", "minimum": 1, "maximum": most,
+			"description": fmt.Sprintf("Extension duration in seconds (1-%d). Omit for xAI's default.", most)}
+	}
+	return tools.Property("integer", "Extension duration in seconds. Omit for xAI's default.")
 }
 
 func (r registrant) Tools() []tools.Def {
@@ -54,9 +64,10 @@ func (r registrant) Tools() []tools.Def {
 			Check: check, Lacks: lacks, Unfocused: true},
 		{Name: Extend, Toolset: "video_gen", Title: "Extend video", About: "Make a video that xAI made earlier longer", Group: "Videos",
 			Icon: tools.IconEdit, Subject: "prompt", View: generation.VideoTool,
-			Schema: schema("Extend", "extension", "continue", map[string]any{
-				"duration": tools.Property("integer", "Desired extension duration in seconds. xAI clamps this to its supported range."),
-			}), Handler: r.extend, Check: check, Lacks: lacks, Unfocused: true},
+			Schema: schema("Extend", "extension", "continue", map[string]any{"duration": extensionDuration(0)}),
+			Dynamic: func(env *tools.Env) map[string]any {
+				return schema("Extend", "extension", "continue", map[string]any{"duration": extensionDuration(r.services.ExtensionLimit(env.Config))})
+			}, Handler: r.extend, Check: check, Lacks: lacks, Unfocused: true},
 	}
 }
 
@@ -83,7 +94,7 @@ func (r registrant) run(call *tools.Call, operation string, do func(job *generat
 	case prompt == "":
 		return tools.ErrorResult(fmt.Errorf("prompt is required for xAI video %s", operation))
 	case !strings.HasPrefix(lower, "http://") && !strings.HasPrefix(lower, "https://"):
-		return tools.ErrorResult(errors.New("video_url must be a public HTTPS MP4 URL (the `video`/`public_url` from a prior Imagine result)"))
+		return tools.ErrorResult(errors.New("video_url must be a public HTTPS MP4 URL (the `video` or `public_url` from an earlier xAI result)"))
 	case !generation.On(call.Env.Config, generation.Video) || generation.Chosen(call.Env.Config, generation.Video) != xaiconfig.Name:
 		return tools.JSON(map[string]any{"success": false, "error": "Editing and extending videos needs Videos on with xAI as their service, " +
 			"which are set in /videos.", "error_type": "provider_not_configured", "provider": xaiconfig.Name})
@@ -96,7 +107,7 @@ func (r registrant) run(call *tools.Call, operation string, do func(job *generat
 	return tools.JSON(result.Envelope(generation.Video))
 }
 
-// What the xAI video tools lack to run: videos on, xAI chosen as their service, and set up
+// lacks returns the requirements for the xAI video tools: videos on, xAI as the video service, and its account connected.
 func lacks(*tools.Env) string {
 	return "It needs Videos on in /videos, with xAI as the video service and its account connected."
 }

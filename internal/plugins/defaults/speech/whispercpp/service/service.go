@@ -17,6 +17,7 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/packages"
 	localconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/speech/fasterwhisper/config"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/speech/whispercpp/config"
 	whisperpackages "github.com/nickheyer/icebath/v2/internal/plugins/defaults/speech/whispercpp/packages"
 	"github.com/nickheyer/icebath/v2/internal/speech"
 	speechconfig "github.com/nickheyer/icebath/v2/internal/speech/config"
@@ -25,29 +26,17 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Name the service takes
-const Name = "local_command"
-
-// Base model and voice detection model the bundled engine runs, fetched on first use
-var (
-	baseModel = speech.Asset{Name: "ggml-base.bin", URL: "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-base.bin",
-		SHA256: "60ed5bc3dd14eea856493d334349b405782ddcaf0028d4b5df4088345fba2efe"}
-	vadModel = speech.Asset{Name: "ggml-silero-v6.2.0.bin",
-		URL:    "https://huggingface.co/ggml-org/whisper-vad/resolve/9ffd54a1e1ee413ddf265af9913beaf518d1639b/ggml-silero-v6.2.0.bin",
-		SHA256: "2aa269b785eeb53a82983a20501ddf7c1d9c48e33ab63a41391ac6c9f7fb6987"}
-)
-
-// Formats a local program reads as they are
+// native lists the formats that a local program reads directly
 var native = strs.Set(".wav", ".aiff", ".aif")
 
-// Longest a transcription may take
+// deadline is a transcription's time limit
 const deadline = 300 * time.Second
 
-// What a transcription answers when there is no program to run
-const absent = "No whisper program was found on this computer. Install whisper.cpp or whisper, or give the command of one in Settings › Voice › " +
+// absent is a transcription's answer when there is no program to run
+const absent = "No whisper program was found on this computer. Install whisper.cpp or whisper, or give its command in Settings › Voice › " +
 	"Speech to text › Command."
 
-// A program that exited with a failure, with what it said: its error output, otherwise its output, otherwise how it exited
+// exitedError is a program's failed exit, with its error output, otherwise its output, otherwise its exit status
 type exitedError struct{ detail string }
 
 func (e *exitedError) Error() string { return e.detail }
@@ -55,21 +44,27 @@ func (e *exitedError) Error() string { return e.detail }
 func Register(registry *speech.Registry, host *packages.Packages) {
 	w := &whisper{packages: host}
 	registry.Register(speech.Services{Recognizing: []speech.Recognizer{{
-		Name: Name, Title: "Local command", About: "A program you name or whisper.cpp, on this computer",
+		Name: config.Name, Title: "Local command", About: "A program you name or whisper.cpp, on this computer",
 		Local: true, Rank: 2, Fallback: localconfig.Name, Label: "local command", Warning: "STT provider 'local_command' configured but unavailable",
 		Instead: "Local STT command unavailable, using local faster-whisper",
 		Missing: func(_ context.Context, job *speech.Job) string {
-			if w.template(job) == "" {
+			if w.command(job).none() {
 				return absent
 			}
 			return ""
 		},
-		Model: func(job *speech.Job, model string) string {
-			return speech.WhisperModel(strs.Filled(model, job.Text(localconfig.Model, localconfig.DefaultModel)))
-		},
+		Model:      func(job *speech.Job, model string) string { return strs.Filled(model, job.Text(config.Model, "")) },
 		Language:   func(job *speech.Job) string { return job.Text(localconfig.Language, "") },
 		Transcribe: w.transcribe,
 		Setup:      speech.Setup{Needs: "a whisper program"},
+		Choices: []speech.Choices{
+			speech.Offered(config.Model, func(ctx context.Context, job *speech.Job) ([]speech.Row, error) {
+				return job.Rows(ctx, weights(job), false)
+			}, nil),
+			speech.Offered(config.VAD, func(ctx context.Context, job *speech.Job) ([]speech.Row, error) {
+				return job.Rows(ctx, detectors(job), false)
+			}, nil),
+		},
 	}}})
 }
 
@@ -77,7 +72,7 @@ type whisper struct {
 	packages *packages.Packages
 }
 
-// Binary of the bundled engine, empty when it is not installed
+// bundled returns the bundled engine's binary, empty when it is not installed
 func (w *whisper) bundled() string {
 	installed, err := w.packages.Installed(whisperpackages.WhisperCpp, false)
 	if err != nil || installed == nil {
@@ -86,31 +81,62 @@ func (w *whisper) bundled() string {
 	return installed.Binary
 }
 
-// Template the bundled engine runs with the two models at their paths
+// managed returns the template the bundled engine runs with the model and voice detection files at their paths.
 func managed(binary, model, vad string) string {
 	quote := func(p string) string { return strs.Quote(filepath.ToSlash(p)) }
 	return quote(binary) + " -m " + quote(model) + " -f {input_path} -l {language} -t 4 -bs 5 -bo 5 -ng -nt -otxt -of {output_dir}/transcript --vad -vm " +
 		quote(vad) + " -vsd 500"
 }
 
-// Command template of the service: stt.local_command, otherwise the bundled engine, otherwise a whisper command on PATH. Empty when there
-// is none
-func (w *whisper) template(job *speech.Job) string {
+// command is what the service runs: the template of stt.local_command, otherwise the bundled engine's binary, otherwise a whisper program
+// on PATH.
+type command struct {
+	own, bundled, program string
+}
+
+func (c command) none() bool { return c.own == "" && c.bundled == "" && c.program == "" }
+
+// command returns what the service runs with the profile's settings.
+func (w *whisper) command(job *speech.Job) command {
 	if own := job.Text(speechconfig.LocalCommand, ""); own != "" {
-		return own
+		return command{own: own}
 	}
 	if binary := w.bundled(); binary != "" {
-		return managed(binary, baseModel.Name, vadModel.Name)
+		return command{bundled: binary}
 	}
 	for _, dir := range []string{"/opt/homebrew/bin", "/usr/local/bin"} {
 		if candidate := filepath.Join(dir, "whisper"); fsx.Executable(candidate) {
-			return strs.Quote(candidate) + " {input_path} --model {model} --output_format txt --output_dir {output_dir} --language {language}"
+			return command{program: candidate}
 		}
 	}
-	if found := job.Which("whisper"); found != "" {
-		return strs.Quote(found) + " {input_path} --model {model} --output_format txt --output_dir {output_dir} --language {language}"
+	return command{program: job.Which("whisper")}
+}
+
+// template returns the command template to run: the own one as set, the bundled engine with its model files downloaded on first use, or
+// the whisper program on PATH, which is given a model only when one is set and otherwise runs its own default.
+func (w *whisper) template(ctx context.Context, job *speech.Job, c command, language, model string) (string, error) {
+	switch {
+	case c.own != "":
+		return c.own, nil
+	case c.bundled != "":
+		say := func(row speech.Row) {
+			log.Info().Msgf("Downloading the whisper.cpp model file %s (%s)", row.ID, strs.Size(float64(row.Size)))
+		}
+		weightsFile, err := modelFile(ctx, job, model, language, say)
+		if err != nil {
+			return "", err
+		}
+		vad, err := detector(ctx, job, say)
+		if err != nil {
+			return "", err
+		}
+		return managed(c.bundled, weightsFile, vad), nil
 	}
-	return ""
+	template := strs.Quote(c.program) + " {input_path}"
+	if model != "" {
+		template += " --model {model}"
+	}
+	return template + " --output_format txt --output_dir {output_dir} --language {language}", nil
 }
 
 // A placeholder a template names that is not one of those given
@@ -150,16 +176,16 @@ func format(template string, values map[string]string) (string, error) {
 }
 
 func (w *whisper) transcribe(ctx context.Context, job *speech.Job, path string, hints speech.Hints) speech.Transcript {
-	r := speech.Recognizer{Name: Name}
+	r := speech.Recognizer{Name: config.Name}
 	if hints.Prompt != "" {
 		speech.PromptIgnored("STT provider 'local_command'")
 	}
-	template := w.template(job)
-	if template == "" {
+	c := w.command(job)
+	if c.none() {
 		return r.Failure(absent)
 	}
-	language := strs.Filled(speech.WhisperLanguage(hints.Language, nil), "en")
-	text, failure, err := w.run(ctx, job, path, template, language, hints.Model)
+	language := strs.Filled(speech.LanguageCode(hints.Language, nil), "en")
+	text, failure, err := w.run(ctx, job, path, c, language, hints.Model)
 	switch {
 	case err == nil && failure != "":
 		return r.Failure(failure)
@@ -175,30 +201,18 @@ func (w *whisper) transcribe(ctx context.Context, job *speech.Job, path string, 
 		log.Error().Msgf("Local STT command failed for %s: %s", path, exited.detail)
 		return r.Failure("Local STT failed: " + exited.detail)
 	}
+	if speech.IsConfig(err) {
+		return r.Failure(err.Error())
+	}
 	log.Error().Msgf("Unexpected error during local command transcription: %v", err)
 	return r.Failure(fmt.Sprintf("Local transcription failed: %v", err))
 }
 
-// Text of the first .txt the program leaves, or why it left none
-func (w *whisper) run(ctx context.Context, job *speech.Job, path, template, language, model string) (string, string, error) {
-	if job.Text(speechconfig.LocalCommand, "") == "" {
-		if binary := w.bundled(); binary != "" && template == managed(binary, baseModel.Name, vadModel.Name) {
-			if model != "base" {
-				return "", "", speech.Misconfigured("On Windows ARM64, whisper.cpp supports only the base model, and the model set is " + model + ".")
-			}
-			if !job.Speech.Fetched(baseModel) || !job.Speech.Fetched(vadModel) {
-				log.Info().Msg("Preparing whisper.cpp Base and VAD models (first use downloads about 149 MB)")
-			}
-			base, err := job.Speech.File(ctx, job.Config.Getenv, baseModel)
-			if err != nil {
-				return "", "", err
-			}
-			vad, err := job.Speech.File(ctx, job.Config.Getenv, vadModel)
-			if err != nil {
-				return "", "", err
-			}
-			template = managed(binary, base, vad)
-		}
+// run returns the text in the program's first .txt file, or the failure reason when the program did not write a .txt file.
+func (w *whisper) run(ctx context.Context, job *speech.Job, path string, c command, language, model string) (string, string, error) {
+	template, err := w.template(ctx, job, c, language, model)
+	if err != nil {
+		return "", "", err
 	}
 	output, err := os.MkdirTemp(job.Scratch(), "icebath-local-stt-")
 	if err != nil {
@@ -222,12 +236,12 @@ func (w *whisper) run(ctx context.Context, job *speech.Job, path, template, lang
 			return "", "Failed to convert audio for local STT: " + detail, nil
 		}
 	}
-	command, err := format(template, map[string]string{"input_path": strs.Quote(audio), "output_dir": strs.Quote(output),
+	line, err := format(template, map[string]string{"input_path": strs.Quote(audio), "output_dir": strs.Quote(output),
 		"language": strs.Quote(language), "model": strs.Quote(model)})
 	if err != nil {
 		return "", "", err
 	}
-	argv, err := strs.Shell(command)
+	argv, err := strs.Shell(line)
 	if err != nil {
 		return "", "", err
 	}

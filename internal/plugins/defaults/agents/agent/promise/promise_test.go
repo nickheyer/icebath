@@ -278,12 +278,13 @@ func TestModeOf(t *testing.T) {
 		want    Mode
 	}{
 		{true, false, All}, {"Always", false, All}, {false, true, Off}, {"never", true, Off},
-		{[]any{"GPT-5"}, false, All}, {[]any{"claude"}, false, Off}, {[]string{"gpt"}, true, All}, {[]any{" "}, true, Off},
+		{[]any{"Vendor/Model-A"}, false, All}, {[]any{"model-b"}, false, Off}, {[]string{"vendor/model-a"}, true, All}, {[]any{" "}, true, Off},
+		{[]string{"model-a"}, true, Off}, {[]any{" vendor/model-a "}, false, All},
 		{"auto", true, Workspace}, {nil, false, Off}, {"weird", true, Workspace}, {"auto", false, Off},
 		{true, true, All}, {"true", false, All}, {"yes", false, All}, {"on", false, All}, {"ON", false, All},
 		{nil, true, Workspace}, {"off", true, Off}, {"no", false, Off}, {"false", true, Off},
 	} {
-		if got := ModeOf(c.setting, "gpt-5.4", c.codex); got != c.want {
+		if got := ModeOf(c.setting, "vendor/model-a", c.codex); got != c.want {
 			t.Errorf("ModeOf(%v, codex %v) = %v, want %v", c.setting, c.codex, got, c.want)
 		}
 	}

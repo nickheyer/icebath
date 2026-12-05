@@ -1,31 +1,27 @@
 package config
 
 const (
-	IntlName         = "alibaba"
-	IntlTitle        = "Qwen Cloud"
-	IntlBaseURL      = "https://dashscope-intl.aliyuncs.com/compatible-mode/v1"
-	IntlDefaultModel = ""
+	IntlName    = "alibaba"
+	IntlTitle   = "Qwen Cloud"
+	IntlBaseURL = "https://dashscope-intl.aliyuncs.com/compatible-mode/v1"
 )
 
 const (
-	CNName         = "alibaba-cn"
-	CNTitle        = "Alibaba Cloud DashScope (China)"
-	CNBaseURL      = "https://dashscope.aliyuncs.com/compatible-mode/v1"
-	CNDefaultModel = ""
+	CNName    = "alibaba-cn"
+	CNTitle   = "Alibaba Cloud DashScope (China)"
+	CNBaseURL = "https://dashscope.aliyuncs.com/compatible-mode/v1"
 )
 
 const (
-	TokenPlanName         = "alibaba-token-plan"
-	TokenPlanTitle        = "Alibaba Cloud (Token Plan)"
-	TokenPlanBaseURL      = "https://token-plan.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1"
-	TokenPlanDefaultModel = ""
+	TokenPlanName    = "alibaba-token-plan"
+	TokenPlanTitle   = "Alibaba Cloud (Token Plan)"
+	TokenPlanBaseURL = "https://token-plan.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1"
 )
 
 const (
-	TokenPlanCNName         = "alibaba-token-plan-cn"
-	TokenPlanCNTitle        = "Alibaba Cloud (Token Plan, China)"
-	TokenPlanCNBaseURL      = "https://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1"
-	TokenPlanCNDefaultModel = ""
+	TokenPlanCNName    = "alibaba-token-plan-cn"
+	TokenPlanCNTitle   = "Alibaba Cloud (Token Plan, China)"
+	TokenPlanCNBaseURL = "https://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1"
 )
 
 const (

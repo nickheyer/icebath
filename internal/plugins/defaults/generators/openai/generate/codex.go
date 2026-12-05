@@ -19,6 +19,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/generation"
 	openaiconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/generators/openai/config"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/generators/openai/shaping"
 	openaicodexconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/openaicodex/config"
 	codexmodels "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/openaicodex/models"
 	"github.com/nickheyer/icebath/v2/internal/provider"
@@ -26,19 +27,13 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-const (
-	codexReferences = 16
-	// Size limit for a picture sent to the edits endpoint
-	codexMaxImage   = 25 << 20
-	codexNoAuth     = "No Codex/ChatGPT OAuth credentials available. Sign in to OpenAI Codex in /providers."
-	codexImageModel = "gpt-image-2"
-)
+const codexNoAuth = "No Codex/ChatGPT OAuth credentials available. Sign in to OpenAI Codex in /providers."
 
-// Types of picture the edits endpoint takes
+// codexTypes lists the picture types the edits endpoint accepts as data URLs.
 var codexTypes = strs.Set("image/png", "image/jpeg", "image/gif", "image/webp")
 
-// Route of the Codex sign-in, false when there is none with a token
-func (s services) codex(ctx context.Context, cfg *config.Config) (provider.Route, bool) {
+// codex returns the Codex sign-in route. It is false without a sign-in that has a token.
+func (s *Services) codex(ctx context.Context, cfg *config.Config) (provider.Route, bool) {
 	route, ok := s.creds.Kind(ctx, s.providers, cfg, openaicodexconfig.Name)
 	if !ok {
 		return provider.Route{}, false
@@ -49,8 +44,19 @@ func (s services) codex(ctx context.Context, cfg *config.Config) (provider.Route
 	return route, true
 }
 
-// Draws or edits with gpt-image-2 through the native images endpoints of the Codex backend, keeping the PNG in the cache
-func (s services) drawCodex(ctx context.Context, job *generation.Job, request generation.ImageRequest) generation.Result {
+// codexFailure is a refused request to the Codex images endpoint: its status and its whole body.
+type codexFailure struct {
+	status int
+	body   string
+}
+
+func (f *codexFailure) Error() string {
+	return fmt.Sprintf("Codex images API returned HTTP %d: %s", f.status, summary([]byte(f.body)))
+}
+
+// drawCodex draws or edits through the Codex backend's native images endpoints and keeps the picture in the cache. With no model set
+// the request goes without one, and the endpoint's refusal teaches the models it accepts.
+func (s *Services) drawCodex(ctx context.Context, job *generation.Job, request generation.ImageRequest) generation.Result {
 	cfg := job.Config
 	prompt, aspect := strings.TrimSpace(request.Prompt), generation.Aspect(request.Aspect)
 	if prompt == "" {
@@ -60,28 +66,96 @@ func (s services) drawCodex(ctx context.Context, job *generation.Job, request ge
 	if !ok {
 		return generation.Call{Provider: openaiconfig.Codex, Aspect: aspect}.Fail(codexNoAuth, "auth_required")
 	}
-	t := pick(tiers, request.Model, false)
-	call := generation.Call{Provider: openaiconfig.Codex, Model: t.id, Prompt: prompt, Aspect: aspect}
-	size := generation.Size(aspect)
-	var images []any
-	for _, source := range request.Sources(codexReferences) {
+	list := codexList()
+	model := strings.TrimSpace(request.Model)
+	chosen := model == ""
+	if chosen {
+		model = generation.Default(ctx, cfg, list, nil)
+	}
+	call := generation.Call{Provider: openaiconfig.Codex, Model: model, Prompt: prompt, Aspect: aspect}
+	var sources [][]byte
+	for _, source := range request.Sources(-1) {
 		data, err := codexInput(ctx, job, source)
 		if err != nil {
 			return call.Fail("Invalid image input for Codex image editing: "+err.Error(), "invalid_image_input")
 		}
-		images = append(images, map[string]any{"image_url": data})
+		sources = append(sources, data)
 	}
-	body := map[string]any{"prompt": prompt, "model": codexImageModel, "n": 1, "quality": t.quality, "size": size, "background": "opaque"}
-	reply, id, status, err := postCodex(ctx, cfg.Getenv, route, body, images)
-	if status == 401 && route.Keeper != nil && route.Keeper.Recover != nil {
-		// A sign-in the backend refused is renewed, or the next account taken, and the call made once more
-		if renewed, ok := route.Keeper.Recover(ctx, &provider.APIError{Provider: route.Provider, Model: codexImageModel, StatusCode: status, Message: err.Error()}); ok {
-			reply, id, _, err = postCodex(ctx, cfg.Getenv, renewed, body, images)
+	started := time.Now()
+	var reply map[string]any
+	var body map[string]any
+	var id string
+	var notes []string
+	used := 0
+	for attempt := 0; ; attempt++ {
+		known := generation.Known(cfg, openaiconfig.Codex, generation.Model{ID: model})
+		asked, note := quality(cfg, openaiconfig.CodexQuality, known)
+		notes = nil
+		if note != "" {
+			notes = append(notes, note)
 		}
-	}
-	if err != nil {
+		sent, cut := shaping.Prompt(known, prompt)
+		if cut {
+			notes = append(notes, fmt.Sprintf("the prompt was cut to the model's %d character limit", known.Prompt))
+		}
+		body = map[string]any{"prompt": sent, "n": 1, "size": generation.Size(aspect, known.Sizes)}
+		if model != "" {
+			body["model"] = model
+		}
+		if asked != "" {
+			body["quality"] = asked
+		}
+		shaping.Apply(known, body)
+		picked := sources
+		if most := known.References; most > 0 && len(picked) > most {
+			notes = append(notes, fmt.Sprintf("%s supplied but this model accepts %d, so the extras were dropped", strs.Count(len(picked), "image"), most))
+			picked = picked[:most]
+		}
+		var images []any
+		for _, data := range picked {
+			if most := shaping.LargestImage(cfg, openaiconfig.Codex, model); most > 0 && int64(len(data)) > most {
+				return call.Fail(fmt.Sprintf("A source image is over the %s limit the Codex images API accepts.", strs.Size(float64(most))), "invalid_image_input")
+			}
+			images = append(images, map[string]any{"image_url": generation.DataURL(generation.Sniff(data), data)})
+		}
+		var status int
+		var err error
+		reply, id, status, err = postCodex(ctx, cfg.Getenv, route, body, images)
+		if status == 401 && route.Keeper != nil && route.Keeper.Recover != nil {
+			// A sign-in the backend refused is renewed, or the next account taken, and the call made once more
+			if renewed, ok := route.Keeper.Recover(ctx, &provider.APIError{Provider: route.Provider, Model: model, StatusCode: status, Message: err.Error()}); ok {
+				route = renewed
+				reply, id, _, err = postCodex(ctx, cfg.Getenv, route, body, images)
+			}
+		}
+		if err == nil {
+			used = len(images)
+			break
+		}
+		var refused *codexFailure
+		if errors.As(err, &refused) && attempt == 0 {
+			refusal, field, ok := shaping.Read(refused.status, refused.body, body)
+			switch {
+			case ok && field == "model" && len(refusal.Accepted) > 0:
+				generation.Taught(cfg, list, generation.Image, refusal.Accepted)
+				if chosen {
+					model, call.Model = refusal.Accepted[0], refusal.Accepted[0]
+					continue
+				}
+			case ok && field == "model" && model == "":
+				return call.Fail("The ChatGPT images endpoint needs a model and did not list the models it accepts: "+refusal.Message+
+					" Set Model (image_gen.openai-codex.model) in /images.", "no_model_available")
+			case ok && field == "model":
+				generation.Refuse(cfg, openaiconfig.Codex, model, "model", "")
+			case ok && shaping.Teach(cfg, openaiconfig.Codex, model, body, refusal, field):
+				continue
+			}
+		}
 		log.Debug().Err(err).Msg("Codex image generation failed")
 		return call.Fail("OpenAI image generation via Codex auth failed: "+err.Error(), "api_error")
+	}
+	if made := generation.Text(reply, "model"); made != "" && model == "" {
+		call.Model = made
 	}
 	b64 := ""
 	if data := generation.List(reply, "data"); len(data) > 0 {
@@ -94,75 +168,61 @@ func (s services) drawCodex(ctx context.Context, job *generation.Job, request ge
 	if err != nil {
 		return call.Fail("Could not save image to cache: "+err.Error(), "io_error")
 	}
-	path, err := job.Save(generation.Image, raw, "openai_codex_"+t.id, "png")
+	kind := generation.Sniff(raw)
+	if kind == "" {
+		return call.Fail("The Codex images API returned data that is not a picture.", "invalid_response")
+	}
+	path, err := job.Save(generation.Image, raw, "openai_codex_"+strs.Filled(call.Model, "image"), shaping.Extension(kind))
 	if err != nil {
 		return call.Fail("Could not save image to cache: "+err.Error(), "io_error")
 	}
+	shaping.Worked(cfg, openaiconfig.Codex, call.Model, generation.Image, time.Since(started))
 	modality := "text"
-	if len(images) > 0 {
+	if used > 0 {
 		modality = "image"
 	}
-	return call.Made(path, modality, map[string]any{"size": size, "quality": t.quality, "input_image_count": len(images), "requested_size": size,
-		"pixel_size": pixels(raw), "reported_quality": reply["quality"], "reported_size": reply["size"], "imagegen_request_id": strs.Nullable(id)})
+	extra := map[string]any{"size": body["size"], "quality": strs.Nullable(text(body["quality"])), "input_image_count": used,
+		"requested_size": body["size"], "pixel_size": pixels(raw), "reported_quality": reply["quality"], "reported_size": reply["size"],
+		"imagegen_request_id": strs.Nullable(id)}
+	if len(notes) > 0 {
+		extra["notes"] = notes
+	}
+	return call.Made(path, modality, extra)
 }
 
-// Data URL of a source the edits endpoint takes: a URL fetched under the private address rules, a data URL decoded and checked, a file of
-// this machine read. At most 25 MB of a picture type it takes
-func codexInput(ctx context.Context, job *generation.Job, source string) (string, error) {
+// codexInput returns the bytes of a source the edits endpoint takes: a URL fetched under the private address rules, a data URL decoded, a
+// local file read. Only picture types that the endpoint accepts pass.
+func codexInput(ctx context.Context, job *generation.Job, source string) ([]byte, error) {
 	source = strings.TrimSpace(source)
-	lower := strings.ToLower(source)
-	var data []byte
-	var tooBig, unsupported string
-	switch {
-	case source == "":
-		return "", errors.New("Blank image input")
-	case strings.HasPrefix(lower, "http://") || strings.HasPrefix(lower, "https://"):
-		fetched, err := job.Fetch(ctx, source, 60*time.Second, codexMaxImage)
-		if errors.Is(err, generation.ErrUnsafe) {
-			return "", errors.New("Image URL failed the SSRF safety check: " + source)
-		}
-		if err != nil {
-			return "", err
-		}
-		data, tooBig, unsupported = fetched, "Image URL exceeds 25MB cap: "+source, "Image URL did not return a supported image: "+source
-	case strings.HasPrefix(lower, "data:"):
-		header, _, _ := strings.Cut(lower, ",")
-		if !strings.HasPrefix(header, "data:image/") || !strings.Contains(header, ";base64") {
-			return "", errors.New("Only base64 data:image URLs are supported as Codex image inputs")
-		}
-		decoded, _, err := generation.Inline(source)
-		if err != nil {
-			return "", err
-		}
-		data, tooBig, unsupported = decoded, "Image data URL exceeds 25MB cap", "Image data URL does not contain supported image bytes"
-	default:
-		read, err := job.Local(source)
-		if err != nil {
-			return "", err
-		}
-		if len(read) == 0 {
-			return "", errors.New("Image input path is empty: " + source)
-		}
-		data, tooBig, unsupported = read, "Image input path exceeds 25MB cap: "+source, "Image input path is not a supported image: "+source
+	if source == "" {
+		return nil, errors.New("Blank image input")
 	}
-	if len(data) > codexMaxImage {
-		return "", errors.New(tooBig)
+	data, _, err := job.Read(ctx, source)
+	if err != nil {
+		return nil, err
 	}
-	kind := generation.Sniff(data)
-	if !codexTypes[kind] {
-		return "", errors.New(unsupported)
+	if len(data) == 0 {
+		return nil, errors.New("Image input is empty: " + source)
 	}
-	return generation.DataURL(kind, data), nil
+	if !codexTypes[generation.Sniff(data)] {
+		return nil, errors.New("Image input is not a PNG, JPEG, GIF or WebP picture: " + source)
+	}
+	return data, nil
 }
 
-// Posts to images/edits when there are pictures, images/generations otherwise, through the proxy of the environment. The reply, the
-// backend's id of the request and the status of a failed one
+// postCodex posts to images/edits when there are pictures, to images/generations otherwise, through the environment's proxy. It returns
+// the reply, the backend's id for the request, and the status of a failed request.
 func postCodex(ctx context.Context, env httpx.Env, route provider.Route, body map[string]any, images []any) (map[string]any, string, int, error) {
 	path := "images/generations"
+	payload := body
 	if len(images) > 0 {
-		body["images"], path = images, "images/edits"
+		payload = make(map[string]any, len(body)+1)
+		for key, value := range body {
+			payload[key] = value
+		}
+		payload["images"], path = images, "images/edits"
 	}
-	encoded, err := json.Marshal(body)
+	encoded, err := json.Marshal(payload)
 	if err != nil {
 		return nil, "", 0, err
 	}
@@ -194,7 +254,7 @@ func postCodex(ctx context.Context, env httpx.Env, route provider.Route, body ma
 		return nil, "", 0, err
 	}
 	if response.StatusCode >= 400 {
-		return nil, "", response.StatusCode, fmt.Errorf("Codex images API returned HTTP %d: %s", response.StatusCode, summary(raw))
+		return nil, "", response.StatusCode, &codexFailure{status: response.StatusCode, body: string(raw)}
 	}
 	var reply map[string]any
 	if err := json.Unmarshal(raw, &reply); err != nil {
@@ -206,7 +266,7 @@ func postCodex(ctx context.Context, env httpx.Env, route provider.Route, body ma
 	return reply, strings.Join(response.Header.Values("x-codex-imagegen-request-id"), ", "), 0, nil
 }
 
-// summary gives an error body's full message, otherwise the full body.
+// summary returns an error body's full message, otherwise the full body.
 func summary(raw []byte) string {
 	var reply struct {
 		Error struct {
@@ -219,7 +279,7 @@ func summary(raw []byte) string {
 	return string(raw)
 }
 
-// Width x height of a PNG, null for anything else
+// pixels returns the width x height of a PNG, null for anything else.
 func pixels(raw []byte) any {
 	if len(raw) < 24 || string(raw[:8]) != "\x89PNG\r\n\x1a\n" || string(raw[12:16]) != "IHDR" {
 		return nil

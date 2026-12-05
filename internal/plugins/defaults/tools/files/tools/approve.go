@@ -12,15 +12,15 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Name the answer to a change of a file is asked under
+// editRisk is the approval name for file changes.
 const editRisk = "file_edit"
 
-// Names of files a change to which is asked about whenever changes are asked about at all, wherever the file is: the keys and the values
-// programs are started with
+// guardedNames are the file names that always need approval for a change when changes need approval at all, in any folder: key files
+// and the program environment files.
 var guardedNames = strs.Set(".env", ".env.local", ".env.production", "id_rsa", "id_ed25519")
 
-// What a call would change, gathered by running it with nothing written: the files it touches in the order it reaches them, and each as
-// a read finds it before the call reached it and as the call would leave it, nil for a file that is not there and for one that goes
+// trial records a call's planned changes from a run that does not write anything: the touched files in order, and each file's read
+// result before the call reached it and after the call. A missing file and a deleted file are nil.
 type trial struct {
 	order         []string
 	before, after map[string]*readResult
@@ -34,8 +34,8 @@ func (o *ops) tried(work func()) *trial {
 	return o.trial
 }
 
-// A file as a read finds it where the files are kept, with the sha256 of its exact bytes for one that holds no text too. nil for one
-// that is not there
+// found returns a file's read result in its storage location. A file without text also gets its exact bytes' sha256. A missing file
+// returns nil.
 func (o *ops) found(path string) *readResult {
 	held := o.readDisk(path)
 	if held.NotFound {
@@ -47,7 +47,7 @@ func (o *ops) found(path string) *readResult {
 	return held
 }
 
-// A file a call writes the text to, as a read finds it then
+// holding returns the read result for a file after a call writes the text to it.
 func holding(content string) *readResult {
 	return &readResult{Content: content, FileSize: int64(len(content)), sha256: digest([]byte(content))}
 }
@@ -61,7 +61,7 @@ func (t *trial) set(o *ops, path string, after *readResult) {
 	t.after[path] = after
 }
 
-// What the file reads as the call left it so far, false when the call did not reach it
+// read returns the file's read result in the call's current state, and false when the call did not reach it.
 func (t *trial) read(path string) (*readResult, bool) {
 	after, reached := t.after[path]
 	switch {
@@ -74,7 +74,7 @@ func (t *trial) read(path string) (*readResult, bool) {
 	return &held, true
 }
 
-// Whether a file reads the same as another, nil for one that is not there: the same text, or the same bytes for one that holds none
+// same reports whether two read results match, where nil is a missing file: the same text, or the same bytes for files without text.
 func same(a, b *readResult) bool {
 	switch {
 	case a == nil || b == nil:
@@ -90,8 +90,8 @@ func textual(r *readResult) bool {
 	return r.Error == "" && !r.IsBinary
 }
 
-// What a file holds as a change to it is shown: its text, or what it is for one that holds no text such as an image. nil for one that is
-// not there
+// shownText returns a file's content for the change view: its text, or a description for a file without text such as an image. A
+// missing file returns nil.
 func shownText(r *readResult) *string {
 	if r == nil {
 		return nil
@@ -122,8 +122,8 @@ func (t *trial) edits() []tools.Edit {
 	return out
 }
 
-// The files of the call that changed where they are kept since the call ran with nothing written, such as one a user edited while they
-// were asked, as the user is shown them. None when every file is as the call found it
+// changed returns the call's files that changed in storage after the trial run, such as a file that a user edited during the approval
+// prompt, in their shown form. It returns nil when every file matches the trial.
 func (t *trial) changed(o *ops) []string {
 	var out []string
 	for _, path := range t.order {
@@ -143,8 +143,7 @@ func (o *ops) asking() bool {
 	return false
 }
 
-// Whether a path names a file a change to which is always asked about: one under a folder of git or of SSH, or one named as the files
-// that hold keys are
+// guarded reports whether a change to the path always needs approval: a path under a git or SSH folder, or a file with a key file name.
 func guarded(path string) bool {
 	parts := strings.FieldsFunc(path, func(r rune) bool { return r == '/' || r == '\\' })
 	if len(parts) == 0 {
@@ -200,7 +199,7 @@ func (o *ops) asks(edits []tools.Edit) bool {
 	return false
 }
 
-// A file as the user is shown it: under the folder the call works in by its path from there, otherwise by its whole path
+// shown returns a file's display path: relative to the call's working folder when it is under that folder, otherwise its full path.
 func (o *ops) shown(path string) string {
 	if rel, under := relativeTo(path, o.base); under && rel != "" {
 		return rel
@@ -223,8 +222,8 @@ func (o *ops) proposal(edit tools.Edit) string {
 	return diff.Files(*edit.Before, *edit.After, name)
 }
 
-// Asks before the changes a call would make, where the session's settings say such changes are asked about: the user is shown every
-// change of the call in the one prompt and answers for this call alone. Empty when the changes may be made
+// approveEdits asks before a call's changes when the session's settings require approval. The user sees every change from the call in
+// one prompt and answers for this call only. It returns an empty string when the changes are allowed.
 func (o *ops) approveEdits(planned *trial) string {
 	if planned == nil {
 		return ""
@@ -255,7 +254,7 @@ func (o *ops) approveEdits(planned *trial) string {
 	err := o.call.Env.Gate(o.ctx, tools.Gate{Key: editRisk, Description: description, Target: strings.Join(parts, "\n\n"), Strict: true,
 		Unanswered: unanswered, Edits: edits})
 	if err == nil {
-		// What was approved is what was shown, so a file that changed while the user was asked is not written over
+		// The approval covers only the shown changes, so a file that changed during the prompt is not overwritten
 		if changed := planned.changed(o); len(changed) > 0 {
 			return "BLOCKED: " + strs.And(changed) + " changed while the change was asked about, so what was approved is no longer what would be " +
 				"written. No file was modified. Read the file again and make the change again."

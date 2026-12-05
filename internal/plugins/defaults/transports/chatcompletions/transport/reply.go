@@ -164,6 +164,9 @@ func (c *client) message(p *prepared, content, reasoning string, calls []*sessio
 	if len(kept.Fields) == 0 {
 		kept.Fields = nil
 	}
+	if kept.Signature != "" || kept.Calls != nil {
+		kept.Issuer = issuer(c.route, p.request.Model)
+	}
 	if kept.Content != "" || kept.Reasoning != "" || len(kept.Details) > 0 || kept.Signature != "" || kept.Calls != nil || kept.Fields != nil {
 		if raw, err := json.Marshal(kept); err == nil {
 			message.Carriers = map[string][]byte{carrier: raw}

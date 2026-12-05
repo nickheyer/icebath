@@ -26,14 +26,9 @@ func (specs) Specs() []provider.Spec {
 		Auth:               provider.AuthAPIKey,
 		KeyEnv:             []string{fireworksconfig.APIKeyEnv},
 		Aliases:            []string{"fireworks-ai", "fw"},
-		DefaultModel:       fireworksconfig.DefaultModel,
-		FallbackModels:     []string{"accounts/fireworks/models/kimi-k2p6", "accounts/fireworks/models/glm-5p2", "accounts/fireworks/models/kimi-k2p7-code"},
 		Headers:            map[string]string{"HTTP-Referer": "https://github.com/nickheyer/icebath", "X-Title": "Icebath Agent", "User-Agent": provider.UserAgent("IcebathAgent")},
 		VisionToolMessages: true,
 		ModelsDevID:        "fireworks-ai",
-		ModelsDevPreferred: true,
-		Prices:             prices,
 		Billing:            []provider.Billing{{Label: "Fireworks AI", URL: "https://fireworks.ai/account/billing", Hosts: []string{"fireworks.ai"}}},
-		DefaultAuxModel:    "accounts/fireworks/models/glm-5p2",
 	}}
 }

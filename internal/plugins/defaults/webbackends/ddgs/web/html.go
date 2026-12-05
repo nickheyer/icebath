@@ -7,10 +7,10 @@ import (
 	"golang.org/x/net/html"
 )
 
-// Test a node of a page passes, the steps and predicates of the engines' XPath expressions
+// test checks a page node, like a step or predicate in the engines' XPath expressions.
 type test = func(n *html.Node) bool
 
-// Page parsed, or the error of one with nothing in it
+// parse parses the page, and returns an error for an empty page.
 func parse(text string) (*html.Node, error) {
 	doc, err := html.Parse(strings.NewReader(text))
 	if err != nil {
@@ -23,7 +23,7 @@ func parse(text string) (*html.Node, error) {
 				return doc, nil
 			}
 		case html.ElementNode:
-			// html, head and body are there even when the page has none
+			// The parser adds html, head and body even when the page does not include them
 			if len(n.Attr) > 0 || n.Data != "html" && n.Data != "head" && n.Data != "body" {
 				return doc, nil
 			}
@@ -43,7 +43,7 @@ func elements(n *html.Node, keep test) []*html.Node {
 	return out
 }
 
-// Text of the text nodes under n that pass, joined, its whitespace collapsed
+// texts joins the passing text nodes under n, with collapsed whitespace.
 func texts(n *html.Node, keep test) string {
 	var b strings.Builder
 	for d := range n.Descendants() {
@@ -54,7 +54,7 @@ func texts(n *html.Node, keep test) string {
 	return strings.Join(strings.Fields(b.String()), " ")
 }
 
-// Values of the attribute on the elements under n that pass, joined, their whitespace collapsed
+// values joins the attribute values on the passing elements under n, with collapsed whitespace.
 func values(n *html.Node, name string, keep test) string {
 	var b strings.Builder
 	for _, element := range elements(n, keep) {
@@ -74,7 +74,7 @@ func attr(n *html.Node, name string) (string, bool) {
 	return "", false
 }
 
-// Element of the tag
+// el tests for an element with the tag.
 func el(tag string) test {
 	return func(n *html.Node) bool { return n.Type == html.ElementNode && n.Data == tag }
 }
@@ -103,7 +103,7 @@ func classed(parts ...string) test {
 	}
 }
 
-// Attribute of exactly the value: @name='value'
+// valued tests for an attribute with exactly the value: @name='value'.
 func valued(name, value string) test {
 	return func(n *html.Node) bool {
 		v, ok := attr(n, name)

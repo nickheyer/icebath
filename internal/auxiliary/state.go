@@ -1,20 +1,19 @@
 package auxiliary
 
 import (
-	"strings"
+	"context"
 	"sync"
 	"time"
 
 	"github.com/nickheyer/icebath/v2/internal/provider"
 )
 
-// What the calls of every task learn as they go, kept by the host while icebath runs: routes skipped for a while after they failed for a
-// reason that passes, and what each route turned down. A refusal for want of credit is kept with the account's status instead, where every
-// request of the profile sees it
+// learning records the routes that the tasks' calls skip for a while after a failure that passes, kept by the host while icebath runs. A
+// refusal for lack of credit is saved with the account's status instead, and a provider's refusal for a model is saved with the model's
+// learned facts, so every later request sees them.
 type learning struct {
 	mu      sync.Mutex
 	outages map[string]outage
-	refused map[string]bool
 }
 
 type outage struct {
@@ -23,7 +22,7 @@ type outage struct {
 }
 
 func newLearning() *learning {
-	return &learning{outages: map[string]outage{}, refused: map[string]bool{}}
+	return &learning{outages: map[string]outage{}}
 }
 
 // What the calls of the tasks of the registry learned: the host's, otherwise the registry's own for a registry of no host
@@ -58,30 +57,17 @@ func (s *learning) out(key string) (string, time.Duration, bool) {
 	return o.reason, left, true
 }
 
-// Remembers that a route turned down a part of the request, such as the temperature, so later calls leave it out
-func (s *learning) refuse(key string) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.refused[key] = true
+// facts returns everything known about the route's model. It has the model's id alone for a client without a host.
+func (c *Client) facts(ctx context.Context, route provider.Route) provider.Facts {
+	if catalog := c.Tasks.catalog(); catalog != nil {
+		return catalog.Facts(ctx, c.Config, route)
+	}
+	return provider.Facts{ID: route.Model}
 }
 
-func (s *learning) refuses(key string) bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.refused[key]
-}
-
-// Whether calls of the profile learned that the route cannot switch reasoning off for its model, so they send the weakest effort instead
-func (r *Registry) Floored(profile string, route provider.Route) bool {
-	return r.learned().refuses(floorKey(profile, route))
-}
-
-// Remembers for the calls of the profile that the route cannot switch reasoning off for its model
-func (r *Registry) Floor(profile string, route provider.Route) {
-	r.learned().refuse(floorKey(profile, route))
-}
-
-// Key of what calls learned of the route's model and reasoning switched off, the one a refused call keeps
-func floorKey(profile string, route provider.Route) string {
-	return profile + "/" + candidate{route: route}.key() + "/" + strings.ToLower(route.Model[strings.LastIndex(route.Model, "/")+1:]) + "/floor"
+// learn saves what a refusal by the route's provider taught about the route's model with the model's learned facts.
+func (c *Client) learn(route provider.Route, change func(learned *provider.Facts)) {
+	if catalog := c.Tasks.catalog(); catalog != nil {
+		catalog.Learn(c.Config, route, change)
+	}
 }

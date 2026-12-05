@@ -700,17 +700,17 @@ func (s *storage) reindex() tea.Cmd {
 func (s *storage) rescue() tea.Cmd {
 	source := s.stats.GetPath()
 	f := s.kit.Flow(s.hub, "Rescue")
-	return f.Ask("icebath reads a copy of the damaged database and never changes it, nor swaps the new one in for you.", []cards.Field{
+	return f.Ask("Rescue works on a copy. Your original database stays in place and is never modified.", []cards.Field{
 		{ID: "source", Label: "Damaged", Value: source, Required: true, Path: cards.PathFile,
 			Help: "The session database or the backup to read."},
-		{ID: "output", Label: "Output", Path: cards.PathFile, Help: "The new database the rescue writes."},
+		{ID: "output", Label: "Output", Path: cards.PathFile, Help: "Choose a file for the recovered database. Leave empty to check the source without writing a new database."},
 		{ID: "partial", Label: "Partial", Kind: cards.FieldBool, Value: "false",
-			Help: "Rescue what can be read past damaged rows, noting every range it skips."},
+			Help: "Continue past damaged rows and report the ranges skipped."},
 		{ID: "report", Label: "Report", Path: cards.PathFile, More: true,
 			Help: "The file for the full rescue report."},
 		{ID: "scratch", Label: "Scratch", Path: cards.PathFolder, More: true, Help: "The folder for copies made from the damaged files."},
 		{ID: "batch", Label: "Batch", Kind: cards.FieldNumber, Value: strconv.Itoa(rescueBatch), More: true, Check: positive,
-			Help: "Rows saved at a time. Fewer rows lose less to a damaged batch."},
+			Help: "Rows to save at a time. Smaller batches limit how many rows are skipped when a batch is damaged."},
 	}, "Rescue", func(values map[string]string) tea.Cmd {
 		batch, _ := strconv.Atoi(strings.TrimSpace(values["batch"]))
 		output := s.path(values["output"])
@@ -755,7 +755,7 @@ func (s *storage) journal() tea.Cmd {
 		other = "delete"
 	}
 	f := s.kit.Flow(s.hub, "Journal mode")
-	return f.Ask("Quit every other icebath first. The switch refuses while another one holds the file.", []cards.Field{
+	return f.Ask("Close other icebath instances first. The journal mode can't change while another instance has the database open.", []cards.Field{
 		{ID: "mode", Label: "Mode", Kind: cards.FieldChoice, Value: other, Choices: journalModes, Help: "How the database writes changes."},
 		{ID: "file", Label: "File", Path: cards.PathFile, More: true, Help: "Another icebath SQLite file to switch."},
 	}, "Switch", func(values map[string]string) tea.Cmd {

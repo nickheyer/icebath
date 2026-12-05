@@ -152,7 +152,7 @@ func (Kind) EnumDescriptor() ([]byte, []int) {
 // What keeps a part of voice from working, and the kind of thing that fixes it
 type Hindrance struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// What is wrong, a clause in a user's words, such as Local Whisper is not installed
+	// What is wrong, a clause in a user's words, such as the local speech engine is not installed
 	Cause string `protobuf:"bytes,1,opt,name=cause,proto3" json:"cause,omitempty"`
 	Lack  Lack   `protobuf:"varint,2,opt,name=lack,proto3,enum=icebath.speech.v1.Lack" json:"lack,omitempty"`
 	// Service it is about, empty for none in particular

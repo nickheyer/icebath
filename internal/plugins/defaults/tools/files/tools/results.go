@@ -26,7 +26,7 @@ func failure(message string, extra ...any) string {
 
 func runes(s string) int { return utf8.RuneCountInString(s) }
 
-// One file read as the model reads it
+// readResult is one file read in the model's format.
 type readResult struct {
 	Content        string   `json:"content"`
 	TotalLines     int      `json:"total_lines"`
@@ -48,14 +48,14 @@ type readResult struct {
 
 	// Leading bytes of the binary file carry the signature of a document the reader reads
 	document bool
-	// Bytes of a binary read and the sha256 of the exact bytes of a raw read
+	// A binary read's bytes, and the sha256 of a raw read's exact bytes
 	data   []byte
 	sha256 string
 	// Stat identity and digest of what a direct read saw
 	version *fileVersion
 }
 
-// Outcome of a syntax check after a write
+// lintResult is a syntax check's outcome after a write.
 type lintResult struct {
 	ok      bool
 	skipped bool
@@ -81,7 +81,7 @@ func (l *lintResult) MarshalJSON() ([]byte, error) {
 	}{status, l.output, l.message})
 }
 
-// One write as the model reads it
+// writeResult is one write in the model's format.
 type writeResult struct {
 	BytesWritten   int         `json:"bytes_written"`
 	DirsCreated    bool        `json:"dirs_created"`
@@ -98,7 +98,7 @@ type writeResult struct {
 	sha256 string
 }
 
-// One write of a patch: the file and the sha256 of the bytes it read and wrote
+// patchWrite is one write in a patch: the file, and the sha256 of its read and written bytes.
 type patchWrite struct {
 	path         string
 	read         string
@@ -107,7 +107,7 @@ type patchWrite struct {
 	writtenKnown bool
 }
 
-// One patch as the model reads it
+// patchResult is one patch in the model's format.
 type patchResult struct {
 	Success        bool     `json:"success"`
 	NoChange       bool     `json:"no_change,omitempty"`
@@ -166,7 +166,7 @@ func (c *counts) set(path string, n int) {
 	*c = append(*c, count{path, n})
 }
 
-// One search as the tool hands it on
+// searchResult is one search in the tool's output format.
 type searchResult struct {
 	matches     []match
 	files       []string
@@ -181,10 +181,10 @@ type searchResult struct {
 	skippedOmitted int
 }
 
-// Matches below this many are listed as they are, more grouped by file
+// groupFrom is the match count limit for a flat list. More matches are grouped by file.
 const groupFrom = 5
 
-// The search as the model reads it, with what the tool adds after it
+// json returns the search in the model's format, with the tool's extra text after it.
 func (r *searchResult) json(extra ...string) string {
 	var b bytes.Buffer
 	b.WriteString(`{"total_count":` + strconv.Itoa(r.total))
@@ -235,7 +235,7 @@ func (r *searchResult) json(extra ...string) string {
 	return b.String()
 }
 
-// Result as JSON, its text unescaped
+// result returns the result as JSON with unescaped text.
 func result(v any) string { return tools.JSON(v) }
 
 // Result as JSON with every character past ASCII escaped

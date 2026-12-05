@@ -116,9 +116,9 @@ func (p *page) managerPage(name string) tea.Cmd {
 			now := p.source(name)
 			switch r := shown[i]; {
 			case r.act == unlockRow:
-				return []string{"Type the " + now.GetDisplayName() + " master password. It is only kept until icebath exits."}
+				return []string{"Enter your " + now.GetDisplayName() + " master password to unlock autofill."}
 			case r.act == lockRow:
-				return []string{"Forget the unlock, so the agent asks you again when it needs to sign in."}
+				return []string{"Lock this password manager. The agent will ask you to unlock it the next time it needs to sign in."}
 			case r.act == turnRow && now.GetState() == "on":
 				return []string{"Stop the agent from filling in your " + now.GetDisplayName() + " accounts."}
 			case r.act == turnRow:
@@ -221,9 +221,9 @@ func (p *page) managerState(name string) []string {
 	t := p.kit.Env.Theme
 	switch {
 	case source.GetState() == "missing":
-		return []string{render.Warm("Not installed. icebath looks for its program on your PATH, or where its options below say.", t)}
+		return []string{render.Warm("Password manager not found. Check your PATH or the program path in the settings below.", t)}
 	case source.GetState() == "off":
-		return []string{"Off. The agent does not fill in its accounts."}
+		return []string{"Autofill is off for accounts in this password manager."}
 	case source.GetReady():
 		return []string{render.Good("In use.", t) + " No unlock needed."}
 	case source.GetLocked():

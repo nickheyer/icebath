@@ -177,7 +177,7 @@ func (s sections) agent(values *config.Config) config.Section {
 				Help: "Also resume replies that end with an announced action or an incomplete fragment.", Default: true,
 				Apply: config.NextMessage, Advanced: true},
 			{Key: IntentAck, Title: "Continue after intent", About: "Continue when a reply only announces an action.",
-				Help: "Automatic enables this for the Codex request format. Set a list of model-name fragments to enable it for matching models.", Default: GuidanceAuto, Apply: config.NextMessage, Advanced: true, Options: config.Options(
+				Help: "Automatic enables this for the Codex request format. Set a list of model ids to enable it for those models only.", Default: GuidanceAuto, Apply: config.NextMessage, Advanced: true, Options: config.Options(
 					config.Option{Value: GuidanceAuto, Title: "Automatic", About: "Enabled for the Codex request format"},
 					config.Option{Value: GuidanceAlways, Title: "Always", About: "Enabled for all models"},
 					config.Option{Value: GuidanceNever, Title: "Never", About: "Disabled for all models"},
@@ -270,9 +270,11 @@ func prompt(personalities, apps func() []config.Option) config.Section {
 					config.Option{Value: CodingOff, Title: "Never", About: "No coding advice"},
 				)},
 			{Key: ToolUseEnforcement, Title: "Encourage tool use", About: "Encourage the model to act using tools.",
-				Default: GuidanceAuto, Options: guidance, Apply: config.NewSessions, Advanced: true},
+				Help: "Automatic enables this until the model has replied in the session, and again after it announces an action without " +
+					"calling a tool. Set a list of model ids to enable it for those models only.", Default: GuidanceAuto, Options: guidance, Apply: config.NewSessions, Advanced: true},
 			{Key: ExecutionGuidance, Title: "Action guidance", About: "Include guidance on acting and completing tasks.",
-				Default: GuidanceAuto, Options: guidance, Apply: config.NewSessions, Advanced: true},
+				Help: "Automatic enables this until the model has replied in the session, and again after it announces an action without " +
+					"calling a tool. Set a list of model ids to enable it for those models only.", Default: GuidanceAuto, Options: guidance, Apply: config.NewSessions, Advanced: true},
 			{Key: TaskCompletionGuidance, Title: "Task completion", About: "Remind the agent to finish a task before it stops.", Default: true,
 				Apply: config.NewSessions, Advanced: true},
 			{Key: ParallelToolCallGuidance, Title: "Parallel tool calls", About: "Encourage independent tool calls to run in parallel.",

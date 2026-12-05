@@ -16,16 +16,11 @@ const (
 	TTSModel      = TTS + "." + speechconfig.ModelKey
 	VoiceID       = TTS + ".voice_id"
 	MaxTextLength = TTS + "." + speechconfig.MaxTextLength
-	DefaultModel  = "voxtral-mini-tts-2603"
-	DefaultVoice  = "c69964a6-ab8b-4f8a-9465-ec0925096ec8"
-	// Characters one request takes when its setting is unset
-	DefaultLimit = 4000
 )
 
 // Speech recognition
 const (
-	STT             = speechconfig.STT + "." + Name
-	STTModel        = STT + "." + speechconfig.ModelKey
-	STTLanguage     = STT + ".language"
-	DefaultSTTModel = "voxtral-mini-latest"
+	STT         = speechconfig.STT + "." + Name
+	STTModel    = STT + "." + speechconfig.ModelKey
+	STTLanguage = STT + ".language"
 )

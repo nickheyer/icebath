@@ -1,19 +1,13 @@
 package provider
 
-import (
-	"context"
-	"slices"
-	"strings"
-
-	"github.com/nickheyer/icebath/v2/internal/provider"
-)
+import "strings"
 
 // What an xAI sign-in that has no API access is told
 const entitlementHint = "xAI refused this Grok account. X Premium+ alone does not give use outside the Grok app, so only a SuperGrok plan " +
 	"works here.\nThe plan may also not include this model, or its usage may be used up. See https://grok.com/?_s=usage, or switch providers " +
 	"with /model."
 
-// Why a Grok sign-in was refused when xAI says it has no subscription that covers the request
+// rejectionHint explains why an xAI sign-in was refused when xAI says it has no subscription that covers the request
 func rejectionHint(status int, _, message string) []string {
 	lower := strings.ToLower(message)
 	if status != 0 && status != 401 && status != 403 || strings.Contains(lower, "x premium+ does not include") ||
@@ -26,25 +20,4 @@ func rejectionHint(status int, _, message string) []string {
 		return []string{entitlementHint}
 	}
 	return nil
-}
-
-// Grok models that take the effort dial
-var effortModels = []string{"grok-3-mini", "grok-4.20-multi-agent", "grok-4.3", "grok-4.5", "grok-4.6"}
-
-// Efforts of Grok 4.6 and of the Grok models before it
-var (
-	grok46Efforts = []string{"low", "medium", "high", "xhigh"}
-	legacyEfforts = []string{"low", "medium", "high"}
-)
-
-// Efforts a Grok model takes, none for one that takes no effort dial: its reasoning then stays on as the model has it
-func efforts(_ context.Context, model string) ([]string, bool) {
-	name := strings.ReplaceAll(provider.BareModel(model), "_", "-")
-	if !provider.HasPrefix(name, effortModels...) {
-		return nil, true
-	}
-	if provider.Grok46(name) {
-		return slices.Clone(grok46Efforts), true
-	}
-	return slices.Clone(legacyEfforts), true
 }

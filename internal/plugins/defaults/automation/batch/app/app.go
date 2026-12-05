@@ -405,7 +405,7 @@ func (p *page) toggle(b *batchv1.Batch) tea.Cmd {
 	return tui.Call(p.hub, func() (*batchv1.BatchResponse, error) {
 		return p.service.Continue(p.kit.Env.Ctx, request)
 	}, func(*batchv1.BatchResponse) tea.Cmd {
-		return tea.Batch(p.hub.Done("Going on with the batch "+name+". Its rows done are not run again."), p.load(nil))
+		return tea.Batch(p.hub.Done("Resumed batch "+name+". Completed rows won't run again."), p.load(nil))
 	})
 }
 
@@ -490,7 +490,7 @@ func (p *page) startForm(toolsets []cards.Choice) tea.Cmd {
 	fields := []cards.Field{
 		{ID: "dataset", Label: "Dataset", Required: true, Path: cards.PathFile,
 			Help: "A JSONL file. Each line is an object with a prompt and optional image, folder, system prompt and toolsets."},
-		{ID: "name", Label: "Name", Help: "The batch's name and the name of its folder."},
+		{ID: "name", Label: "Name", Help: "Also used as the batch folder name."},
 		{ID: "distribution", Label: "Toolsets", Kind: cards.FieldChoice, Value: defaults.GetDistribution(), Choices: choices,
 			Help: "The distribution for sampling each row's toolsets."},
 		{ID: "size", Label: "Batch size", Kind: cards.FieldNumber, Value: number(defaults.GetBatchSize()),
@@ -505,7 +505,7 @@ func (p *page) startForm(toolsets []cards.Choice) tea.Cmd {
 		{ID: "provider", Label: "Provider", More: true, Help: "The model's provider."},
 		{ID: "effort", Label: "Effort", Kind: cards.FieldChoice, Choices: efforts, Unset: true, More: true, Help: "How much the model thinks."},
 		{ID: "speed", Label: "Speed", Kind: cards.FieldChoice, Value: cmp.Or(defaults.GetSpeed(), "normal"), Choices: speeds, More: true,
-			Help: "How fast the provider serves the rows. Slow is cheaper, for a batch that can wait."},
+			Help: "Choose Slow for a lower price if the provider offers it and the batch can wait."},
 		{ID: "turns", Label: "Model calls", Kind: cards.FieldNumber, Value: number(defaults.GetMaxTurns()), More: true,
 			Help: "Model call limit per row.", Check: wholeCheck},
 		{ID: "toolsets", Label: "Only toolsets", Kind: cards.FieldList, Choices: append([]cards.Choice{noToolsets}, toolsets...), More: true,

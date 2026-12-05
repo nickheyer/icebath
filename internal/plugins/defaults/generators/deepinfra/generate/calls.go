@@ -3,14 +3,15 @@ package generate
 import (
 	"context"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/rs/zerolog/log"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/generation"
 	deepinfraconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/generators/deepinfra/config"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/generators/openai/shaping"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
@@ -21,61 +22,12 @@ const (
 
 var videoEnded = strs.Set("completed", "succeeded", "failed", "error", "cancelled", "canceled")
 
-// row gives a catalog model's picker row with its full description, and its price per picture when the catalog lists a price.
-func row(item map[string]any) generation.Model {
-	id := generation.Text(item, "id")
-	metadata := generation.Object(item["metadata"])
-	description := generation.Text(metadata, "description")
-	out := generation.Model{ID: id, Title: id[strings.LastIndex(id, "/")+1:], Strengths: description}
-	if unit, ok := generation.Object(metadata["pricing"])["per_image_unit"].(float64); ok {
-		out.Price = fmt.Sprintf("$%.4f an image", unit)
-	}
-	return out
-}
-
-func (s *services) imageModels(ctx context.Context, cfg *config.Config) []generation.Model {
-	var rows []generation.Model
-	for _, item := range s.tagged(ctx, cfg, "image-gen") {
-		rows = append(rows, row(item))
-	}
-	return rows
-}
-
-func (s *services) videoModels(ctx context.Context, cfg *config.Config) []generation.Model {
-	var rows []generation.Model
-	for _, item := range s.tagged(ctx, cfg, "video-gen") {
-		rows = append(rows, row(item))
-	}
-	return rows
-}
-
-// Picture model: the one image_gen.deepinfra.model names, otherwise the first of the catalog. Empty when there is none
-func (s *services) imageModel(ctx context.Context, cfg *config.Config, model string) string {
-	if model = strings.TrimSpace(model); model != "" {
-		return model
-	}
-	if models := s.imageModels(ctx, cfg); len(models) > 0 {
-		return models[0].ID
-	}
-	return ""
-}
-
-// First video model of the catalog, empty when it can't be read
-func (s *services) videoDefault(ctx context.Context, cfg *config.Config) string {
-	if models := s.videoModels(ctx, cfg); len(models) > 0 {
-		return models[0].ID
-	}
-	return ""
-}
-
-// Draws from text through the OpenAI compatible images API with the model of the settings or the catalog
+// draw draws, or edits the pictures it is given, through DeepInfra's OpenAI-compatible images API. The request is sent the plain way, and
+// a refusal that says how to shape it is kept for the model and the request sent once more.
 func (s *services) draw(ctx context.Context, job *generation.Job, request generation.ImageRequest) generation.Result {
 	cfg := job.Config
 	prompt, aspect := strings.TrimSpace(request.Prompt), generation.Aspect(request.Aspect)
 	call := generation.Call{Provider: deepinfraconfig.Name, Prompt: prompt, Aspect: aspect}
-	if len(request.Sources(-1)) > 0 {
-		return call.Fail("DeepInfra image generation is text-to-image only in this backend, so image_url and reference_image_urls are unsupported.", "modality_unsupported")
-	}
 	if prompt == "" {
 		call.Prompt = ""
 		return call.Fail("Prompt is required and must be a non-empty string", "invalid_argument")
@@ -85,16 +37,67 @@ func (s *services) draw(ctx context.Context, job *generation.Job, request genera
 		return generation.Call{Provider: deepinfraconfig.Name, Aspect: aspect}.Fail("DEEPINFRA_API_KEY not set. The user connects DeepInfra in /providers, or picks "+
 			"another image service with /images.", "auth_required")
 	}
-	model := s.imageModel(ctx, cfg, request.Model)
+	list := s.list(cfg, route, generation.Image)
+	model := strings.TrimSpace(request.Model)
 	if model == "" {
-		return call.Fail("No DeepInfra image-gen model available. Pin one in image_gen.deepinfra.model, set DEEPINFRA_IMAGE_MODEL, or check connectivity to "+
-			"api.deepinfra.com so the live catalog can be fetched.", "no_model_available")
+		var err error
+		if model, err = generation.Choose(ctx, cfg, deepinfraconfig.Model, list, shaping.Fits(cfg, deepinfraconfig.Name, generation.Image)); err != nil {
+			return call.Fail(err.Error(), "no_model_available")
+		}
 	}
 	call.Model = model
-	size := generation.Size(aspect)
+	row := s.row(ctx, cfg, route, generation.Image, model)
+	sources := request.Sources(-1)
+	if _, refused := row.Refused[shaping.Edits]; len(sources) > 0 && (refused || !shaping.Takes(row, "image")) {
+		return call.Fail(fmt.Sprintf("The DeepInfra model %s does not edit pictures, so image_url and reference_image_urls are not accepted. Pick a model "+
+			"that edits pictures in /images.", model), "modality_unsupported")
+	}
+	var uploads []generation.Upload
+	for _, source := range sources {
+		data, name, err := job.Read(ctx, source)
+		if err != nil {
+			return call.Fail(fmt.Sprintf("Could not load source image for editing: %v", err), "io_error")
+		}
+		uploads = append(uploads, generation.Upload{Name: name, Data: data})
+	}
 	base := strings.TrimRight(strs.Filled(cfg.GetString(deepinfraconfig.BaseURL), route.BaseURL), "/")
-	reply, err := generation.OpenAI{BaseURL: base, Key: route.APIKey, Env: cfg.Getenv}.Images(ctx, map[string]any{"model": model, "prompt": prompt, "size": size, "n": 1})
-	if err != nil {
+	client := generation.OpenAI{BaseURL: base, Key: route.APIKey, Env: cfg.Getenv}
+	started := time.Now()
+	var reply, body map[string]any
+	var notes []string
+	used := uploads
+	for attempt := 0; ; attempt++ {
+		known := s.row(ctx, cfg, route, generation.Image, model)
+		notes = nil
+		sent, cut := shaping.Prompt(known, prompt)
+		if cut {
+			notes = append(notes, fmt.Sprintf("the prompt was cut to the model's %d character limit", known.Prompt))
+		}
+		body = map[string]any{"model": model, "prompt": sent, "size": generation.Size(aspect, known.Sizes), "n": 1}
+		shaping.Apply(known, body)
+		used = uploads
+		if most := known.References; most > 0 && len(used) > most {
+			notes = append(notes, fmt.Sprintf("%s supplied but this model accepts %d, so the extras were dropped", strs.Count(len(used), "image"), most))
+			used = used[:most]
+		}
+		var err error
+		if len(used) > 0 {
+			reply, err = client.Edit(ctx, body, used)
+		} else {
+			reply, err = client.Images(ctx, body)
+		}
+		if err == nil {
+			break
+		}
+		refusal, field, refused := shaping.Refused(err, body)
+		switch {
+		case refused && field == "model" && len(used) > 0:
+			generation.Refuse(cfg, deepinfraconfig.Name, model, shaping.Edits, "")
+		case refused && field == "model":
+			generation.Refuse(cfg, deepinfraconfig.Name, model, "model", "")
+		case refused && attempt == 0 && shaping.Teach(cfg, deepinfraconfig.Name, model, body, refusal, field):
+			continue
+		}
 		log.Debug().Err(err).Msg("DeepInfra image generation failed")
 		return call.Fail(fmt.Sprintf("DeepInfra image generation failed: %v", err), "api_error")
 	}
@@ -102,13 +105,83 @@ func (s *services) draw(ctx context.Context, job *generation.Job, request genera
 	if len(data) == 0 {
 		return call.Fail("DeepInfra did not return any image data", "empty_response")
 	}
-	short := model[strings.Index(model, "/")+1:]
-	path, failure := job.Picture(ctx, call, generation.Text(data[0], "b64_json"), generation.Text(data[0], "url"), "deepinfra_"+strings.ReplaceAll(short, ":", "_"),
+	path, failure := shaping.Picture(ctx, job, call, generation.Text(data[0], "b64_json"), generation.Text(data[0], "url"), "deepinfra_"+model,
 		"DeepInfra", base)
 	if failure != nil {
 		return *failure
 	}
-	return call.Made(path, "text", map[string]any{"size": size})
+	shaping.Worked(cfg, deepinfraconfig.Name, model, generation.Image, time.Since(started))
+	extra := map[string]any{"size": strs.Nullable(text(body["size"]))}
+	if len(notes) > 0 {
+		extra["notes"] = notes
+	}
+	modality := "text"
+	if len(used) > 0 {
+		modality = "image"
+	}
+	return call.Made(path, modality, extra)
+}
+
+// text returns a request field's value as text, empty when it was not sent.
+func text(value any) string {
+	if value == nil {
+		return ""
+	}
+	return fmt.Sprint(value)
+}
+
+// videoBody returns a video request shaped by the model's known facts: each value moved to the nearest listed value, and each field that
+// a refusal refused changed or left out.
+func videoBody(known generation.Model, model string, request generation.VideoRequest) map[string]any {
+	body := map[string]any{"model": model, "prompt": request.Prompt}
+	if aspect := strings.TrimSpace(request.Aspect); aspect != "" {
+		body["aspect_ratio"] = strs.Filled(generation.Nearest(aspect, known.Aspects), aspect)
+	}
+	if request.Duration != nil && *request.Duration != 0 {
+		seconds := *request.Duration
+		if len(known.Durations) > 0 {
+			seconds = nearestLength(seconds, known.Durations)
+		}
+		if known.MaxDuration > 0 {
+			seconds = min(seconds, known.MaxDuration)
+		}
+		if known.MinDuration > 0 {
+			seconds = max(seconds, known.MinDuration)
+		}
+		body["seconds"] = fmt.Sprint(seconds)
+	}
+	if resolution := strings.TrimSpace(request.Resolution); resolution != "" {
+		body["size"] = strs.Filled(generation.Nearest(resolution, known.Resolutions), resolution)
+	}
+	if request.Negative != "" {
+		body["negative_prompt"] = request.Negative
+	}
+	if request.Image != "" {
+		body["image_url"] = request.Image
+	}
+	if request.Seed != nil {
+		body["seed"] = *request.Seed
+	}
+	shaping.Apply(known, body)
+	return body
+}
+
+// nearestLength returns the listed length nearest the requested length, the shorter length on a tie.
+func nearestLength(asked int, listed []int) int {
+	best := listed[0]
+	for _, candidate := range listed[1:] {
+		if d, b := abs(candidate-asked), abs(best-asked); d < b || d == b && candidate < best {
+			best = candidate
+		}
+	}
+	return best
+}
+
+func abs(n int) int {
+	if n < 0 {
+		return -n
+	}
+	return n
 }
 
 // Makes a video through the OpenAI compatible videos API: creates the job, polls it to its end and keeps its output in the cache, the
@@ -123,33 +196,46 @@ func (s *services) makeVideo(ctx context.Context, job *generation.Job, request g
 	if !ok {
 		return call.Fail("DEEPINFRA_API_KEY is not set", "missing_credentials")
 	}
-	model := strs.Filled(request.Model, s.videoDefault(ctx, cfg))
+	list := s.list(cfg, route, generation.Video)
+	model := strings.TrimSpace(request.Model)
 	if model == "" {
-		return call.Fail("no deepinfra video model available (live catalog empty?)", "no_model")
+		fits := shaping.Fits(cfg, deepinfraconfig.Name, generation.Video)
+		if request.Image != "" {
+			fits = func(row generation.Model) bool {
+				return shaping.Fits(cfg, deepinfraconfig.Name, generation.Video)(row) && shaping.Takes(row, "image")
+			}
+		}
+		var err error
+		if model, err = generation.Choose(ctx, cfg, deepinfraconfig.VideoModel, list, fits); err != nil {
+			return call.Fail(err.Error(), "no_model")
+		}
 	}
 	call = generation.Call{Provider: deepinfraconfig.Name, Model: model, Prompt: request.Prompt, Aspect: request.Aspect}
-	body := map[string]any{"model": model, "prompt": request.Prompt, "aspect_ratio": request.Aspect}
-	if request.Duration != nil && *request.Duration != 0 {
-		body["seconds"] = fmt.Sprint(*request.Duration)
-	}
-	if request.Resolution != "" {
-		body["size"] = request.Resolution
-	}
-	if request.Negative != "" {
-		body["negative_prompt"] = request.Negative
-	}
-	if request.Image != "" {
-		body["image_url"] = request.Image
-	}
-	if request.Seed != nil {
-		body["seed"] = *request.Seed
-	}
 	client := generation.OpenAI{BaseURL: route.BaseURL, Key: route.APIKey, Env: cfg.Getenv}
-	video, err := poll(ctx, job, client, body)
+	started := time.Now()
+	var video, body map[string]any
+	var err error
+	for attempt := 0; ; attempt++ {
+		body = videoBody(s.row(ctx, cfg, route, generation.Video, model), model, request)
+		if video, err = client.CreateVideo(ctx, body); err == nil {
+			break
+		}
+		refusal, field, refused := shaping.Refused(err, body)
+		if refused && field == "model" {
+			generation.Refuse(cfg, deepinfraconfig.Name, model, "model", "")
+		} else if refused && attempt == 0 && shaping.Teach(cfg, deepinfraconfig.Name, model, body, refusal, field) {
+			continue
+		}
+		break
+	}
+	if err == nil {
+		video, err = poll(ctx, job, client, video)
+	}
 	if err != nil {
 		log.Debug().Err(err).Msg("deepinfra video generation failed")
 		return call.Fail(fmt.Sprintf("deepinfra video generation failed: %v", err), "api_error")
 	}
+	call.Aspect = text(body["aspect_ratio"])
 	if status := generation.Text(video, "status"); status != "completed" && status != "succeeded" {
 		if failed := video["error"]; failed != nil && failed != "" {
 			return call.Fail(describe(failed), "job_failed")
@@ -183,20 +269,18 @@ func (s *services) makeVideo(ctx context.Context, job *generation.Job, request g
 	if request.Image != "" {
 		modality = "image"
 	}
-	made := call.Made(path, modality, nil)
-	if request.Duration != nil {
-		made.Duration = *request.Duration
+	shaping.Worked(cfg, deepinfraconfig.Name, model, generation.Video, time.Since(started))
+	made := call.Made(path, modality, map[string]any{"resolution": strs.Nullable(text(body["size"]))})
+	if seconds, err := strconv.Atoi(text(body["seconds"])); err == nil {
+		made.Duration = seconds
 	}
 	return made
 }
 
-// Creates the job and reads it again every five seconds until it ends, telling whoever watches the job how it stands, an error once
-// fifteen minutes pass first
-func poll(ctx context.Context, job *generation.Job, client generation.OpenAI, body map[string]any) (map[string]any, error) {
-	video, err := client.CreateVideo(ctx, body)
-	if err != nil {
-		return nil, err
-	}
+// poll reads a created job again every five seconds until it ends, telling whoever watches the job its status. It fails when fifteen
+// minutes pass first.
+func poll(ctx context.Context, job *generation.Job, client generation.OpenAI, video map[string]any) (map[string]any, error) {
+	var err error
 	deadline := time.Now().Add(videoPollFor)
 	for !videoEnded[generation.Text(video, "status")] {
 		if !time.Now().Before(deadline) {
@@ -216,7 +300,7 @@ func poll(ctx context.Context, job *generation.Job, client generation.OpenAI, bo
 	return video, nil
 }
 
-// Error of a job as text: code and message first for an object
+// describe returns a job error as text, with an object's code and message first.
 func describe(failed any) string {
 	object, ok := failed.(map[string]any)
 	if !ok {

@@ -402,7 +402,7 @@ func (p *page) addFolder(project *projectsv1.Project) tea.Cmd {
 			{ID: "folder", Label: "Folder", Value: p.offered(), Path: cards.PathFolder, Base: base, Required: true},
 			{ID: "label", Label: "Label", Help: "The folder's role in the project, such as web"},
 			{ID: "main", Label: "Main folder", Kind: cards.FieldBool, Value: "false",
-				Help: "The folder its sessions and task worktrees start in from now on"},
+				Help: "Start new project sessions and task worktrees in this folder"},
 		},
 		Submit: "Add",
 		Done: func(f *cards.Form, values map[string]string) tea.Cmd {
@@ -432,7 +432,7 @@ func (p *page) removeFolder(project *projectsv1.Project) tea.Cmd {
 	return p.kit.Pick(p.hub, title, "Remove", folderChoices(project), "", func(choice tui.Choice) tea.Cmd {
 		path := choice.ID
 		question := cards.Question{Verb: "Remove",
-			Text: "Take " + fsx.Tilde(path) + " out of " + project.GetTitle() + "? The folder itself stays."}
+			Text: "Remove " + fsx.Tilde(path) + " from " + project.GetTitle() + "? The folder stays on disk."}
 		p.list.Confirm(question, func() tea.Cmd {
 			return p.change(nil, func(session string) (*projectsv1.ChangeResponse, error) {
 				return p.service.RemoveFolder(p.kit.Env.Ctx, &projectsv1.FolderRequest{Profile: p.profile, Project: id, Path: path,
@@ -615,7 +615,7 @@ func (p *page) restore(project *projectsv1.Project) tea.Cmd {
 func (p *page) erase(project *projectsv1.Project) tea.Cmd {
 	id := project.GetId()
 	question := cards.Question{Verb: "Delete", Deletes: true,
-		Text: "Delete " + project.GetTitle() + " for good? Its folders and the tasks linked to it stay."}
+		Text: "Permanently delete " + project.GetTitle() + "? Its folders and linked tasks will remain."}
 	p.list.Confirm(question, func() tea.Cmd {
 		return p.change(nil, func(session string) (*projectsv1.ChangeResponse, error) {
 			return p.service.Delete(p.kit.Env.Ctx, &projectsv1.DeleteRequest{Profile: p.profile, Project: id, Session: session,

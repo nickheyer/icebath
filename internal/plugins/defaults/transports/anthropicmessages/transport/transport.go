@@ -2,6 +2,7 @@ package transport
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -83,16 +84,10 @@ func (e *slowError) Error() string { return e.failure.Error() }
 func (e *slowError) Unwrap() error { return e.failure }
 
 // The request as it is sent again at standard speed once the organization was found to have no fast mode capacity for its model, or the
-// fast deployment of the model refused it: speed left out, the usual deployment asked
-func standard(request *provider.Request) *provider.Request {
+// fast deployment of the model refused it: every field that asks for a tier left out, the usual deployment asked
+func standard(request *provider.Request, facts provider.Facts) *provider.Request {
 	copied := *request
-	deployed := provider.FastDeployment(request.Extra)
-	copied.Extra = make(map[string]any, len(request.Extra))
-	for key, value := range request.Extra {
-		if key != "speed" && !(deployed && key == "model") {
-			copied.Extra[key] = value
-		}
-	}
+	copied.Extra = facts.WithoutTier(request.Extra)
 	return &copied
 }
 
@@ -106,12 +101,19 @@ func (c *client) Stream(ctx context.Context, request *provider.Request, fn provi
 		}
 		return response
 	}
+	known := transport.Know(ctx, c.r.models, cmp.Or(request.Config, c.r.config), c.route, cmp.Or(strings.TrimSpace(request.Model), c.route.Model))
+	answered := func(response *provider.Response) *provider.Response {
+		if response != nil {
+			known.Answered(response.Usage)
+		}
+		return refused(response)
+	}
 	for attempt := 0; ; attempt++ {
 		asked := request
 		if slowed {
-			asked = standard(request)
+			asked = standard(request, known.Facts)
 		}
-		p, err := c.prepare(ctx, asked)
+		p, err := c.prepare(ctx, asked, known)
 		if err != nil {
 			return nil, err
 		}
@@ -125,7 +127,10 @@ func (c *client) Stream(ctx context.Context, request *provider.Request, fn provi
 		} else {
 			response, delivered, err = c.stream(ctx, p, fn)
 		}
-		if err == nil || delivered || ctx.Err() != nil {
+		if err == nil {
+			return answered(response), nil
+		}
+		if delivered || ctx.Err() != nil {
 			return refused(response), err
 		}
 		if attempt < recoveries {
@@ -136,6 +141,10 @@ func (c *client) Stream(ctx context.Context, request *provider.Request, fn provi
 				continue
 			}
 		}
+		if known.Taught(err, p.body, readThinking) {
+			transport.Say(fn, provider.EventStatus, "The provider turned down part of the request, so it is sent again with that part changed.")
+			continue
+		}
 		if _, off := c.r.unstreamed.Load(c.key()); !off && streamless(err, p.where) {
 			log.Info().Msgf("Anthropic Messages stream unavailable for %s/%s; switching to non-streaming for this session: %s",
 				c.route.Provider, c.route.Model, err)
@@ -144,7 +153,7 @@ func (c *client) Stream(ctx context.Context, request *provider.Request, fn provi
 			if err != nil {
 				return nil, err
 			}
-			return refused(response), nil
+			return answered(response), nil
 		}
 		return nil, err
 	}
@@ -211,7 +220,7 @@ func (c *client) stream(ctx context.Context, p *prepared, fn provider.StreamFunc
 		return nil, false, err
 	}
 	timeouts := p.limits.Stream(ctx)
-	watch := &transport.Watch{Timeouts: timeouts, Model: p.model, Tokens: p.tokens, Emit: fn}
+	watch := &transport.Watch{Timeouts: timeouts, Model: p.model, Tokens: p.tokens, Emit: fn, Known: p.knowledge}
 	attempt, cancel := context.WithCancel(ctx)
 	defer cancel()
 	call, err := c.request(attempt, p, address, payload, true)
@@ -313,7 +322,7 @@ func (c *client) complete(ctx context.Context, p *prepared, fn provider.StreamFu
 	}
 	timeouts := p.limits.Stream(ctx)
 	watch := &transport.Watch{Timeouts: transport.Timeouts{Stale: p.limits.Call(ctx, p.call.Ask.Requested(), 1)}, Model: p.model, Tokens: p.tokens,
-		Emit: fn}
+		Emit: fn, Known: p.knowledge}
 	response, err := transport.Await(ctx, watch, func(ctx context.Context) (*provider.Response, error) {
 		return c.once(ctx, p, address, payload, timeouts)
 	})

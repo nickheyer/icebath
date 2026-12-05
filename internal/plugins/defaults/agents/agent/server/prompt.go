@@ -17,6 +17,7 @@ import (
 	agentprompt "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/prompt"
 	"github.com/nickheyer/icebath/v2/internal/prompt"
 	"github.com/nickheyer/icebath/v2/internal/provider"
+	"github.com/nickheyer/icebath/v2/internal/sessions"
 	"github.com/nickheyer/icebath/v2/internal/tools"
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
@@ -76,12 +77,20 @@ func (a *Agent) system(ctx context.Context, r *run, settings *config.Config, ses
 		}
 	}
 	r.mu.Unlock()
+	store, storeErr := a.store()
+	if storeErr == nil {
+		if history, err := store.Messages(ctx, session.GetId(), sessions.Model); err == nil {
+			env.Conduct = conduct(history)
+		}
+	}
+	// The prompt is built again when the sections the session's record turns on change, and when the edit format the model's facts state
+	// changes
 	key := strings.Join([]string{settings.Profile(), env.Provider, env.Kind, env.Model, env.Cwd, env.Platform, fmt.Sprint(env.Focus, env.OneShot,
-		env.IgnoreRules, settings.GetBool(agentconfig.PassSessionID)), strings.Join(env.Tools, ","), strings.Join(env.Skills, ",")}, "\x00")
+		env.IgnoreRules, settings.GetBool(agentconfig.PassSessionID)), strings.Join(env.Tools, ","), strings.Join(env.Skills, ","),
+		agentprompt.Guided(env), fmt.Sprint(env.Facts.Extra[agentprompt.EditFormat])}, "\x00")
 	r.mu.Lock()
 	built := r.system
 	r.mu.Unlock()
-	store, storeErr := a.store()
 	var epoch int64
 	if storeErr == nil {
 		epoch, _ = store.PromptEpoch(ctx, r.sessionID())
@@ -155,7 +164,29 @@ func (a *Agent) promptEnv(settings *config.Config, id, directory, surface string
 		Definitions:   definitions,
 		IgnoreRules:   settings.GetBool(agentconfig.IgnoreRules),
 		ContextLength: a.window(a.ctx, settings, route),
+		Facts:         a.facts(a.ctx, settings, route),
 	}
+}
+
+// conduct returns the session record's evidence about the model's tool use: the count of the model's replies, and the count of those
+// sent back to work because they announced an action without making the tool call. Those are the interim replies with the continue nudge
+// after them. A reply sent back for a stray fragment does not count. The record does not identify the model behind each reply, so every
+// session reply counts.
+func conduct(history []*sessionsv1.Message) prompt.Conduct {
+	var out prompt.Conduct
+	for i, m := range history {
+		if m.GetRole() != sessionsv1.Role_ROLE_ASSISTANT {
+			continue
+		}
+		out.Replies++
+		if m.GetFinishReason() != sentBack || i+1 >= len(history) {
+			continue
+		}
+		if next := history[i+1]; next.GetRole() == sessionsv1.Role_ROLE_USER && next.GetText() == continueNow {
+			out.Announced++
+		}
+	}
+	return out
 }
 
 // Builds the prompt the session holds again on its next turn, the session found among those of the profile of the settings alone

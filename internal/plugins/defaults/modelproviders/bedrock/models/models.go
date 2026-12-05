@@ -1,77 +1,57 @@
 package models
 
 import (
-	"cmp"
 	"context"
 	"net/http"
 	"net/url"
-	"regexp"
 	"slices"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/rs/zerolog/log"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/credentials/aws"
 	"github.com/nickheyer/icebath/v2/internal/models"
 	bedrockconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/bedrock/config"
 	bedrockprovider "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/bedrock/provider"
 	"github.com/nickheyer/icebath/v2/internal/provider"
 	"github.com/nickheyer/icebath/v2/pkg/httpx"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Windows of the model families Bedrock serves, the longest name the model holds winning
-var windows = []struct {
-	key    string
-	window int
-}{
-	{"xai.grok-4.6", 500_000},
-	{"anthropic.claude-fable-5", 1_000_000}, {"anthropic.claude-fable", 1_000_000}, {"anthropic.claude-sonnet-5", 1_000_000},
-	{"anthropic.claude-opus-5", 1_000_000}, {"anthropic.claude-opus-4-8", 1_000_000}, {"anthropic.claude-opus-4-7", 1_000_000},
-	{"anthropic.claude-opus-4-6", 1_000_000}, {"anthropic.claude-sonnet-4-6", 1_000_000},
-	{"anthropic.claude-sonnet-4-5", 200_000}, {"anthropic.claude-haiku-4-5", 200_000}, {"anthropic.claude-opus-4", 200_000},
-	{"anthropic.claude-sonnet-4", 200_000}, {"anthropic.claude-3-5-sonnet", 200_000}, {"anthropic.claude-3-5-haiku", 200_000},
-	{"anthropic.claude-3-opus", 200_000}, {"anthropic.claude-3-sonnet", 200_000}, {"anthropic.claude-3-haiku", 200_000},
-	{"amazon.nova-pro", 300_000}, {"amazon.nova-lite", 300_000}, {"amazon.nova-micro", 128_000},
-	{"meta.llama4-maverick", 128_000}, {"meta.llama4-scout", 128_000}, {"meta.llama3-3-70b-instruct", 128_000},
-	{"mistral.mistral-large", 128_000}, {"deepseek.v3", 128_000},
-	{"openai.gpt-6.1-sol", 1_000_000},
-	{"openai.gpt-6-astra", 1_050_000}, {"openai.gpt-6-sol", 1_050_000}, {"openai.gpt-6-luna", 1_050_000},
-	{"openai.gpt-5.5", 1_050_000}, {"openai.gpt-5.6-sol", 1_050_000}, {"openai.gpt-5.6-terra", 1_050_000}, {"openai.gpt-5.6-luna", 1_050_000},
-}
-
-// Window of a Bedrock model no source knows
-const fallbackWindow = 128_000
-
-// Prompt sizes the live probe sends, in tokens, and the words a token is taken to hold
-var probeTiers = []int{1_300_000, 2_200_000}
-
-const wordsPerToken = 0.9
-
-// How long a probe that found no window is not tried again
-const probeCooldown = 5 * time.Minute
-
-// Bedrock's models, live and by their windows: the foundation models and inference profiles its control plane lists with the models only
-// Mantle serves, and each model's window as a live probe finds it, otherwise its family's
-type catalog struct {
-	profiles aws.Profiles
-	mu       sync.Mutex
-	failed   map[string]time.Time
-	warned   map[string]bool
-}
+// catalog lists Bedrock's models: the region control plane's foundation models and inference profiles, and the models Bedrock
+// Mantle lists, each with every fact the listings state and the prices AWS's price list states.
+type catalog struct{}
 
 func Register(registry *models.Registry) {
-	registry.Register(&catalog{failed: map[string]time.Time{}, warned: map[string]bool{}})
+	registry.Register(catalog{})
 }
 
-// Region a route goes to: its credential's, otherwise the one its address names
-func region(route provider.Route) string {
-	return cmp.Or(route.Region, aws.EndpointRegion(route.BaseURL), "us-east-1")
-}
+const (
+	// listWait is the time limit for one call that lists models.
+	listWait = 30 * time.Second
+	// priceWait is how long a listing waits for the region's price list. A slower read continues in the background, and its prices fill
+	// the next listing.
+	priceWait = 20 * time.Second
+)
 
+// Facts.Extra keys that the listing sets
+const (
+	extraARN         = "arn"
+	extraInference   = "inference_types"
+	extraCustomize   = "customizations"
+	extraStreaming   = "streaming"
+	extraLegacy      = "legacy_at"
+	extraEndOfLife   = "end_of_life_at"
+	extraExtended    = "extended_access_at"
+	extraDescription = "description"
+	extraProfileType = "profile_type"
+	extraProfiled    = "models"
+	extraCreated     = "created_at"
+	extraUpdated     = "updated_at"
+	extraMantlePath  = "mantle_path"
+)
+
+// bearer returns the route's Bedrock API key. It is empty when AWS signs the route.
 func bearer(route provider.Route) string {
 	if route.Sign != nil {
 		return ""
@@ -79,208 +59,386 @@ func bearer(route provider.Route) string {
 	return strings.TrimSpace(route.APIKey)
 }
 
-// Address of the control plane of a region for the route: as its credential resolves it, with the user's FIPS and dual-stack hosts and
-// a configured endpoint, otherwise AWS's ordinary host
-func control(route provider.Route) func(region string) (string, error) {
-	return func(region string) (string, error) {
-		if route.Endpoint == nil {
-			return aws.ControlURL(region), nil
-		}
-		return route.Endpoint(aws.BedrockControl.ID, region)
+// control returns the region control plane's address for the route: the address its credential resolves, with the user's FIPS and
+// dual-stack hosts and a configured endpoint, otherwise AWS's ordinary host.
+func control(route provider.Route, region string) (string, error) {
+	if route.Endpoint == nil {
+		return aws.ControlURL(region), nil
 	}
+	return route.Endpoint(aws.BedrockControl.ID, region)
 }
 
-// Longest a call that lists or resolves models may take
-const listWait = 30 * time.Second
-
+// foundation is one model in the ListFoundationModels reply.
 type foundation struct {
+	ModelArn                   string   `json:"modelArn"`
 	ModelID                    string   `json:"modelId"`
 	ModelName                  string   `json:"modelName"`
 	ProviderName               string   `json:"providerName"`
+	InputModalities            []string `json:"inputModalities"`
 	OutputModalities           []string `json:"outputModalities"`
-	ResponseStreamingSupported bool     `json:"responseStreamingSupported"`
+	ResponseStreamingSupported *bool    `json:"responseStreamingSupported"`
+	InferenceTypesSupported    []string `json:"inferenceTypesSupported"`
+	CustomizationsSupported    []string `json:"customizationsSupported"`
 	ModelLifecycle             struct {
-		Status string `json:"status"`
+		Status                   string `json:"status"`
+		StartOfLifeTime          any    `json:"startOfLifeTime"`
+		LegacyTime               any    `json:"legacyTime"`
+		EndOfLifeTime            any    `json:"endOfLifeTime"`
+		PublicExtendedAccessTime any    `json:"publicExtendedAccessTime"`
 	} `json:"modelLifecycle"`
 }
 
+// profile is one inference profile in the ListInferenceProfiles reply.
 type profile struct {
+	InferenceProfileArn  string `json:"inferenceProfileArn"`
 	InferenceProfileID   string `json:"inferenceProfileId"`
 	InferenceProfileName string `json:"inferenceProfileName"`
+	Description          string `json:"description"`
 	Status               string `json:"status"`
+	Type                 string `json:"type"`
+	CreatedAt            any    `json:"createdAt"`
+	UpdatedAt            any    `json:"updatedAt"`
+	Models               []struct {
+		ModelArn string `json:"modelArn"`
+	} `json:"models"`
 }
 
-// Models the region serves: active foundation models that stream text, then the active inference profiles not among them, global ones
-// first and the rest by name, with the OpenAI models Mantle serves that the control plane never lists
-func (c *catalog) Models(ctx context.Context, cfg *config.Config, route provider.Route) ([]string, bool) {
+// mantleListing has the items in one Bedrock Mantle models reply and the reply's path.
+type mantleListing struct {
+	Path  string
+	Items []any
+}
+
+// replies has Bedrock's listing answers.
+type replies struct {
+	foundations []foundation
+	profiles    []profile
+	mantle      []mantleListing
+	// read is true when at least one listing answered.
+	read bool
+}
+
+// List returns every model Bedrock lists for the route's region, in Bedrock's own order: the foundation models, then the inference
+// profiles, then the models only Bedrock Mantle lists. Each row has every fact the listings state and the prices AWS's price list states.
+func (catalog) List(ctx context.Context, env *models.Env) ([]provider.Facts, bool) {
+	route := env.Route
 	if route.Spec != bedrockconfig.Name || route.Sign == nil && bearer(route) == "" {
 		return nil, false
 	}
-	client := httpx.Client(cfg.Getenv, listWait)
-	base, err := control(route)(region(route))
-	if err != nil {
-		log.Warn().Msgf("Bedrock's models are not listed: %v", err)
+	got := read(ctx, env, route)
+	if !got.read {
 		return nil, false
 	}
-	base = strings.TrimRight(base, "/")
-	type entry struct{ id, name string }
-	var found []entry
-	var listing struct {
-		ModelSummaries []foundation `json:"modelSummaries"`
+	rows := rowsOf(got)
+	if len(rows) == 0 {
+		return nil, true
 	}
-	if err := aws.Call(ctx, client, "ListFoundationModels", http.MethodGet, base+"/foundation-models", nil, route.Sign, bearer(route), &listing); err != nil {
-		log.Warn().Msgf("Failed to list Bedrock foundation models: %v", err)
+	if len(got.mantle) > 0 {
+		paths := map[string]string{}
+		for _, row := range rows {
+			if path, ok := row.Extra[extraMantlePath].(string); ok {
+				paths[row.ID] = path
+			}
+		}
+		bedrockprovider.SaveMantlePaths(env.Config, bedrockprovider.Region(route), paths)
 	}
-	seen := map[string]bool{}
-	for _, s := range listing.ModelSummaries {
-		id := strings.TrimSpace(s.ModelID)
-		if id == "" || !strings.EqualFold(s.ModelLifecycle.Status, "ACTIVE") || !s.ResponseStreamingSupported || !slices.Contains(s.OutputModalities, "TEXT") {
+	waiting, cancel := context.WithTimeout(ctx, priceWait)
+	defer cancel()
+	priced(rows, bedrockprovider.Prices(waiting, env.Config, route, env.Refresh))
+	return rows, true
+}
+
+// read calls the control plane's listings and Bedrock Mantle's for the route's region.
+func read(ctx context.Context, env *models.Env, route provider.Route) replies {
+	var got replies
+	client := httpx.Client(env.Config.Getenv, listWait)
+	region := bedrockprovider.Region(route)
+	if base, err := control(route, region); err != nil {
+		log.Warn().Err(err).Str("region", region).Msg("Bedrock's control plane could not be called, so its models were not listed")
+	} else {
+		base = strings.TrimRight(base, "/")
+		var listing struct {
+			ModelSummaries []foundation `json:"modelSummaries"`
+		}
+		if err := aws.Call(ctx, client, "ListFoundationModels", http.MethodGet, base+"/foundation-models", nil, route.Sign, bearer(route),
+			&listing); err != nil {
+			log.Warn().Err(err).Str("region", region).Msg("Bedrock's foundation models could not be listed")
+		} else {
+			got.foundations, got.read = listing.ModelSummaries, true
+		}
+		next := ""
+		for {
+			address := base + "/inference-profiles"
+			if next != "" {
+				address += "?" + url.Values{"nextToken": {next}}.Encode()
+			}
+			var page struct {
+				Summaries []profile `json:"inferenceProfileSummaries"`
+				NextToken string    `json:"nextToken"`
+			}
+			if err := aws.Call(ctx, client, "ListInferenceProfiles", http.MethodGet, address, nil, route.Sign, bearer(route), &page); err != nil {
+				log.Debug().Err(err).Str("region", region).Msg("Bedrock's inference profiles could not be listed")
+				break
+			}
+			got.profiles, got.read = append(got.profiles, page.Summaries...), true
+			if next = page.NextToken; next == "" {
+				break
+			}
+		}
+	}
+	if !bedrockprovider.MantleListed(route.BaseURL) {
+		return got
+	}
+	host := bedrockprovider.MantleHost(region)
+	for _, path := range mantlePaths {
+		var reply any
+		address := host + path + "/models"
+		if err := aws.Call(ctx, client, "ListModels", http.MethodGet, address, nil, route.Sign, bearer(route), &reply); err != nil {
+			log.Debug().Err(err).Str("address", address).Msg("Bedrock Mantle's models could not be listed")
 			continue
 		}
-		found = append(found, entry{id, strs.Filled(s.ModelName, id)})
-		seen[strings.ToLower(id)] = true
+		object, _ := reply.(map[string]any)
+		items, ok := object["data"].([]any)
+		if !ok {
+			log.Warn().Str("address", address).
+				Msg("Bedrock Mantle answered a models listing with an unknown shape, so its models were left out")
+			continue
+		}
+		got.mantle, got.read = append(got.mantle, mantleListing{Path: path, Items: items}), true
 	}
-	next := ""
-	for {
-		address := base + "/inference-profiles"
-		if next != "" {
-			address += "?" + url.Values{"nextToken": {next}}.Encode()
+	return got
+}
+
+// mantlePaths are the paths Bedrock Mantle serves its APIs under: most models under /v1, some under /openai/v1.
+var mantlePaths = []string{"/v1", "/openai/v1"}
+
+// rowsOf returns the facts for every model that the replies list: the foundation models, then the inference profiles with their wrapped
+// models' facts, then the models that only Mantle lists. A model that both the control plane and Mantle list is one row, served over both.
+func rowsOf(got replies) []provider.Facts {
+	rows := make([]provider.Facts, 0, len(got.foundations)+len(got.profiles))
+	at := map[string]int{}
+	add := func(row provider.Facts) {
+		if _, seen := at[row.ID]; row.ID == "" || seen {
+			return
 		}
-		var page struct {
-			Summaries []profile `json:"inferenceProfileSummaries"`
-			NextToken string    `json:"nextToken"`
-		}
-		if err := aws.Call(ctx, client, "ListInferenceProfiles", http.MethodGet, address, nil, route.Sign, bearer(route), &page); err != nil {
-			log.Debug().Msgf("Skipping inference profile discovery: %v", err)
-			break
-		}
-		for _, p := range page.Summaries {
-			id := strings.TrimSpace(p.InferenceProfileID)
-			if id == "" || p.Status != "ACTIVE" || seen[strings.ToLower(id)] {
+		at[row.ID] = len(rows)
+		rows = append(rows, row)
+	}
+	for _, model := range got.foundations {
+		add(foundationRow(model))
+	}
+	for _, p := range got.profiles {
+		add(profileRow(p, rows, at))
+	}
+	for _, listing := range got.mantle {
+		for _, row := range models.Rows(listing.Items, nil) {
+			row.Extra = map[string]any{extraMantlePath: listing.Path}
+			i, listed := at[row.ID]
+			if !listed {
+				row.APIs = []provider.APIMode{provider.ModeCodexResponses}
+				add(row)
 				continue
 			}
-			found = append(found, entry{id, strs.Filled(p.InferenceProfileName, id)})
-			seen[strings.ToLower(id)] = true
-		}
-		if next = page.NextToken; next == "" {
-			break
+			held := &rows[i]
+			if _, read := held.Extra[extraMantlePath]; read {
+				continue
+			}
+			if !slices.Contains(held.APIs, provider.ModeCodexResponses) {
+				held.APIs = append(held.APIs, provider.ModeCodexResponses)
+			}
+			held.Fill(row)
 		}
 	}
-	if len(found) == 0 {
-		return nil, false
-	}
-	slices.SortStableFunc(found, func(a, b entry) int {
-		ga, gb := strings.HasPrefix(a.id, "global."), strings.HasPrefix(b.id, "global.")
-		switch {
-		case ga && !gb:
-			return -1
-		case gb && !ga:
-			return 1
-		}
-		return strings.Compare(strings.ToLower(a.name), strings.ToLower(b.name))
+	return rows
+}
+
+// foundationRow returns a foundation model's facts.
+func foundationRow(model foundation) provider.Facts {
+	row := provider.Facts{ID: strings.TrimSpace(model.ModelID), Title: strings.TrimSpace(model.ModelName),
+		Vendor: strings.TrimSpace(model.ProviderName), Inputs: modalities(model.InputModalities), Outputs: modalities(model.OutputModalities)}
+	row.Kind = kindOf(row.Outputs)
+	row.APIs = apisOf(row)
+	status := strings.ToUpper(strings.TrimSpace(model.ModelLifecycle.Status))
+	row.Deprecated = status == "LEGACY"
+	row.Released = moment(model.ModelLifecycle.StartOfLifeTime)
+	// A foundation model that Bedrock does not serve on demand is reached only through an inference profile or provisioned throughput, so
+	// it is not offered by its own id
+	onDemand := len(model.InferenceTypesSupported) == 0 || slices.ContainsFunc(model.InferenceTypesSupported, func(t string) bool {
+		return strings.EqualFold(t, "ON_DEMAND")
 	})
-	ids := make([]string, 0, len(found)+len(bedrockprovider.MantleModels))
-	for _, e := range found {
-		ids = append(ids, e.id)
-	}
-	for _, id := range bedrockprovider.MantleModels {
-		if !seen[id] {
-			ids = append(ids, id)
+	streams := model.ResponseStreamingSupported == nil || *model.ResponseStreamingSupported
+	row.Hidden = !onDemand || status != "" && status != "ACTIVE" && status != "LEGACY" || row.Kind == "chat" && !streams
+	row.Extra = map[string]any{}
+	extra := func(key string, value any) {
+		switch stated := value.(type) {
+		case string:
+			if stated != "" {
+				row.Extra[key] = stated
+			}
+		case []string:
+			if len(stated) > 0 {
+				row.Extra[key] = stated
+			}
+		case time.Time:
+			if !stated.IsZero() {
+				row.Extra[key] = stated.Format(time.RFC3339)
+			}
+		case *bool:
+			if stated != nil {
+				row.Extra[key] = *stated
+			}
 		}
 	}
-	return ids, true
+	extra(extraARN, model.ModelArn)
+	extra(extraInference, model.InferenceTypesSupported)
+	extra(extraCustomize, model.CustomizationsSupported)
+	extra(extraStreaming, model.ResponseStreamingSupported)
+	extra(extraLegacy, moment(model.ModelLifecycle.LegacyTime))
+	extra(extraEndOfLife, moment(model.ModelLifecycle.EndOfLifeTime))
+	extra(extraExtended, moment(model.ModelLifecycle.PublicExtendedAccessTime))
+	if len(row.Extra) == 0 {
+		row.Extra = nil
+	}
+	return row
 }
 
-var profileModel = regexp.MustCompile(`:application-inference-profile/`)
-
-// Window of the route's model: the one a probe found before, otherwise a live probe of the region, which only an oversized prompt makes
-// Bedrock state, once every five minutes at most for a model it gave none for. Otherwise its family's, the fallback with a warning for one
-// of none
-func (c *catalog) ContextLength(ctx context.Context, env *models.Env) (int, bool) {
-	route := env.Route
-	if route.Spec != bedrockconfig.Name || route.Mode == provider.ModeCodexResponses {
-		return 0, false
-	}
-	model, key := route.Model, strings.TrimRight(route.BaseURL, "/")
-	if key == "" {
-		key = "bedrock://"
-	}
-	if n, ok := env.Host.CachedContext(env.Config, model, key); ok && n > 0 && !env.Refresh {
-		return n, true
-	}
-	r := region(route)
-	resolved := c.profiles.Resolve(ctx, httpx.Client(env.Config.Getenv, listWait), model, r, control(route), route.Sign, bearer(route))
-	memo := key + "\x00" + model + "\x00" + r
-	c.mu.Lock()
-	for k, at := range c.failed {
-		if time.Since(at) >= probeCooldown {
-			delete(c.failed, k)
+// profileRow returns an inference profile's facts: its own, and the wrapped model's vendor, inputs, outputs, kind, APIs and lifecycle,
+// found among the rows listed before it.
+func profileRow(p profile, rows []provider.Facts, at map[string]int) provider.Facts {
+	row := provider.Facts{ID: strings.TrimSpace(p.InferenceProfileID), Title: strings.TrimSpace(p.InferenceProfileName)}
+	row.Hidden = p.Status != "" && !strings.EqualFold(p.Status, "ACTIVE")
+	row.Extra = map[string]any{}
+	for key, value := range map[string]string{extraARN: p.InferenceProfileArn, extraDescription: strings.TrimSpace(p.Description),
+		extraProfileType: p.Type} {
+		if value != "" {
+			row.Extra[key] = value
 		}
 	}
-	_, cooling := c.failed[memo]
-	c.mu.Unlock()
-	if !cooling && route.BaseURL != "" && (route.Sign != nil || bearer(route) != "") {
-		if n := c.probe(ctx, env.Config.Getenv, route, resolved); n > 0 {
-			env.Host.SaveContext(env.Config, model, key, n, route.Address.Put(key))
-			return n, true
+	for key, value := range map[string]time.Time{extraCreated: moment(p.CreatedAt), extraUpdated: moment(p.UpdatedAt)} {
+		if !value.IsZero() {
+			row.Extra[key] = value.Format(time.RFC3339)
 		}
-		c.mu.Lock()
-		c.failed[memo] = time.Now()
-		c.mu.Unlock()
 	}
-	return c.static(model, resolved), true
+	var arns []string
+	for _, model := range p.Models {
+		if model.ModelArn != "" {
+			arns = append(arns, model.ModelArn)
+		}
+	}
+	if len(arns) > 0 {
+		row.Extra[extraProfiled] = arns
+	}
+	for _, arn := range arns {
+		id := wrapped(arn)
+		if id == "" {
+			continue
+		}
+		row.Canonical = id
+		i, listed := at[id]
+		if !listed {
+			continue
+		}
+		model := rows[i]
+		row.Vendor, row.Inputs, row.Outputs, row.Kind = model.Vendor, slices.Clone(model.Inputs), slices.Clone(model.Outputs), model.Kind
+		row.APIs, row.Deprecated, row.Released = slices.Clone(model.APIs), model.Deprecated, model.Released
+		if model.Canonical != "" {
+			row.Canonical = model.Canonical
+		}
+		if name, _ := model.Extra[bedrockprovider.ExtraModelName].(string); name != "" {
+			row.Extra[bedrockprovider.ExtraModelName] = name
+		} else if model.Title != "" {
+			row.Extra[bedrockprovider.ExtraModelName] = model.Title
+		}
+		break
+	}
+	if len(row.Extra) == 0 {
+		row.Extra = nil
+	}
+	return row
 }
 
-// Window Bedrock states when it refuses an oversized prompt, or the size of a prompt it took, asked through the proxy of the environment;
-// 0 when it said nothing that tells
-func (c *catalog) probe(ctx context.Context, env httpx.Env, route provider.Route, model string) int {
-	last := ""
-	for _, tier := range probeTiers {
-		prompt := strings.Repeat("data ", int(float64(tier)/wordsPerToken))
-		body := map[string]any{"messages": []any{map[string]any{"role": "user", "content": []any{map[string]any{"text": prompt}}}},
-			"inferenceConfig": map[string]any{"maxTokens": 8}}
-		err := aws.Call(ctx, httpx.Client(env, 5*time.Minute), "Converse", http.MethodPost, strings.TrimRight(route.BaseURL, "/")+
-			aws.ModelPath(model, "converse"), body, route.Sign, bearer(route), nil)
-		if err == nil {
-			log.Debug().Msgf("The Bedrock context probe for %s took a prompt of ~%s tokens, so its window is at least that", model,
-				strs.Thousands(tier))
-			return tier
-		}
-		last = err.Error()
-		if limit, ok := models.ContextLimit(last); ok && limit >= 1024 {
-			log.Info().Msgf("Probed Bedrock context window for %s: %s tokens", model, strs.Thousands(limit))
-			return limit
+// wrapped returns the foundation model or inference profile id in an ARN. It is empty when the ARN has neither.
+func wrapped(arn string) string {
+	for _, resource := range []string{":foundation-model/", ":inference-profile/"} {
+		if _, id, ok := strings.Cut(arn, resource); ok {
+			return strings.TrimSpace(id)
 		}
 	}
-	log.Debug().Msgf("A Bedrock context probe for %s did not return a parseable limit: %s", model, strs.Head(last, 200))
-	return 0
+	return ""
 }
 
-// Window of the model's family, the fallback with a warning once for a model of none
-func (c *catalog) static(model, resolved string) int {
-	lower := strings.ToLower(resolved)
-	best, length := 0, -1
-	for _, row := range windows {
-		if strings.Contains(lower, row.key) && len(row.key) > length {
-			best, length = row.window, len(row.key)
+// apisOf returns the APIs that serve a chat model on Bedrock, preferred first. A model from the vendor Anthropic is served over the
+// runtime's Messages API, which the route uses when AWS signs it and swaps for Converse otherwise. Every other chat model is served over
+// Converse. Other models get neither API.
+func apisOf(row provider.Facts) []provider.APIMode {
+	switch {
+	case row.Kind != "chat":
+		return nil
+	case strings.EqualFold(row.Vendor, "anthropic"):
+		return []provider.APIMode{provider.ModeAnthropicMessages}
+	}
+	return []provider.APIMode{provider.ModeBedrockConverse}
+}
+
+// modalities returns the modalities a listing states, in lower case, with speech as audio.
+func modalities(stated []string) []string {
+	var out []string
+	for _, modality := range stated {
+		modality = strings.ToLower(strings.TrimSpace(modality))
+		if modality == "speech" {
+			modality = "audio"
+		}
+		if modality != "" && !slices.Contains(out, modality) {
+			out = append(out, modality)
 		}
 	}
-	if length >= 0 {
-		return best
+	return out
+}
+
+// kindOf returns a model's kind from the outputs its listing states. It is empty when the listing does not state an output.
+func kindOf(outputs []string) string {
+	for _, kind := range []struct{ output, kind string }{{"text", "chat"}, {"embedding", "embedding"}, {"image", "image"}, {"video", "video"},
+		{"audio", "speech"}} {
+		if slices.Contains(outputs, kind.output) {
+			return kind.kind
+		}
 	}
-	if profileModel.MatchString(model) {
-		log.Warn().Msgf("The Bedrock inference profile %s did not resolve to a known model window, so the %s default is used. Grant "+
-			"bedrock:GetInferenceProfile, or set the provider's context_length if the wrapped model has a larger window.", model,
-			strs.Thousands(fallbackWindow))
-		return fallbackWindow
+	return ""
+}
+
+// moment reads an AWS timestamp: seconds since 1970 or an ISO 8601 text. It returns the zero time for any other value.
+func moment(value any) time.Time {
+	switch stated := value.(type) {
+	case float64:
+		if stated > 0 {
+			return time.Unix(int64(stated), 0).UTC()
+		}
+	case string:
+		for _, layout := range []string{time.RFC3339Nano, "2006-01-02T15:04:05Z0700", "2006-01-02"} {
+			if at, err := time.Parse(layout, strings.TrimSpace(stated)); err == nil {
+				return at.UTC()
+			}
+		}
 	}
-	c.mu.Lock()
-	first := !c.warned[model]
-	c.warned[model] = true
-	c.mu.Unlock()
-	if first {
-		log.Warn().Msgf("The Bedrock model %s has no known context window, so the %s token fallback is used. Set the provider's "+
-			"context_length if the model's window is larger.", model, strs.Thousands(fallbackWindow))
+	return time.Time{}
+}
+
+// priced fills each row with the prices the price list states for it: its standard price and the price of each tier it states.
+func priced(rows []provider.Facts, list bedrockprovider.PriceList) {
+	for i := range rows {
+		row := &rows[i]
+		standard, tiers, ok := list.Match(*row)
+		if !ok {
+			continue
+		}
+		if standard.Input != "" || standard.Output != "" {
+			row.Price = &standard
+		}
+		for tier, price := range tiers {
+			if row.Modes == nil {
+				row.Modes = map[string]provider.Mode{}
+			}
+			row.Modes[tier] = provider.Mode{Price: &price}
+		}
 	}
-	return fallbackWindow
 }

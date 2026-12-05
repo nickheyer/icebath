@@ -1,17 +1,15 @@
 package config
 
 const (
-	TokenHubName         = "tencent-tokenhub"
-	TokenHubTitle        = "Tencent TokenHub"
-	TokenHubBaseURL      = "https://tokenhub.tencentmaas.com/v1"
-	TokenHubDefaultModel = ""
+	TokenHubName    = "tencent-tokenhub"
+	TokenHubTitle   = "Tencent TokenHub"
+	TokenHubBaseURL = "https://tokenhub.tencentmaas.com/v1"
 )
 
 const (
-	TokenPlanName         = "tencent-tokenplan"
-	TokenPlanTitle        = "Tencent TokenPlan"
-	TokenPlanBaseURL      = "https://api.lkeap.cloud.tencent.com/plan/anthropic"
-	TokenPlanDefaultModel = ""
+	TokenPlanName    = "tencent-tokenplan"
+	TokenPlanTitle   = "Tencent TokenPlan"
+	TokenPlanBaseURL = "https://api.lkeap.cloud.tencent.com/plan/anthropic"
 )
 
 const (

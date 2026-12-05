@@ -148,17 +148,17 @@ func (a *Agent) WaitGoal(ctx context.Context, id string, pid int, reason string)
 		return "", err
 	}
 	a.watchGoal(r)
-	return fmt.Sprintf("The goal waits on process %d. The agent continues when it ends, or now with /goal unwait.", pid), nil
+	return fmt.Sprintf("The agent will resume the goal when process %d exits. Use /goal unwait to resume now.", pid), nil
 }
 
 // Has the agent go on toward the session's parked goal now, without waiting on what it was parked on
 func (a *Agent) unwaitGoal(ctx context.Context, r *run) (string, goalNext, error) {
 	return a.changeGoal(ctx, r, func(g *goalState) (string, goalNext, error) {
 		if !g.parked() {
-			return "The goal waits on nothing.", goalNext{}, nil
+			return "The goal isn't waiting for a process.", goalNext{}, nil
 		}
 		g.clearWait()
-		return "The goal no longer waits, so the agent goes on toward it.", goalNext{prompt: goalPrompt(g)}, nil
+		return "The agent is resuming work on the goal.", goalNext{prompt: goalPrompt(g)}, nil
 	})
 }
 

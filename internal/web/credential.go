@@ -50,7 +50,7 @@ func carried(providers *provider.Registry, creds *credentials.Registry, cfg *con
 	return credential, ok && strings.TrimSpace(credential.APIKey) != ""
 }
 
-// Renews the Grok sign-in of the profile now, after xAI refused a call made with it
+// RenewXAI renews the profile's xAI sign-in now, after xAI refused a call made with it.
 func RenewXAI(ctx context.Context, providers *provider.Registry, creds *credentials.Registry, cfg *config.Config) error {
 	instance, ok := providers.First(cfg, XAIOAuth)
 	if !ok {
@@ -66,7 +66,7 @@ func RenewXAI(ctx context.Context, providers *provider.Registry, creds *credenti
 // Address of direct calls to xAI
 const xaiBase = "https://api.x.ai/v1"
 
-// Provider kinds of an xAI API key and of a Grok sign in
+// Provider kinds of an xAI API key and of an xAI sign-in
 const (
 	xaiKey   = "xai"
 	XAIOAuth = "xai-oauth"
@@ -82,7 +82,7 @@ type XAI struct {
 	Source string
 }
 
-// Bearer of direct calls to xAI under the context given: the API key first when preferred, otherwise the Grok sign in first, the sign-in
+// Bearer of direct calls to xAI under the context given: the API key first when preferred, otherwise the xAI sign-in first, the sign-in
 // renewed when due. An address set in ICEBATH_XAI_BASE_URL or XAI_BASE_URL is used only over HTTPS on x.ai, so the bearer never leaves xAI
 func XAIBearer(ctx context.Context, providers *provider.Registry, creds *credentials.Registry, cfg *config.Config, preferKey bool) (XAI, bool) {
 	return XAIBearerFrom(cfg, preferKey, func(kind string) (credentials.Credential, bool) { return Credential(ctx, providers, creds, cfg, kind) })

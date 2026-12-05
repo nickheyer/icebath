@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strconv"
+	"sync"
 	"unsafe"
 
 	"github.com/nickheyer/icebath/v2/internal/speech/native"
@@ -33,8 +34,8 @@ type tflite struct {
 	deleteModel  func(model uintptr)
 }
 
-// The tensorflowlite_c library pyopen-wakeword ships: in its lib folder, otherwise in the folder of this platform's build beside it. Its
-// symbols made global for the delegates it loads
+// library binds the tensorflowlite_c library that pyopen-wakeword ships: in its lib folder, otherwise in this platform's build folder beside
+// it. Its symbols are made global for the delegates it loads
 func library(dir string) (*tflite, error) {
 	own := filepath.Join(dir, "lib")
 	path := first(own)
@@ -58,6 +59,9 @@ func library(dir string) (*tflite, error) {
 	if err != nil {
 		return nil, err
 	}
+	if bound, ok := libraries.Load(abs); ok {
+		return bound.(*tflite), nil
+	}
 	lib, err := native.Open(abs, true)
 	if err != nil {
 		return nil, err
@@ -70,10 +74,14 @@ func library(dir string) (*tflite, error) {
 		"TfLiteInterpreterDelete": &t.deleteInterp, "TfLiteModelDelete": &t.deleteModel}); err != nil {
 		return nil, err
 	}
-	return t, nil
+	bound, _ := libraries.LoadOrStore(abs, t)
+	return bound.(*tflite), nil
 }
 
-// First tensorflowlite_c library file of a folder
+// libraries binds each library file once per process, because listing the bundled models and listening both load it.
+var libraries sync.Map
+
+// first returns a folder's first tensorflowlite_c library file
 func first(dir string) string {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
@@ -91,7 +99,7 @@ func first(dir string) string {
 var statuses = []string{"", "error", "delegate error", "application error", "delegate data not found", "delegate data write error",
 	"delegate data read error", "unresolved ops", "cancelled", "output shape not known"}
 
-// One model of the pipeline, loaded into an interpreter with its input sized
+// stage is one pipeline model, loaded into an interpreter with its input sized
 type stage struct {
 	t                  *tflite
 	path               string
@@ -133,7 +141,7 @@ func newStage(t *tflite, path string, shape []int32) (*stage, error) {
 	return s, nil
 }
 
-// Failure of a call: one that answered NULL, or a status
+// failed returns a call's failure: a NULL answer, or a status
 func (s *stage) failed(function string, status int32) error {
 	if status == 0 {
 		return fmt.Errorf("%s: %s returned NULL", s.path, function)
@@ -164,10 +172,41 @@ func (s *stage) release() {
 	s.in, s.out = 0, 0
 }
 
-// Refusal of an input that does not hold the values
+// probe returns a model's first input rank, read before any tensor is allocated, and its output's float32 value count at the model's own
+// shapes, 0 when the model can't allocate its tensors at those shapes.
+func probe(t *tflite, path string) (rank, outputs int, err error) {
+	held := native.CString(path)
+	model := t.modelCreate(&held[0])
+	runtime.KeepAlive(held)
+	if model == 0 {
+		return 0, 0, fmt.Errorf("%s: TfLiteModelCreateFromFile returned NULL", path)
+	}
+	defer t.deleteModel(model)
+	interpreter := t.create(model, 0)
+	if interpreter == 0 {
+		return 0, 0, fmt.Errorf("%s: TfLiteInterpreterCreate returned NULL", path)
+	}
+	defer t.deleteInterp(interpreter)
+	in := t.input(interpreter, 0)
+	if in == 0 {
+		return 0, 0, fmt.Errorf("%s: TfLiteInterpreterGetInputTensor returned NULL", path)
+	}
+	rank = int(t.numDims(in))
+	if t.allocate(interpreter) == 0 {
+		if out := t.output(interpreter, 0); out != 0 {
+			outputs = int(t.byteSize(out) / 4)
+		}
+	}
+	return rank, outputs, nil
+}
+
+// outputs returns the output tensor's float32 value count.
+func (s *stage) outputs() int { return int(s.t.byteSize(s.out) / 4) }
+
+// expect refuses an input tensor with another size than the values
 func (s *stage) expect(values int) error {
 	if size := s.t.byteSize(s.in); size != uintptr(values)*4 {
-		return s.shape(fmt.Sprintf("input tensor holds %d bytes, want %d float32 values", size, values))
+		return s.shape(fmt.Sprintf("input tensor has %d bytes, want %d float32 values", size, values))
 	}
 	return nil
 }
@@ -182,7 +221,7 @@ func (s *stage) run(in []float32) ([]float32, error) {
 	}
 	size := s.t.byteSize(s.out)
 	if size == 0 || size%4 != 0 {
-		return nil, s.shape(fmt.Sprintf("output tensor holds %d bytes, not whole float32 values", size))
+		return nil, s.shape(fmt.Sprintf("output tensor has %d bytes, not whole float32 values", size))
 	}
 	n := int(size / 4)
 	if cap(s.buffer) < n {
@@ -195,7 +234,7 @@ func (s *stage) run(in []float32) ([]float32, error) {
 	return out, nil
 }
 
-// Shifts values into the end of a buffer, its oldest dropped
+// shift moves values into the end of a buffer and drops its oldest values
 func shift(buf, values []float32) {
 	if len(values) >= len(buf) {
 		copy(buf, values[len(values)-len(buf):])
