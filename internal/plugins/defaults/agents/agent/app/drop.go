@@ -7,7 +7,6 @@ import (
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
-	"github.com/nickheyer/icebath/v2/pkg/ui/render"
 )
 
 // Marks a value of a reference may be quoted between, in the order one is picked
@@ -42,7 +41,7 @@ func referenceTo(path string, folder bool) string {
 // line saying how many where none is drawn, as with Images off or the plain style
 func (d *drawer) images(message *sessionsv1.Message) {
 	if n := len(message.GetMedia()); n > 0 && !d.media(message) {
-		d.add(render.Truncate(render.Dim("  Attached "+strs.Count(n, "image"), d.look), d.w, d.look))
+		d.text("", "Attached "+strs.Count(n, "image"), d.dim)
 	}
 }
 

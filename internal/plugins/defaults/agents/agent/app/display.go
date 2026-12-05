@@ -94,27 +94,22 @@ func (c *chat) refolded() {
 	c.refold(":call", ":result", "spawn")
 }
 
-// Reasoning open in the transcript: its first lines and a fold for the rest unless Whole reasoning is on, all of it once the fold opens
+// Reasoning open in the transcript, its rows laid out at space.Lead: its first rows and a fold for the rest unless Whole reasoning is on,
+// all of them once the fold opens
 func (d *drawer) reasoned(id string, lines []string) {
 	c := d.c
 	if c.desk.display.full || len(lines) <= preview {
-		for _, line := range lines {
-			d.add(line)
-		}
+		d.adds(lines)
 		return
 	}
 	more := id + ":more"
 	if c.open(more, false) {
-		for _, line := range lines {
-			d.add(line)
-		}
-		d.fold(render.Dim(d.mark(true)+" Show less", d.look), more, true)
+		d.adds(lines)
+		d.foldText("Show less", more, true)
 		return
 	}
-	for _, line := range lines[:preview] {
-		d.add(line)
-	}
-	d.fold(render.Dim(d.mark(false)+" "+strconv.Itoa(len(lines)-preview)+" more lines", d.look), more, false)
+	d.adds(lines[:preview])
+	d.foldText(strconv.Itoa(len(lines)-preview)+" more lines", more, false)
 }
 
 // How often the battery is read while the status line says it, as alpha polls it
@@ -164,7 +159,8 @@ func (d *drawer) roomy() bool {
 
 func (c *chat) spaced() bool { return c.desk.display.density != toggle.DensityDense }
 
-// Puts the time a message was sent before the first row of its part while the timestamps show, as alpha's [HH:MM]
+// Puts the time a message was sent on a row of its own at space.Lead over the first row of its part while the timestamps show, so the rows
+// of the message keep their columns
 func (d *drawer) stamp(i int) {
 	message := d.c.log.entries[i].message
 	role := message.GetRole()
@@ -173,10 +169,15 @@ func (d *drawer) stamp(i int) {
 		return
 	}
 	format := cmp.Or(d.c.desk.display.format, "%H:%M")
-	at := render.Dim("["+strs.Strftime(message.GetTime().AsTime().Local(), format)+"]", d.look) + " "
+	at := atLead("", strs.Strftime(message.GetTime().AsTime().Local(), format), d.w, d.dim)
 	for k := range d.rows {
 		if d.rows[k].text != "" {
-			d.rows[k].text = render.Truncate(at+d.rows[k].text, d.w, d.look)
+			stamped := make([]row, 0, len(d.rows)+len(at))
+			stamped = append(stamped, d.rows[:k]...)
+			for _, text := range at {
+				stamped = append(stamped, row{text: text})
+			}
+			d.rows = append(stamped, d.rows[k:]...)
 			return
 		}
 	}
@@ -850,18 +851,15 @@ func (f *factsSheet) lines(w int) []string {
 		return f.rows
 	}
 	t := c.kit.Env.Theme
-	texts := make([]string, 0, len(facts)+1)
+	// Each fact is wrapped as plain words and every row painted in its colour, so a fact that wraps keeps its colour on every row
+	shown := make([]fact, 0, len(facts)+1)
 	if doing != "" {
-		texts = append(texts, doing)
+		shown = append(shown, fact{text: ansi.Strip(doing), style: wm.Warm})
 	}
-	for _, fact := range facts {
-		texts = append(texts, paint(fact, t))
-	}
+	shown = append(shown, facts...)
 	rows := []string{}
-	for _, text := range texts {
-		for _, row := range strings.Split(render.Wrap(text, max(w-1, 1)), "\n") {
-			rows = append(rows, " "+row)
-		}
+	for _, said := range shown {
+		rows = append(rows, atLead("", said.text, w, func(part string) string { return paint(fact{text: part, style: said.style}, t) })...)
 	}
 	f.made, f.width, f.doing, f.facts, f.rows = true, w, doing, key, rows
 	return rows

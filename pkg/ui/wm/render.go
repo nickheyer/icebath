@@ -17,6 +17,7 @@ import (
 
 	"github.com/nickheyer/icebath/v2/pkg/ui/gfx"
 	"github.com/nickheyer/icebath/v2/pkg/ui/lang"
+	"github.com/nickheyer/icebath/v2/pkg/ui/space"
 	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
 )
 
@@ -26,33 +27,44 @@ const (
 	minTitleW   = 8
 )
 
-// Terminal size at or below which the chrome gives way so the content keeps the room: no stage margins and less padding
+// Each piece painted on a frame's edge, such as the title, the close mark and the buttons, has one blank cell at each end. edgeLead is
+// the number of cells an edge keeps before its first piece and after its last piece: the corner and one line cell. edgeGap is the least
+// number of line cells between two pieces.
 const (
-	compactCols = 80
-	compactRows = 24
+	edgeLead = 2
+	edgeGap  = 1
 )
 
-// Padding a frame of that size affords, dropped on an axis where it would leave too little content and thinned on a small terminal
-func (m *Model) inset(w, h int) (px, py int) {
-	px, py = m.padX, m.padY
-	if m.width <= compactCols {
-		px = min(px, 1)
+// inset returns the blank columns and rows between a frame's border and its content. An axis drops its inset only where the frame is too
+// small to show its least content otherwise: minContentW by minContentH, or the content a dialog, a floating window or the palette's
+// sheet was sized for when that is smaller.
+func (m *Model) inset(e *entry, w, h int) (px, py int) {
+	leastW, leastH := minContentW, minContentH
+	if e != nil && e.fit.W > 0 {
+		leastW = min(leastW, e.fit.W)
 	}
-	if m.height <= compactRows {
-		py = 0
+	if e != nil && e.fit.H > 0 {
+		leastH = min(leastH, e.fit.H)
 	}
-	if w-2-2*px < minContentW {
+	return m.pads(w, h, leastW, leastH)
+}
+
+// pads returns the inset for a frame w by h with content that needs at least leastW by leastH: the standard inset on each axis with
+// enough room, and no inset on an axis without it.
+func (m *Model) pads(w, h, leastW, leastH int) (px, py int) {
+	px, py = m.insetX(), space.InsetY
+	if w-2-2*px < leastW {
 		px = 0
 	}
-	if h-2-2*py < minContentH {
+	if h-2-2*py < leastH {
 		py = 0
 	}
 	return px, py
 }
 
-// Content box inside the border and padding of a frame, in the frame's coordinates
-func (m *Model) contentRect(f Box) Box {
-	px, py := m.inset(f.W, f.H)
+// contentRect returns the box inside the entry's frame f, its border and its inset, in the coordinates f is given in.
+func (m *Model) contentRect(e *entry, f Box) Box {
+	px, py := m.inset(e, f.W, f.H)
 	return Box{f.X + 1 + px, f.Y + 1 + py, f.W - 2 - 2*px, f.H - 2 - 2*py}
 }
 
@@ -86,7 +98,6 @@ func (m *Model) View() tea.View {
 	}
 	m.paintToasts()
 	m.paintLeader()
-	m.paintReadout()
 	m.paintSelection(buf)
 	// A window whose language is written right to left shows the frame laid out from the right edge
 	if m.mirrored() {
@@ -571,7 +582,7 @@ func (m *Model) paintBody(e *entry, dx int, shown bool, veil float64) {
 	}
 	m.paintRing(face, e, p)
 	f := Box{0, 0, w, h}
-	c := m.contentRect(f)
+	c := m.contentRect(e, f)
 	if c.W < minContentW {
 		m.paintGlyph(face, e, 1, 1, w-2, h-2, p.lit)
 		m.stamp(face, p)
@@ -582,25 +593,31 @@ func (m *Model) paintBody(e *entry, dx int, shown bool, veil float64) {
 	}
 	m.keepOrder(e, p.x+c.X, p.y+c.Y, c.W, c.H)
 	m.content(e, c.W, c.H, (1-p.lit)*contentDim, p.y+c.Y).Draw(face, uv.Rect(c.X, c.Y, c.W, c.H))
-	right := 0
+	// The pieces of the top edge: the title from the left, then the line or the status ending at end, then the close mark
+	end := w - edgeLead
 	_, palette := e.card.(*Palette)
-	if closable(e.card) && w >= minTitleW && (e.ws != nil || e == m.overlay && !palette) {
-		right = closeW + 1
+	if closable(e.card) && closeFits(w) && (e.ws != nil || e == m.overlay && !palette) {
+		end -= closeW + 2 + edgeGap
 		m.paintClose(face, f, m.hover == e && m.hoverEdge == rClose, p.lit)
 	}
 	title := e.card.Title()
-	avail := w - 4 - right
+	avail := end - edgeLead
 	if l, ok := lineOf(e.card); ok {
-		avail = m.paintLine(face, e, l, title, avail, w-right, p.x, p.lit)
+		avail = m.paintLine(face, e, l, title, avail, end, p.x, p.lit)
 	} else {
 		e.lineX0, e.lineX1, e.lineAction = 0, 0, ""
-		if sw := m.paintStatus(face, e, w-right, w-6-right-max(e.chrome.named(m, title), minTitleW), p.lit); sw > 0 {
-			avail -= sw + 2
+		// The status leaves the title its room and the line kept between them, a frame with no title leaving none
+		kept := 0
+		if title != "" {
+			kept = max(e.chrome.named(m, title), minTitleW) + edgeGap
+		}
+		if sw := m.paintStatus(face, e, end, avail-kept, p.lit); sw > 0 {
+			avail -= sw + edgeGap
 		}
 	}
 	m.paintTitle(face, e, title, avail, p.lit)
 	focused := e.ws == nil || (shown && e.ws.focus == e && m.overlay == nil)
-	if line, own := footerLine(e.card, w-9); own && !e.closing {
+	if line, own := footerLine(e.card, footerRoom(w)); own && !e.closing {
 		m.paintFooter(face, e, line, p.x, w, h)
 	} else if focused && !e.closing {
 		m.paintHints(face, e, 0, h-1, p.x, w)
@@ -1068,10 +1085,10 @@ func (m *Model) paintTitle(face screen, e *entry, title string, avail int, lit f
 			base.Foreground(theme.Mix(t.TextDim, theme.Mix(t.TextDim, t.Text, lit), e.decode)).Bold(lit > 0.5).Render(title) +
 			base.Render(" ")
 		if ansi.StringWidth(label) > avail {
-			label = ansi.Truncate(label, avail-1, t.Glyphs.Ellipsis) + base.Render(" ")
+			label = ansi.Truncate(label, avail-1, ellipsis) + base.Render(" ")
 		}
 		return label
-	}).draw(face, 2, 0)
+	}).draw(face, edgeLead, 0)
 }
 
 // What the status trailer of a card is drawn from
@@ -1082,8 +1099,9 @@ type statusKey struct {
 	lit   float64
 }
 
-// Writes the status trailer into the top edge when no wider than limit and reports the width used
-func (m *Model) paintStatus(face screen, e *entry, w, limit int, lit float64) int {
+// paintStatus writes the status trailer into the top edge, ending at column end, if it fits within limit, and returns its width
+// including its blanks.
+func (m *Model) paintStatus(face screen, e *entry, end, limit int, lit float64) int {
 	s, ok := e.card.(Statuser)
 	if !ok {
 		return 0
@@ -1099,15 +1117,14 @@ func (m *Model) paintStatus(face screen, e *entry, w, limit int, lit float64) in
 			if limit < minTitleW {
 				return ""
 			}
-			ew := ansi.StringWidth(t.Glyphs.Ellipsis)
-			text = t.Glyphs.Ellipsis + ansi.TruncateLeft(text, tw-(limit-2-ew), "")
+			text = ellipsis + ansi.TruncateLeft(text, tw-(limit-2-len(ellipsis)), "")
 		}
 		return lipgloss.NewStyle().Background(t.Surface).Foreground(theme.Mix(t.TextDim, t.Ice, lit)).Render(" " + text + " ")
 	})
 	if st.width == 0 {
 		return 0
 	}
-	st.draw(face, w-2-st.width, 0)
+	st.draw(face, end-st.width, 0)
 	return st.width
 }
 
@@ -1117,11 +1134,13 @@ func (m *Model) paintSelection(buf screen) {
 	if s == nil || !s.moved {
 		return
 	}
-	r := m.contentRect(s.e.frame())
+	r := m.contentRect(s.e, s.e.frame())
+	// The card's sheet and its margin cover part of the content under the sweep
+	sheet, covered := m.sheetAt(s.e)
 	t := m.theme
 	for y := 0; y < r.H; y++ {
 		for x := 0; x < r.W; x++ {
-			if !s.covers(x, y) {
+			if !s.covers(x, y) || covered && sheet.cover.contains(r.X+x, r.Y+y) {
 				continue
 			}
 			c := buf.CellAt(r.X+x, r.Y+y+barHeight)
@@ -1219,7 +1238,7 @@ func (m *Model) paintToasts() {
 		d := m.toastRows(tt)
 		lw, n := d.lw, len(d.lines)
 		slide := min(max(tt.x.Pos, 0), 1)
-		x := m.width - m.gapOutX - lw + int(math.Round(tt.x.Pos*float64(lw+m.gapOutX)))
+		x := m.width - m.edgeX() - lw + int(math.Round(tt.x.Pos*float64(lw+m.edgeX())))
 		alpha := 1 - slide
 		face := m.face(lw, n)
 		for row := range d.rows {
@@ -1347,9 +1366,13 @@ func (m *Model) paintClose(face screen, f Box, hot bool, lit float64) {
 		st = uv.Style{Fg: t.Text, Bg: t.Surface, Attrs: uv.AttrBold}
 	}
 	x := closeX(f)
+	// Blank surface cells on both sides separate the button from the line, like every edge piece
+	blank := uv.Style{Bg: t.Surface}
+	m.put(face, x-1, 0, " ", blank)
 	m.put(face, x, 0, " ", st)
 	m.put(face, x+1, 0, t.Glyphs.Close, st)
 	m.put(face, x+2, 0, " ", st)
+	m.put(face, x+closeW, 0, " ", blank)
 }
 
 // Border colors of the ring the key draws into out, clockwise from the top left corner: the gradient lit by focus with corner brackets, an
@@ -1512,7 +1535,7 @@ func (m *Model) cursor() *tea.Cursor {
 	if c == nil {
 		return nil
 	}
-	r := m.contentRect(e.frame())
+	r := m.contentRect(e, e.frame())
 	if r.W < minContentW || r.H < 1 {
 		return nil
 	}
@@ -1521,7 +1544,7 @@ func (m *Model) cursor() *tea.Cursor {
 	if !r.contains(out.X, out.Y-barHeight) {
 		return nil
 	}
-	if b, on := m.sheetScreen(e); on && e != m.overlay && b.contains(out.X, out.Y-barHeight) {
+	if s, on := m.sheetAt(e); on && e != m.overlay && s.cover.contains(out.X, out.Y-barHeight) {
 		return nil
 	}
 	return &out
@@ -1612,7 +1635,7 @@ func (m *Model) paintHints(face screen, e *entry, x0, y, sx, w int) {
 		e.hints = append(e.hints, hintSpan{x0: sx + x0 + s.x0, x1: sx + x0 + s.x1, id: s.id})
 	}
 	if c.row.width > 0 {
-		c.row.draw(face, x0+2, y)
+		c.row.draw(face, x0+edgeLead, y)
 	}
 }
 
@@ -1646,7 +1669,8 @@ func (m *Model) layHints(c *laidHints, hints []Hint, key hintsKey) {
 			c.buttons = append(c.buttons, h.Action)
 		}
 	}
-	room := key.w - 6
+	// The buttons share the edge less its corners and the blank at either end of the row
+	room := key.w - 2*edgeLead - 2
 	if len(labels) == 0 || room < minTitleW {
 		c.buttons = c.buttons[:0]
 		c.row.set(m, key, "", 0)
@@ -1698,7 +1722,7 @@ func (m *Model) layHints(c *laidHints, hints []Hint, key hintsKey) {
 			if width := span(last); used+width+more <= room {
 				used += width
 			} else if last == first {
-				labels[last] = ansi.Truncate(labels[last], max(room-used-more-2, 1), m.theme.Glyphs.Ellipsis)
+				labels[last] = ansi.Truncate(labels[last], max(room-used-more-2, 1), ellipsis)
 				last++
 				break
 			} else {
@@ -1715,8 +1739,9 @@ func (m *Model) layHints(c *laidHints, hints []Hint, key hintsKey) {
 	base := lipgloss.NewStyle().Background(t.Surface)
 	dim := base.Foreground(t.TextDim)
 	var sb strings.Builder
-	// Columns counted from the left edge of the frame the buttons sit in, the row starting one cell in from its corner
-	col := 3
+	// Columns counted from the left edge of the frame the buttons sit in, after the corner, the line and the row's leading blank
+	const start = edgeLead + 1
+	col := start
 	sb.WriteString(base.Render(" "))
 	arrow := func(glyph string, to int) {
 		sb.WriteString(dim.Render(glyph))
@@ -1751,7 +1776,7 @@ func (m *Model) layHints(c *laidHints, hints []Hint, key hintsKey) {
 		arrow(" "+t.Glyphs.Forward, last)
 	}
 	sb.WriteString(base.Render(" "))
-	c.row.set(m, key, sb.String(), col-3+2)
+	c.row.set(m, key, sb.String(), col-start+2)
 }
 
 // Word on a button, its own or the label of its action, with a capital first letter
@@ -1774,14 +1799,15 @@ func (m *Model) buttonLabel(h Hint) string {
 // itself, so no legend is painted over it
 func (m *Model) paintFooter(face screen, e *entry, line FooterLine, sx, w, h int) {
 	e.hints = e.hints[:0]
-	room := w - 9
+	room := footerRoom(w)
 	c := &e.chrome.footer
 	key := footerKey{look: m.look, left: line.Left, right: line.Right, room: room}
 	if c.left.stale(key) || c.right.stale(key) {
 		m.layFooter(c, key)
 	}
 	lw, rw := c.lw, c.rw
-	leftAt, rightAt := 3, w-3-rw
+	// Each part's text starts after the corner, the line and the part's leading blank, and ends before the same at the right
+	leftAt, rightAt := edgeLead+1, w-edgeLead-1-rw
 	if lw > 0 {
 		c.left.draw(face, leftAt-1, h-1)
 	}
@@ -1798,6 +1824,10 @@ func (m *Model) paintFooter(face screen, e *entry, line FooterLine, sx, w, h int
 		}
 	}
 }
+
+// footerRoom returns the columns the two parts of a footer share on a bottom edge w wide: the edge less its corners, the blank at either
+// end of both parts and the line kept between them.
+func footerRoom(w int) int { return w - 2*edgeLead - 4 - edgeGap }
 
 // Footer of the card, the shown tab's for a tab group. false for a card that paints none
 func footerOf(c Card) (Footer, bool) {
@@ -1846,9 +1876,9 @@ type laidLine struct {
 	row          strip[lineKey]
 }
 
-// Fits the line into room columns beside the title and draws it ending end columns from the left of the face: doing first, then the facts
+// paintLine fits the line into room columns beside the title and draws it ending at column end of the face: doing first, then the facts
 // that fit whole, the least important left out first and the title giving way before the first Keep do, "..." after the line when any is
-// left out. Records where a click fires the line's action, and returns the columns the title keeps
+// left out. It records where a click fires the line's action, and returns the columns the title keeps.
 func (m *Model) paintLine(face screen, e *entry, l Line, title string, room, end, sx int, lit float64) int {
 	full := e.chrome.named(m, title)
 	key := lineKey{look: m.look, doing: l.Doing, facts: strings.Join(l.Facts, "\x00"), keep: l.Keep, room: room, title: full, lit: lit}
@@ -1863,7 +1893,7 @@ func (m *Model) paintLine(face screen, e *entry, l Line, title string, room, end
 	if c.row.width == 0 {
 		return room
 	}
-	at := end - 2 - c.row.width
+	at := end - c.row.width
 	c.row.draw(face, at, 0)
 	if l.Action != "" && (len(l.Facts) > 0 || c.cut) {
 		e.lineX0, e.lineX1, e.lineAction = sx+at, sx+at+c.row.width, l.Action
@@ -1876,6 +1906,9 @@ const (
 	lineSep  = " · "
 	lineMore = " ..."
 )
+
+// ellipsis ends any text the window manager cuts short.
+const ellipsis = "..."
 
 // Columns the line takes with n facts shown, a blank either side
 func lineWidth(l Line, n int) int {
@@ -1904,7 +1937,7 @@ func fitLine(l Line, title, room int) (shown, keep int) {
 		if tw == 0 {
 			return lineWidth(l, n) <= room
 		}
-		return tw+2+lineWidth(l, n) <= room
+		return tw+edgeGap+lineWidth(l, n) <= room
 	}
 	n := len(l.Facts)
 	for n > l.Keep && !fits(n, title) {
@@ -1912,7 +1945,7 @@ func fitLine(l Line, title, room int) (shown, keep int) {
 	}
 	tw := title
 	if !fits(n, tw) {
-		if tw = room - 2 - lineWidth(l, n); tw < minTitleW {
+		if tw = room - edgeGap - lineWidth(l, n); tw < minTitleW {
 			tw = 0
 		}
 	}
@@ -1941,7 +1974,7 @@ func (m *Model) lineText(l Line, n, room int) (string, bool) {
 	}
 	cut := ansi.StringWidth(text)+2 > room
 	if cut {
-		text = ansi.Truncate(text, max(room-2, 0), "...")
+		text = ansi.Truncate(text, max(room-2, 0), ellipsis)
 	}
 	return base.Render(" ") + text + base.Render(" "), cut
 }

@@ -20,7 +20,7 @@ func (terminalRow) Sections(ctx context.Context, ask status.Ask) []status.Sectio
 	sys := termsetup.Here(ctx)
 	var rows []status.Row
 	for _, t := range termsetup.Detect(sys) {
-		row := status.Row{Label: "Terminal", Value: t.Name + ", every key reaches the app", Mark: status.Good, Notes: []string{"Known as " +
+		row := status.Row{Label: "Terminal", Value: t.Name + ", sends every key", Mark: status.Good, Notes: []string{"Known as " +
 			t.Known + "."}}
 		if plan := termsetup.Setup(t, sys); !plan.Done() {
 			row.Value, row.Mark = t.Name, status.Warn
@@ -35,7 +35,7 @@ func (terminalRow) Sections(ctx context.Context, ask status.Ask) []status.Sectio
 				row.Notes = append(row.Notes, plan.Refused)
 			case len(plan.Missing) > 0:
 				row.Value += ", without " + strs.And(plan.Missing)
-				row.Notes = append(row.Notes, "/terminal-setup sets it up.")
+				row.Notes = append(row.Notes, "Run /terminal-setup to fix this.")
 			}
 		}
 		rows = append(rows, row)

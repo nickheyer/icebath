@@ -278,7 +278,7 @@ func (m *Model) Restore(l Layout) {
 	}
 	for _, ws := range m.spaces {
 		if ws.mode == Dwindle && ws.tree == nil {
-			ws.rebuildTree(m.stage(), m.gap)
+			ws.rebuildTree(m.stage(), m.gaps())
 		}
 		m.retarget(ws)
 	}
@@ -376,7 +376,7 @@ func (m *Model) RestoreWorkspace(ws *Workspace, l WorkspaceLayout, resolve func(
 		if t.Weight > 0 {
 			e.weight = t.Weight
 		}
-		e.floating = false
+		e.floating, e.fit = false, Box{}
 		if !slices.Contains(tiles, e) {
 			tiles = append(tiles, e)
 		}
@@ -391,11 +391,13 @@ func (m *Model) RestoreWorkspace(ws *Workspace, l WorkspaceLayout, resolve func(
 		}
 		e.floating = true
 		e.fbox = f.Box
+		cw, ch := minSize(e.card)
+		e.fit = Box{W: max(cw, 0), H: max(ch, 0)}
 		floats = append(floats, e)
 	}
 	for _, e := range ws.entries() {
 		if !slices.Contains(tiles, e) && !slices.Contains(floats, e) {
-			e.floating = false
+			e.floating, e.fit = false, Box{}
 			tiles = append([]*entry{e}, tiles...)
 		}
 	}

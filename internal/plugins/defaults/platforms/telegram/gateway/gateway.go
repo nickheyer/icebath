@@ -533,10 +533,10 @@ func (b *bot) hooked(ctx context.Context, hook string, drop bool) error {
 	return b.call(ctx, "setWebhook", params, nil)
 }
 
-// Takes one post of Telegram's, which must carry the secret. A bot that asks Telegram for its messages takes none
+// Posted accepts one Telegram post, which must have the secret. A bot that asks Telegram for its messages does not accept posts
 func (b *bot) Posted(w http.ResponseWriter, r *http.Request) {
 	if !b.hooks {
-		http.Error(w, "This bot asks Telegram for its messages and takes no posts.", http.StatusNotFound)
+		http.Error(w, "This bot asks Telegram for its messages and does not accept posts.", http.StatusNotFound)
 		return
 	}
 	if r.Method != http.MethodPost {

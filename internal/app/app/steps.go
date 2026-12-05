@@ -14,8 +14,7 @@ import (
 // has no step here
 func (screens) Steps(kit *tui.Kit) []firstrun.Step {
 	step := firstrun.Step{ID: "terminal-keys", Title: "Your terminal's keys", Order: 100, Here: true, Slash: "/terminal-setup",
-		About: "Whether the terminal icebath runs in sends every key it acts on, and the changes that make it, shown before anything is " +
-			"written."}
+		About: "Checks that your terminal sends every key icebath uses, and shows the changes that fix it before anything is written."}
 	sys := termsetup.Here(kit.Env.Ctx)
 	terminals := termsetup.Detect(sys)
 	if len(terminals) == 0 || termsetup.Remote(sys) {

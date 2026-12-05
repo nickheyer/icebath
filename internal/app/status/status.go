@@ -55,17 +55,17 @@ func (report) Sections(_ context.Context, ask status.Ask) []status.Section {
 	switch wait := cfg.GetDuration(appconfig.LeaderWait); {
 	case leader.Value == "":
 		leader.Mark = status.Warn
-		leader.Notes = []string{"No key after the leader can be reached. /keys leader gives it a key."}
+		leader.Notes = []string{"Leader shortcuts can't be used. Give the leader a key with /keys leader."}
 	case wait > 0:
-		leader.Value += ", the keys after it wait " + wait.Round(time.Millisecond).String()
+		leader.Value += ", times out after " + wait.Round(time.Millisecond).String()
 	default:
-		leader.Value += ", the keys after it wait for a key"
+		leader.Value += ", no timeout"
 	}
 	shortcuts := status.Row{Label: "Shortcuts changed", Value: strs.Count(changed, "shortcut")}
 	if len(refused) > 0 {
 		shortcuts.Mark = status.Warn
 		for _, r := range refused {
-			shortcuts.Notes = append(shortcuts.Notes, "The saved keys of "+r.Action+" are left out. "+r.Why)
+			shortcuts.Notes = append(shortcuts.Notes, "The saved shortcut for "+r.Action+" is not used. "+r.Why)
 		}
 	}
 	return []status.Section{{Name: Section, Title: title, Order: order, Rows: []status.Row{leader, shortcuts, processName(), notifications(cfg),
@@ -96,19 +96,19 @@ func images(cfg *config.Config) status.Row {
 		at := status.Row{Label: tty.Opening(key), Value: strs.Capital(gfx.WayWords(g.Way)), Notes: []string{g.Why}}
 		if len(g.Refused) > 0 {
 			at.Mark = status.Warn
-			at.Notes = append(at.Notes, "It refused "+strings.Join(g.Refused, " and ")+" images three times in a row, so those are not drawn "+
-				"in it until icebath starts again.")
+			at.Notes = append(at.Notes, "It refused "+strings.Join(g.Refused, " and ")+" images three times in a row, so icebath does not "+
+				"draw those in it until it restarts.")
 		}
 		row.Rows = append(row.Rows, at)
 	}
 	if len(row.Rows) == 0 {
-		row.Notes = []string{"No window has told what its terminal draws yet."}
+		row.Notes = []string{"No window has reported its terminal's image support yet."}
 	}
 	return row
 }
 
 // Words of each value of Notifications
-var notifyWords = map[string]string{tui.NotifyAll: "As replies end and the agent waits", tui.NotifyWaiting: "As the agent waits",
+var notifyWords = map[string]string{tui.NotifyAll: "Replies and input", tui.NotifyWaiting: "Input only",
 	tui.NotifyOff: "Off"}
 
 // What sends a notification of the desktop, and the form the terminal of this process takes it in. Each window's own where this process
@@ -121,7 +121,7 @@ func notifications(cfg *config.Config) status.Row {
 		row.Mark = status.Off
 		return row
 	case os.Getenv("TERM") == "" && os.Getenv("TERM_PROGRAM") == "":
-		row.Notes = []string{"Each window sends them in the form its own terminal takes."}
+		row.Notes = []string{"Each window sends them in the format its terminal supports."}
 		return row
 	}
 	terminal := tty.NotifierOf(os.Getenv)
@@ -132,7 +132,7 @@ func notifications(cfg *config.Config) status.Row {
 	}
 	row.Value += ", as " + terminal.FormName() + " to " + terminal.Name
 	if terminal.Tmux {
-		row.Notes = []string{"tmux passes them on while its allow-passthrough option is on."}
+		row.Notes = []string{"tmux forwards them while its allow-passthrough option is on."}
 	}
 	return row
 }

@@ -9,6 +9,7 @@ import (
 	toolsapp "github.com/nickheyer/icebath/v2/internal/tools/app"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 	"github.com/nickheyer/icebath/v2/pkg/ui/render"
+	"github.com/nickheyer/icebath/v2/pkg/ui/space"
 	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
 )
 
@@ -120,7 +121,7 @@ func checklist(call toolsapp.Call, width int, look theme.Theme) *toolsapp.Shown 
 		shown.Folded = render.Good(look.Glyphs.Check+" "+said, look)
 	}
 	for _, row := range tree(result.Todos) {
-		indent := strings.Repeat("  ", min(row.depth, indents))
+		indent := strings.Repeat(" ", space.Lead*min(row.depth, indents))
 		mark, paint := look.Glyphs.Todo, func(text string) string { return text }
 		switch row.item.Status {
 		case "completed":

@@ -75,7 +75,7 @@ func Register(cfg *config.Config) {
 		Order:  90,
 		Into:   config.GeneralKey,
 		Settings: []config.Setting{
-			{Key: FrameRate, Title: "Readout", About: "Show frames per second in the corner.", Default: false,
+			{Key: FrameRate, Title: "Readout", About: "Show frames per second on the bar.", Default: false,
 				Advanced: true, Apply: config.Restart, Env: []string{"ICEBATH_TUI_FPS"}},
 			{Key: FrameLog, Title: "Log", About: "Log the duration of slow frames.", Default: false, Advanced: true,
 				Apply: config.Restart, Env: []string{"ICEBATH_TUI_FRAME_LOG"}},

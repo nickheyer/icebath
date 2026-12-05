@@ -18,6 +18,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/keys"
 	"github.com/nickheyer/icebath/v2/pkg/ui/lang"
 	"github.com/nickheyer/icebath/v2/pkg/ui/render"
+	"github.com/nickheyer/icebath/v2/pkg/ui/space"
 	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
 )
 
@@ -273,7 +274,7 @@ func (p *Palette) names() int {
 	return p.measured.names
 }
 
-// Columns a row takes to show its title, its detail past the name column and its keys whole
+// rowWidth returns the columns a row takes to show its mark column, its title, its detail past the name column and its keys whole.
 func rowWidth(it Item, names int) int {
 	w := ansi.StringWidth(it.Title)
 	if it.Detail != "" {
@@ -282,7 +283,7 @@ func rowWidth(it Item, names int) int {
 	if it.Keys != "" {
 		w += 2 + ansi.StringWidth(it.Keys)
 	}
-	return w + 2
+	return space.Lead + w
 }
 
 // Columns the rows want so that every one of them shows whole, whatever is typed
@@ -309,7 +310,7 @@ func (p *Palette) under() int {
 	lines := 0
 	for _, it := range p.items {
 		if it.Detail != "" {
-			lines = max(lines, len(strings.Split(ansi.Wordwrap(it.Detail, max(p.w-2, 1), ""), "\n")))
+			lines = max(lines, len(strings.Split(ansi.Wordwrap(it.Detail, max(p.w-space.Lead, 1), ""), "\n")))
 		}
 	}
 	// The widths of a sheet resized many times are let go of together
@@ -680,7 +681,7 @@ func (p *Palette) View(w, h int) string {
 	terse, under := p.fit(w, h, listing)
 	p.barred = listing && len(p.matches) > 0 && w >= render.ScrollbarWidth && len(p.lines) > p.limit()
 	if p.barred {
-		terse, under = p.fit(w-2, h, listing)
+		terse, under = p.fit(w-space.Rail, h, listing)
 	}
 	rw := p.w
 	t := p.theme
@@ -689,7 +690,8 @@ func (p *Palette) View(w, h int) string {
 	case !listing:
 		// No row to show, the sheet left empty
 	case len(p.matches) == 0:
-		lines = append(lines, lipgloss.NewStyle().Background(t.Surface).Foreground(t.TextDim).Render("  "+lang.T("Nothing matches.")))
+		dim := lipgloss.NewStyle().Background(t.Surface).Foreground(t.TextDim)
+		lines = append(lines, dim.Render(strings.Repeat(" ", space.Lead)+lang.T("Nothing matches.")))
 	default:
 		lit := p.top + p.highlightRow()
 		// The details start in one column, past the longest name of every row, so the column stays where it is as the rows scroll
@@ -700,9 +702,9 @@ func (p *Palette) View(w, h int) string {
 			case l.match >= 0:
 				lines = append(lines, p.rowAt(l.match, at == lit, rw, names, terse))
 			case l.head != "":
-				head := ansi.Truncate(lang.Upper(l.head), max(rw-2, 1), t.Glyphs.Ellipsis)
-				lines = append(lines, plain.Render(" ")+plain.Foreground(t.TextDim).Bold(true).Render(head)+
-					plain.Render(strings.Repeat(" ", max(rw-1-ansi.StringWidth(head), 0))))
+				head := ansi.Truncate(lang.Upper(l.head), max(rw-space.Lead, 1), ellipsis)
+				lines = append(lines, plain.Render(strings.Repeat(" ", space.Lead))+plain.Foreground(t.TextDim).Bold(true).Render(head)+
+					plain.Render(strings.Repeat(" ", max(rw-space.Lead-ansi.StringWidth(head), 0))))
 			default:
 				lines = append(lines, plain.Render(strings.Repeat(" ", max(rw, 0))))
 			}
@@ -719,7 +721,7 @@ func (p *Palette) View(w, h int) string {
 	if under > 0 {
 		var said []string
 		if it, ok := p.Lit(); ok && it.Detail != "" {
-			said = strings.Split(ansi.Wordwrap(it.Detail, max(rw-2, 1), ""), "\n")
+			said = strings.Split(ansi.Wordwrap(it.Detail, max(rw-space.Lead, 1), ""), "\n")
 		}
 		dim := lipgloss.NewStyle().Background(t.Surface).Foreground(t.TextDim)
 		for i := range under {
@@ -727,7 +729,7 @@ func (p *Palette) View(w, h int) string {
 			if i < len(said) {
 				text = said[i]
 			}
-			lines = append(lines, dim.Render("  "+text+strings.Repeat(" ", max(w-2-ansi.StringWidth(text), 0))))
+			lines = append(lines, dim.Render(strings.Repeat(" ", space.Lead)+text+strings.Repeat(" ", max(w-space.Lead-ansi.StringWidth(text), 0))))
 		}
 	}
 	return strings.Join(lines, "\n")
@@ -750,8 +752,8 @@ func (p *Palette) rowAt(i int, selected bool, w, names int, terse bool) string {
 	return d.text
 }
 
-// One match row with hits lit, the detail dimmed in a column that starts past names cells of name unless the rows leave theirs out, and
-// the keys at the right edge
+// row returns one match row w wide: the mark column with the notch while selected, the title at the lead column with its hits lit, the
+// detail dimmed in a column that starts past names cells of name unless the rows leave theirs out, and the keys ending at the last column.
 func (p *Palette) row(m scored, selected bool, w, names int, terse bool) string {
 	t := p.theme
 	bg := t.Surface
@@ -763,9 +765,9 @@ func (p *Palette) row(m scored, selected bool, w, names int, terse bool) string 
 	}
 	fg, hit, dim, key := t.On(bg), t.Over(bg, t.Ice), t.Over(bg, t.TextDim), t.Over(bg, t.Ice)
 	base := lipgloss.NewStyle().Background(bg)
-	lead := base.Render(" ")
+	lead := base.Render(strings.Repeat(" ", space.Lead))
 	if selected {
-		lead = base.Foreground(t.Over(bg, t.Accent)).Render(t.Glyphs.Notch)
+		lead = base.Foreground(t.Over(bg, t.Accent)).Render(t.Glyphs.Notch) + base.Render(strings.Repeat(" ", space.Lead-space.Mark))
 	}
 	// Letters the query hit lit, each run of lit or plain letters on one line styled as one
 	var sb strings.Builder
@@ -798,13 +800,13 @@ func (p *Palette) row(m scored, selected bool, w, names int, terse bool) string 
 		detail = base.Render(strings.Repeat(" ", gap)) + base.Foreground(dim).Render(m.item.Detail)
 	}
 	rw := ansi.StringWidth(right)
-	avail := w - 2 - rw
+	avail := w - space.Lead - rw
 	if rw > 0 {
 		avail -= 2
 	}
-	left := ansi.Truncate(title+detail, max(avail, 1), t.Glyphs.Ellipsis)
-	pad := max(w-2-ansi.StringWidth(left)-rw, 1)
-	line := lead + left + base.Render(strings.Repeat(" ", pad)) + right + base.Render(" ")
+	left := ansi.Truncate(title+detail, max(avail, 1), ellipsis)
+	pad := max(w-space.Lead-ansi.StringWidth(left)-rw, 1)
+	line := lead + left + base.Render(strings.Repeat(" ", pad)) + right
 	return ansi.Truncate(line, w, "")
 }
 

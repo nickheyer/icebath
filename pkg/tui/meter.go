@@ -228,7 +228,7 @@ func (m *meter) close() {
 	}
 }
 
-// Readout the window manager paints in the corner, kept as the text last painted
+// readout returns the readout text the window manager shows on the bar, and saves it as the text last painted.
 func (m *meter) readout() (string, wm.Level) {
 	text, level := m.reading()
 	m.mu.Lock()

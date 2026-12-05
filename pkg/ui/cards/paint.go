@@ -30,15 +30,6 @@ func NewPainter(buf *uv.Buffer, t theme.Theme) *Painter {
 	return &Painter{buf: cells{buf}, t: t, w: buf.Width(), h: buf.Height()}
 }
 
-// Cells the painter writes into
-func (p *Painter) Cells() *uv.Buffer { return p.buf.Buffer }
-
-// Theme the painter draws in
-func (p *Painter) Theme() theme.Theme { return p.t }
-
-// Width and height of the cells
-func (p *Painter) Size() (w, h int) { return p.w, p.h }
-
 // Tints a box toward a color by a share, text under it kept, for a panel laid over a drawing
 func (p *Painter) Tint(x, y, w, h int, bg color.Color, share float64) {
 	for cy := max(y, 0); cy < min(y+h, p.h); cy++ {
@@ -57,31 +48,6 @@ func (p *Painter) Tint(x, y, w, h int, bg color.Color, share float64) {
 				}
 			}
 			p.buf.SetCell(cx, cy, &out)
-		}
-	}
-}
-
-// Blends the background of a box toward a color, the text and its colors kept
-func (p *Painter) TintBg(x, y, w, h int, bg color.Color) {
-	for cy := max(y, 0); cy < min(y+h, p.h); cy++ {
-		for cx := max(x, 0); cx < min(x+w, p.w); cx++ {
-			c := p.buf.CellAt(cx, cy)
-			if c == nil {
-				continue
-			}
-			out := *c
-			out.Style.Bg = bg
-			p.buf.SetCell(cx, cy, &out)
-		}
-	}
-}
-
-// Fills a box with one color, dropping what was there
-func (p *Painter) Fill(x, y, w, h int, bg color.Color) {
-	c := uv.Cell{Content: " ", Width: 1, Style: uv.Style{Bg: bg}}
-	for cy := max(y, 0); cy < min(y+h, p.h); cy++ {
-		for cx := max(x, 0); cx < min(x+w, p.w); cx++ {
-			p.buf.SetCell(cx, cy, &c)
 		}
 	}
 }
@@ -109,28 +75,6 @@ func (p *Painter) Text(x, y int, s string, fg color.Color, bold bool) int {
 			c.Style.Attrs = uv.AttrBold
 		}
 		p.buf.SetCell(x+n, y, &c)
-		n++
-	}
-	return n
-}
-
-// Writes text with its own background, cut at the right edge
-func (p *Painter) Label(x, y int, s string, fg, bg color.Color, bold bool) int {
-	if y < 0 || y >= p.h {
-		return 0
-	}
-	n := 0
-	for _, g := range Graphemes(s) {
-		if x+n >= p.w {
-			break
-		}
-		if x+n >= 0 {
-			c := uv.Cell{Content: g, Width: 1, Style: uv.Style{Fg: fg, Bg: bg}}
-			if bold {
-				c.Style.Attrs = uv.AttrBold
-			}
-			p.buf.SetCell(x+n, y, &c)
-		}
 		n++
 	}
 	return n
@@ -185,18 +129,6 @@ func (p *Painter) Lines(x, y, w, h int, lines []string) {
 			break
 		}
 		p.Styled(x, y+i, w, 1, ansi.Truncate(line, w, p.t.Glyphs.Ellipsis))
-	}
-}
-
-// Column of grip marks along an edge that drags, lit while the pointer holds it
-func (p *Painter) Handle(x, y, h int, hot bool) {
-	t := p.t
-	fg, glyph := t.Steel, t.Glyphs.Sep
-	if hot {
-		fg, glyph = t.Ice, t.Glyphs.Heavy
-	}
-	for cy := y; cy < y+h; cy++ {
-		p.Label(x, cy, glyph, fg, t.Surface, false)
 	}
 }
 

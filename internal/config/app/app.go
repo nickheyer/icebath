@@ -22,6 +22,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/tui"
 	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
 	"github.com/nickheyer/icebath/v2/pkg/ui/keys"
+	"github.com/nickheyer/icebath/v2/pkg/ui/lang"
 	"github.com/nickheyer/icebath/v2/pkg/ui/render"
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
@@ -333,7 +334,6 @@ func (s *settings) build() {
 		Context: cards.HubContext,
 		Primary: "hub.use",
 		Pick:    true,
-		Bar:     true,
 		// The pages inside the areas are read when the menu opens, so a search lists them at once, and again as a search starts once the
 		// settings were read or changed since, as a change may add or rename one
 		Searched: func(l *cards.List, query string) tea.Cmd {
@@ -471,20 +471,19 @@ func (s *settings) inHand() string {
 	return ""
 }
 
-// Columns the areas take down the left of the menu: their longest name or heading, with the mark of the row in hand before and a margin
-// after
+// rail returns the width of the longest area name or heading.
 func (s *settings) rail() int {
 	s.home(false)
 	return s.kept.home.rail
 }
 
-// Columns the rows of the areas take down the left of the menu
+// railOf returns the width of the longest name or heading among the rows.
 func (s *settings) railOf(rows []row) int {
 	n := 0
 	for _, r := range rows {
-		n = max(n, ansi.StringWidth(s.name(r)), ansi.StringWidth(strings.ToUpper(s.groupOf(r))))
+		n = max(n, ansi.StringWidth(s.name(r)), ansi.StringWidth(lang.Upper(s.groupOf(r))))
 	}
-	return n + 4
+	return n
 }
 
 // Page of an area: the screen made for it, opened with the argument it was asked with, otherwise the list of its settings

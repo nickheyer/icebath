@@ -121,10 +121,10 @@ func (p *journeyPage) stretchLines(s render.Stretch) []string {
 	lines := []string{render.Heading(s.Label, t) + render.Dim(": "+strs.And(counts)+".", t)}
 	events := p.eventsOf(s)
 	for _, event := range events[:min(stretchShown, len(events))] {
-		lines = append(lines, "  "+render.Dim(render.When(event.GetAt().AsTime()), t)+"  "+event.GetName()+render.Dim("  "+event.GetWhat(), t))
+		lines = append(lines, render.Dim(render.When(event.GetAt().AsTime()), t)+"  "+event.GetName()+render.Dim("  "+event.GetWhat(), t))
 	}
 	if rest := len(events) - stretchShown; rest > 0 {
-		lines = append(lines, render.Dim("  And "+strconv.Itoa(rest)+" more. Open the stretch to see them all.", t))
+		lines = append(lines, render.Dim("And "+strconv.Itoa(rest)+" more.", t))
 	}
 	return lines
 }

@@ -6,7 +6,7 @@ const (
 	Option = Key + ".option_as_alt"
 	// How long the keys after the leader key wait to be pressed before they close by themselves, zero for until a key
 	LeaderWait = Key + ".leader_wait"
-	// How the app draws its frames: the frame rate readout in the corner, the log of slow frames, the time a frame must take to be logged,
+	// How the app draws its frames: the frame rate readout on the bar, the log of slow frames, the time a frame must take to be logged,
 	// and the file it is logged to
 	Frames        = Key + ".frames"
 	FrameRate     = Frames + ".readout"

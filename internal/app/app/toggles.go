@@ -27,8 +27,8 @@ type switches struct {
 	termux bool
 }
 
-// Words of the tracking of the mouse as the switch says them
-var mouseSaid = map[string]string{wm.MouseAll: "every move", wm.MouseClicks: "the clicks and the wheel", wm.MouseOff: "off"}
+// mouseSaid has the words a toast uses for each mouse tracking value, the same as the setting's option titles.
+var mouseSaid = map[string]string{wm.MouseAll: "all events", wm.MouseClicks: "clicks and wheel", wm.MouseOff: "off"}
 
 func (s *switches) screens() []tui.Screen {
 	return []tui.Screen{
@@ -95,9 +95,9 @@ func (s *switches) turnMouse(kit *tui.Kit, argument string) tea.Cmd {
 	if !ok {
 		return kit.WM.Toast("Usage: /mouse ["+strings.Join(toggle.MouseWords, "|")+"].", wm.Warn, wm.DefaultToastTTL)
 	}
-	said := "Mouse tracking is " + mouseSaid[next] + "."
+	said := "Mouse tracking is set to " + mouseSaid[next] + "."
 	if s.termux && proc.Termux() && next != wm.MouseOff {
-		said += " The Termux layout keeps the mouse with Termux here, so taps still bring up the keyboard."
+		said += " The Termux layout setting still leaves taps to Termux, so they open the keyboard."
 	}
 	return s.keep(kit, appconfig.Tracking, strconv.Quote(next), said)
 }

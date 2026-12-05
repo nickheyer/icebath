@@ -744,7 +744,7 @@ func (r *rollback) report(restored *checkpointsv1.RestoreResponse) []string {
 		}
 		out := []string{"", render.Heading(heading, t)}
 		for _, path := range paths {
-			out = append(out, "  "+path)
+			out = append(out, path)
 		}
 		return out
 	}

@@ -12,6 +12,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/clip"
 	"github.com/nickheyer/icebath/v2/pkg/ui/keys"
 	"github.com/nickheyer/icebath/v2/pkg/ui/lang"
+	"github.com/nickheyer/icebath/v2/pkg/ui/space"
 )
 
 // Part of a frame under the pointer
@@ -27,18 +28,24 @@ const (
 	rClose
 )
 
-// Cells of the close button in the top edge of a frame: the mark with a space either side, so it reads as a button and is easy to hit
+// closeW is the number of cells the close button takes in the top edge of a frame: the mark with a space either side, so it reads as a
+// button and is easy to hit.
 const closeW = 3
 
-// First column of the close button, which ends two cells short of the right corner
-func closeX(f Box) int { return f.X + f.W - 2 - closeW }
+// closeX returns the close button's first column. The button is the top edge's last piece, followed by a blank cell, a line cell and the
+// corner.
+func closeX(f Box) int { return f.X + f.W - edgeLead - 1 - closeW }
+
+// closeFits reports whether a top edge w wide fits the close button, a blank cell on each side of it, and the corner and a line cell at
+// each end.
+func closeFits(w int) bool { return w >= closeW+2+2*edgeLead }
 
 // Part of the frame box under the stage point
 func regionOf(f Box, x, y int) region {
 	switch {
 	case !f.contains(x, y):
 		return rNone
-	case y == f.Y && x >= closeX(f) && x < closeX(f)+closeW && f.W >= minTitleW:
+	case y == f.Y && x >= closeX(f) && x < closeX(f)+closeW && closeFits(f.W):
 		return rClose
 	case y == f.Y:
 		return rTitle
@@ -265,6 +272,9 @@ func (m *Model) overlayMouse(msg tea.MouseMsg, sx, sy int) tea.Cmd {
 		if p, passes := m.overlay.card.(WheelPasser); turned && passes && p.PassesWheel() && msg.Mouse().Y >= barHeight {
 			if ws := m.Active(); ws != nil {
 				if e := ws.at(sx, sy); e != nil {
+					if cmd, on := m.sheetWheel(e, wheel, sx, sy); on {
+						return cmd
+					}
 					return m.forward(e, wheel)
 				}
 			}
@@ -295,7 +305,7 @@ func (m *Model) overlayMouse(msg tea.MouseMsg, sx, sy int) tea.Cmd {
 
 // Delivers a mouse message to the card in content coordinates
 func (m *Model) forward(e *entry, msg tea.MouseMsg) tea.Cmd {
-	c := m.contentRect(e.frame())
+	c := m.contentRect(e, e.frame())
 	mo := msg.Mouse()
 	mo.X -= c.X
 	mo.Y -= c.Y + barHeight
@@ -380,7 +390,7 @@ func (m *Model) motion_(mo tea.Mouse, sx, sy int) tea.Cmd {
 	m.hoverX, m.hoverY = sx, sy
 	var tracked tea.Cmd
 	forwarded := false
-	if hit != nil && reg == rContent && !hit.closing && tracks(hit.card) {
+	if hit != nil && reg == rContent && !hit.closing && tracks(hit.card) && !m.onSheet(hit, sx, sy) {
 		tracked, forwarded = m.forward(hit, tea.MouseMotionMsg(mo)), true
 	}
 	if hit == m.hover && reg == m.hoverEdge && hot == m.hot && grip == m.hoverGrip && hintHot == m.hintHot && !slid {
@@ -456,7 +466,7 @@ func (m *Model) press(msg tea.MouseClickMsg, sx, sy int) tea.Cmd {
 	case rLeft, rRight, rBottom:
 		m.resizer = m.resizerFor(ws, e, reg)
 	case rContent:
-		if c := m.contentRect(f); grabs(e.card, sx-c.X, sy-c.Y) {
+		if c := m.contentRect(e, f); grabs(e.card, sx-c.X, sy-c.Y) {
 			m.held = e
 		} else {
 			m.beginSelection(e, sx, sy)
@@ -512,8 +522,9 @@ func (m *Model) resizerFor(ws *Workspace, e *entry, reg region) *resizer {
 		}
 		return nil
 	}
+	// The main area is beside the stack when the master is narrower than the stage, and above it otherwise
 	master := ws.tiles[0]
-	wide := master.box.W < m.width
+	wide := master.box.W < m.stage().W
 	switch {
 	case e == master && wide && reg == rRight, e == master && !wide && reg == rBottom:
 		return &resizer{e: e, edge: reg}
@@ -531,21 +542,21 @@ func (m *Model) resizerFor(ws *Workspace, e *entry, reg region) *resizer {
 func (m *Model) applyResize(sx, sy int) {
 	r := m.resizer
 	ws := r.e.ws
-	sw, sh := m.width, m.stageHeight()
+	st := m.stage()
 	switch {
 	case r.e.floating:
 		b := r.e.fbox
 		switch r.edge {
 		case rLeft:
 			right := b.X + b.W
-			b.X = min(max(sx, 0), right-12)
+			b.X = min(max(sx, st.X), right-12)
 			b.W = right - b.X
 		case rRight:
 			b.W = max(sx-b.X+1, 12)
 		case rBottom:
 			b.H = max(sy-b.Y+1, 4)
 		}
-		r.e.fbox = clampBox(b, sw, sh)
+		r.e.fbox = clampIn(b, st)
 	case r.split != nil:
 		box := r.split.box
 		if r.split.vertical {
@@ -555,14 +566,13 @@ func (m *Model) applyResize(sx, sy int) {
 		}
 	case r.other != nil:
 		a, b := r.e, r.other
-		top, bottom := a.box.Y, b.box.Y+b.box.H
-		ha := min(max(sy-top+1, minRows), bottom-top-m.gap-minRows)
-		hb := bottom - top - m.gap - ha
+		top, bottom, gy := a.box.Y, b.box.Y+b.box.H, m.gaps().y
+		ha := min(max(sy-top+1, minRows), bottom-top-gy-minRows)
+		hb := bottom - top - gy - ha
 		total := a.weight + b.weight
 		a.weight = total * float64(ha) / float64(ha+hb)
 		b.weight = total - a.weight
 	default:
-		st := m.stage()
 		if ws.tiles[0].box.W < st.W {
 			ws.ratio = clampRatio(float64(sx-st.X) / float64(max(st.W, 1)))
 		} else {
@@ -591,7 +601,7 @@ func (m *Model) drag(sx, sy int) tea.Cmd {
 	g.e.rect.Y.Pos, g.e.rect.Y.Vel = float64(sy-g.dy), 0
 	if g.e.floating {
 		g.e.fbox.X, g.e.fbox.Y = sx-g.dx, sy-g.dy
-		g.e.fbox = clampBox(g.e.fbox, m.width, m.stageHeight())
+		g.e.fbox = clampIn(g.e.fbox, m.stage())
 		g.e.box = g.e.fbox
 		g.e.rect.Set(float64(g.e.box.X), float64(g.e.box.Y), float64(g.e.box.W), float64(g.e.box.H))
 		return m.wake()
@@ -623,7 +633,7 @@ func (m *Model) release(msg tea.MouseReleaseMsg, sx, sy int) tea.Cmd {
 		if ws := m.Active(); ws != nil {
 			if e := ws.at(sx, sy); e != nil && regionOf(e.frame(), sx, sy) == rContent {
 				cmds := []tea.Cmd{cmd, m.forward(e, msg)}
-				if c := m.contentRect(e.frame()); still && e == s.e && sx-c.X == s.x0 && sy-c.Y == s.y0 {
+				if c := m.contentRect(e, e.frame()); still && e == s.e && sx-c.X == s.x0 && sy-c.Y == s.y0 {
 					cmds = append(cmds, m.send(e, TapMsg{X: s.x0, Y: s.y0, Mod: s.mod | msg.Mod, Link: e.linkAt(s.x0, s.y0)}))
 				}
 				return tea.Batch(cmds...)
@@ -641,7 +651,7 @@ func (m *Model) release(msg tea.MouseReleaseMsg, sx, sy int) tea.Cmd {
 		}
 	}
 	if ws := m.Active(); ws != nil {
-		if e := ws.at(sx, sy); e != nil && regionOf(e.frame(), sx, sy) == rContent {
+		if e := ws.at(sx, sy); e != nil && regionOf(e.frame(), sx, sy) == rContent && !m.onSheet(e, sx, sy) {
 			return m.forward(e, msg)
 		}
 	}
@@ -762,40 +772,46 @@ func (m *Model) Overlay() Card {
 	return m.overlay.card
 }
 
-// Sizes the overlay from its card and centers it, a palette hanging its sheet from the field it types into
+// placeOverlay sizes the overlay from its card, with the border and the inset around the content, and centers it in the stage. A palette
+// hangs its sheet under the field it types into instead.
 func (m *Model) placeOverlay() {
 	e := m.overlay
 	if e == nil || m.width == 0 {
 		return
 	}
-	sw, sh := m.width, m.stageHeight()
 	if p, ok := e.card.(*Palette); ok {
 		m.placeSheet(e, p)
 		return
 	}
-	w, h := minSize(e.card)
-	if w <= 0 {
-		w = sw * 7 / 10
+	st := m.stage()
+	cw, ch := minSize(e.card)
+	e.fit = Box{W: max(cw, 0), H: max(ch, 0)}
+	if cw <= 0 {
+		cw = st.W * 7 / 10
 	}
-	if h <= 0 {
-		h = sh * 7 / 10
+	if ch <= 0 {
+		ch = st.H * 7 / 10
 	}
-	w, h = min(max(w+2+2*m.padX, 12), sw), min(max(h+2+2*m.padY, 4), sh)
-	e.box = clampBox(Box{(sw - w) / 2, (sh - h) / 2, w, h}, sw, sh)
+	w, h := min(max(cw+2+2*m.insetX(), 12), st.W), min(max(ch+2+2*space.InsetY, 4), st.H)
+	e.box = clampIn(Box{st.X + (st.W-w)/2, st.Y + (st.H-h)/2, w, h}, st)
 	m.aim(e)
 }
 
-// Hangs the palette matches below the open field as a sheet as wide as its caps, a prompt keeping none
+// placeSheet places the palette's matches at the top of the stage under the open field, in a frame with sides aligned to the field's caps.
+// A prompt without rows has no frame.
 func (m *Model) placeSheet(e *entry, p *Palette) {
 	fx, fw := m.openField()
-	p.Measure(fw - 2*m.padX)
-	rows := min(p.Rows(), max(m.stageHeight()-2-2*m.padY, 0), sheetRows)
+	st := m.stage()
+	px, py := m.insetX(), space.InsetY
+	p.Measure(fw - 2*px)
+	rows := min(p.Rows(), max(st.H-2-2*py, 0), sheetRows)
 	if rows <= 0 {
-		e.box = Box{X: fx, Y: 0}
+		e.box, e.fit = Box{X: fx, Y: st.Y}, Box{}
 		m.aim(e)
 		return
 	}
-	e.box = clampBox(Box{fx - 1, 0, fw + 2, rows + 2 + 2*m.padY}, m.width, m.stageHeight())
+	e.fit = Box{W: fw - 2*px, H: rows}
+	e.box = clampIn(Box{fx - 1, st.Y, fw + 2, rows + 2 + 2*py}, st)
 	m.aim(e)
 }
 
@@ -858,7 +874,7 @@ func (m *Model) sweepRepeat() tea.Cmd {
 	if sc == nil {
 		return nil
 	}
-	c := m.contentRect(s.e.frame())
+	c := m.contentRect(s.e, s.e.frame())
 	top, bottom := sc.SweepArea()
 	if y := s.py - c.Y; y >= top && y < bottom {
 		return nil
@@ -958,7 +974,7 @@ func (m *Model) beginSelection(e *entry, x, y int) {
 		m.sel = nil
 		return
 	}
-	c := m.contentRect(e.frame())
+	c := m.contentRect(e, e.frame())
 	m.sel = &selection{e: e, x0: x - c.X, y0: y - c.Y, px: x, py: y}
 	m.sel.x1, m.sel.y1 = m.sel.x0, m.sel.y0
 	if sc, ok := e.card.(SweepScroller); ok {
@@ -976,7 +992,7 @@ func (m *Model) extendSelection(x, y int) bool {
 		return false
 	}
 	s.px, s.py = x, y
-	c := m.contentRect(s.e.frame())
+	c := m.contentRect(s.e, s.e.frame())
 	nx := min(max(x-c.X, 0), max(c.W-1, 0))
 	ny := min(max(y-c.Y, 0), max(c.H-1, 0))
 	scrolled := false

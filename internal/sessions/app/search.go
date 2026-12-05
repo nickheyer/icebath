@@ -122,7 +122,6 @@ func (s *search) open(words string) tea.Cmd {
 		Shared:  []string{cards.HubContext},
 		Primary: "hub.use",
 		Pick:    true,
-		Bar:     true,
 		Columns: []render.Column{{}, {}, {Flex: 1}},
 		Rows:    s.rows,
 		// A match was found by the server for the words typed, so each row holds them

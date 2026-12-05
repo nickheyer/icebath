@@ -26,6 +26,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/keys"
 	"github.com/nickheyer/icebath/v2/pkg/ui/lang"
 	"github.com/nickheyer/icebath/v2/pkg/ui/render"
+	"github.com/nickheyer/icebath/v2/pkg/ui/space"
 	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
@@ -211,6 +212,17 @@ type Composer struct {
 	unfoldedAt string
 	// When the user last changed the prompt, zero before they did
 	typedAt time.Time
+	// note caches the hint rows above the prompt.
+	note noteShot
+}
+
+// Rows of the line above the prompt as last laid out, with the words, the width and the theme they were laid out for
+type noteShot struct {
+	ok     bool
+	text   string
+	w      int
+	themed uint64
+	rows   []string
 }
 
 // When the user last changed the prompt by an edit of theirs, zero before they did: whoever rings the terminal's bell holds it while they
@@ -293,7 +305,7 @@ func DraftPath(dir, sessionID string) string {
 // Builds a composer on the keymap keeping the drafts of the sessions it binds under dir, none when empty, completing paths against base
 func NewComposer(t theme.Theme, km *keys.Map, dir string, base func() string) *Composer {
 	ta := textarea.New()
-	ta.Prompt = t.Glyphs.Prompt + " "
+	ta.Prompt = promptMark(t)
 	ta.Placeholder = ""
 	ta.ShowLineNumbers = false
 	ta.CharLimit = 0
@@ -442,12 +454,17 @@ func editingKeys(km *keys.Map) textarea.KeyMap {
 	}
 }
 
+// promptMark returns the prompt's mark in the mark column with the blanks that bring the text after it to space.Lead.
+func promptMark(t theme.Theme) string {
+	return t.Glyphs.Prompt + strings.Repeat(" ", max(space.Lead-ansi.StringWidth(t.Glyphs.Prompt), 1))
+}
+
 // Paints the input with the theme, the prompt mark on the first row only so a long prompt never reads as several
 func (c *Composer) SetTheme(t theme.Theme) {
 	c.ta.SetStyles(editorStyles(t))
 	c.theme = t
 	c.themed++
-	mark := t.Glyphs.Prompt + " "
+	mark := promptMark(t)
 	c.ta.Prompt = mark
 	width := ansi.StringWidth(mark)
 	c.ta.SetPromptFunc(width, func(info textarea.PromptInfo) string {
@@ -815,14 +832,11 @@ func (c *Composer) SetMinRows(n int) {
 	c.ta.MinHeight = n
 }
 
-// Rows the composer wants, two at least unless set lower, growing with the wrapped text only. The completion popup floats over the rows above the composer
-// (see Popup) so opening, narrowing or closing it never moves the layout
+// Rows the composer wants at the width it was last fitted to: the rows the line above the prompt wraps to, then the input, two rows at least
+// unless set lower, growing with the wrapped text only. The completion popup floats over the rows above the composer (see Popup) so opening,
+// narrowing or closing it never moves the layout
 func (c *Composer) Height() int {
-	rows := max(c.ta.Height(), c.minRows)
-	if c.noted() {
-		rows++
-	}
-	return rows
+	return max(c.ta.Height(), c.minRows) + len(c.noteRows(c.width))
 }
 
 // Reports whether the input is empty with nothing attached
@@ -1592,6 +1606,29 @@ func (c *Composer) noteText() string {
 	return c.stashHint()
 }
 
+// noteRows returns the line above the prompt at the width, wrapped whole at space.Lead, laid out again only once its words, the width or the
+// theme changed. It is empty while no state has a line there, and one row before the composer was ever fitted to a width.
+func (c *Composer) noteRows(w int) []string {
+	if !c.noted() {
+		return nil
+	}
+	text := c.noteText()
+	if n := &c.note; n.ok && n.text == text && n.w == w && n.themed == c.themed {
+		return n.rows
+	}
+	lead := strings.Repeat(" ", space.Lead)
+	parts := []string{text}
+	if w > 0 {
+		parts = strings.Split(render.Wrap(text, max(w-space.Lead, 1)), "\n")
+	}
+	rows := make([]string, len(parts))
+	for i, part := range parts {
+		rows[i] = lead + render.Dim(part, c.theme)
+	}
+	c.note = noteShot{ok: true, text: text, w: w, themed: c.themed, rows: rows}
+	return rows
+}
+
 // Fits the input beside the send button at width w, wrapping the text there so the height reads true
 func (c *Composer) Fit(w int) int {
 	_, bw := c.sendLabel()
@@ -1632,11 +1669,9 @@ func (c *Composer) View(w, h int) string {
 	rows := max(h, 1)
 	button, bw := c.sendLabel()
 	iw := c.fit(w, bw)
-	// A state's line stands above the input as a row of its own
-	top := 0
-	if c.noted() && rows > 1 {
-		top = 1
-	}
+	// A state's hint takes its own rows above the input, and the input keeps at least one row
+	notes := c.noteRows(w)
+	top := min(len(notes), rows-1)
 	c.button.y, c.shown = top, rows-top
 	key := c.inputKey(w, h-top, iw)
 	if !c.drawn.ok || c.drawn.key != key {
@@ -1648,9 +1683,7 @@ func (c *Composer) View(w, h int) string {
 	c.cut = c.drawn.cut
 	input := c.drawn.rows
 	parts := make([]string, 0, max(h, len(input)+top))
-	if top == 1 {
-		parts = append(parts, render.Fit(render.Dim(c.noteText(), c.theme), w, c.theme))
-	}
+	parts = append(parts, notes[:top]...)
 	parts = append(parts, input...)
 	if c.button.w > 0 && len(parts) > top {
 		parts[top] += " " + button
@@ -1741,10 +1774,11 @@ func (c *Composer) popup(comp *completion, w int) []string {
 		return ""
 	}
 	for i := range comp.items {
-		if desc := said(i); desc != "" && 1+names+2+ansi.StringWidth(desc) > w {
+		if desc := said(i); desc != "" && space.Lead+names+2+ansi.StringWidth(desc) > w {
 			whole = false
 		}
 	}
+	lead := strings.Repeat(" ", space.Lead)
 	// Lines of the popup: the candidates, with a heading over each run of one group once there is more than one group
 	type line struct {
 		item int
@@ -1773,12 +1807,12 @@ func (c *Composer) popup(comp *completion, w int) []string {
 	var rows []string
 	for _, l := range lines[from:min(from+popupRows, len(lines))] {
 		if l.item < 0 {
-			rows = append(rows, dim.Bold(true).Render(render.Fit(" "+lang.Upper(l.head), w, t)))
+			rows = append(rows, dim.Bold(true).Render(render.Fit(lead+lang.Upper(l.head), w, t)))
 			continue
 		}
-		name, desc := " "+ansi.Strip(comp.items[l.item]), ""
+		name, desc := lead+ansi.Strip(comp.items[l.item]), ""
 		if text := said(l.item); text != "" && whole {
-			name, desc = " "+render.Fit(ansi.Strip(comp.items[l.item]), names, t)+"  ", text
+			name, desc = lead+render.Fit(ansi.Strip(comp.items[l.item]), names, t)+"  ", text
 		}
 		row := render.Fit(name+desc, w, t)
 		if l.item == comp.idx && !comp.info {
@@ -1792,7 +1826,7 @@ func (c *Composer) popup(comp *completion, w int) []string {
 		return rows
 	}
 	// As many lines as the longest description wraps to, so the popup keeps its height as the highlight moves
-	wrapped := func(text string) []string { return strings.Split(ansi.Wordwrap(text, max(w-2, 1), ""), "\n") }
+	wrapped := func(text string) []string { return strings.Split(render.Wrap(text, max(w-space.Lead, 1)), "\n") }
 	under := 0
 	for i := range comp.items {
 		if desc := said(i); desc != "" {
@@ -1808,7 +1842,7 @@ func (c *Composer) popup(comp *completion, w int) []string {
 		if i < len(now) {
 			text = now[i]
 		}
-		rows = append(rows, dim.Render(render.Fit(" "+text, w, t)))
+		rows = append(rows, dim.Render(render.Fit(lead+text, w, t)))
 	}
 	return rows
 }
@@ -2023,9 +2057,17 @@ func (c *Composer) keepMatch() tea.Cmd {
 	return nil
 }
 
-// Columns the label of the search line takes
+// searchHead returns what leads the search line: the search mark in the mark column, then at space.Lead the label and a blank before the
+// query.
+func (c *Composer) searchHead() string {
+	glyph := c.theme.Glyphs.Search
+	accent := lipgloss.NewStyle().Foreground(c.theme.Accent)
+	return accent.Render(glyph) + strings.Repeat(" ", max(space.Lead-ansi.StringWidth(glyph), 1)) + accent.Render(c.searchLabel()+" ")
+}
+
+// Columns the head of the search line takes before the query
 func (c *Composer) searchLabelWidth() int {
-	return ansi.StringWidth(c.searchLabel()) + 1
+	return ansi.StringWidth(c.searchHead())
 }
 
 // Label of the search line, its scope and whether the entry in view matches the query
@@ -2040,9 +2082,8 @@ func (c *Composer) searchLabel() string {
 	return lang.T("Search history:")
 }
 
-// Line the composer shows while a search runs, the label and the query
+// Line the composer shows while a search runs, the head and the query
 func (c *Composer) searchLine(w int) string {
-	label := c.searchLabel()
 	query, _ := c.search.query.Line(max(w-c.searchLabelWidth(), 1))
-	return render.Fit(lipgloss.NewStyle().Foreground(c.theme.Accent).Render(label+" ")+query, w, c.theme)
+	return render.Fit(c.searchHead()+query, w, c.theme)
 }

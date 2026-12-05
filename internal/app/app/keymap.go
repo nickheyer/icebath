@@ -39,9 +39,9 @@ func exportKeys(kit *tui.Kit, named string) tea.Cmd {
 		err := fsx.Write(path, file, 0o600)
 		return func() tea.Cmd {
 			if err != nil {
-				return kit.WM.Toast("Your keys were not written to "+fsx.Tilde(path)+". "+strs.Full(err.Error()), wm.Error, wm.DefaultToastTTL)
+				return kit.WM.Toast("Your shortcuts were not exported to "+fsx.Tilde(path)+". "+strs.Full(err.Error()), wm.Error, wm.DefaultToastTTL)
 			}
-			return kit.WM.Toast("Wrote the keys you changed to "+fsx.Tilde(path)+". /keys import with that file takes them on another computer.",
+			return kit.WM.Toast("Exported your changed shortcuts to "+fsx.Tilde(path)+". Use /keys import with that file on another computer.",
 				wm.Success, wm.DefaultToastTTL)
 		}
 	})
@@ -79,11 +79,11 @@ func takeKeymap(kit *tui.Kit, settings configv1connect.ConfigServiceClient, file
 		for _, line := range strings.Split(err.Error(), "\n") {
 			wrong = append(wrong, strs.Full(strs.Capital(strings.TrimPrefix(line, "keys: "))))
 		}
-		return kit.WM.Toast("No key was changed, as the keymap from "+from+" has what can't be taken. "+strings.Join(wrong, " "), wm.Error,
+		return kit.WM.Toast("No shortcuts were changed because the keymap from "+from+" has errors. "+strings.Join(wrong, " "), wm.Error,
 			wm.DefaultToastTTL)
 	case changed == 0:
-		return kit.WM.Toast("The keymap from "+from+" changed no key.", wm.Info, wm.DefaultToastTTL)
+		return kit.WM.Toast("The keymap from "+from+" did not change any shortcuts.", wm.Info, wm.DefaultToastTTL)
 	}
-	return tea.Batch((&bindings{kit: kit, settings: settings}).save(), kit.WM.Toast("Took the keys of "+strs.Count(changed, "action")+" from "+
+	return tea.Batch((&bindings{kit: kit, settings: settings}).save(), kit.WM.Toast("Imported shortcuts for "+strs.Count(changed, "action")+" from "+
 		from+".", wm.Success, wm.DefaultToastTTL))
 }

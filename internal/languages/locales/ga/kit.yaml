@@ -45,7 +45,6 @@
   other: "%s toradh"
 "Nothing here yet.": "Níl aon rud anseo fós."
 "Nothing matches “%s”.": "Níl aon rud ag teacht le “%s”."
-"%s clears the search.": "Glanann %s an cuardach."
 "back": "siar"
 "close": "dún"
 "cancel": "cealaigh"
@@ -56,7 +55,6 @@
 "copy": "cóipeáil"
 "Next": "Ar aghaidh"
 "choose": "roghnaigh"
-"Nothing here starts with that.": "Níl aon rud anseo a thosaíonn mar sin."
 "+%s more ⟨plural⟩ +%s more":
   one: "+%s eile"
   two: "+%s eile"
@@ -71,7 +69,6 @@
 "Remove %s?": "Bain %s?"
 "Remove": "Bain"
 "searching for \"%s\"...": "ag cuardach \"%s\"..."
-"%d-%d of %d": "%d-%d as %d"
 "playing, %s of %s": "á sheinm, %s as %s"
 "%s of %s": "%s as %s"
 "Nothing happened yet.": "Níor tharla aon rud fós."

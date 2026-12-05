@@ -36,7 +36,6 @@
   other: "%s gefunden"
 "Nothing here yet.": "Hier ist noch nichts."
 "Nothing matches “%s”.": "Nichts passt zu „%s“."
-"%s clears the search.": "%s leert die Suche."
 "back": "zurück"
 "close": "schließen"
 "cancel": "abbrechen"
@@ -47,7 +46,6 @@
 "copy": "kopieren"
 "Next": "Weiter"
 "choose": "wählen"
-"Nothing here starts with that.": "Hier beginnt nichts damit."
 "+%s more ⟨plural⟩ +%s more":
   one: "+%s weiteres"
   other: "+%s weitere"
@@ -59,7 +57,6 @@
 "Remove %s?": "%s entfernen?"
 "Remove": "Entfernen"
 "searching for \"%s\"...": "suche nach „%s“..."
-"%d-%d of %d": "%d–%d von %d"
 "playing, %s of %s": "läuft, %s von %s"
 "%s of %s": "%s von %s"
 "Nothing happened yet.": "Bisher ist nichts passiert."

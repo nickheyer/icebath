@@ -119,7 +119,6 @@ func (k *Kit) choices(title string, intro []string, verb string, choices []Choic
 		Pick:    true,
 		Intro:   said,
 		Group:   group,
-		Bar:     len(choices) > 8,
 		Columns: []render.Column{{}, {Flex: 1, Whole: true}},
 		// The choices never change, so the rows are made once for each style and handed back as the very rows while it stays on, which the
 		// list takes as rows that did not change

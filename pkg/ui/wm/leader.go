@@ -211,8 +211,9 @@ func (m *Model) leaderItems() []leaderItem {
 	return items
 }
 
-// Lines of the sheet: the keys of each group on lines of their own, wrapped to the screen, the leader's key heading the first and the rest
-// set in under it
+// leaderLines returns the sheet's rows: each group's keys on separate rows wrapped to the screen width, with the leader's key before the
+// first row and the other rows indented under it. A blank row starts and ends the sheet, and the text keeps a frame's inset from the
+// screen's sides, so nothing beside or above the sheet touches its text.
 func (m *Model) leaderLines(items []leaderItem) []string {
 	t := m.theme
 	base := lipgloss.NewStyle().Background(t.Surface)
@@ -228,7 +229,9 @@ func (m *Model) leaderLines(items []leaderItem) []string {
 	head := base.Foreground(t.Ice).Bold(true).Render(m.keys.Display(keys.LeaderID)) + base.Render("  ")
 	indent := base.Render(strings.Repeat(" ", ansi.StringWidth(head)))
 	sep := base.Render("   ")
-	wrap := m.width - 4 - ansi.StringWidth(head)
+	pad := m.insetX()
+	limit := m.width - 2*pad
+	wrap := limit - ansi.StringWidth(head)
 	var lines []string
 	for _, g := range order {
 		line := ""
@@ -244,20 +247,22 @@ func (m *Model) leaderLines(items []leaderItem) []string {
 		}
 		lines = append(lines, line)
 	}
-	limit := m.width - 4
+	blank := base.Render(strings.Repeat(" ", m.width))
+	rows := make([]string, 0, len(lines)+2)
+	rows = append(rows, blank)
 	for i := range lines {
 		prefix := indent
 		if i == 0 {
 			prefix = head
 		}
 		line := prefix + lines[i]
-		lines[i] = base.Render(" ") + line + base.Render(strings.Repeat(" ", max(0, limit-ansi.StringWidth(line))+1))
+		rows = append(rows, base.Render(strings.Repeat(" ", pad))+line+base.Render(strings.Repeat(" ", max(0, limit-ansi.StringWidth(line))+pad)))
 	}
-	return lines
+	return append(rows, blank)
 }
 
-// Paints the sheet of the keys after the leader across the bottom of the stage while they wait, one line for each group of keys, over
-// whatever is there. Lines past the top of the stage are left out from the first
+// paintLeader paints the leader sheet across the screen's bottom rows while the keys after the leader wait, over everything under it.
+// When the screen is too short, it leaves out the first rows of keys and keeps the leading blank row.
 func (m *Model) paintLeader() {
 	if !m.leader.on || m.width < 20 || m.height <= barHeight+1 {
 		return
@@ -278,12 +283,13 @@ func (m *Model) paintLeader() {
 		}
 	}
 	lines := sheet.lines
-	top := m.height - len(lines) - 1
-	if top < barHeight {
-		lines = lines[barHeight-top:]
-		top = barHeight
-	}
+	skip := max(len(lines)-(m.height-barHeight), 0)
+	y := m.height - len(lines) + skip
 	for i := range lines {
-		lines[i].draw(m.buf, 1, top+i)
+		if i > 0 && i <= skip {
+			continue
+		}
+		lines[i].draw(m.buf, 0, y)
+		y++
 	}
 }

@@ -240,11 +240,12 @@ func secretLike(secret string) bool {
 	}) < 0
 }
 
-// The path of an address as a setting gives it, the fallback for none. Text that is no such path is an error that says so
+// pathOf gives the address path a setting has. A value that is not a valid path is an error that names the setting and gives the
+// default path as an example
 func pathOf(value, example, title string) (string, error) {
 	parsed, err := url.Parse(value)
 	if err != nil || !strings.HasPrefix(value, "/") || strings.HasPrefix(value, "//") || parsed.RawQuery != "" || parsed.Fragment != "" {
-		return "", fmt.Errorf("%q is no path of an address, so WhatsApp Business takes no posts. Write %s in /settings whatsapp business "+
+		return "", fmt.Errorf("%q is not a valid path, so WhatsApp Business does not accept posts. Write %s in /settings whatsapp business "+
 			"as a path such as %s.", value, title, example)
 	}
 	return parsed.Path, nil

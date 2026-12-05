@@ -38,7 +38,7 @@ func (a *App) Unanswered(timed *calls.TimedOut) bool {
 	// A call that changes something is said to have perhaps been done already, so asking it again is the user's choice made knowing that
 	text := timed.Said()
 	if key := kit.Env.Keys.Reach("open." + askAgainScreen); key != "" {
-		text += " " + key + " asks again."
+		text += " Press " + key + " to retry."
 	}
 	// Handed to the UI loop from a goroutine of its own, so a call made on that loop waits out its answer rather than the loop itself
 	go kit.Apply(func() tea.Cmd { return kit.WM.Toast(text, wm.Warn, calls.Offered) })

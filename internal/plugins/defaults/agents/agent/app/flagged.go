@@ -1,10 +1,6 @@
 package app
 
 import (
-	"strings"
-
-	"github.com/charmbracelet/x/ansi"
-
 	"github.com/nickheyer/icebath/v2/internal/prompt"
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 	"github.com/nickheyer/icebath/v2/pkg/ui/render"
@@ -18,8 +14,6 @@ const flaggedSee = "Open the call's result in the session to read it."
 func (d *drawer) flagged(message *sessionsv1.Message) {
 	for _, injection := range message.GetInjections() {
 		notice := prompt.Found{From: injection.GetFrom(), Threats: injection.GetThreats(), Did: injection.GetDid(), See: flaggedSee}.Notice()
-		for _, line := range strings.Split(ansi.Wordwrap(notice, max(d.w-2, 1), " "), "\n") {
-			d.add(render.Warm(line, d.look))
-		}
+		d.text("", notice, func(part string) string { return render.Warm(part, d.look) })
 	}
 }

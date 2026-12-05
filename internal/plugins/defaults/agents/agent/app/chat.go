@@ -41,6 +41,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
 	"github.com/nickheyer/icebath/v2/pkg/ui/keys"
 	"github.com/nickheyer/icebath/v2/pkg/ui/render"
+	"github.com/nickheyer/icebath/v2/pkg/ui/space"
 	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
 	"github.com/nickheyer/icebath/v2/pkg/ui/toggle"
 	"github.com/nickheyer/icebath/v2/pkg/ui/wheel"
@@ -913,6 +914,11 @@ func (c *chat) Update(msg tea.Msg) (wm.Card, tea.Cmd) {
 		}
 	case tea.MouseClickMsg:
 		switch y := msg.Y - c.above; {
+		case msg.Button == tea.MouseLeft && !c.readOnly() && msg.Y >= c.prompt:
+			// The send button on the prompt's first row sends, or stops the reply while nothing is typed
+			if cmd, took := c.composer.Click(msg.X, msg.Y-c.prompt); took {
+				return c, cmd
+			}
 		case msg.Button != tea.MouseLeft || y < 0 || y >= c.shown:
 		case c.barX > 0 && msg.X >= c.barX:
 			c.pressBar(y)
@@ -1177,7 +1183,7 @@ func (c *chat) View(w, h int) string {
 	readOnly := c.readOnly()
 	c.composer.Fit(w)
 	c.composer.SetBusy(c.log.busy)
-	prompt, gap := min(c.composer.Height(), max(h-3, 1)), 1
+	prompt, gap := min(c.composer.Height(), max(h-3, 1)), space.Gap
 	if readOnly {
 		prompt, gap = 0, 0
 	}
@@ -1185,26 +1191,24 @@ func (c *chat) View(w, h int) string {
 	// The bands are kept as drawn by what shows them, so the rows laid after and over them go into rows of the window's own
 	top, bottom = slices.Clip(top), slices.Clip(bottom)
 	dock := append(bottom, c.dock(w, h)...)
+	// The docks are a block apart from the transcript above them
+	if len(dock) > 0 {
+		dock = append(make([]string, space.Gap), dock...)
+	}
 	c.rows = max(h-prompt-gap-len(dock)-len(top), 1)
 	c.above = len(top)
-	c.prompt = c.above + c.rows + 1
+	c.prompt = c.above + c.rows + len(dock) + gap
 	// What plugins show beside the transcript takes a gutter at its right or a band under it, the transcript keeping the rest
 	c.flank(w, c.rows)
 	wide, tall := w-c.flanked.gutter, c.rows-c.flanked.band
-	c.shown = tall
-	if c.sheet != nil {
-		c.shown = max(tall-len(c.sheet.lines(max(wide-4, 1)))-2, 1)
-	}
-	if c.inquiry != nil {
-		_, rows := c.inquiry.FitIn(max(wide-4, 1), tall)
-		c.shown = max(tall-rows-2, 1)
-	}
+	// The visible sheet covers the bottom of the transcript, and the transcript keeps its last rows visible above the sheet
+	c.shown = max(tall-c.kit.WM.SheetRows(c, w, h), 1)
 	c.intro.drawn = false
-	// The transcript keeps its last two columns for its scrollbar where it is wide enough for one. A new window's splash takes the whole
+	// The transcript keeps its last columns for its scrollbar's rail where it is wide enough for one. A new window's splash takes the whole
 	// width
 	inner := wide
 	if wide >= cards.ScrollbarWidth {
-		inner = wide - 2
+		inner = wide - space.Rail
 	}
 	if c.lines = c.paint(inner); len(c.lines) == 0 {
 		c.lines, inner = c.welcome(wide), wide
@@ -1228,7 +1232,7 @@ func (c *chat) View(w, h int) string {
 		c.barX = inner
 		t := c.kit.Env.Theme
 		for i, cell := range c.gutter(t) {
-			body[i] = render.Fit(body[i], inner, t) + " " + cell
+			body[i] = render.Fit(body[i], inner+space.Rail-1, t) + cell
 		}
 	}
 	body = c.besides(body, wide, tall)

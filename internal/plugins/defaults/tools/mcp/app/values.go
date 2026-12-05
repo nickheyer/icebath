@@ -301,7 +301,6 @@ func (s *servers) tools(server *mcpv1.Server) tea.Cmd {
 			Shared:  []string{toolsContext},
 			Primary: "hub.use",
 			Pick:    true,
-			Bar:     len(found) > 8,
 			Intro: func() []string {
 				return []string{server.GetName() + " tools that the agent can use in new sessions."}
 			},

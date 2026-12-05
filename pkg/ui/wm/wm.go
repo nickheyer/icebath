@@ -9,6 +9,7 @@ import (
 	uv "github.com/charmbracelet/ultraviolet"
 	"github.com/nickheyer/icebath/v2/pkg/ui/anim"
 	"github.com/nickheyer/icebath/v2/pkg/ui/keys"
+	"github.com/nickheyer/icebath/v2/pkg/ui/space"
 	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
 )
 
@@ -33,6 +34,7 @@ const (
 	cascadeTail   = 6.0
 	cascadeBreath = 0.85
 	gripReach     = 5.0
+	compactRows   = 24
 	// Most colors the veil and the dim of the cards keep the shades of before they start their lists again: more than a screen shows at
 	// once even where it is all pictures drawn in cells, each cell of which has two colors of its own, so the shades of what is on screen
 	// are kept from frame to frame rather than made again for every frame
@@ -76,7 +78,7 @@ type Model struct {
 		x, y int
 		at   time.Time
 	}
-	// Text painted over the bottom right corner of every frame, nil for none
+	// readout gives the text the bar shows as its last dial, and its level. It is nil when there is none
 	readout   func() (string, Level)
 	toasts    []*toast
 	sel       *selection
@@ -104,11 +106,6 @@ type Model struct {
 	dials     []dial
 	motion    float64
 	cascade   bool
-	gap       int
-	gapOutX   int
-	gapOutY   int
-	padX      int
-	padY      int
 	ratio     float64
 	mode      Mode
 	main      int
@@ -156,10 +153,9 @@ type Model struct {
 	rtl     rtlRows
 	// Count of the frames composed, which the pictures placed by position are looked for in once each
 	composed uint64
-	// Rows of the screen as last turned into text, the block of an empty stage and the readout as last drawn
+	// printed is the screen's rows as last turned into text, and emptied is the empty stage's block as last drawn
 	printed printed
 	emptied laidEmpty
-	reading strip[readoutKey]
 	// Colors faded toward the surface by the dim of a card, and darkened under the veil, by the strength they were made at
 	faded, dimmed shadeCache
 	// Which cells of a row being drawn belong to a picture drawn in cells, of the card being drawn and of the stage under it, and the
@@ -222,29 +218,26 @@ func WithKeys(km *keys.Map) Option {
 	return func(m *Model) { m.SetKeys(km) }
 }
 
-// Builds a manager with the Blackwall theme, one cell gaps, a two column stage margin and 60 over 30 frames
+// New builds a manager with the Blackwall theme and a frame clock of 60 frames a second while anything moves and 30 while nothing does.
 func New(opts ...Option) *Model {
 	m := &Model{
-		clock:   anim.NewClock(60, 30),
-		motion:  1,
-		gap:     1,
-		gapOutX: 2,
-		gapOutY: 1,
-		ratio:   defaultRatio,
-		main:    1,
-		now:     time.Now,
-		keys:    keys.Default(),
-		empty:   []string{"palette", keys.LeaderID},
-		chipX:   fast(0),
-		chipW:   fast(0),
-		fieldX:  fast(0),
-		fieldW:  fast(0),
-		caret:   -1,
-		veil:    anim.NewValueWith(0, anim.Gentle),
-		mouse:   tea.MouseModeAllMotion,
-		rings:   map[int][]color.Color{},
-		glyphs:  map[string]uv.Cell{},
-		mirror:  true,
+		clock:  anim.NewClock(60, 30),
+		motion: 1,
+		ratio:  defaultRatio,
+		main:   1,
+		now:    time.Now,
+		keys:   keys.Default(),
+		empty:  []string{"palette", keys.LeaderID},
+		chipX:  fast(0),
+		chipW:  fast(0),
+		fieldX: fast(0),
+		fieldW: fast(0),
+		caret:  -1,
+		veil:   anim.NewValueWith(0, anim.Gentle),
+		mouse:  tea.MouseModeAllMotion,
+		rings:  map[int][]color.Color{},
+		glyphs: map[string]uv.Cell{},
+		mirror: true,
 	}
 	m.SetTheme(theme.Blackwall())
 	for _, o := range opts {
@@ -635,7 +628,7 @@ func (m *Model) adopt(ws *Workspace, c Card, origin Box) *entry {
 		return e
 	}
 	e.floating = true
-	e.fbox = m.floatBox(c, Box{})
+	e.fbox = m.floatBox(e, Box{})
 	ws.addFloat(e)
 	return e
 }
@@ -770,7 +763,7 @@ func (m *Model) ToastRegion() (Box, bool) {
 	if len(m.toasts) == 0 || m.width < 12 {
 		return Box{}, false
 	}
-	w := max(10, m.width/2) + m.gapOutX + 2
+	w := max(10, m.width/2) + m.edgeX() + 2
 	rows := 0
 	for _, tt := range m.toasts {
 		rows += len(m.toastRows(tt).lines) + toastGap - 1
@@ -987,7 +980,7 @@ func (m *Model) SetLayout(mode Mode) tea.Cmd {
 	}
 	ws.mode = mode
 	if mode == Dwindle {
-		ws.rebuildTree(m.stage(), m.gap)
+		ws.rebuildTree(m.stage(), m.gaps())
 	} else {
 		ws.syncTiles()
 		ws.tree = nil
@@ -996,21 +989,38 @@ func (m *Model) SetLayout(mode Mode) tea.Cmd {
 	return m.wake()
 }
 
-// Box the tiles are laid out in, the stage inside the outer gaps
+// stage returns the box every window sits in: the full width of the screen under the bar, inside the blank rows above and below.
 func (m *Model) stage() Box {
-	sw, sh := m.width, m.stageHeight()
-	gx, gy := m.gapOutX, m.gapOutY
-	// A small terminal gives the margins to the cards first
-	if m.width <= compactCols {
-		gx = 0
+	my := m.marginY()
+	return Box{0, my, m.width, m.stageHeight() - 2*my}
+}
+
+// marginY returns the blank rows above and below the stage. A terminal of compactRows rows or fewer, or one too short to fit a window
+// otherwise, has none. The stage has no side margin.
+func (m *Model) marginY() int {
+	if m.height <= compactRows || m.stageHeight()-2*space.InsetY < minRows {
+		return 0
 	}
-	if m.height <= compactRows {
-		gy = 0
+	return space.InsetY
+}
+
+// edgeX returns the blank columns the bar's ends and the toasts keep from the screen's sides.
+func (m *Model) edgeX() int { return space.InsetX }
+
+// gap is the number of blank columns between windows side by side and the number of blank rows between windows one over the other.
+type gap struct {
+	x, y int
+}
+
+// gaps returns the space between two windows on the stage, the same as a frame's inset so that every gap reads alike.
+func (m *Model) gaps() gap { return gap{x: m.insetX(), y: space.InsetY} }
+
+// insetX returns the number of blank columns between a vertical line and the content beside it, fewer on a narrow terminal.
+func (m *Model) insetX() int {
+	if m.width <= space.CompactCols {
+		return space.CompactInsetX
 	}
-	if sw-2*gx < minCols || sh-2*gy < minRows {
-		return Box{0, 0, sw, sh}
-	}
-	return Box{gx, gy, sw - 2*gx, sh - 2*gy}
+	return space.InsetX
 }
 
 // Switches the workspace on the stage between the master and dwindle arrangements
@@ -1078,11 +1088,10 @@ func (m *Model) UrgencyOf(c Card) Urgency {
 	return Calm
 }
 
-// Replaces the palette, border set and padding, repainting every card
+// SetTheme replaces the palette and the border set, and repaints every card.
 func (m *Model) SetTheme(t theme.Theme) {
 	m.theme = t
 	m.look++
-	m.padX, m.padY = 2, 1
 	m.rings = map[int][]color.Color{}
 	// A ring of one color, or of stops all alike, is the same color all the way round, so it neither keeps a gradient for each length nor
 	// shows the flow turning it
@@ -1119,7 +1128,7 @@ func (m *Model) Repaint() {
 }
 
 // Draws the screen again on the next render with the cards as they are drawn, for what the window manager draws around them that
-// changed outside any message to it, such as the readout in its corner
+// changed outside any message to it, such as the readout on the bar
 func (m *Model) Redraw() { m.owed = true }
 
 // Draws the card, or the card holding it, again on the next render and no other: for what it shows that changed outside any message to
@@ -1403,9 +1412,10 @@ func (m *Model) setFloat(e *entry, on bool) tea.Cmd {
 	ws.remove(e)
 	e.floating = on
 	if on {
-		e.fbox = m.floatBox(e.card, e.frame())
+		e.fbox = m.floatBox(e, e.frame())
 		ws.addFloat(e)
 	} else {
+		e.fit = Box{}
 		ws.addTile(e)
 	}
 	ws.focus = e
@@ -1413,31 +1423,41 @@ func (m *Model) setFloat(e *entry, on bool) tea.Cmd {
 	return m.wake()
 }
 
-// Box a float opens at, inside the stage, from the card's size or the frame it had as a tile
-func (m *Model) floatBox(c Card, from Box) Box {
-	sw, sh := m.width, m.stageHeight()
-	w, h := minSize(c)
+// floatBox returns the opening box for a float inside the stage: the card's size plus the border and inset, or 90% of its previous tile
+// frame, centered on that frame. It records the card's size in the entry's fit.
+func (m *Model) floatBox(e *entry, from Box) Box {
+	st := m.stage()
+	cw, ch := minSize(e.card)
+	e.fit = Box{W: max(cw, 0), H: max(ch, 0)}
+	w, h := 0, 0
+	if cw > 0 {
+		w = cw + 2 + 2*m.insetX()
+	}
+	if ch > 0 {
+		h = ch + 2 + 2*space.InsetY
+	}
 	if !from.empty() {
 		w, h = max(w, from.W*9/10), max(h, from.H*9/10)
 	}
 	if w <= 0 {
-		w = sw * 3 / 5
+		w = st.W*3/5 + 2 + 2*m.insetX()
 	}
 	if h <= 0 {
-		h = sh * 3 / 5
+		h = st.H*3/5 + 2 + 2*space.InsetY
 	}
-	w, h = min(max(w+2+2*m.padX, 12), sw), min(max(h+2+2*m.padY, 4), sh)
-	x, y := (sw-w)/2, (sh-h)/2
+	w, h = min(max(w, 12), st.W), min(max(h, 4), st.H)
+	x, y := st.X+(st.W-w)/2, st.Y+(st.H-h)/2
 	if !from.empty() {
 		x, y = from.X+(from.W-w)/2, from.Y+(from.H-h)/2
 	}
-	return clampBox(Box{x, y, w, h}, sw, sh)
+	return clampIn(Box{x, y, w, h}, st)
 }
 
-func clampBox(b Box, sw, sh int) Box {
-	b.W, b.H = min(max(b.W, 4), max(sw, 4)), min(max(b.H, 3), max(sh, 3))
-	b.X = min(max(b.X, 0), max(sw-b.W, 0))
-	b.Y = min(max(b.Y, 0), max(sh-b.H, 0))
+// clampIn moves and shrinks the box to fit inside the area, but never below 4 by 3 cells, the smallest frame with a ring.
+func clampIn(b, area Box) Box {
+	b.W, b.H = min(max(b.W, 4), max(area.W, 4)), min(max(b.H, 3), max(area.H, 3))
+	b.X = min(max(b.X, area.X), max(area.X+area.W-b.W, area.X))
+	b.Y = min(max(b.Y, area.Y), max(area.Y+area.H-b.H, area.Y))
 	return b
 }
 
@@ -1447,29 +1467,27 @@ func (m *Model) retarget(ws *Workspace) {
 	if m.width == 0 || m.height == 0 {
 		return
 	}
-	sw, sh := m.width, m.stageHeight()
 	live := ws.live()
 	weights := make([]float64, 0, len(live))
 	for _, e := range live {
 		weights = append(weights, e.weight)
 	}
 	st := m.stage()
-	ox, oy, iw, ih := st.X, st.Y, st.W, st.H
 	if ws.mode == Dwindle && ws.tree != nil {
-		ws.tree.layout(Box{ox, oy, iw, ih}, m.gap)
+		ws.tree.layout(st, m.gaps())
 	} else {
-		boxes := arrange(iw, ih, len(live), ws.ratio, weights, m.gap, ws.MainCount())
+		boxes := arrange(st.W, st.H, len(live), ws.ratio, weights, m.gaps(), ws.MainCount())
 		for i, e := range live {
 			e.box = boxes[i]
-			e.box.X += ox
-			e.box.Y += oy
+			e.box.X += st.X
+			e.box.Y += st.Y
 		}
 	}
 	if ws.zoom != nil {
-		ws.zoom.box = Box{0, 0, sw, sh}
+		ws.zoom.box = Box{0, 0, m.width, m.stageHeight()}
 	}
 	for _, e := range ws.floats {
-		e.fbox = clampBox(e.fbox, sw, sh)
+		e.fbox = clampIn(e.fbox, st)
 		e.box = e.fbox
 	}
 	for _, e := range ws.entries() {
@@ -1632,7 +1650,7 @@ func (m *Model) carry(e *entry, ws *Workspace) []tea.Cmd {
 	e.placed = false
 	e.held = false
 	if e.floating {
-		e.fbox = m.floatBox(e.card, Box{})
+		e.fbox = m.floatBox(e, Box{})
 		ws.addFloat(e)
 	} else {
 		ws.addTile(e)

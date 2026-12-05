@@ -18,6 +18,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 	"github.com/nickheyer/icebath/v2/pkg/ui/lang"
 	"github.com/nickheyer/icebath/v2/pkg/ui/render"
+	"github.com/nickheyer/icebath/v2/pkg/ui/space"
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
@@ -554,26 +555,40 @@ func (c *Composer) stashRows(w int) []string {
 	lit := lipgloss.NewStyle().Foreground(t.Bg).Background(t.Ice).Bold(true)
 	items := c.stash.entries
 	at := c.stash.Highlighted()
-	heading := " " + lang.N(len(items), "%[1]s draft · %[2]s closes", "%[1]s drafts · %[2]s closes",
+	lead := strings.Repeat(" ", space.Lead)
+	heading := lang.N(len(items), "%[1]s draft · %[2]s closes", "%[1]s drafts · %[2]s closes",
 		lang.Window().Number(len(items)), c.keyOr("composer.stash", "/stash"))
-	rows := []string{dim.Bold(true).Render(render.Fit(heading, w, t))}
+	var rows []string
+	for _, line := range strings.Split(render.Wrap(heading, max(w-space.Lead, 1)), "\n") {
+		rows = append(rows, dim.Bold(true).Render(render.Fit(lead+line, w, t)))
+	}
 	from := 0
 	if at >= popupRows {
 		from = at - popupRows + 1
 	}
 	now := time.Now()
-	for i := from; i < min(from+popupRows, len(items)); i++ {
-		entry := items[i]
-		mark := "  "
+	// The place and time columns are as wide as their widest shown value, so every preview starts on one column
+	shown := items[from:min(from+popupRows, len(items))]
+	agos := make([]string, len(shown))
+	places, times := 0, 0
+	for k, entry := range shown {
+		agos[k] = stashedAgo(entry.At, now)
+		places = max(places, lipgloss.Width(lang.Window().Number(from+k+1)))
+		times = max(times, lipgloss.Width(agos[k]))
+	}
+	for k, entry := range shown {
+		i := from + k
+		mark := ""
 		if i == at {
-			mark = t.Glyphs.Cursor + " "
+			mark = t.Glyphs.Cursor
 		}
-		ago := stashedAgo(entry.At, now)
 		preview := StashPreview(entry.Text, stashPreview)
 		if preview == "" {
 			preview = lang.T("(images only)")
 		}
-		row := render.Fit(" "+mark+lang.Window().Number(i+1)+"  "+ago+strings.Repeat(" ", max(10-lipgloss.Width(ago), 1))+preview, w, t)
+		place := lang.Window().Number(i + 1)
+		row := render.Fit(mark+strings.Repeat(" ", max(space.Lead-lipgloss.Width(mark), 1))+strings.Repeat(" ", places-lipgloss.Width(place))+place+"  "+
+			agos[k]+strings.Repeat(" ", times-lipgloss.Width(agos[k])+2)+preview, w, t)
 		if i == at {
 			rows = append(rows, lit.Render(row))
 			continue
@@ -586,7 +601,10 @@ func (c *Composer) stashRows(w int) []string {
 			legend = append(legend, stashStep(id, key))
 		}
 	}
-	return append(rows, dim.Render(render.Fit(" "+strings.Join(legend, " · "), w, t)))
+	for _, line := range strings.Split(render.Wrap(strings.Join(legend, " · "), max(w-space.Lead, 1)), "\n") {
+		rows = append(rows, dim.Render(render.Fit(lead+line, w, t)))
+	}
+	return rows
 }
 
 // What a key of the panel of the prompts put aside does, said with the key in the window's language

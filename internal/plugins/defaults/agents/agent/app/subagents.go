@@ -17,6 +17,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 	"github.com/nickheyer/icebath/v2/pkg/tui"
 	"github.com/nickheyer/icebath/v2/pkg/ui/render"
+	"github.com/nickheyer/icebath/v2/pkg/ui/space"
 	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
 )
 
@@ -655,14 +656,19 @@ func (c *chat) spawnDrawn(agents []*agentv1.Subagent, w int, open bool) []row {
 	if open {
 		mark = t.Glyphs.Down
 	}
-	rows := []row{{}, {text: render.Truncate(render.Dim(mark, t)+" "+head+render.Dim("  /agents opens them", t), w, t), fold: "spawn"}}
+	dim := func(text string) string { return render.Dim(text, t) }
+	var rows []row
+	for _, text := range atLead(dim(mark), head, w, nil) {
+		rows = append(rows, row{text: text, fold: "spawn"})
+	}
 	if !open {
 		return rows
 	}
 	now := time.Now()
 	for _, node := range flatten(tree) {
 		a := node.agent
-		line := strings.Repeat("  ", int(a.GetDepth())+1) + statusGlyph(a.GetStatus(), t) + " " + cmp.Or(strs.Line(a.GetGoal()), "Subagent")
+		// Each level of the tree sets its subagents' marks where the text of the level above starts
+		nest := strings.Repeat(" ", space.Lead*(int(a.GetDepth())+1))
 		var meta []string
 		if word := statusWord(a.GetStatus()); word != "" {
 			meta = append(meta, word)
@@ -673,9 +679,14 @@ func (c *chat) spawnDrawn(agents []*agentv1.Subagent, w int, open bool) []row {
 		if took, ok := elapsed(a, now); ok {
 			meta = append(meta, render.Elapsed(took))
 		}
-		rows = append(rows, row{text: render.Truncate(line+render.Dim("  "+strings.Join(meta, " · "), t), w, t)})
+		line := cmp.Or(strs.Line(a.GetGoal()), "Subagent") + dim("  "+strings.Join(meta, " · "))
+		for _, text := range hanging(nest+markCell(statusGlyph(a.GetStatus(), t)), line, w, nil) {
+			rows = append(rows, row{text: text})
+		}
 		if detail := c.spawn.latest(a.GetId()); detail != "" && inFlight(a.GetStatus()) {
-			rows = append(rows, row{text: render.Truncate(render.Dim(strings.Repeat("  ", int(a.GetDepth())+2)+"↳ "+detail, t), w, t)})
+			for _, text := range hanging(nest+indent, "↳ "+detail, w, dim) {
+				rows = append(rows, row{text: text})
+			}
 		}
 	}
 	return rows
@@ -736,29 +747,29 @@ func (c *chat) agentDrawn(agents []*agentv1.Subagent, w, limit int, now time.Tim
 	if len(working) == 0 {
 		return nil
 	}
-	cols := max(w-2, 8)
+	cool := func(text string) string { return render.Cool(text, t) }
+	dim := func(text string) string { return render.Dim(text, t) }
+	count := strs.Count(len(working), "subagent") + " working"
 	if c.folded || limit < 3 {
-		line := fmt.Sprintf("%s %s working", t.Glyphs.Bullet, strs.Count(len(working), "subagent"))
+		// The first subagent's newest step joins the line while the line still fits in the dock's rows
 		if detail := c.spawn.latest(working[0].GetId()); detail != "" {
-			line += " · " + detail
+			if rows := atLead(cool(t.Glyphs.Bullet), count+" · "+detail, w, cool); len(rows) <= limit {
+				return rows
+			}
 		}
-		return []string{"  " + render.Truncate(render.Cool(line, t), cols, t)}
+		return atLead(cool(t.Glyphs.Bullet), count, w, cool)
 	}
-	// Two rows each under the head
-	shown := working[:min(len(working), (limit-1)/2)]
-	head := fmt.Sprintf("%s %s working", t.Glyphs.Down, strs.Count(len(working), "subagent"))
-	if hidden := len(working) - len(shown); hidden > 0 {
-		head += fmt.Sprintf(", %d not shown", hidden)
-	}
-	fold := c.kit.Env.Keys.Reach("agent.dock")
-	out := []string{"  " + render.Truncate(render.Cool(head+" · /agents opens them · "+fold+" folds this", t), cols, t)}
-	for _, a := range shown {
+	// Each subagent under the head takes its goal and its newest step, at space.Lead, its mark in the mark column
+	items := make([][]string, len(working))
+	for i, a := range working {
 		took := ""
 		if ran, ok := elapsed(a, now); ok {
-			took = " " + render.Dim(render.Elapsed(ran), t)
+			took = " " + dim(render.Elapsed(ran))
 		}
-		out = append(out, "  "+render.Truncate(statusGlyph(a.GetStatus(), t)+" "+cmp.Or(strs.Line(a.GetGoal()), "Subagent")+took, cols, t),
-			"  "+render.Truncate(render.Dim("  ↳ "+c.spawn.latest(a.GetId()), t), cols, t))
+		items[i] = append(atLead(statusGlyph(a.GetStatus(), t), cmp.Or(strs.Line(a.GetGoal()), "Subagent")+took, w, nil),
+			atLead("", "↳ "+c.spawn.latest(a.GetId()), w, dim)...)
 	}
-	return out
+	return docked(atLead(cool(t.Glyphs.Down), count, w, cool), items, limit, func(more int) []string {
+		return atLead("", fmt.Sprintf("and %d more", more), w, dim)
+	})
 }

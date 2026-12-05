@@ -18,6 +18,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
 	"github.com/nickheyer/icebath/v2/pkg/ui/keys"
 	"github.com/nickheyer/icebath/v2/pkg/ui/render"
+	"github.com/nickheyer/icebath/v2/pkg/ui/space"
 	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
@@ -201,7 +202,7 @@ func (s *spawnScreen) build() {
 			took = render.Elapsed(ran)
 			s.ticking = s.ticking || a.GetDurationSeconds() <= 0
 		}
-		goal := strings.Repeat("  ", int(a.GetDepth())) + statusGlyph(a.GetStatus(), t) + " " + cmp.Or(strs.Line(a.GetGoal()), "Subagent")
+		goal := strings.Repeat(" ", space.Lead*int(a.GetDepth())) + statusGlyph(a.GetStatus(), t) + " " + cmp.Or(strs.Line(a.GetGoal()), "Subagent")
 		rows[i] = []string{goal, statusWord(a.GetStatus()), a.GetModel(), strconv.Itoa(int(a.GetToolCount())),
 			took, render.Tokens(int(a.GetInputTokens() + a.GetOutputTokens()))}
 	}
@@ -257,7 +258,7 @@ func (c *chat) showTree(s *spawnScreen) tea.Cmd {
 			case s.replay():
 				return "That reply had no subagents."
 			}
-			return "No subagents yet. The agent starts them when it splits up a big task."
+			return "No subagents yet."
 		},
 		Status: s.trailer,
 		Banner: s.banner,
@@ -731,10 +732,10 @@ func (s *spawnScreen) detail(n *spawnNode, row int) []string {
 		}
 		lines = append(lines, "", render.Heading(title, t))
 		for _, path := range paths[:limit] {
-			lines = append(lines, "  "+path)
+			lines = append(lines, path)
 		}
 		if limit < len(paths) {
-			lines = append(lines, render.Dim(fmt.Sprintf("  and %d more", len(paths)-limit), t))
+			lines = append(lines, render.Dim(fmt.Sprintf("and %d more", len(paths)-limit), t))
 		}
 	}
 	files("Files read", a.GetFilesRead())
@@ -753,9 +754,7 @@ func (s *spawnScreen) detail(n *spawnNode, row int) []string {
 		if !full {
 			items = items[max(0, len(items)-3):]
 		}
-		for _, item := range items {
-			lines = append(lines, "  "+item)
-		}
+		lines = append(lines, items...)
 	}
 	if progress != nil {
 		section("Tool calls", progress.tools)
@@ -779,9 +778,7 @@ func (s *spawnScreen) detail(n *spawnNode, row int) []string {
 	}
 	if summary := strings.TrimSpace(a.GetSummary()); summary != "" {
 		lines = append(lines, "", render.Heading("Report", t))
-		for _, line := range strings.Split(summary, "\n") {
-			lines = append(lines, "  "+line)
-		}
+		lines = append(lines, strings.Split(summary, "\n")...)
 	}
 	return lines
 }
@@ -1122,45 +1119,54 @@ func (c *chat) replayDiff(argument string) (tea.Cmd, bool) {
 		}
 		return float64(tree.GetFinished().AsTime().Sub(tree.GetStarted().AsTime()))
 	}
-	metric := func(name string, x, y float64, format func(float64) string) string {
+	metric := func(name string, x, y float64, format func(float64) string) []string {
 		delta := y - x
 		sign := "+"
 		if delta < 0 {
 			sign = "-"
 		}
-		text := fmt.Sprintf("%-10s %12s %12s   %s%s", name, format(x), format(y), sign, format(max(delta, -delta)))
+		change := sign + format(max(delta, -delta))
 		switch {
 		case delta > 0:
-			return render.Warm(text, t)
+			change = render.Warm(change, t)
 		case delta < 0:
-			return render.Good(text, t)
+			change = render.Good(change, t)
 		}
-		return text
+		return []string{name, format(x), format(y), change}
 	}
 	number := func(f float64) string { return strconv.Itoa(int(f)) }
 	tokens := func(f float64) string { return render.Tokens(int(f)) }
 	length := func(f float64) string { return render.Elapsed(time.Duration(f)) }
+	// Each tree under its heading, every level of it setting its subagents' marks where the text of the level above starts
 	pane := func(title string, tree *agentv1.SpawnTree, nodes []*spawnNode) []string {
 		lines := []string{"", render.Heading(title+": "+tree.GetLabel(), t), render.Dim(spawnSummary(spawnTotals(nodes)), t)}
 		for _, n := range flatten(nodes) {
-			lines = append(lines, strings.Repeat("  ", int(n.agent.GetDepth())+1)+statusGlyph(n.agent.GetStatus(), t)+" "+cmp.Or(strs.Line(n.agent.GetGoal()), "Subagent"))
+			lines = append(lines, strings.Repeat(" ", space.Lead*int(n.agent.GetDepth()))+statusGlyph(n.agent.GetStatus(), t)+" "+
+				cmp.Or(strs.Line(n.agent.GetGoal()), "Subagent"))
 		}
 		return lines
 	}
 	first, second := "Reply "+words[0], "Reply "+words[1]
-	lines := []string{render.Dim("Differences between the first and second reply's subagents.", t), "",
-		render.Heading(fmt.Sprintf("%-10s %12s %12s   %s", "", first, second, "Change"), t),
+	columns := []render.Column{{Title: "Measure"}, {Title: first, Right: true}, {Title: second, Right: true}, {Title: "Change", Right: true}}
+	cells := [][]string{
 		metric("Subagents", float64(ta.descendants), float64(tb.descendants), number),
 		metric("Depth", float64(ta.depth), float64(tb.depth), number),
 		metric("Tool calls", float64(ta.tools), float64(tb.tools), number),
 		metric("Time", took(baseline), took(candidate), length),
 		metric("Tokens", float64(ta.input+ta.output), float64(tb.input+tb.output), tokens)}
-	lines = append(lines, pane(first, baseline, a)...)
-	lines = append(lines, pane(second, candidate, b)...)
+	trees := append(pane(first, baseline, a), pane(second, candidate, b)...)
+	// The comparison table is laid out again at each new page width. The trees under it stay unchanged
+	var lines []string
+	width := 0
 	page := cards.NewPage(c.kit.Env, cards.PageSpec{
 		Title: "Subagents compared",
 		Key:   "tui:agents:diff",
-		Lines: func(int) []string { return lines },
+		Lines: func(w int) []string {
+			if lines == nil || w != width {
+				lines, width = append(strings.Split(render.Table(columns, cells, w, t), "\n"), trees...), w
+			}
+			return lines
+		},
 	})
 	return c.kit.WM.ShowOverlay(c.kit.Hub("tui:agents:diff", page)), true
 }

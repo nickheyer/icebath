@@ -199,7 +199,7 @@ func (m *Model) chipParts(i int, l Lane, level int) []chipPart {
 		parts = append(parts, chipPart{" " + mark, chipMark})
 	}
 	if detail := strs.Line(l.Detail); level == 0 && detail != "" {
-		parts = append(parts, chipPart{" " + ansi.Truncate(detail, detailCols, g.Ellipsis), chipDetail})
+		parts = append(parts, chipPart{" " + ansi.Truncate(detail, detailCols, ellipsis), chipDetail})
 	}
 	if i == m.active && len(m.spaces) > 1 {
 		parts = append(parts, chipPart{" " + g.Close, chipClosing})
@@ -284,19 +284,19 @@ func (f *barFit) holds(m *Model, st Status, lanes map[*Workspace]Lane, dials []S
 		want = docked.Wants()
 	}
 	keys, words := m.keys.Version(), lang.Version()
-	if f.ok && f.width == m.width && f.gap == m.gapOutX && f.active == m.active && f.reported == len(st.Dials) && f.look == m.look &&
+	if f.ok && f.width == m.width && f.gap == m.edgeX() && f.active == m.active && f.reported == len(st.Dials) && f.look == m.look &&
 		f.keys == keys && f.lang == words && f.notice == st.Notice && f.docked == (docked != nil) && f.want == want && f.shape == m.barShape &&
 		slices.Equal(f.spaces, m.spaces) && slices.Equal(f.lanes, f.now) && slices.Equal(f.dials, dials) && sameEntries(f.sessions, st.Sessions) {
 		return true
 	}
-	f.ok, f.width, f.gap, f.active, f.reported, f.look, f.keys, f.lang = true, m.width, m.gapOutX, m.active, len(st.Dials), m.look, keys, words
+	f.ok, f.width, f.gap, f.active, f.reported, f.look, f.keys, f.lang = true, m.width, m.edgeX(), m.active, len(st.Dials), m.look, keys, words
 	f.notice, f.docked, f.want, f.shape, f.sessions = st.Notice, docked != nil, want, m.barShape, st.Sessions
 	f.spaces, f.lanes, f.dials = append(f.spaces[:0], m.spaces...), append(f.lanes[:0], f.now...), append(f.dials[:0], dials...)
 	return false
 }
 
-// What the bar is fitted from besides the status: the count of the changes of the status and of the layout, the width, the margin, the
-// space in front and how many there are, the look, the keys, the language and the field an open palette wants
+// barGate lists the bar's inputs besides the status: the status and layout change count, the width, the margin, the active space, the
+// space count, the look, the keys, the language, the field width an open palette wants, and the readout.
 type barGate struct {
 	ok                         bool
 	gen                        uint64
@@ -304,6 +304,7 @@ type barGate struct {
 	look, keys, words          uint64
 	want                       int
 	docked                     bool
+	readout                    Segment
 }
 
 // How the bar is fitted: the level of the chips, the dials kept, the width of the field, the level of the sessions, and how many steps of
@@ -319,8 +320,9 @@ func (m *Model) layoutBar() {
 	if docked != nil {
 		want = docked.Wants()
 	}
-	gate := barGate{ok: true, gen: m.barGen, width: m.width, gap: m.gapOutX, active: m.active, spaces: len(m.spaces), look: m.look,
-		keys: m.keys.Version(), words: lang.Version(), want: want, docked: docked != nil}
+	reading, read := m.readoutDial()
+	gate := barGate{ok: true, gen: m.barGen, width: m.width, gap: m.edgeX(), active: m.active, spaces: len(m.spaces), look: m.look,
+		keys: m.keys.Version(), words: lang.Version(), want: want, docked: docked != nil, readout: reading}
 	if gate == m.barGate {
 		return
 	}
@@ -332,6 +334,10 @@ func (m *Model) layoutBar() {
 		if d.Text != "" {
 			dials = append(dials, d)
 		}
+	}
+	// The readout is the last dial, which the bar keeps longest
+	if read {
+		dials = append(dials, reading)
 	}
 	m.barDials = dials
 	dials = m.steadyDials(dials)
@@ -462,7 +468,7 @@ const (
 
 // Columns the chips at a level, the sessions at theirs and the dials take with the margins and the new chip
 func (m *Model) barNeed(level int, lanes map[*Workspace]Lane, dials []Segment, sessions []Entry, folded int) int {
-	need := 2*m.gapOutX + len(newChip)
+	need := 2*m.edgeX() + len(newChip)
 	for i, ws := range m.spaces {
 		need += partsWidth(m.chipParts(i, lanes[ws], level))
 	}
@@ -573,7 +579,7 @@ func (m *Model) sessionsEnd() int {
 // Lays the chips out from the stage margin and points the highlight at the active one
 func (m *Model) placeChips(level int, lanes map[*Workspace]Lane) {
 	m.chips = m.chips[:0]
-	x := m.gapOutX
+	x := m.edgeX()
 	for i, ws := range m.spaces {
 		l := lanes[ws]
 		parts := m.chipParts(i, l, level)
@@ -609,7 +615,7 @@ func (m *Model) dialsWidth(segs []Segment) int {
 func (m *Model) placeDials(segs []Segment) {
 	m.dials = m.dials[:0]
 	sep := ansi.StringWidth(m.dialSep())
-	x := m.width - m.gapOutX - m.dialsWidth(segs)
+	x := m.width - m.edgeX() - m.dialsWidth(segs)
 	for i, s := range segs {
 		if i > 0 {
 			x += sep
@@ -628,7 +634,7 @@ func (m *Model) placeField(fw int) {
 		x, w = m.openField()
 	case fw > 0:
 		lo := m.sessionsEnd() + barGap + 1
-		hi := m.width - m.gapOutX - 1 - fw
+		hi := m.width - m.edgeX() - 1 - fw
 		if len(m.dials) > 0 {
 			hi = m.dials[0].x - barGap - 1 - fw
 		}
@@ -647,9 +653,9 @@ func (m *Model) placeField(fw int) {
 func (m *Model) openField() (int, int) {
 	want := max(m.width*3/5, 44)
 	if p := m.docked(); p != nil {
-		want = max(want, p.Wants()+2*m.padX)
+		want = max(want, p.Wants()+2*m.insetX())
 	}
-	w := max(min(want, m.width-2*m.gapOutX-2), 1)
+	w := max(min(want, m.width-2*m.edgeX()-2), 1)
 	return (m.width - w) / 2, w
 }
 
@@ -759,7 +765,7 @@ func (m *Model) chipsEnd() int {
 	if n := len(m.chips); n > 0 {
 		return m.chips[n-1].x + m.chips[n-1].w
 	}
-	return m.gapOutX
+	return m.edgeX()
 }
 
 func (m *Model) stepBar(dt float64) bool {
@@ -1045,7 +1051,7 @@ func (m *Model) paintField(buf screen) {
 	if ft.more != "" {
 		more = 1 + ansi.StringWidth(ft.more)
 	}
-	x = m.write(buf, x, 0, ansi.Truncate(ft.words, max(right-x-more, 0), t.Glyphs.Ellipsis), flat(uv.Style{Fg: wordsFg, Bg: bg}))
+	x = m.write(buf, x, 0, ansi.Truncate(ft.words, max(right-x-more, 0), ellipsis), flat(uv.Style{Fg: wordsFg, Bg: bg}))
 	if more > 0 && x+more <= right {
 		m.write(buf, x+1, 0, ft.more, flat(uv.Style{Fg: t.TextDim, Bg: bg}))
 	}

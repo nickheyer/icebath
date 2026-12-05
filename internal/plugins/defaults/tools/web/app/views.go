@@ -67,12 +67,14 @@ func searched(call toolsapp.Call, _ int, look theme.Theme) *toolsapp.Shown {
 	for i, hit := range r.Data.Web {
 		address := plain(hit.URL)
 		title := strs.Filled(plain(hit.Title), address)
-		shown.Rows = append(shown.Rows, render.Heading(strconv.Itoa(i+1)+". "+title, look))
+		number := strconv.Itoa(i+1) + ". "
+		under := strings.Repeat(" ", len(number))
+		shown.Rows = append(shown.Rows, render.Heading(number+title, look))
 		if address != "" && address != title {
-			shown.Rows = append(shown.Rows, "   "+render.Dim(address, look))
+			shown.Rows = append(shown.Rows, under+render.Dim(address, look))
 		}
 		if about := plain(hit.Description); about != "" {
-			shown.Rows = append(shown.Rows, "   "+about)
+			shown.Rows = append(shown.Rows, under+about)
 		}
 	}
 	shown.Open = len(shown.Rows) <= openRows

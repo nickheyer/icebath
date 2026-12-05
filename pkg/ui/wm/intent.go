@@ -191,7 +191,7 @@ func (m *Model) stepToasts(dt float64) bool {
 			t.x.Snap()
 			continue
 		}
-		moving = t.x.StepLevels(dt/m.motion, float64(m.toastRows(t).lw+m.gapOutX)) || moving
+		moving = t.x.StepLevels(dt/m.motion, float64(m.toastRows(t).lw+m.edgeX())) || moving
 	}
 	m.dropToasts()
 	return moving

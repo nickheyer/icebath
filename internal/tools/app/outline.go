@@ -14,6 +14,7 @@ import (
 
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 	"github.com/nickheyer/icebath/v2/pkg/ui/render"
+	"github.com/nickheyer/icebath/v2/pkg/ui/space"
 	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
 )
 
@@ -74,7 +75,7 @@ func (o *outliner) add(depth int, row string) {
 		o.cut++
 		return
 	}
-	o.rows = append(o.rows, strings.Repeat("  ", depth)+row)
+	o.rows = append(o.rows, strings.Repeat(" ", space.Lead*depth)+row)
 }
 
 // Rows of a value at a depth: a plain value as its text, an object as its fields, a list as its items

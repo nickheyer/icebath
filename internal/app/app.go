@@ -157,7 +157,7 @@ func (a *App) report(status *wm.Status) {
 	fell := a.fell
 	a.mu.Unlock()
 	if fell.answers && status.Notice.Text == "" {
-		status.Notice = wm.Notice{Text: "The server at " + fell.address + " answers again.", Signal: wm.Fresh, Action: RejoinCommand}
+		status.Notice = wm.Notice{Text: "The server at " + fell.address + " is responding again.", Signal: wm.Fresh, Action: RejoinCommand}
 	}
 }
 
@@ -478,7 +478,7 @@ func started(get func(key string) (string, error), options *tui.Options) error {
 			return err
 		}
 		if err := yaml.Unmarshal([]byte(value), into); err != nil {
-			return fmt.Errorf("the setting %s holds a value icebath can't read: %w", key, err)
+			return fmt.Errorf("the setting %s has a value icebath can't read: %w", key, err)
 		}
 	}
 	options.FrameRate, options.FrameLog = cast.ToBool(readout), cast.ToBool(logged)
@@ -488,7 +488,7 @@ func started(get func(key string) (string, error), options *tui.Options) error {
 	}
 	length, ok := config.Length(floor, time.Millisecond)
 	if !ok {
-		return fmt.Errorf("the setting %s holds a value icebath can't read: %v", appconfig.FrameLogFloor, floor)
+		return fmt.Errorf("the setting %s has a value icebath can't read: %v", appconfig.FrameLogFloor, floor)
 	}
 	options.FrameLogFloor = length
 	return nil

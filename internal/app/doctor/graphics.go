@@ -26,7 +26,7 @@ func graphics(ctx context.Context, cfg *config.Config) ([]doctor.Finding, error)
 	drawn := app.Drawn(cfg.Dir())
 	mode := gfx.Mode(cfg.GetString(toolsconfig.InlineImages))
 	if mode == gfx.ModeOff {
-		return []doctor.Finding{{Status: doctor.Note, Text: "Images are set off, so no window draws one", Key: "off"}}, nil
+		return []doctor.Finding{{Status: doctor.Note, Text: "Images are off, so no window draws them", Key: "off"}}, nil
 	}
 	here := tty.Identify(os.Getenv)
 	var findings []doctor.Finding
@@ -38,8 +38,8 @@ func graphics(ctx context.Context, cfg *config.Config) ([]doctor.Finding, error)
 		findings = append(findings, judged(ctx, cfg, g, mode, here)...)
 	}
 	if len(findings) == 0 {
-		return []doctor.Finding{{Status: doctor.Note, Text: "No window has told what its terminal draws yet", Key: "untold",
-			Fix: "Open icebath in your terminal, then ask the doctor again."}}, nil
+		return []doctor.Finding{{Status: doctor.Note, Text: "No window has reported its terminal's image support yet", Key: "untold",
+			Fix: "Open icebath in your terminal, then run the doctor again."}}, nil
 	}
 	return findings, nil
 }
@@ -48,14 +48,14 @@ func graphics(ctx context.Context, cfg *config.Config) ([]doctor.Finding, error)
 func judged(ctx context.Context, cfg *config.Config, g app.Graphics, mode string, here tty.Identity) []doctor.Finding {
 	key := g.Key()
 	title := tty.Opening(g.Title)
-	detail := key + ", told " + g.At.Format(time.DateTime)
+	detail := key + ", reported " + g.At.Format(time.DateTime)
 	switch {
 	case g.Screen:
-		return []doctor.Finding{{Status: doctor.Warn, Text: "GNU screen keeps images from " + g.Title, Detail: detail, Key: key,
-			Fix: "Run icebath outside screen, or in tmux, to see images drawn in pixels. Text blocks are drawn meanwhile."}}
+		return []doctor.Finding{{Status: doctor.Warn, Text: "GNU screen blocks images in " + g.Title, Detail: detail, Key: key,
+			Fix: "Run icebath outside screen, or in tmux, to see images in pixels. Until then, images are drawn as text blocks."}}
 	case g.Tmux && g.Terminal != "kitty" && g.Terminal != "ghostty":
-		return []doctor.Finding{{Status: doctor.Note, Text: "tmux passes on only kitty images drawn in cells, which " + g.Title + " does not take",
-			Detail: detail, Key: key, Fix: "Run icebath outside tmux to see images drawn in pixels. Text blocks are drawn meanwhile."}}
+		return []doctor.Finding{{Status: doctor.Note, Text: "tmux forwards only kitty's cell images, which " + g.Title + " does not support",
+			Detail: detail, Key: key, Fix: "Run icebath outside tmux to see images in pixels. Until then, images are drawn as text blocks."}}
 	case g.Tmux && here.Tmux && (here.Name == "kitty" || here.Name == "ghostty"):
 		if kept, _ := passthrough(ctx, "images"); kept != nil {
 			kept.Key = key + ":" + kept.Key
@@ -66,20 +66,20 @@ func judged(ctx context.Context, cfg *config.Config, g app.Graphics, mode string
 	for _, refused := range g.Refused {
 		findings = append(findings, doctor.Finding{Status: doctor.Warn, Text: title + " refused three " + refused + " images in a row",
 			Detail: detail, Key: key + ":refused:" + refused,
-			Fix: "Those are not drawn in it until icebath starts again. Update the terminal, or set Images to another way."})
+			Fix: "Update the terminal, or choose another Images setting. icebath does not draw those images in it until it restarts."})
 	}
 	switch {
 	case g.Mode == mode && mode != gfx.ModeAuto && mode != gfx.ModeBlocks && g.Way == "blocks":
-		findings = append(findings, doctor.Finding{Status: doctor.Warn, Text: "Images are set to a way " + g.Title + " does not draw",
+		findings = append(findings, doctor.Finding{Status: doctor.Warn, Text: "The Images setting uses a method " + g.Title + " does not support",
 			Detail: strings.TrimSuffix(g.Why, "."), Key: key + ":mode",
-			Fix: "Set Images to Automatic, which takes the best way the terminal answered, or let the doctor do it.",
+			Fix: "Set Images to Automatic, which picks the best method the terminal supports, or let the doctor do it.",
 			Repair: func(context.Context) (string, error) {
 				return "Images are set to Automatic.", cfg.Set(toolsconfig.InlineImages, toolsconfig.ImagesAuto)
 			}})
 	case !g.Answered && !g.Tmux && g.Way == "blocks":
-		findings = append(findings, doctor.Finding{Status: doctor.Note, Text: title + " did not answer what images it draws",
-			Detail: detail, Key: key + ":silent", Fix: "Text blocks are drawn in it. A terminal of kitty, Ghostty, WezTerm, foot or iTerm2 draws " +
-				"images in pixels."})
+		findings = append(findings, doctor.Finding{Status: doctor.Note, Text: title + " did not report its image support",
+			Detail: detail, Key: key + ":silent", Fix: "Use kitty, Ghostty, WezTerm, foot or iTerm2 to see images in pixels. Images are drawn as text " +
+				"blocks in it."})
 	case len(findings) == 0:
 		findings = append(findings, doctor.Finding{Status: doctor.Good, Text: title + " draws images as " + gfx.WayWords(g.Way),
 			Detail: strings.TrimSuffix(g.Why, "."), Key: key})

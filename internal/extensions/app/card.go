@@ -24,6 +24,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
 	"github.com/nickheyer/icebath/v2/pkg/ui/keys"
 	"github.com/nickheyer/icebath/v2/pkg/ui/render"
+	"github.com/nickheyer/icebath/v2/pkg/ui/space"
 	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
@@ -71,6 +72,8 @@ type drawing struct {
 	version    uint64
 	lines      []string
 	text       string
+	// inset is the number of columns between the box border and its lines.
+	inset int
 }
 
 // Whether the drawing was made at the size, in the look and of the version
@@ -480,17 +483,27 @@ func keyOf(press tea.KeyPressMsg) *protocolv1.Key {
 		Shift: key.Mod.Contains(tea.ModShift)}
 }
 
+// View sets the widget's lines at space.Lead, like the text in every other window, and the extension lays them out in the columns after
+// space.Lead.
 func (c *widgetCard) View(width, height int) string {
 	t := c.shelf.kit.Env.Theme
-	c.fit(width, height)
+	cols := max(width-space.Lead, 1)
+	c.fit(cols, height)
 	if c.waiting() {
-		return c.spinner(t)
+		return lead + c.spinner(t)
 	}
 	if !c.text.of(width, height, t.ID(), c.seen()) {
-		c.text = drawing{set: true, cols: width, rows: height, look: t.ID(), version: c.seen(), text: strings.Join(c.linesAt(width, height, t), "\n")}
+		lines := slices.Clone(c.linesAt(cols, height, t))
+		for i, line := range lines {
+			lines[i] = lead + line
+		}
+		c.text = drawing{set: true, cols: width, rows: height, look: t.ID(), version: c.seen(), text: strings.Join(lines, "\n")}
 	}
 	return c.text.text
 }
+
+// lead is the run of blanks that sets a widget's lines at space.Lead.
+var lead = strings.Repeat(" ", space.Lead)
 
 // Line breaks and tabs of the text of a span, each made a space so the span stays on its line
 var flat = strings.NewReplacer("\r\n", " ", "\n", " ", "\r", " ", "\t", " ")
@@ -532,39 +545,47 @@ func (c *widgetCard) linesAt(cols, rows int, t theme.Theme) []string {
 // Count that moves each time what the widget shows changed, the pictures the kit laid out for it coming ready among that
 func (c *widgetCard) seen() uint64 { return c.version + c.shelf.kit.Env.Graphics.Laid() }
 
-// Framed box of an ambient widget at most the columns and rows, its command in the top edge and a spinner in it while it loads. None for
-// one that shows nothing, or where there is no room for one
+// Framed box of an ambient widget at most the columns and rows, its command in the top edge and a spinner in it while it loads, its lines
+// set off from the border by the inset every frame keeps: space.InsetX columns, space.CompactInsetX on a narrow terminal, and space.InsetY
+// rows, which a box too short to show a line otherwise goes without. None for one that shows nothing, or where there is no room for one
 func (c *widgetCard) boxAt(cols, rows int, t theme.Theme) []string {
 	width := int(c.spec.GetWidth())
 	if width <= 0 {
 		width = ambientWidth
 	}
 	width = min(width, cols-2)
-	inner := rows - 2
-	if width < narrowest || inner < 1 {
+	mx, my := space.InsetX, space.InsetY
+	if screen, _ := c.shelf.kit.WM.Size(); screen <= space.CompactCols {
+		mx = space.CompactInsetX
+	}
+	if rows-2-2*my < 1 {
+		my = 0
+	}
+	inner, across := rows-2-2*my, width-2-2*mx
+	if width < narrowest || inner < 1 || across < 1 {
 		return nil
 	}
-	c.fit(width-4, inner)
-	if c.box.of(width, inner, t.ID(), c.seen()) {
+	c.fit(across, inner)
+	if c.box.of(width, inner, t.ID(), c.seen()) && c.box.inset == mx {
 		return c.box.lines
 	}
-	lines := []string{render.Truncate(c.spinner(t), width-4, t)}
+	lines := []string{c.spinner(t)}
 	if !c.loading() {
-		lines = c.linesAt(width-4, inner, t)
+		lines = c.linesAt(across, inner, t)
 	}
 	var out []string
 	if len(lines) > 0 {
-		height := len(lines) + 2
+		height := len(lines) + 2 + 2*my
 		buf := uv.NewBuffer(width, height)
 		paint := cards.NewPainter(buf, t)
 		paint.Panel(0, 0, width, height, c.Title(), 1)
-		paint.Lines(2, 1, width-4, len(lines), lines)
+		paint.Lines(1+mx, 1+my, across, len(lines), lines)
 		out = make([]string, height)
 		for y := range out {
 			out[y] = buf.Line(y).Render()
 		}
 	}
-	c.box = drawing{set: true, cols: width, rows: inner, look: t.ID(), version: c.seen(), lines: out}
+	c.box = drawing{set: true, cols: width, rows: inner, look: t.ID(), version: c.seen(), lines: out, inset: mx}
 	return out
 }
 

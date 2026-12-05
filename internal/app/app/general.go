@@ -104,7 +104,6 @@ func (g *general) open(target string) tea.Cmd {
 		Key:     generalScreen,
 		Context: cards.HubContext,
 		Primary: "hub.use",
-		Intro:   func() []string { return []string{"Keyboard shortcuts and time zone."} },
 		Columns: configapp.Columns,
 		Rows: func() [][]string {
 			shown = g.rows()
@@ -276,8 +275,7 @@ func (g *general) detail(r generalRow, cut bool) []string {
 	case r.setting != nil:
 		return g.options.Detail(r.setting, cut)
 	case r.keys:
-		return []string{"Shortcuts grouped by context. Press Enter to change a shortcut.",
-			render.Dim("Also /keys", g.kit.Env.Theme)}
+		return []string{render.Dim("Also /keys", g.kit.Env.Theme)}
 	}
 	return nil
 }
