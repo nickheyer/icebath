@@ -27,7 +27,7 @@ func notifications(ctx context.Context, cfg *config.Config) ([]doctor.Finding, e
 	if terminal.Ignores() {
 		return []doctor.Finding{{Status: doctor.Warn, Text: "Your terminal does not show program notifications", Detail: terminal.Name,
 			Fix: "Use a terminal that shows them, such as kitty, WezTerm, Ghostty, foot or iTerm2, or set Notifications off. The bell still " +
-				"rings where it is on.", Key: "ignored"}}, nil
+				"rings when it is turned on.", Key: "ignored"}}, nil
 	}
 	if terminal.Tmux {
 		if kept, asked := passthrough(ctx, "notifications"); kept != nil || !asked {
@@ -51,17 +51,17 @@ func passthrough(ctx context.Context, what string) (*doctor.Finding, bool) {
 	}
 	out, err := exec.CommandContext(ctx, tmux, "show-options", "-gv", "allow-passthrough").Output()
 	if err != nil {
-		return &doctor.Finding{Status: doctor.Note, Text: "tmux did not say whether it passes " + what + " on", Detail: doctor.Said(err),
+		return &doctor.Finding{Status: doctor.Note, Text: "tmux did not report whether it forwards " + what, Detail: doctor.Said(err),
 			Key: "tmux-unread"}, true
 	}
 	if passing := strings.TrimSpace(string(out)); passing != "on" && passing != "all" {
-		return &doctor.Finding{Status: doctor.Warn, Text: "tmux keeps " + what + " from your terminal", Detail: "allow-passthrough " + passing,
+		return &doctor.Finding{Status: doctor.Warn, Text: "tmux blocks " + what + " from reaching your terminal", Detail: "allow-passthrough " + passing,
 			Fix: "Run tmux set -g allow-passthrough on, and add that line to your .tmux.conf so it stays.", Key: "tmux",
 			Repair: func(ctx context.Context) (string, error) {
 				if err := exec.CommandContext(ctx, tmux, "set-option", "-g", "allow-passthrough", "on").Run(); err != nil {
 					return "", err
 				}
-				return "tmux passes " + what + " on until it ends. Add set -g allow-passthrough on to your .tmux.conf to keep it.", nil
+				return "tmux now forwards " + what + " until it exits. Add set -g allow-passthrough on to your .tmux.conf to make it permanent.", nil
 			}}, true
 	}
 	return nil, true

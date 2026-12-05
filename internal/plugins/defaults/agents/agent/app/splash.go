@@ -21,6 +21,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
 	"github.com/nickheyer/icebath/v2/pkg/ui/mosaic"
 	"github.com/nickheyer/icebath/v2/pkg/ui/render"
+	"github.com/nickheyer/icebath/v2/pkg/ui/space"
 	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
 )
 
@@ -381,9 +382,8 @@ func (c *chat) welcome(w int) []row {
 	t := c.kit.Env.Theme
 	var rows []row
 	if c.stranded != "" {
-		rows = append(rows, row{})
-		for _, line := range strings.Split(render.Wrap(c.stranded, max(w-1, 8)), "\n") {
-			rows = append(rows, row{text: render.Dim(line, t)})
+		for _, line := range atLead("", c.stranded, w, func(text string) string { return render.Dim(text, t) }) {
+			rows = append(rows, row{text: line})
 		}
 	}
 	if !c.intro.on || c.id != "" || c.starting || len(c.waiting) > 0 {
@@ -391,16 +391,19 @@ func (c *chat) welcome(w int) []row {
 		return rows
 	}
 	// A row stays clear between why the agent can't answer and the splash
-	apart := min(len(rows), 1)
+	apart := 0
+	if len(rows) > 0 {
+		apart = space.Gap
+	}
 	room := c.shown - len(rows) - apart
 	lines, corner := c.intro.rows(c, t, w, room)
 	if len(lines) == 0 {
 		return rows
 	}
 	// The welcome of the style worn over the splash, a row clear between them, in the middle of the window where the room holds both
-	if greet := t.Brand.Welcome; greet != "" && len(lines)+2 <= room {
-		line := render.Truncate(render.Dim(greet, t), w, t)
-		lines = append([]string{strings.Repeat(" ", max(w-ansi.StringWidth(line), 0)/2) + line, ""}, lines...)
+	if greet := t.Brand.Welcome; greet != "" && ansi.StringWidth(greet) <= w && len(lines)+1+space.Gap <= room {
+		centered := strings.Repeat(" ", (w-ansi.StringWidth(greet))/2) + render.Dim(greet, t)
+		lines = append(append([]string{centered}, make([]string, space.Gap)...), lines...)
 	}
 	above := room - len(lines)
 	if !corner {

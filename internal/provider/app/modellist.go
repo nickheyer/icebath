@@ -335,7 +335,6 @@ func (m *modelList) choices(title, intro string, choices []tui.Choice, pick func
 		Context: cards.HubContext,
 		Primary: "hub.use",
 		Pick:    true,
-		Bar:     len(choices) > 8,
 		Intro:   func() []string { return []string{intro} },
 		Columns: []render.Column{{Flex: 1, Whole: true}},
 		// The choices never change, so the rows are made once for each look and handed back as the very rows while it stays on, which the

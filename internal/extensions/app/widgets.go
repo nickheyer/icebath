@@ -26,6 +26,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 	"github.com/nickheyer/icebath/v2/pkg/tui"
 	"github.com/nickheyer/icebath/v2/pkg/ui/render"
+	"github.com/nickheyer/icebath/v2/pkg/ui/space"
 	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
@@ -573,7 +574,15 @@ func (w *widgets) Rows(place string, width, rows int, t theme.Theme) []string {
 	if dock {
 		return render.Beside(boxes, width)
 	}
-	return slices.Concat(boxes...)
+	// Boxes stacked in a corner are a block apart from each other
+	var stack []string
+	for i, box := range boxes {
+		if i > 0 {
+			stack = append(stack, make([]string, space.Gap)...)
+		}
+		stack = append(stack, box...)
+	}
+	return stack
 }
 
 func (w *widgets) Version() uint64 {

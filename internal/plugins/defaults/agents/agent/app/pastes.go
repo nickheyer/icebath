@@ -7,7 +7,6 @@ import (
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
-	"github.com/nickheyer/icebath/v2/pkg/ui/render"
 )
 
 // Rows of a message the user sent with long pastes folded into chips: the message as typed, then a fold for each paste that opens on the
@@ -22,12 +21,12 @@ func (d *drawer) pasted(id string, message *sessionsv1.Message) bool {
 		return false
 	}
 	c := d.c
-	d.prose(c.markup("> "+strings.ReplaceAll(shown, "\n", "\n> "), d.w))
+	d.quote(c.markup("> "+strings.ReplaceAll(shown, "\n", "\n> "), d.w))
 	for k, paste := range pastes {
 		fold := id + ":paste" + strconv.Itoa(k)
 		open := c.open(fold, c.pastesOpen)
 		lines := strings.Split(paste.Text, "\n")
-		d.fold(render.Dim(d.mark(open)+" Pasted text #"+strconv.Itoa(k+1)+" · "+strs.Count(len(lines), "line"), d.look), fold, open)
+		d.foldText("Pasted text #"+strconv.Itoa(k+1)+" · "+strs.Count(len(lines), "line"), fold, open)
 		if open {
 			d.block(lines, false)
 		}

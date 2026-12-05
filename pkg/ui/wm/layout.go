@@ -73,49 +73,51 @@ const (
 	maxSplit     = 0.8
 )
 
-// Boxes for n tiles in a stage, the first mainCount stacked in the main area and the rest stacked beside or below it
-func arrange(w, h, n int, ratio float64, weights []float64, gap, mainCount int) []Box {
+// arrange returns the boxes of n tiles in a stage w by h: the first mainCount stacked in the main area and the rest stacked beside or
+// below it, every two tiles apart by the gap.
+func arrange(w, h, n int, ratio float64, weights []float64, g gap, mainCount int) []Box {
 	if n <= 0 || w <= 0 || h <= 0 {
 		return nil
 	}
 	mainCount = min(max(mainCount, 1), n)
 	boxes := make([]Box, n)
 	if mainCount == n {
-		copy(boxes, stackBoxes(Box{0, 0, w, h}, n, weights, gap))
+		copy(boxes, stackBoxes(Box{0, 0, w, h}, n, weights, g))
 		return boxes
 	}
 	ratio = clampRatio(ratio)
 	var area, stack Box
-	if w >= narrowWidth && w >= minMaster+gap+minStack {
-		mw := min(max(int(math.Round(float64(w)*ratio)), minMaster), w-gap-minStack)
+	if w >= narrowWidth && w >= minMaster+g.x+minStack {
+		mw := min(max(int(math.Round(float64(w)*ratio)), minMaster), w-g.x-minStack)
 		area = Box{0, 0, mw, h}
-		stack = Box{mw + gap, 0, w - mw - gap, h}
+		stack = Box{mw + g.x, 0, w - mw - g.x, h}
 	} else {
-		mh := min(max(int(math.Round(float64(h)*ratio)), minRows), max(h-gap-minRows, 1))
+		mh := min(max(int(math.Round(float64(h)*ratio)), minRows), max(h-g.y-minRows, 1))
 		area = Box{0, 0, w, mh}
-		stack = Box{0, mh + gap, w, max(h-mh-gap, 0)}
+		stack = Box{0, mh + g.y, w, max(h-mh-g.y, 0)}
 	}
 	var mw, sw []float64
 	if len(weights) == n {
 		mw, sw = weights[:mainCount], weights[mainCount:]
 	}
-	copy(boxes[:mainCount], stackBoxes(area, mainCount, mw, gap))
-	copy(boxes[mainCount:], stackBoxes(stack, n-mainCount, sw, gap))
+	copy(boxes[:mainCount], stackBoxes(area, mainCount, mw, g))
+	copy(boxes[mainCount:], stackBoxes(stack, n-mainCount, sw, g))
 	return boxes
 }
 
-// Boxes for n stack entries inside an area, in columns when rows run short, each column split by weight
-func stackBoxes(area Box, n int, weights []float64, gap int) []Box {
+// stackBoxes returns the boxes of n stack entries inside an area, in columns when rows run short and each column split by weight, every
+// two entries apart by the gap.
+func stackBoxes(area Box, n int, weights []float64, g gap) []Box {
 	out := make([]Box, n)
 	if n == 0 || area.W <= 0 || area.H <= 0 {
 		return out
 	}
-	perCol := max(1, (area.H+gap)/(minRows+gap))
+	perCol := max(1, (area.H+g.y)/(minRows+g.y))
 	cols := (n + perCol - 1) / perCol
-	cols = min(cols, max(1, (area.W+gap)/(minCols+gap)))
+	cols = min(cols, max(1, (area.W+g.x)/(minCols+g.x)))
 	cols = max(cols, 1)
 	perCol = (n + cols - 1) / cols
-	widths := split(area.W, nil, cols, gap, 1)
+	widths := split(area.W, nil, cols, g.x, 1)
 	x := area.X
 	for c := 0; c < cols; c++ {
 		lo, hi := c*perCol, min((c+1)*perCol, n)
@@ -126,13 +128,13 @@ func stackBoxes(area Box, n int, weights []float64, gap int) []Box {
 		if len(weights) == n {
 			ws = weights[lo:hi]
 		}
-		heights := split(area.H, ws, hi-lo, gap, 1)
+		heights := split(area.H, ws, hi-lo, g.y, 1)
 		y := area.Y
 		for i := lo; i < hi; i++ {
 			out[i] = Box{x, y, widths[c], heights[i-lo]}
-			y += heights[i-lo] + gap
+			y += heights[i-lo] + g.y
 		}
-		x += widths[c] + gap
+		x += widths[c] + g.x
 	}
 	return out
 }
@@ -210,8 +212,8 @@ type node struct {
 	box      Box
 }
 
-// Assigns the box to the subtree, cutting it between the children by the ratio with a gap
-func (n *node) layout(box Box, gap int) {
+// layout assigns the box to the subtree, cutting it between the children by the ratio with the gap between them.
+func (n *node) layout(box Box, g gap) {
 	n.box = box
 	if n.leaf != nil {
 		n.leaf.box = box
@@ -219,14 +221,14 @@ func (n *node) layout(box Box, gap int) {
 	}
 	r := clampSplit(n.ratio)
 	if n.vertical {
-		aw := min(max(int(math.Round(float64(box.W)*r)), minSplitW), max(box.W-gap-minSplitW, 1))
-		n.a.layout(Box{box.X, box.Y, aw, box.H}, gap)
-		n.b.layout(Box{box.X + aw + gap, box.Y, max(box.W-aw-gap, 0), box.H}, gap)
+		aw := min(max(int(math.Round(float64(box.W)*r)), minSplitW), max(box.W-g.x-minSplitW, 1))
+		n.a.layout(Box{box.X, box.Y, aw, box.H}, g)
+		n.b.layout(Box{box.X + aw + g.x, box.Y, max(box.W-aw-g.x, 0), box.H}, g)
 		return
 	}
-	ah := min(max(int(math.Round(float64(box.H)*r)), minSplitH), max(box.H-gap-minSplitH, 1))
-	n.a.layout(Box{box.X, box.Y, box.W, ah}, gap)
-	n.b.layout(Box{box.X, box.Y + ah + gap, box.W, max(box.H-ah-gap, 0)}, gap)
+	ah := min(max(int(math.Round(float64(box.H)*r)), minSplitH), max(box.H-g.y-minSplitH, 1))
+	n.a.layout(Box{box.X, box.Y, box.W, ah}, g)
+	n.b.layout(Box{box.X, box.Y + ah + g.y, box.W, max(box.H-ah-g.y, 0)}, g)
 }
 
 // Tiles of the subtree in reading order
@@ -287,12 +289,15 @@ type entry struct {
 	floating bool
 	box      Box
 	fbox     Box
-	origin   Box
-	placed   bool
-	held     bool
-	closing  bool
-	dirty    bool
-	dim      float64
+	// fit is the content size used to size a dialog, a floating window or the palette's sheet. A tile keeps it zero because the layout
+	// sets a tile's size
+	fit     Box
+	origin  Box
+	placed  bool
+	held    bool
+	closing bool
+	dirty   bool
+	dim     float64
 	// Row of the screen the first row of the content was last drawn in
 	top    int
 	raw    screen
@@ -644,13 +649,13 @@ func (w *Workspace) splitFor(e *entry, reg region) *node {
 	return nil
 }
 
-// Rebuilds the tree from the tile order as a spiral laid out in the stage box
-func (w *Workspace) rebuildTree(stage Box, gap int) {
+// rebuildTree rebuilds the tree from the tile order as a spiral laid out in the stage box.
+func (w *Workspace) rebuildTree(stage Box, g gap) {
 	w.tree = nil
 	var prev *entry
 	for _, e := range w.live() {
 		w.insertLeaf(e, prev)
-		w.tree.layout(stage, gap)
+		w.tree.layout(stage, g)
 		prev = e
 	}
 }

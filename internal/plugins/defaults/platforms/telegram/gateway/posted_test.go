@@ -26,7 +26,7 @@ func TestPostsHandedToTheBot(t *testing.T) {
 		"from":{"id":77,"first_name":"Ada"}}}`
 	// A bot that asks Telegram for its messages takes no posts, whoever sends them
 	asking, _, _ := connected(t, &fake{t: t})
-	if status, said := handed(asking, update, ""); status != http.StatusNotFound || !strings.Contains(said, "takes no posts") {
+	if status, said := handed(asking, update, ""); status != http.StatusNotFound || !strings.Contains(said, "does not accept posts") {
 		t.Errorf("a bot that asks for its messages answered a post with %d %q", status, said)
 	}
 	// One that has Telegram post them takes the posts at the address it gave Telegram, with nothing listening of its own

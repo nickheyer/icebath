@@ -25,21 +25,21 @@ func terminal(ctx context.Context, _ *config.Config) ([]doctor.Finding, error) {
 		plan := termsetup.Setup(t, sys)
 		switch {
 		case plan.Done():
-			findings = append(findings, doctor.Finding{Status: doctor.Good, Text: t.Name + " gives the app every key it acts on",
+			findings = append(findings, doctor.Finding{Status: doctor.Good, Text: t.Name + " sends every key icebath uses",
 				Key: "ready:" + t.ID})
 		case termsetup.Remote(sys) && t.ID != "tmux":
 			findings = append(findings, doctor.Finding{Status: doctor.Note, Text: t.Name + " runs on the computer you connect from",
-				Fix: "Run /terminal-setup in icebath on that computer to give the app every key there.", Key: "remote:" + t.ID})
+				Fix: "Run /terminal-setup in icebath on that computer.", Key: "remote:" + t.ID})
 		case plan.Refused != "":
 			// A refusal that comes before the keys are looked at, such as a file that can't be read, names none the terminal misses
 			text := "icebath can't set up " + t.Name
 			if len(plan.Missing) > 0 {
-				text = t.Name + " does not give the app " + strs.And(plan.Missing)
+				text = t.Name + " does not send " + strs.And(plan.Missing)
 			}
 			findings = append(findings, doctor.Finding{Status: doctor.Warn, Text: text, Fix: plan.Refused, Key: "kept:" + t.ID})
 		default:
-			findings = append(findings, doctor.Finding{Status: doctor.Warn, Text: t.Name + " does not give the app " + strs.And(plan.Missing),
-				Fix: "Type /terminal-setup to see each change to " + strs.And(plan.Files()) + " and make it.", Key: "missing:" + t.ID})
+			findings = append(findings, doctor.Finding{Status: doctor.Warn, Text: t.Name + " does not send " + strs.And(plan.Missing),
+				Fix: "Run /terminal-setup to review and apply the changes to " + strs.And(plan.Files()) + ".", Key: "missing:" + t.ID})
 		}
 	}
 	return findings, nil

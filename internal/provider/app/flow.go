@@ -107,7 +107,6 @@ func (p *providers) kinds(specs []*providerv1.Spec, pick func(spec *providerv1.S
 		Context: cards.HubContext,
 		Primary: "hub.use",
 		Pick:    true,
-		Bar:     len(specs) > 8,
 		Intro:   func() []string { return []string{"Choose a model provider."} },
 		Columns: []render.Column{{}, {}, {Flex: 1, Whole: true}},
 		// The kinds never change, so the rows are made once for each look and handed back as the very rows while it stays on, which the list

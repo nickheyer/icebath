@@ -82,19 +82,12 @@ func (d *drawer) attached(message *sessionsv1.Message) {
 		}
 	}
 	if len(took) > 0 {
-		d.add(render.Truncate(render.Dim("  Attached "+strings.Join(took, " · "), d.look), d.w, d.look))
+		d.text("", "Attached "+strings.Join(took, " · "), d.dim)
 	}
+	bad := func(text string) string { return render.Bad(text, d.look) }
 	for _, one := range message.GetAttachments() {
-		if one.GetFailure() == "" {
-			continue
-		}
-		wrapped := render.Wrap(one.GetReference()+" not attached: "+one.GetFailure(), max(d.w-4, 1))
-		for i, line := range strings.Split(wrapped, "\n") {
-			lead := "  " + d.look.Glyphs.Fail + " "
-			if i > 0 {
-				lead = "    "
-			}
-			d.add(render.Bad(lead+line, d.look))
+		if one.GetFailure() != "" {
+			d.text(bad(d.look.Glyphs.Fail), one.GetReference()+" not attached: "+one.GetFailure(), bad)
 		}
 	}
 }

@@ -36,7 +36,6 @@
   other: "%s bulundu"
 "Nothing here yet.": "Burada henüz bir şey yok."
 "Nothing matches “%s”.": "“%s” ile eşleşen bir şey yok."
-"%s clears the search.": "%s aramayı temizler."
 "back": "geri"
 "close": "kapat"
 "cancel": "iptal"
@@ -47,7 +46,6 @@
 "copy": "kopyala"
 "Next": "İleri"
 "choose": "seç"
-"Nothing here starts with that.": "Burada bununla başlayan bir şey yok."
 "+%s more ⟨plural⟩ +%s more":
   one: "+%s tane daha"
   other: "+%s tane daha"
@@ -59,7 +57,6 @@
 "Remove %s?": "%s kaldırılsın mı?"
 "Remove": "Kaldır"
 "searching for \"%s\"...": "\"%s\" aranıyor..."
-"%d-%d of %d": "%d-%d/%d"
 "playing, %s of %s": "oynatılıyor, %s/%s"
 "%s of %s": "%s/%s"
 "Nothing happened yet.": "Henüz bir şey olmadı."

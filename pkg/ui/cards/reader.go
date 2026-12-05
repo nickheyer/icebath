@@ -15,6 +15,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/keys"
 	"github.com/nickheyer/icebath/v2/pkg/ui/lang"
 	"github.com/nickheyer/icebath/v2/pkg/ui/render"
+	"github.com/nickheyer/icebath/v2/pkg/ui/space"
 	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
@@ -423,8 +424,8 @@ func (r *Reader) Caret(w int) int {
 	if r.typing == nil {
 		return -1
 	}
-	_, caret := r.typing.Line(max(w-3, 1))
-	return 2 + caret
+	_, caret := r.typing.Line(max(w-space.Lead-1, 1))
+	return space.Lead + caret
 }
 
 // Line naming the mode with the place of the cursor, the search and the keys that matter, the query with its caret while one is typed
@@ -435,9 +436,11 @@ func (r *Reader) Line(w int, t theme.Theme) (string, int) {
 		if r.back {
 			lead = "?"
 		}
-		text, caret := r.typing.Line(max(w-3, 1))
-		line := base.Foreground(t.Over(t.Steel, t.Accent)).Bold(true).Render(" "+lead) + base.Foreground(t.Over(t.Steel, t.Text)).Render(text)
-		return render.Fit(line+base.Render(strings.Repeat(" ", max(w-ansi.StringWidth(line), 0))), w, t), 2 + caret
+		// The search direction mark sits in the mark column, and the query starts at space.Lead
+		text, caret := r.typing.Line(max(w-space.Lead-1, 1))
+		line := base.Foreground(t.Over(t.Steel, t.Accent)).Bold(true).Render(lead+strings.Repeat(" ", space.Lead-ansi.StringWidth(lead))) +
+			base.Foreground(t.Over(t.Steel, t.Text)).Render(text)
+		return render.Fit(line+base.Render(strings.Repeat(" ", max(w-ansi.StringWidth(line), 0))), w, t), space.Lead + caret
 	}
 	parts := []string{lang.T("READING"), lang.T("line %d of %d", r.cursor+1, r.src.ReadRows())}
 	switch {
@@ -462,8 +465,11 @@ func (r *Reader) Line(w int, t theme.Theme) (string, int) {
 			legend = append(legend, k+" "+a.LabelText())
 		}
 	}
-	left := base.Foreground(t.Over(t.Steel, t.Accent)).Bold(true).Render(" "+parts[0]) + base.Foreground(t.Over(t.Steel, t.Text)).Render(" · "+strings.Join(parts[1:], " · "))
-	right := base.Foreground(t.Over(t.Steel, t.TextDim)).Render(strings.Join(legend, " · ") + " ")
+	// The band's words start at space.Lead, and its legend ends the blank short of the band's end that mirrors the blank before the words
+	edge := strings.Repeat(" ", space.Lead-space.Mark)
+	left := base.Render(strings.Repeat(" ", space.Lead)) + base.Foreground(t.Over(t.Steel, t.Accent)).Bold(true).Render(parts[0]) +
+		base.Foreground(t.Over(t.Steel, t.Text)).Render(" · "+strings.Join(parts[1:], " · "))
+	right := base.Foreground(t.Over(t.Steel, t.TextDim)).Render(strings.Join(legend, " · ") + edge)
 	if ansi.StringWidth(left)+ansi.StringWidth(right)+1 > w {
 		right = ""
 	}

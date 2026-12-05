@@ -166,7 +166,7 @@ type ImageRequest struct {
 	// Picture to edit or restyle and the references after it: URLs, data URLs or paths of this machine
 	Image      string
 	References []string
-	// High resolution pass asked for, nil for the model's default
+	// High resolution pass asked for, nil for default
 	Upscale *bool
 	// Creative controls the call gave that the service takes, by name
 	Controls map[string]any
@@ -201,7 +201,7 @@ type VideoRequest struct {
 	// Still to animate, and reference pictures: URLs, data URLs or paths of this machine
 	Image      string
 	References []string
-	// Seconds asked for, nil for the model's default
+	// Seconds asked for, nil for default
 	Duration *int
 	// Aspect ratio and resolution asked for, 16:9 and 720p when the call named none
 	Aspect     string

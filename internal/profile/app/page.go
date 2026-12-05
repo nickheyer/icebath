@@ -642,7 +642,7 @@ func manifestLines(m *profilev1.Manifest, t theme.Theme) []string {
 	if env := m.GetEnv(); len(env) > 0 {
 		lines = append(lines, "", render.Heading("Keys it uses", t))
 		for _, requirement := range env {
-			line := "  " + requirement.GetName() + render.Dim(", "+needs(requirement), t)
+			line := requirement.GetName() + render.Dim(", "+needs(requirement), t)
 			if about := requirement.GetDescription(); about != "" {
 				line += render.Dim(". "+about, t)
 			}

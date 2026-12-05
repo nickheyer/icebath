@@ -29,7 +29,7 @@ type ItemsChange struct {
 	To        int
 }
 
-// ItemsSpec describes an editor of a list's items, for a list setting or a form's list field.
+// ItemsSpec describes an item editor for a list setting or a form's list field.
 type ItemsSpec struct {
 	Title, Glyph, Key string
 	// Intro returns the lines above the items, such as what the list is for.
@@ -66,7 +66,7 @@ func ItemsValue(items []string) string {
 }
 
 // ItemsOf returns the items in a list field's value.
-// Text that is not a JSON list splits at its commas, as typed lists do.
+// Text that is not a JSON list splits at its commas, like a typed list.
 func ItemsOf(value string) []string {
 	value = strings.TrimSpace(value)
 	if value == "" {
@@ -84,8 +84,8 @@ func ItemsOf(value string) []string {
 	return items
 }
 
-// NewItems returns an editor of a list's items, shown over a hub.
-// The user ticks items of a known set, several at once, and typing filters them.
+// NewItems returns an item editor for a list, shown over a hub.
+// The user ticks items from a known set, several at once, and typing filters them.
 // Any other item is typed or asked for, changed, removed, and moved where order matters.
 func NewItems(env *Env, spec ItemsSpec) *List {
 	if spec.Words == nil {
@@ -262,7 +262,7 @@ func freeItems(env *Env, spec ItemsSpec) *List {
 	return view
 }
 
-// tickItems is an editor that ticks items of a known set, a row for each choice.
+// tickItems is an editor that ticks items from a known set, with a row for each choice.
 // A held item that no choice names stays listed until it is unticked.
 // An ordered list keeps ticked items first, in tick order, and moves them up and down.
 // Any other list keeps its choices' order.
@@ -284,7 +284,6 @@ func tickItems(env *Env, spec ItemsSpec) *List {
 		Context: HubContext,
 		Primary: "hub.use",
 		Pick:    true,
-		Bar:     len(spec.Choices()) > 8,
 		Intro:   spec.Intro,
 		Columns: []render.Column{{}, {Flex: 1, Whole: true}},
 		Rows: func() [][]string {
@@ -400,7 +399,7 @@ func inOrderOf(items, values []string) []string {
 	return out
 }
 
-// oneLine returns a detail of one line, or nothing for an empty line.
+// oneLine returns a one-line detail, and an empty detail for an empty line.
 func oneLine(line string) []string {
 	if line == "" {
 		return nil

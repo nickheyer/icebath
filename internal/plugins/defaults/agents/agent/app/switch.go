@@ -20,6 +20,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/tui"
 	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
 	"github.com/nickheyer/icebath/v2/pkg/ui/render"
+	"github.com/nickheyer/icebath/v2/pkg/ui/space"
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
@@ -402,7 +403,7 @@ func (d *desk) ongoing() tea.Cmd {
 			made()
 			cells := make([][]string, len(rows))
 			for i, r := range rows {
-				cells[i] = []string{strings.Repeat("  ", r.depth) + d.entryTitle(r.s), render.Dim(ongoingWords(d.signalOf(r.s)), t)}
+				cells[i] = []string{strings.Repeat(" ", space.Lead*r.depth) + d.entryTitle(r.s), render.Dim(ongoingWords(d.signalOf(r.s)), t)}
 			}
 			return cells
 		},

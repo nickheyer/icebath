@@ -9,7 +9,6 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/summary/turns"
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 	"github.com/nickheyer/icebath/v2/pkg/tui"
-	"github.com/nickheyer/icebath/v2/pkg/ui/render"
 )
 
 // Follows Reply summary, which every window of the terminal draws its replies with, every window drawn again as it changes
@@ -29,7 +28,7 @@ func (d *drawer) summary(i int) {
 	}
 	if line := d.c.log.closing(i); line != "" {
 		d.gap()
-		d.add(render.Truncate(render.Dim(line, d.look), d.w, d.look))
+		d.text("", line, d.dim)
 	}
 }
 

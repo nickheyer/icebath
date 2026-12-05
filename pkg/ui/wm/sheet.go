@@ -11,6 +11,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/nickheyer/icebath/v2/pkg/ui/lang"
+	"github.com/nickheyer/icebath/v2/pkg/ui/space"
 	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
 )
 
@@ -210,9 +211,19 @@ func (m *Model) overlayHeld(e *entry) (bool, tea.Cmd) {
 	return true, sheetTick(sheetBurstGap)
 }
 
-// Box of the sheet in view in a card, in the coordinates of the card's face: at the bottom of the part the card gives sheets, otherwise of
-// its content, as tall as the sheet asks
-func (m *Model) sheetBox(e *entry, c Box) Box {
+// sheetFrame describes where a card's visible sheet sits: its frame, its content box inside the border and inset, the cover that adds the
+// blank margin around the frame, and foot, the number of rows the frame and its top margin take at the bottom of the card's sheet area.
+type sheetFrame struct {
+	frame, inner, cover Box
+	foot                int
+}
+
+// sheetBoxes places the card's visible sheet within the card's content box c, in c's coordinates. The sheet sits at the sheet area's
+// bottom, and the sheet area is the whole content box for a card without a SheetArea. Its height is the height it asks for. Its width is
+// the asked width when that leaves room for a margin on both sides, and the full area width otherwise. A margin as wide as a frame's inset
+// separates the frame from the card's content on every side where that content continues: inside the area beside a smaller sheet, and
+// over the neighboring content beside a sheet that reaches the area's edge.
+func (m *Model) sheetBoxes(e *entry, c Box) sheetFrame {
 	area := c
 	if h, ok := e.card.(SheetHolder); ok {
 		a := h.SheetArea(c.W, c.H)
@@ -220,45 +231,97 @@ func (m *Model) sheetBox(e *entry, c Box) Box {
 			area = Box{c.X + a.X, c.Y + a.Y, min(a.W, c.W-a.X), min(a.H, c.H-a.Y)}
 		}
 	}
+	mx, my := m.insetX(), space.InsetY
 	s := showing(e)
-	room := max(area.W-4, 1)
+	roomW, roomH := max(area.W-2-2*mx, 1), max(area.H-2-2*my, 1)
 	w, h := minSize(s.card)
 	if f, ok := s.card.(Fitter); ok {
-		w, h = f.FitIn(room, max(area.H-2, 1))
+		w, h = f.FitIn(roomW, roomH)
 	}
-	if w <= 0 || w > room {
-		w = room
+	if w <= 0 || w > roomW {
+		w = roomW
 	}
-	bw, bh := min(w+4, area.W), min(max(h, 1)+2, area.H)
-	return Box{area.X + (area.W-bw)/2, area.Y + area.H - bh, bw, bh}
+	h = max(h, 1)
+	bw, bh := w+2+2*mx, h+2+2*my
+	// A frame without room for the margin beside it or above it inside the area reaches the area's sides or top instead
+	if bw > area.W-2*mx {
+		bw = area.W
+	}
+	if bh > area.H-my {
+		bh = area.H
+	}
+	b := Box{area.X + (area.W-bw)/2, area.Y + area.H - bh, bw, bh}
+	px, py := m.pads(b.W, b.H, min(minContentW, w), min(minContentH, h))
+	out := sheetFrame{frame: b, inner: Box{b.X + 1 + px, b.Y + 1 + py, b.W - 2 - 2*px, b.H - 2 - 2*py}}
+	x0, y0, x1, y1 := b.X, b.Y, b.X+b.W, b.Y+b.H
+	if x0 > c.X {
+		x0 = max(x0-mx, c.X)
+	}
+	if x1 < c.X+c.W {
+		x1 = min(x1+mx, c.X+c.W)
+	}
+	if y0 > c.Y {
+		y0 = max(y0-my, c.Y)
+	}
+	if y1 < c.Y+c.H {
+		y1 = min(y1+my, c.Y+c.H)
+	}
+	out.cover = Box{x0, y0, x1 - x0, y1 - y0}
+	out.foot = area.Y + area.H - y0
+	return out
 }
 
-// Box of the sheet in view in a card on the stage, false when it shows none
-func (m *Model) sheetScreen(e *entry) (Box, bool) {
+// sheetDrawn reports whether a sheet's frame is large enough to draw.
+func sheetDrawn(b Box) bool { return b.W >= minTitleW && b.H >= 3 }
+
+// sheetAt returns where the card's visible sheet sits, in stage coordinates. It reports false when the card has no visible sheet, or
+// when the sheet frame is too small to draw.
+func (m *Model) sheetAt(e *entry) (sheetFrame, bool) {
 	if showing(e) == nil {
-		return Box{}, false
+		return sheetFrame{}, false
 	}
 	f := e.frame()
-	c := m.contentRect(Box{0, 0, f.W, f.H})
-	b := m.sheetBox(e, c)
-	return Box{f.X + b.X, f.Y + b.Y, b.W, b.H}, b.W >= minTitleW && b.H >= 3
+	s := m.sheetBoxes(e, m.contentRect(e, Box{0, 0, f.W, f.H}))
+	for _, b := range []*Box{&s.frame, &s.inner, &s.cover} {
+		b.X, b.Y = b.X+f.X, b.Y+f.Y
+	}
+	return s, sheetDrawn(s.frame)
 }
 
-// Content box of a sheet frame
-func sheetInner(b Box) Box { return Box{b.X + 2, b.Y + 1, b.W - 4, b.H - 2} }
+// onSheet reports whether the stage point is on the card's visible sheet or its margin.
+func (m *Model) onSheet(e *entry, x, y int) bool {
+	s, ok := m.sheetAt(e)
+	return ok && s.cover.contains(x, y)
+}
 
-// Paints the sheet in view inside the face of its card: a raised frame with its title and place in the queue, its content and along its bottom the
-// keys it answers, or while it holds its keys back a line saying so
+// SheetRows returns the number of rows that the card's visible sheet and its top margin cover at the bottom of the card's sheet area, for a
+// content box w by h. It returns 0 when the card has no visible sheet. A card uses it to keep its last rows visible above the sheet.
+func (m *Model) SheetRows(card Card, w, h int) int {
+	e := m.entryOf(card)
+	if showing(e) == nil {
+		return 0
+	}
+	if s := m.sheetBoxes(e, Box{0, 0, w, h}); sheetDrawn(s.frame) {
+		return max(s.foot, 0)
+	}
+	return 0
+}
+
+// paintSheet paints the card's visible sheet inside the card's face: the margin around it in the card's surface color, then a raised
+// frame with the sheet's title and queue position, its content, and on its bottom edge the keys it answers or, while its keys are still
+// blocked, a waiting line.
 func (m *Model) paintSheet(face screen, e *entry, c Box, sx, sy int, lit float64, focused bool) {
 	s := showing(e)
 	if s == nil {
 		return
 	}
-	b := m.sheetBox(e, c)
-	if b.W < minTitleW || b.H < 3 {
+	sf := m.sheetBoxes(e, c)
+	b := sf.frame
+	if !sheetDrawn(b) {
 		return
 	}
 	t := m.theme
+	face.FillArea(&uv.Cell{Content: " ", Width: 1, Style: uv.Style{Bg: t.Surface}}, uv.Rect(sf.cover.X, sf.cover.Y, sf.cover.W, sf.cover.H))
 	bg := t.Surface
 	if !t.Plain {
 		bg = theme.Mix(t.Surface, t.Ice, 0.06)
@@ -272,11 +335,12 @@ func (m *Model) paintSheet(face screen, e *entry, c Box, sx, sy int, lit float64
 	m.perimeter(b.X, b.Y, b.W, b.H, func(px, py int, ch string) {
 		m.put(face, px, py, ch, uv.Style{Fg: rim, Bg: bg})
 	})
-	in := sheetInner(b)
-	if in.W >= 1 && in.H >= 1 {
+	if in := sf.inner; in.W >= 1 && in.H >= 1 {
 		buf := m.content(s, in.W, in.H, (1-lit)*contentDim, sy+in.Y)
 		buf.Draw(face, uv.Rect(in.X, in.Y, in.W, in.H))
 	}
+	// The label and the waiting line each get the edge's width minus its corners and line cells
+	room := b.W - 2*edgeLead
 	key := sheetKey{look: m.look, lang: lang.Version(), title: s.card.Title(), queued: len(e.sheets), waiting: !focused, w: b.W, lit: lit}
 	e.chrome.sheet.of(m, key, func() string {
 		base := lipgloss.NewStyle().Background(bg)
@@ -288,19 +352,22 @@ func (m *Model) paintSheet(face screen, e *entry, c Box, sx, sy int, lit float64
 			title += " · " + lang.T("waiting")
 		}
 		label := base.Render(" ") + base.Foreground(theme.Mix(t.TextDim, t.Pulse, 0.5+0.5*lit)).Bold(true).Render(t.Glyphs.Flag+" "+title) + base.Render(" ")
-		if ansi.StringWidth(label) > b.W-4 {
-			label = ansi.Truncate(label, b.W-5, t.Glyphs.Ellipsis) + base.Render(" ")
+		if ansi.StringWidth(label) > room {
+			label = ansi.Truncate(label, room-1, ellipsis) + base.Render(" ")
 		}
 		return label
-	}).draw(face, b.X+2, b.Y)
+	}).draw(face, b.X+edgeLead, b.Y)
 	s.hints = s.hints[:0]
 	switch {
 	case !focused:
 	case !m.armed(s):
-		e.chrome.arming.of(m, armingKey{look: m.look, lang: lang.Version()}, func() string {
+		arming := e.chrome.arming.of(m, armingKey{look: m.look, lang: lang.Version()}, func() string {
 			base := lipgloss.NewStyle().Background(bg)
 			return base.Render(" ") + base.Foreground(t.TextDim).Italic(true).Render(lang.T("One moment")) + base.Render(" ")
-		}).draw(face, b.X+2, b.Y+b.H-1)
+		})
+		if arming.width <= room {
+			arming.draw(face, b.X+edgeLead, b.Y+b.H-1)
+		}
 	default:
 		m.paintHints(face, s, b.X, b.Y+b.H-1, sx, b.W)
 	}
@@ -331,7 +398,7 @@ func (m *Model) sheetCursor(e *entry) (*tea.Cursor, bool) {
 	if !m.armed(s) {
 		return nil, false
 	}
-	b, ok := m.sheetScreen(e)
+	sf, ok := m.sheetAt(e)
 	cz, has := s.card.(Cursorer)
 	if !ok || !has {
 		return nil, true
@@ -340,7 +407,7 @@ func (m *Model) sheetCursor(e *entry) (*tea.Cursor, bool) {
 	if c == nil {
 		return nil, true
 	}
-	in := sheetInner(b)
+	in := sf.inner
 	if c.X < 0 || c.Y < 0 || c.X >= in.W || c.Y >= in.H {
 		return nil, true
 	}
@@ -349,16 +416,18 @@ func (m *Model) sheetCursor(e *entry) (*tea.Cursor, bool) {
 	return &out, true
 }
 
-// Mouse press on the stage point of a card that shows a sheet there: a click on its content or on a key of its bottom edge goes to the sheet, the
-// guard keeping a click as it appears from answering. Reports whether the point lies on the sheet
+// sheetPress handles a mouse press at a stage point on a card with a visible sheet. A click on the sheet's content or on a key on its
+// bottom edge goes to the sheet, except while the sheet's guard is active. A click on the margin only focuses the card. It reports
+// whether the point is on the sheet or its margin.
 func (m *Model) sheetPress(e *entry, msg tea.MouseClickMsg, sx, sy int) (tea.Cmd, bool) {
-	b, ok := m.sheetScreen(e)
-	if !ok || !b.contains(sx, sy) {
+	sf, ok := m.sheetAt(e)
+	if !ok || !sf.cover.contains(sx, sy) {
 		return nil, false
 	}
 	s := showing(e)
 	focus := m.focusEntry(e)
-	if m.now().Sub(s.shownAt) < SheetArmDelay {
+	b := sf.frame
+	if !b.contains(sx, sy) || m.now().Sub(s.shownAt) < SheetArmDelay {
 		return focus, true
 	}
 	if sy == b.Y+b.H-1 && msg.Button == tea.MouseLeft {
@@ -366,7 +435,7 @@ func (m *Model) sheetPress(e *entry, msg tea.MouseClickMsg, sx, sy int) (tea.Cmd
 			return tea.Batch(focus, m.fireAt(s, id)), true
 		}
 	}
-	in := sheetInner(b)
+	in := sf.inner
 	if !in.contains(sx, sy) {
 		return focus, true
 	}
@@ -375,13 +444,14 @@ func (m *Model) sheetPress(e *entry, msg tea.MouseClickMsg, sx, sy int) (tea.Cmd
 	return tea.Batch(focus, m.send(s, tea.MouseClickMsg(mo))), true
 }
 
-// Wheel turned over a sheet, handed to it in its content coordinates. Reports whether the point lies on the sheet
+// sheetWheel sends a wheel turn over a sheet or its margin to the sheet, in the sheet's content coordinates. It reports whether the point
+// is on the sheet or its margin.
 func (m *Model) sheetWheel(e *entry, msg tea.MouseWheelMsg, sx, sy int) (tea.Cmd, bool) {
-	b, ok := m.sheetScreen(e)
-	if !ok || !b.contains(sx, sy) {
+	sf, ok := m.sheetAt(e)
+	if !ok || !sf.cover.contains(sx, sy) {
 		return nil, false
 	}
-	in := sheetInner(b)
+	in := sf.inner
 	mo := tea.Mouse(msg)
 	mo.X, mo.Y = sx-in.X, sy-in.Y
 	return m.send(showing(e), tea.MouseWheelMsg(mo)), true

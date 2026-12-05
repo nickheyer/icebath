@@ -10,6 +10,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/charmbracelet/x/ansi"
 
@@ -21,6 +23,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
 	"github.com/nickheyer/icebath/v2/pkg/ui/render"
+	"github.com/nickheyer/icebath/v2/pkg/ui/space"
 	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
 	"github.com/nickheyer/icebath/v2/pkg/ui/toggle"
 )
@@ -231,7 +234,11 @@ func (c *chat) paint(w int) []row {
 		case !p.fresh:
 			p.view = laidOut{rows: p.rows, settled: p.settled, turns: p.turns}
 		case p.view.settled == 0:
-			return []row{{text: cards.Spinning(openingWords, p.began, look)}}
+			var opening []row
+			for _, text := range spinning(openingWords, p.began, w, look) {
+				opening = append(opening, row{text: text})
+			}
+			return opening
 		}
 		return p.view.rows
 	}
@@ -396,7 +403,7 @@ func (c *chat) draw(pt part, w int) []row {
 		if kept := p.asides[pt.index]; kept.drawn {
 			return kept.rows
 		}
-		d.prose(c.markup(t.asides[pt.index].text, w))
+		d.prose(c.markup(t.asides[pt.index].text, d.body()))
 		p.asides[pt.index] = drawing{rows: d.rows, drawn: true}
 	case partRun:
 		run := c.runs[pt.index]
@@ -405,7 +412,7 @@ func (c *chat) draw(pt part, w int) []row {
 		}
 		if run.liner.Shown != nil {
 			d.gap()
-			d.presented(run.id, run.liner.Shown(run.ran, max(w-2, 1), d.look, p.stop))
+			d.presented(run.id, run.liner.Shown(run.ran, d.body(), d.look, p.stop))
 		}
 		p.runs[run] = drawing{rows: d.rows, drawn: true, version: run.version}
 	default:
@@ -431,25 +438,38 @@ func (c *chat) tail(w int) {
 	d := &drawer{c: c, w: w, look: look, rows: p.rows[:p.settled]}
 	c.dueAt = time.Time{}
 	if t.reasoning.Len() > 0 {
-		d.thinking("live:thinking", func() []string { return c.paced(&c.liveThought, &c.thought, t.reasoning.String(), w, look) })
+		d.thinking("live:thinking", func() []string { return c.paced(&c.liveThought, &c.thought, t.reasoning.String(), d.body(), look) })
 	}
 	if t.text.Len() > 0 {
-		d.prose(c.paced(&c.liveReply, &c.streaming, t.text.String(), w, look))
+		d.prose(c.paced(&c.liveReply, &c.streaming, t.text.String(), d.body(), look))
 	}
 	// The subagents and the activity show unless their parts are hidden (display.go)
 	if c.fold(agentconfig.PartSubagents) != toggle.FoldHidden {
-		d.rows = append(d.rows, c.spawnRows(w)...)
+		if spawned := c.spawnRows(w); len(spawned) > 0 {
+			d.gap()
+			d.rows = append(d.rows, spawned...)
+		}
 	}
 	working := c.fold(agentconfig.PartActivity) != toggle.FoldHidden
 	if working && t.busy && t.text.Len() == 0 && t.reasoning.Len() == 0 && len(t.approvals) == 0 && t.questions == nil {
 		d.gap()
-		d.add(render.Dim("Working...", look))
+		d.text("", "Working...", d.dim)
 	}
 	for _, e := range c.errands {
 		d.gap()
-		d.add(cards.Spinning(e.text, e.since, look))
+		d.adds(spinning(e.text, e.since, w, look))
 	}
 	p.rows = d.rows
+}
+
+// spinning lays out what the window waits on at space.Lead, the turning spinner in the mark column, the mark column left blank in a look
+// that has no spinner.
+func spinning(text string, since time.Time, w int, look theme.Theme) []string {
+	mark := ""
+	if spinner := render.Spinner(cards.SpinFrame(since), look); spinner != "" {
+		mark = render.Cool(spinner, look)
+	}
+	return atLead(mark, text, w, func(part string) string { return render.Dim(part, look) })
 }
 
 // A stream drawn at the foot of the transcript as it comes: the text it drew last and its lines, the width and look they were drawn for,
@@ -484,7 +504,8 @@ func (c *chat) paced(p *pacing, s *render.Stream, text string, w int, look theme
 	return p.lines
 }
 
-// Draws the rows of one part, or of the live tail after the rows before it, each block of them apart from the one before by a blank row
+// Draws the rows of one part, or of the live tail after the rows before it, each block of them apart from the one before by a blank row.
+// Every block puts its mark in the mark column and its text at space.Lead
 type drawer struct {
 	c    *chat
 	w    int
@@ -493,6 +514,75 @@ type drawer struct {
 	// Part the rows are of, whose folds they own. nil for the live tail
 	part *part
 }
+
+// indent is the run of blanks that sets a row's text at space.Lead, past the mark column.
+var indent = strings.Repeat(" ", space.Lead)
+
+// markCell returns the mark followed by the blanks that bring the text after it to space.Lead, the blanks alone for no mark.
+func markCell(mark string) string {
+	return mark + strings.Repeat(" ", max(space.Lead-ansi.StringWidth(mark), 1))
+}
+
+// hanging lays the text out wrapped to the width past the head: the head before its first row and as many blanks before every other row,
+// each row painted on its own so its style holds when it wraps. A nil paint leaves the text as it is.
+func hanging(head, text string, w int, paint func(string) string) []string {
+	width := ansi.StringWidth(head)
+	parts := strings.Split(render.Wrap(text, max(w-width, 1)), "\n")
+	pad := strings.Repeat(" ", width)
+	for i, part := range parts {
+		if paint != nil {
+			part = paint(part)
+		}
+		if i == 0 {
+			parts[i] = head + part
+		} else {
+			parts[i] = pad + part
+		}
+	}
+	return parts
+}
+
+// atLead lays the text out at space.Lead wrapped to the width, the mark in the mark column of its first row.
+func atLead(mark, text string, w int, paint func(string) string) []string {
+	return hanging(markCell(mark), text, w, paint)
+}
+
+// hangs reports whether a markdown row starts with a mark that belongs in the mark column: a symbol one cell wide and a space, as a
+// notice opens with a check or a warning. Box drawing marks such as the bar of a quote are left at space.Lead, so only a message the user
+// sent has its bar in the mark column.
+func hangs(line string) (string, bool) {
+	plain := ansi.Strip(line)
+	r, size := utf8.DecodeRuneInString(plain)
+	if !unicode.Is(unicode.So, r) || r >= 0x2500 && r <= 0x257f || ansi.StringWidth(string(r)) != space.Mark ||
+		!strings.HasPrefix(plain[size:], " ") {
+		return "", false
+	}
+	return string(r), true
+}
+
+// indented sets markdown rows at space.Lead. A row that opens a paragraph with a mark, and each row after it that starts with the same
+// mark, hangs that mark in the mark column.
+func indented(lines []string) []string {
+	out := make([]string, len(lines))
+	hung := ""
+	for i, line := range lines {
+		if strings.TrimSpace(ansi.Strip(line)) == "" {
+			out[i], hung = "", ""
+			continue
+		}
+		mark, ok := hangs(line)
+		opens := i == 0 || out[i-1] == ""
+		if ok && (opens || mark == hung) {
+			out[i], hung = line, mark
+			continue
+		}
+		out[i], hung = indent+line, ""
+	}
+	return out
+}
+
+// Columns the text of a block takes at space.Lead
+func (d *drawer) body() int { return max(d.w-space.Lead, 1) }
 
 func (d *drawer) gap() {
 	if len(d.rows) > 0 && d.roomy() {
@@ -504,15 +594,37 @@ func (d *drawer) add(text string) {
 	d.rows = append(d.rows, row{text: text})
 }
 
-// Row of a fold drawn open or folded, a click toggling it from how it was drawn and drawing its part again
-func (d *drawer) fold(text, id string, open bool) {
+// Adds rows as they are laid out
+func (d *drawer) adds(rows []string) {
+	for _, text := range rows {
+		d.add(text)
+	}
+}
+
+// Adds the text at space.Lead wrapped to the width, the mark in the mark column of its first row, every row painted
+func (d *drawer) text(mark, text string, paint func(string) string) {
+	d.adds(atLead(mark, text, d.w, paint))
+}
+
+// Rows of a fold drawn open or folded, each of them toggling it from how it was drawn and drawing its part again
+func (d *drawer) fold(rows []string, id string, open bool) {
 	p := &d.c.painted
 	if d.part != nil {
 		p.owner[id] = *d.part
 	}
 	p.opens[id] = open
-	d.rows = append(d.rows, row{text: text, fold: id})
+	for _, text := range rows {
+		d.rows = append(d.rows, row{text: text, fold: id})
+	}
 }
+
+// Rows of a fold that says the text in dim beside its mark
+func (d *drawer) foldText(text, id string, open bool) {
+	d.fold(atLead(d.dim(d.mark(open)), text, d.w, d.dim), id, open)
+}
+
+// Text in the dim color of the look
+func (d *drawer) dim(text string) string { return render.Dim(text, d.look) }
 
 // Mark of a fold, open or folded
 func (d *drawer) mark(open bool) string {
@@ -522,20 +634,25 @@ func (d *drawer) mark(open bool) string {
 	return d.look.Glyphs.Bullet
 }
 
+// Markdown rows at space.Lead, a block apart from the one before
 func (d *drawer) prose(lines []string) {
 	d.gap()
-	for _, line := range lines {
-		d.add(line)
-	}
+	d.adds(indented(lines))
 }
 
-// Lines of text under a bar, wrapped to the width, in the bad color for a failure
+// Markdown rows of a message the user sent, its quote bar in the mark column, a block apart from the one before
+func (d *drawer) quote(lines []string) {
+	d.gap()
+	d.adds(lines)
+}
+
+// Lines of text under a bar in the mark column, wrapped to the width at space.Lead, in the bad color for a failure
 func (d *drawer) block(lines []string, bad bool) {
 	look := d.look
-	bar := render.Dim(look.Glyphs.Bar, look) + " "
+	bar := markCell(render.Dim(look.Glyphs.Bar, look))
 	for _, line := range lines {
 		line = strings.ReplaceAll(ansi.Strip(line), "\t", "    ")
-		for _, part := range strings.Split(ansi.Hardwrap(line, max(d.w-2, 1), true), "\n") {
+		for _, part := range strings.Split(ansi.Hardwrap(line, d.body(), true), "\n") {
 			if bad {
 				part = render.Bad(part, look)
 			}
@@ -552,23 +669,20 @@ func (d *drawer) thinking(id string, lines func() []string) {
 	}
 	open := c.open(id, c.thinking == agentconfig.ThinkingOpen)
 	d.gap()
-	d.fold(render.Dim(d.mark(open)+" Reasoning", d.look), id, open)
+	d.foldText("Reasoning", id, open)
 	switch {
 	case open && d.part != nil:
 		// Reasoning that ended shows its first lines unless Whole reasoning is on (display.go)
-		d.reasoned(id, lines())
+		d.reasoned(id, indented(lines()))
 	case open:
-		for _, line := range lines() {
-			d.add(line)
-		}
+		d.adds(indented(lines()))
 	}
 }
 
 // Result as its view shows it: the head, which folds the rows under it when there are some, each picture drawn before the row it names
 func (d *drawer) presented(id string, shown *toolsapp.Shown) {
-	look, w := d.look, d.w
 	if len(shown.Rows) == 0 && len(shown.Pictures) == 0 {
-		d.add(render.Truncate(shown.Head, w, look))
+		d.text("", shown.Head, nil)
 		return
 	}
 	open := d.c.open(id, shown.Open)
@@ -576,7 +690,7 @@ func (d *drawer) presented(id string, shown *toolsapp.Shown) {
 	if !open && shown.Folded != "" {
 		head = shown.Folded
 	}
-	d.fold(render.Truncate(render.Dim(d.mark(open), look)+" "+head, w, look), id, open)
+	d.fold(atLead(d.dim(d.mark(open)), head, d.w, nil), id, open)
 	if !open {
 		return
 	}
@@ -585,7 +699,7 @@ func (d *drawer) presented(id string, shown *toolsapp.Shown) {
 		for ; at < len(shown.Pictures) && shown.Pictures[at].At <= i; at++ {
 			d.picture(d.pictureOf(shown.Pictures[at]))
 		}
-		d.add(render.Truncate("  "+line, w, look))
+		d.text("", line, nil)
 	}
 	for ; at < len(shown.Pictures); at++ {
 		d.picture(d.pictureOf(shown.Pictures[at]))
@@ -594,7 +708,6 @@ func (d *drawer) presented(id string, shown *toolsapp.Shown) {
 
 // Result as its text, its first lines and a fold for the rest of a long one
 func (d *drawer) result(id string, message *sessionsv1.Message) {
-	look := d.look
 	lines := strings.Split(strings.TrimRight(outcome(message), "\n"), "\n")
 	if len(lines) <= preview {
 		d.block(lines, message.GetFailed())
@@ -602,11 +715,11 @@ func (d *drawer) result(id string, message *sessionsv1.Message) {
 	}
 	if d.c.open(id, d.c.expanded || d.c.verbose()) {
 		d.block(lines, message.GetFailed())
-		d.fold(render.Dim(d.mark(true)+" Show less", look), id, true)
+		d.foldText("Show less", id, true)
 		return
 	}
 	d.block(lines[:preview], message.GetFailed())
-	d.fold(render.Dim(fmt.Sprintf("%s %d more lines", d.mark(false), len(lines)-preview), look), id, false)
+	d.foldText(fmt.Sprintf("%d more lines", len(lines)-preview), id, false)
 }
 
 // Rows of the entry: a notice, a message the user sent, a result no call took, or a reply with its reasoning and its calls
@@ -614,7 +727,7 @@ func (d *drawer) entry(i int) {
 	c, t := d.c, &d.c.log
 	e := &t.entries[i]
 	if e.message == nil {
-		d.prose(c.markup(e.notice, d.w))
+		d.prose(c.markup(e.notice, d.body()))
 		return
 	}
 	id := strconv.Itoa(i)
@@ -624,7 +737,7 @@ func (d *drawer) entry(i int) {
 		if e.message.GetDisplay() != "hidden" {
 			// A message sent with long pastes folded shows as typed, a fold under it for each paste (pastes.go)
 			if !d.pasted(id, e.message) {
-				d.prose(c.markup("> "+strings.ReplaceAll(e.message.GetText(), "\n", "\n> "), d.w))
+				d.quote(c.markup("> "+strings.ReplaceAll(e.message.GetText(), "\n", "\n> "), d.w))
 			}
 			d.attached(e.message)
 			d.images(e.message)
@@ -637,11 +750,11 @@ func (d *drawer) entry(i int) {
 		}
 	default:
 		if reasoning := e.message.GetReasoning(); reasoning != "" {
-			d.thinking(id+":thinking", func() []string { return c.markup(reasoning, d.w) })
+			d.thinking(id+":thinking", func() []string { return c.markup(reasoning, d.body()) })
 		}
 		// What a turn held for the hooks that rewrite replies said before its tool calls is never shown
 		if e.message.GetText() != "" && e.message.GetDisplay() != "withheld" && c.said(len(e.message.GetToolCalls())) {
-			d.prose(c.markup(e.message.GetText(), d.w))
+			d.prose(c.markup(e.message.GetText(), d.body()))
 		}
 		// A call through tool search shows as a call of the tool it runs
 		for k, call := range e.message.GetToolCalls() {
@@ -656,7 +769,7 @@ func (d *drawer) call(e *entry, i, k int, call *sessionsv1.ToolCall) {
 	if !d.shows(e, k) {
 		return
 	}
-	c, t, look, w := d.c, &d.c.log, d.look, d.w
+	c, t, look := d.c, &d.c.log, d.look
 	id := strconv.Itoa(i) + ":" + strconv.Itoa(k)
 	var answer *sessionsv1.Message
 	if at := e.answers[k]; at >= 0 {
@@ -671,19 +784,23 @@ func (d *drawer) call(e *entry, i, k int, call *sessionsv1.ToolCall) {
 	if viewed && view.Line != nil {
 		summary = cmp.Or(view.Line(made), summary)
 	}
+	// The call's glyph and title are its text at space.Lead. The mark column has the fold's mark when the call folds
 	name := render.Heading(cmp.Or(tool.GetTitle(), call.GetName()), look)
 	head := render.ToolGlyph(tool.GetIcon(), look) + " " + name
 	if answer.GetFailed() {
 		head = render.Bad(look.Glyphs.Fail, look) + " " + name
 	}
+	if summary != "" {
+		head += "  " + summary
+	}
 	d.gap()
 	if whole == nil {
-		d.add(render.Truncate(head+"  "+summary, w, look))
+		d.text("", head, nil)
 	} else {
 		open := c.open(id+":call", c.expanded || c.verbose())
-		d.fold(render.Truncate(render.Dim(d.mark(open), look)+" "+head+"  "+summary, w, look), id+":call", open)
+		d.fold(atLead(d.dim(d.mark(open)), head, d.w, nil), id+":call", open)
 		if open {
-			d.block(whole(max(w-2, 1), look), false)
+			d.block(whole(d.body(), look), false)
 		}
 	}
 	switch {
@@ -691,14 +808,14 @@ func (d *drawer) call(e *entry, i, k int, call *sessionsv1.ToolCall) {
 		// A view of the newest call alone still shows the failure of an older one, which no newer result holds
 		latest, ok := t.latest[newest{reply: e.reply, tool: call.GetName()}]
 		if !view.Latest || answer.GetFailed() || ok && latest == (callAt{entry: i, call: k}) {
-			if shown := view.Result(made, max(w-2, 1), look); shown != nil {
+			if shown := view.Result(made, d.body(), look); shown != nil {
 				d.presented(id+":result", shown)
 			}
 		}
 	case answer != nil:
 		d.result(id+":result", answer)
 	case t.running():
-		d.add(render.Truncate(render.Dim(running(t.progress[call.GetId()]), look), w, look))
+		d.text("", running(t.progress[call.GetId()]), d.dim)
 	}
 	// What the scanner of injected instructions found in the result, beside it (flagged.go)
 	d.flagged(answer)

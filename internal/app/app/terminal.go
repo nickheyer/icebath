@@ -155,7 +155,7 @@ func showSetup(kit *tui.Kit, plans []termsetup.Plan, undo bool) tea.Cmd {
 					switch {
 					case len(done) == 0:
 					case undo:
-						said = append(said, "What /terminal-setup added to "+strs.And(done)+" is taken out.")
+						said = append(said, "Removed the /terminal-setup changes from "+strs.And(done)+".")
 					default:
 						said = append(said, strs.And(done)+" is set up.")
 					}
@@ -198,7 +198,7 @@ func setupLines(kit *tui.Kit, plans []termsetup.Plan, undo bool) []string {
 			lines = append(lines, render.Dim("Known here as "+plan.Terminal.Known+".", t))
 		}
 		if len(plan.Missing) > 0 && !undo {
-			lines = append(lines, "It does not give the app "+strs.And(plan.Missing)+".")
+			lines = append(lines, "It does not send "+strs.And(plan.Missing)+".")
 		}
 		if plan.Refused != "" {
 			lines = append(lines, plan.Refused)
@@ -212,19 +212,19 @@ func setupLines(kit *tui.Kit, plans []termsetup.Plan, undo bool) []string {
 				lines = append(lines, "Runs "+strings.Join(change.Run, " "))
 			case change.After == nil:
 			case change.Before == nil:
-				lines = append(lines, "Makes "+change.Path+":")
+				lines = append(lines, "Creates "+change.Path+":")
 				lines = append(lines, added(change)...)
 			case undo:
-				lines = append(lines, "Takes what /terminal-setup added out of "+change.Path+", a copy kept as "+change.Backup+".")
+				lines = append(lines, "Removes the /terminal-setup changes from "+change.Path+" and saves a backup as "+change.Backup+".")
 			default:
-				lines = append(lines, "Adds to "+change.Path+", a copy kept as "+change.Backup+":")
+				lines = append(lines, "Adds to "+change.Path+" and saves a backup as "+change.Backup+":")
 				lines = append(lines, added(change)...)
 			}
 		}
 		if len(plan.Changes) == 0 {
 			lines = append(lines, plan.Notes...)
 		} else if key := kit.Env.Keys.Display(setupWrite); key != "" {
-			lines = append(lines, render.Dim(key+" applies the changes. Nothing is written until then.", t))
+			lines = append(lines, render.Dim(key+" applies the changes. Nothing is written before that.", t))
 		}
 	}
 	return lines

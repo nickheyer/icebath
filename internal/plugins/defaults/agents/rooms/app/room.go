@@ -10,6 +10,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"connectrpc.com/connect/v2"
+	"github.com/charmbracelet/x/ansi"
 	"google.golang.org/protobuf/proto"
 
 	roomsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/rooms/v1"
@@ -19,6 +20,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
 	"github.com/nickheyer/icebath/v2/pkg/ui/keys"
 	"github.com/nickheyer/icebath/v2/pkg/ui/render"
+	"github.com/nickheyer/icebath/v2/pkg/ui/space"
 	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
@@ -525,6 +527,9 @@ func (r *room) Hints() []wm.Hint {
 	if r.live() {
 		hints = append(hints, wm.Hint{Action: "composer.send", Label: "send"}, wm.Hint{Action: "rooms.room.attach"})
 	}
+	if len(r.attached) > 0 {
+		hints = append(hints, wm.Hint{Action: "rooms.room.detach"})
+	}
 	hints = append(hints, page)
 	if r.filed > 0 {
 		hints = append(hints, wm.Hint{Action: "rooms.room.files"})
@@ -831,13 +836,17 @@ func (r *room) View(w, h int) string {
 	r.composer.Fit(w)
 	prompt := min(r.composer.Height(), max(h-3, 1))
 	band := r.band(w)
-	band = band[:min(len(band), max(h-prompt-3, 0))]
-	r.rows = max(h-prompt-1-len(band), 1)
-	r.prompt = r.rows + len(band) + 1
-	// The log keeps its last two columns for its scrollbar where it is wide enough for one
+	band = band[:min(len(band), max(h-prompt-3-space.Gap, 0))]
+	// The lines under the log are a block apart from it, and the message box is a block apart from them
+	if len(band) > 0 {
+		band = append(make([]string, space.Gap), band...)
+	}
+	r.rows = max(h-prompt-space.Gap-len(band), 1)
+	r.prompt = r.rows + len(band) + space.Gap
+	// The log keeps its last columns for its scrollbar's rail where it is wide enough for one
 	inner := w
 	if w >= cards.ScrollbarWidth {
-		inner = w - 2
+		inner = w - space.Rail
 	}
 	lines := r.paint(inner)
 	last := max(len(lines)-r.rows, 0)
@@ -858,7 +867,7 @@ func (r *room) View(w, h int) string {
 		}
 	}
 	if len(lines) == 0 {
-		body[0] = render.Dim(r.empty(), t)
+		copy(body, markRows("", r.empty(), inner, func(text string) string { return render.Dim(text, t) }))
 	}
 	r.barX = 0
 	if inner < w {
@@ -872,10 +881,10 @@ func (r *room) View(w, h int) string {
 			if i < len(column) {
 				cell = column[i]
 			}
-			body[i] = render.Fit(body[i], inner, t) + " " + cell
+			body[i] = render.Fit(body[i], inner+space.Rail-1, t) + cell
 		}
 	}
-	above := cards.OverlayPopup(append(append(body, band...), ""), r.composer.Popup(w))
+	above := cards.OverlayPopup(append(append(body, band...), make([]string, space.Gap)...), r.composer.Popup(w))
 	return strings.Join(append(above, r.composer.View(w, prompt)), "\n")
 }
 
@@ -887,7 +896,7 @@ func (r *room) empty() string {
 	case !r.loaded:
 		return "Reading the room..."
 	}
-	return "No messages yet. Say something to start the discussion."
+	return "No messages yet."
 }
 
 // Lines of the log read so far at the width, drawn again only once the events, the members, the width, the look or the day changed, and
@@ -913,8 +922,12 @@ func (r *room) paint(w int) []string {
 		if r.older {
 			hint = "Reading earlier messages..."
 		}
-		lines, owners = append(lines, render.Dim(hint, t)), append(owners, 0)
+		for _, line := range markRows("", hint, w, func(text string) string { return render.Dim(text, t) }) {
+			lines, owners = append(lines, line), append(owners, 0)
+		}
 	}
+	// A message is a block apart from the events before and after it, and consecutive room notes follow each other directly
+	apart := false
 	for _, e := range r.events {
 		seq := e.GetSeq()
 		said, kept := p.each[seq]
@@ -925,6 +938,13 @@ func (r *room) paint(w int) []string {
 		if len(said) == 0 {
 			continue
 		}
+		message := e.GetKind() == kindMessage || e.GetKind() == kindReply
+		if len(lines) > 0 && (message || apart) {
+			for range space.Gap {
+				lines, owners = append(lines, ""), append(owners, seq)
+			}
+		}
+		apart = message
 		starts[seq] = len(lines)
 		if e.GetKind() == kindMessage {
 			marks = append(marks, len(lines))
@@ -939,105 +959,118 @@ func (r *room) paint(w int) []string {
 	return lines
 }
 
-// Lines between the log and the message box: why the room is not read, what waits on the user, the discussion that paused, what the
-// members do now, then the files attached to the next message. Past bandRows the lines before the files end in one that says how many
-// more there are and the key of the page that shows them all. The files are always said
+// band returns the lines between the log and the message box: why the room can't be read, what waits on the user, the paused discussion,
+// what the members are doing, then the files attached to the next message. Each line has its words at space.Lead, wrapped whole, with a
+// spinner or a mark in the mark column. Past bandRows the lines before the files end in a line that counts the rest, which the room page
+// lists. The files always show.
 func (r *room) band(w int) []string {
 	t := r.d.kit.Env.Theme
-	km := r.d.kit.Env.Keys
-	keyed := func(text, action, does string) string {
-		if key := km.Reach(action); key != "" {
-			return text + render.Dim(" · "+key+" "+does, t)
-		}
-		return text
+	paint := func(tint func(string, theme.Theme) string) func(string) string {
+		return func(text string) string { return tint(text, t) }
 	}
-	var lines, own []string
+	spinner := render.Cool(render.Spinner(cards.SpinFrame(r.since), t), t)
+	var lines [][]string
+	var own []string
 	if len(r.attaching) > 0 {
-		own = append(own, cards.Spinning("Attaching "+strs.And(r.attaching)+"...", r.since, t))
+		own = append(own, markRows(spinner, "Attaching "+strs.And(r.attaching)+"...", w, paint(render.Dim))...)
 	}
 	if len(r.attached) > 0 {
 		names := make([]string, len(r.attached))
 		for i, file := range r.attached {
 			names[i] = file.GetName() + " · " + render.Bytes(file.GetSize())
 		}
-		own = append(own, keyed(render.Warm(t.Glyphs.Attach+" "+strings.Join(names, ", "), t), "rooms.room.detach", "drops them"))
+		own = append(own, markRows(render.Warm(t.Glyphs.Attach, t), strings.Join(names, ", "), w, paint(render.Warm))...)
 	}
 	status := r.found.GetStatus()
 	switch {
 	case r.gone != "":
-		lines = append(lines, render.Bad(r.gone, t))
+		lines = append(lines, markRows("", r.gone, w, paint(render.Bad)))
 	case !r.loaded:
-		lines = append(lines, cards.Spinning("Reading the room...", r.since, t))
+		lines = append(lines, markRows(spinner, "Reading the room...", w, paint(render.Dim)))
 	case r.err != nil && r.found == nil:
-		lines = append(lines, render.Warm("The room could not be read. "+strs.Full(tui.Reason(r.err))+" It is read again every second.", t))
+		lines = append(lines, markRows("", "The room could not be read. "+strs.Full(tui.Reason(r.err))+" It is read again every second.", w,
+			paint(render.Warm)))
 	case r.err != nil:
-		lines = append(lines, render.Warm("The room could not be read again, so it shows what it held before. "+
-			strs.Full(tui.Reason(r.err)), t))
+		lines = append(lines, markRows("", "The room could not be read again, so it shows what it had before. "+strs.Full(tui.Reason(r.err)), w,
+			paint(render.Warm)))
 	}
 	if r.found.GetDisbanded() != nil && r.gone == "" {
-		lines = append(lines, render.Dim("This room is permanently closed. Its log remains available temporarily.", t))
+		lines = append(lines, markRows("", "This room is permanently closed. Its log remains available temporarily.", w, paint(render.Dim)))
 	}
 	if status.GetStalled() {
 		text := "The members could not be given their replies"
 		if why := strs.Line(status.GetError()); why != "" {
 			text += ": " + why
 		}
-		lines = append(lines, keyed(render.Bad(text, t), "rooms.room.page", "to retry"))
+		lines = append(lines, markRows("", text, w, paint(render.Bad)))
 	}
 	for _, ask := range status.GetApprovals() {
 		text := render.Warm(asked(r.who(ask.GetMember()), ask), t)
 		if ask.GetChoice() != "" {
-			lines = append(lines, text+render.Dim(" · answered", t))
-			continue
+			text += render.Dim(" · answered", t)
 		}
-		lines = append(lines, keyed(text, "rooms.room.page", "to answer"))
+		lines = append(lines, markRows("", text, w, nil))
 	}
 	for _, wait := range status.GetPending() {
 		if wait.GetStatus() == stalled {
 			continue
 		}
-		does := "to retry or discard"
-		if !wait.GetRetry() {
-			does = "to discard"
-		}
-		lines = append(lines, keyed(render.Warm(waited(r.who(wait.GetMember()), wait, status.GetError()), t), "rooms.room.page", does))
+		lines = append(lines, markRows("", waited(r.who(wait.GetMember()), wait, status.GetError()), w, paint(render.Warm)))
 	}
 	if pause := status.GetPause(); pause.GetPaused() && r.live() {
 		if left := int(pause.GetMost() - pause.GetGrants()); left > 0 {
-			counted := render.Dim(" "+strconv.Itoa(left)+" of "+strconv.Itoa(int(pause.GetMost()))+" left", t)
-			lines = append(lines, keyed(render.Warm("The discussion paused. Use Continue to resume it.", t)+counted, "rooms.room.continue",
-				"continues"))
+			lines = append(lines, markRows("", render.Warm("The discussion paused.", t)+
+				render.Dim(" "+strconv.Itoa(left)+" of "+strconv.Itoa(int(pause.GetMost()))+" continues left", t), w, nil))
 		} else {
-			lines = append(lines, render.Warm("The discussion paused and has reached its continue limit. A new message starts another.", t))
+			lines = append(lines, markRows("", "The discussion paused and has reached its continue limit. A new message starts another.", w,
+				paint(render.Warm)))
 		}
 	}
-	spinner := render.Spinner(cards.SpinFrame(r.since), t)
 	for _, task := range status.GetTasks() {
 		words := doing(task.GetStatus(), r.who(task.GetMember()))
 		switch task.GetStatus() {
 		case running:
-			if spinner != "" {
-				words = render.Cool(spinner, t) + " " + render.Cool(words, t)
-			} else {
-				words = render.Cool(words, t)
-			}
+			lines = append(lines, markRows(spinner, words, w, paint(render.Cool)))
 		case queued:
-			words = render.Dim(words, t)
+			lines = append(lines, markRows("", words, w, paint(render.Dim)))
 		case stopping:
-			words = render.Warm(words, t)
-		default:
-			// A reply put off or whose outcome is not known is said above, with what it waits on the user for
-			continue
+			lines = append(lines, markRows("", words, w, paint(render.Warm)))
 		}
-		lines = append(lines, words)
+		// A deferred reply, or a reply with an unknown outcome, is listed above with its question for the user
 	}
-	if fit := max(bandRows-len(own), 1); len(lines) > fit {
-		more := len(lines) - fit + 1
-		lines = append(lines[:fit-1], keyed(render.Dim("and "+strconv.Itoa(more)+" more", t), "rooms.room.page", "shows them all"))
-	}
-	lines = append(lines, own...)
+	var out []string
+	room, shown := max(bandRows-len(own), 1), 0
 	for i, line := range lines {
-		lines[i] = render.Fit(" "+line, w, t)
+		need := len(line)
+		if i < len(lines)-1 {
+			need++
+		}
+		if len(out)+need > room {
+			break
+		}
+		out = append(out, line...)
+		shown++
 	}
-	return lines
+	if more := len(lines) - shown; more > 0 {
+		out = append(out, markRows("", "and "+strconv.Itoa(more)+" more", w, paint(render.Dim))...)
+	}
+	return append(out, own...)
+}
+
+// markRows lays out the text at space.Lead wrapped to the width, with the mark in the first row's mark column. Each row is painted
+// separately so its style holds where it wraps, and a nil paint leaves the text unchanged.
+func markRows(mark, text string, w int, paint func(string) string) []string {
+	head := mark + strings.Repeat(" ", max(space.Lead-ansi.StringWidth(mark), 1))
+	parts := strings.Split(render.Wrap(text, max(w-ansi.StringWidth(head), 1)), "\n")
+	for i, part := range parts {
+		if paint != nil {
+			part = paint(part)
+		}
+		if i == 0 {
+			parts[i] = head + part
+		} else {
+			parts[i] = strings.Repeat(" ", ansi.StringWidth(head)) + part
+		}
+	}
+	return parts
 }

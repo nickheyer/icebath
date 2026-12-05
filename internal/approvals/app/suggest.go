@@ -171,7 +171,7 @@ func (p *page) suggest() tea.Cmd {
 			if len(proposal.GetExamples()) > 0 {
 				out = append(out, "", "Commands you approved:")
 				for _, example := range proposal.GetExamples() {
-					out = append(out, render.Dim("  "+example, t))
+					out = append(out, render.Dim(example, t))
 				}
 			}
 			return out

@@ -36,7 +36,6 @@
   other: "%s gevind"
 "Nothing here yet.": "Hier is nog niks nie."
 "Nothing matches “%s”.": "Niks pas by “%s” nie."
-"%s clears the search.": "%s maak die soektog skoon."
 "back": "terug"
 "close": "sluit"
 "cancel": "kanselleer"
@@ -47,7 +46,6 @@
 "copy": "kopieer"
 "Next": "Volgende"
 "choose": "kies"
-"Nothing here starts with that.": "Niks hier begin so nie."
 "+%s more ⟨plural⟩ +%s more":
   one: "+%s meer"
   other: "+%s meer"
@@ -59,7 +57,6 @@
 "Remove %s?": "Verwyder %s?"
 "Remove": "Verwyder"
 "searching for \"%s\"...": "soek na \"%s\"..."
-"%d-%d of %d": "%d-%d van %d"
 "playing, %s of %s": "speel, %s van %s"
 "%s of %s": "%s van %s"
 "Nothing happened yet.": "Nog niks het gebeur nie."

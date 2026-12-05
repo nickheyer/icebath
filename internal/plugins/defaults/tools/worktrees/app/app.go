@@ -631,7 +631,7 @@ func (w *worktree) prune(dryRun bool) tea.Cmd {
 			if preserved := pruned.GetPreserved(); len(preserved) > 0 {
 				lines = append(lines, "", "Kept "+strs.Count(len(preserved), "worktree")+" that hold work:")
 				for _, kept := range preserved {
-					lines = append(lines, "  "+kept.GetName()+": "+kept.GetReason())
+					lines = append(lines, kept.GetName()+": "+kept.GetReason())
 				}
 			}
 			if dryRun && n > 0 {

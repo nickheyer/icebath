@@ -12,6 +12,8 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/tui"
 	"github.com/nickheyer/icebath/v2/pkg/ui/keys"
 	"github.com/nickheyer/icebath/v2/pkg/ui/render"
+	"github.com/nickheyer/icebath/v2/pkg/ui/space"
+	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
@@ -264,14 +266,19 @@ func (q *inquiry) lines(w int) []string {
 	return now.lines
 }
 
+// Rows of the questions at the width, each question a block a row apart from the next: its mark in the mark column and its text at
+// space.Lead, its answer under it, and for the open question its choices, the cursor in the mark column
 func (q *inquiry) draw(w int) []string {
 	look := q.chat.kit.Env.Theme
 	g := look.Glyphs
-	wrap := func(text string, indent int) []string {
-		return strings.Split(render.Wrap(text, max(w-indent, 8)), "\n")
+	paint := func(tint func(string, theme.Theme) string) func(string) string {
+		return func(text string) string { return tint(text, look) }
 	}
 	var lines []string
 	for i, question := range q.set.GetQuestions() {
+		if i > 0 {
+			lines = append(lines, make([]string, space.Gap)...)
+		}
 		answer, answered := q.set.GetAnswers()[question.GetId()]
 		mark := g.Bullet
 		switch {
@@ -280,46 +287,35 @@ func (q *inquiry) draw(w int) []string {
 		case i == q.active:
 			mark = g.Forward
 		}
-		for n, line := range wrap(question.GetText(), 3) {
-			head := "   "
-			if n == 0 {
-				head = mark + "  "
-			}
-			if i == q.active {
-				lines = append(lines, render.Heading(head+line, look))
-			} else {
-				lines = append(lines, render.Dim(head+line, look))
-			}
+		tint := paint(render.Dim)
+		if i == q.active {
+			tint = paint(render.Heading)
 		}
+		lines = append(lines, atLead(tint(mark), question.GetText(), w, tint)...)
 		if answered {
-			text, good := "Skipped", false
+			text, tint := "Skipped", paint(render.Dim)
 			if values := answer.GetValues(); len(values) > 0 {
-				text, good = strings.Join(values, ", "), true
+				text, tint = strings.Join(values, ", "), paint(render.Good)
 				if question.GetSecret() {
 					text = masked
 				}
 			}
-			for _, line := range wrap(text, 5) {
-				if good {
-					lines = append(lines, "     "+render.Good(line, look))
-				} else {
-					lines = append(lines, "     "+render.Dim(line, look))
-				}
-			}
+			lines = append(lines, atLead("", text, w, tint)...)
 		}
 		if i != q.active {
 			continue
 		}
 		if question.GetSecret() {
-			q.cursor = len(lines)
-			lines = append(lines, "   "+g.Forward+" "+render.Warm("Your answer, kept hidden › ", look)+strings.Repeat("•", len(q.secret))+"▏")
+			lines = append(lines, atLead(g.Forward, render.Warm("Your answer, kept hidden › ", look)+strings.Repeat("•", len(q.secret))+"▏", w, nil)...)
+			q.cursor = len(lines) - 1
 			continue
 		}
 		label := "Type your answer ›"
 		if len(question.GetChoices()) > 0 {
 			label = "Something else: type your answer ›"
 		}
-		for r, choice := range append(slices.Clone(question.GetChoices()), label) {
+		choices := append(slices.Clone(question.GetChoices()), label)
+		for r, choice := range choices {
 			box := ""
 			if question.GetMultiSelect() && r < len(question.GetChoices()) {
 				box = g.Todo + " "
@@ -327,20 +323,10 @@ func (q *inquiry) draw(w int) []string {
 					box = g.Done + " "
 				}
 			}
-			cursor := "  "
+			lines = append(lines, choiceRows(r+1, len(choices), box+choice, r == q.row, w, look)...)
+			// The selected choice's last row stays visible, so the whole choice shows
 			if r == q.row {
-				cursor = g.Forward + " "
-			}
-			for n, line := range wrap(fmt.Sprintf("%d  %s%s", r+1, box, choice), 7) {
-				if n > 0 {
-					line = "      " + line
-				}
-				if r == q.row {
-					q.cursor = len(lines)
-					lines = append(lines, "   "+cursor+render.Warm(line, look))
-				} else {
-					lines = append(lines, "   "+cursor+line)
-				}
+				q.cursor = len(lines) - 1
 			}
 		}
 	}

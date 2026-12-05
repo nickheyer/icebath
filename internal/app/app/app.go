@@ -325,12 +325,7 @@ func pickStyle(kit *tui.Kit, hub *cards.Hub, ask tui.Ask) tea.Cmd {
 		Context: cards.HubContext,
 		Primary: "hub.use",
 		Pick:    true,
-		Intro: func() []string {
-			if len(ask.Intro) > 0 {
-				return ask.Intro
-			}
-			return []string{"Colors and borders."}
-		},
+		Intro:   func() []string { return ask.Intro },
 		Columns: []render.Column{{}, {}, {Flex: 1, Whole: true}},
 		Rows: func() [][]string {
 			t := kit.Env.Theme
@@ -343,7 +338,7 @@ func pickStyle(kit *tui.Kit, hub *cards.Hub, ask tui.Ask) tea.Cmd {
 			}
 			return rows
 		},
-		Empty: func() string { return "There is no style." },
+		Empty: func() string { return "No styles yet." },
 		Hints: func(_ *cards.List, i int) []wm.Hint {
 			if i < 0 {
 				return nil

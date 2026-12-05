@@ -36,7 +36,6 @@
   other: "%s találat"
 "Nothing here yet.": "Itt még nincs semmi."
 "Nothing matches “%s”.": "Semmi sem illik erre: „%s”."
-"%s clears the search.": "A(z) %s törli a keresést."
 "back": "vissza"
 "close": "bezárás"
 "cancel": "mégse"
@@ -47,7 +46,6 @@
 "copy": "másolás"
 "Next": "Tovább"
 "choose": "választás"
-"Nothing here starts with that.": "Itt semmi sem kezdődik így."
 "+%s more ⟨plural⟩ +%s more":
   one: "+%s további"
   other: "+%s további"
@@ -59,7 +57,6 @@
 "Remove %s?": "Eltávolítod ezt: %s?"
 "Remove": "Eltávolítás"
 "searching for \"%s\"...": "keresés: \"%s\"..."
-"%d-%d of %d": "%d-%d / %d"
 "playing, %s of %s": "lejátszás, %s / %s"
 "%s of %s": "%s / %s"
 "Nothing happened yet.": "Még nem történt semmi."

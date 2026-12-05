@@ -215,7 +215,7 @@ func (p *page) confirm() tea.Cmd {
 	}
 	intro := []string{"Set up writes these files:"}
 	for _, file := range files {
-		intro = append(intro, "  "+fsx.Tilde(file))
+		intro = append(intro, fsx.Tilde(file))
 	}
 	choices := []tui.Choice{{ID: "write", Title: "Apply"}}
 	return p.kit.PickFrom(p.hub, "Set up the shells", intro, "choose", choices, "", func(tui.Choice) tea.Cmd {

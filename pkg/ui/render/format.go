@@ -31,12 +31,45 @@ func Truncate(s string, width int, t theme.Theme) string {
 	return ansi.Truncate(s, width, tail)
 }
 
-// Wraps a string at width, breaking long words
+// Wrap wraps a string at width, breaking long words. Styling carries over the breaks, so each line reads in the style the text had there.
 func Wrap(s string, width int) string {
 	if width <= 0 {
 		return s
 	}
-	return ansi.Hardwrap(ansi.Wordwrap(s, width, ""), width, true)
+	wrapped := ansi.Hardwrap(ansi.Wordwrap(s, width, ""), width, true)
+	if !strings.Contains(wrapped, "\x1b[") || !strings.Contains(wrapped, "\n") {
+		return wrapped
+	}
+	return strings.Join(Carry(strings.Split(wrapped, "\n")), "\n")
+}
+
+// Carry carries the styling of lines cut from one text over the breaks between them, in place. Each line opens with the style sequences in
+// force at the previous line's end, and a line that leaves a style in force ends with a reset, so every line keeps the style it had in the
+// text.
+func Carry(lines []string) []string {
+	active := ""
+	for i, line := range lines {
+		lines[i] = active + line
+		for at := 0; at < len(line); {
+			n := sequenceLen(line[at:])
+			if n == 0 {
+				at++
+				continue
+			}
+			if seq := line[at : at+n]; strings.HasPrefix(seq, "\x1b[") && strings.HasSuffix(seq, "m") {
+				if params := seq[2 : len(seq)-1]; params == "" || params == "0" {
+					active = ""
+				} else {
+					active += seq
+				}
+			}
+			at += n
+		}
+		if active != "" {
+			lines[i] += "\x1b[m"
+		}
+	}
+	return lines
 }
 
 // Renders text in the style, restarting the style after every reset inside the text so its background runs unbroken
@@ -72,12 +105,12 @@ type wrapKey struct {
 	bold bool
 }
 
-// Sequences a style of each color and weight opens and closes a line of text with, learned once each
+// wraps has the sequences that open and close a line of text in a style for each color and weight, learned once each.
 var wraps sync.Map
 
-// Text in the foreground color, bold when asked, exactly as a style of that color and weight renders it. One line of text, what nearly
-// every caller hands, is wrapped in the sequences the style opens and closes a line with, learned once for each color and weight. Text over
-// several lines or with tabs or carriage returns, which the style lays out itself, is rendered by the style
+// tinted returns text in the foreground color, bold when asked, exactly the way a style with that color and weight renders it. One line of
+// text, which nearly every caller passes, goes between the sequences that open and close a line in the style, learned once for each color
+// and weight. The style renders text over several lines or with tabs or carriage returns, because it lays such text out itself.
 func tinted(text string, fg color.Color, bold bool) string {
 	if strings.ContainsAny(text, "\n\r\t") {
 		return lipgloss.NewStyle().Foreground(fg).Bold(bold).Render(text)
@@ -109,8 +142,8 @@ func Elapsed(d time.Duration) string {
 	return fmt.Sprintf("%dh%02dm", int(d.Hours()), int(d.Minutes())%60)
 }
 
-// When something happened, in the user's own zone: the time for today, the day for this year, otherwise the day and the year. Empty for no
-// time
+// When returns the moment in the user's own zone: the time for today, the day for this year, otherwise the day and the year. It returns
+// empty text for a zero time.
 func When(at time.Time) string {
 	if at.IsZero() || at.Unix() == 0 {
 		return ""
@@ -126,8 +159,8 @@ func When(at time.Time) string {
 	return at.Format("Jan 2 2006")
 }
 
-// When something happened as a sentence says it after a verb, in the user's own zone: at the time for today, on the day for this year,
-// otherwise on the day and the year. Empty for no time
+// On returns the moment the way a sentence puts it after a verb, in the user's own zone: at the time for today, on the day for this year,
+// otherwise on the day and the year. It returns empty text for a zero time.
 func On(at time.Time) string {
 	switch text := When(at); {
 	case text == "":
@@ -139,7 +172,8 @@ func On(at time.Time) string {
 	}
 }
 
-// A time to come or gone, in words: now, in 5 minutes, 3 hours ago, or the day and time past a day either way. Empty for no time
+// Relative returns a future or past time in words: now, in 5 minutes, 3 hours ago, or the day and time beyond a day either way. It returns
+// empty text for a zero time.
 func Relative(at time.Time) string {
 	if at.IsZero() {
 		return ""
@@ -170,10 +204,10 @@ func Tokens(n int) string {
 	return trimZero(fmt.Sprintf("%.2fM", float64(n)/1_000_000))
 }
 
-// Byte count in the largest unit that fits, as every screen says a size: 512 bytes, 1.5 KB, 5 MB
+// Bytes returns a byte count in the largest unit that fits, the way every screen shows a size: 512 bytes, 1.5 KB, 5 MB.
 func Bytes(n int64) string { return strs.Size(float64(max(n, 0))) }
 
-// Dollars with cents, or fractions of a cent for tiny amounts
+// Money returns dollars with cents, or with cent fractions for tiny amounts.
 func Money(f float64) string {
 	switch {
 	case f <= 0:
@@ -227,7 +261,8 @@ func Divider(width int, t theme.Theme) string {
 		tinted(" "+strings.Repeat(t.Glyphs.Dashed, right), t.Steel, false)
 }
 
-// Glyph of a tool icon a tool registers, such as "read" or "shell", the plain tool glyph for an unknown icon
+// ToolGlyph returns the glyph for a tool icon that a tool registers, such as "read" or "shell", and the plain tool glyph for an unknown
+// icon.
 func ToolGlyph(icon string, t theme.Theme) string {
 	g := t.Glyphs
 	switch icon {
@@ -263,7 +298,7 @@ func ToolGlyph(icon string, t theme.Theme) string {
 	return g.Tool
 }
 
-// Heading of a group of rows in a list, in capitals
+// Group returns a list's group heading, in capitals.
 func Group(text string, t theme.Theme) string { return tinted(lang.Upper(text), t.TextDim, true) }
 
 // Section heading in bold text

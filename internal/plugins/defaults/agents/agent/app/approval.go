@@ -15,6 +15,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/tui"
 	"github.com/nickheyer/icebath/v2/pkg/ui/keys"
 	"github.com/nickheyer/icebath/v2/pkg/ui/render"
+	"github.com/nickheyer/icebath/v2/pkg/ui/space"
 	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
@@ -216,12 +217,24 @@ func (a *approval) choose(value string) tea.Cmd {
 	return a.chat.decide(a.request.GetId(), scope, "")
 }
 
-// Page of the command in view, with the line counting its rows when it runs past one page
+// choiceRows lays out one numbered answer of a sheet: the cursor in the mark column while the answer is under it, the number at space.Lead
+// set right in the room of the widest number, and the label after it, wrapped under itself. The answer under the cursor is painted warm.
+func choiceRows(number, count int, label string, picked bool, w int, look theme.Theme) []string {
+	mark, paint := "", func(text string) string { return text }
+	if picked {
+		mark, paint = look.Glyphs.Forward, func(text string) string { return render.Warm(text, look) }
+	}
+	digits := strconv.Itoa(number)
+	head := markCell(mark) + paint(strings.Repeat(" ", len(strconv.Itoa(count))-len(digits))+digits) + "  "
+	return hanging(head, label, w, paint)
+}
+
+// Page of the command in view, at space.Lead, with the line counting its rows when it runs past one page
 func (a *approval) command(w int) []string {
 	look := a.chat.kit.Env.Theme
 	var lines []string
 	for _, line := range strings.Split(a.request.GetCommand(), "\n") {
-		lines = append(lines, strings.Split(ansi.Hardwrap(line, max(w-2, 8), true), "\n")...)
+		lines = append(lines, strings.Split(ansi.Hardwrap(line, max(w-space.Lead, 1), true), "\n")...)
 	}
 	size := commandPage
 	if len(lines) <= size+1 {
@@ -232,15 +245,15 @@ func (a *approval) command(w int) []string {
 	end := min(start+size, len(lines))
 	var out []string
 	for _, line := range lines[start:end] {
-		out = append(out, " "+line)
+		out = append(out, indent+line)
 	}
 	if pages > 1 {
 		key := a.chat.kit.Env.Keys.Display("agent.approval.page")
-		text := fmt.Sprintf("Lines %d to %d of %d. %s shows the next lines, so you can read all of it before you answer.", start+1, end, len(lines), key)
+		text := fmt.Sprintf("Lines %d to %d of %d. %s shows the next lines.", start+1, end, len(lines), key)
 		if end == len(lines) {
-			text = fmt.Sprintf("Lines %d to %d of %d, the last ones. %s goes back to the first.", start+1, end, len(lines), key)
+			text = fmt.Sprintf("Lines %d to %d of %d. %s goes back to the first lines.", start+1, end, len(lines), key)
 		}
-		out = append(out, " "+render.Warm(text, look))
+		out = append(out, atLead("", text, w, func(part string) string { return render.Warm(part, look) })...)
 	}
 	return out
 }
@@ -262,48 +275,38 @@ func (a *approval) lines(w int) []string {
 	return now.lines
 }
 
+// Rows of the prompt at the width: what the command was flagged as, then the command, then the answers, each block a row apart from the
+// next, every block's text at space.Lead and the cursor in the mark column
 func (a *approval) draw(w int) []string {
 	look := a.chat.kit.Env.Theme
-	g := look.Glyphs
-	wrap := func(text string, indent int) []string {
-		return strings.Split(render.Wrap(text, max(w-indent, 8)), "\n")
+	paint := func(tint func(string, theme.Theme) string) func(string) string {
+		return func(text string) string { return tint(text, look) }
 	}
 	var lines []string
-	for _, line := range wrap(a.request.GetReason(), 1) {
-		lines = append(lines, " "+render.Warm(line, look))
+	if reason := a.request.GetReason(); reason != "" {
+		lines = append(lines, atLead("", reason, w, paint(render.Warm))...)
 	}
 	if a.request.GetSmartDenied() {
-		for _, line := range wrap("The safety check refused this command. Allowing it overrides the check.", 1) {
-			lines = append(lines, " "+render.Bad(line, look))
-		}
+		lines = append(lines, atLead("", "The safety check refused this command. Allowing it overrides the check.", w, paint(render.Bad))...)
 	}
 	if deadline := a.request.GetDeadline(); deadline != nil && deadline.AsTime().After(time.Now()) {
-		for _, line := range wrap("If you don't answer by "+deadline.AsTime().Local().Format("15:04")+", the command is denied.", 1) {
-			lines = append(lines, " "+render.Dim(line, look))
-		}
+		lines = append(lines, atLead("", "If you don't answer by "+deadline.AsTime().Local().Format("15:04")+", the command is denied.", w,
+			paint(render.Dim))...)
 	}
-	lines = append(append(lines, ""), a.command(w)...)
-	lines = append(lines, "")
+	if len(lines) > 0 {
+		lines = append(lines, make([]string, space.Gap)...)
+	}
+	lines = append(append(lines, a.command(w)...), make([]string, space.Gap)...)
 	labels := make([]string, 0, a.rows())
 	for _, choice := range a.request.GetChoices() {
 		labels = append(labels, choice.GetLabel())
 	}
 	labels = append(labels, "No, and tell the agent what to do instead ›")
 	for r, label := range labels {
-		cursor := "  "
+		lines = append(lines, choiceRows(r+1, len(labels), label, r == a.row, w, look)...)
+		// The selected answer's last row stays visible, so the whole answer shows
 		if r == a.row {
-			cursor = g.Forward + " "
-		}
-		for n, line := range wrap(fmt.Sprintf("%d  %s", r+1, label), 7) {
-			if n > 0 {
-				line = "   " + line
-			}
-			if r == a.row {
-				a.cursor = len(lines)
-				lines = append(lines, " "+cursor+render.Warm(line, look))
-			} else {
-				lines = append(lines, " "+cursor+line)
-			}
+			a.cursor = len(lines) - 1
 		}
 	}
 	return lines

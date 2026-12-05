@@ -9,6 +9,7 @@ import (
 	roomsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/rooms/v1"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 	"github.com/nickheyer/icebath/v2/pkg/ui/render"
+	"github.com/nickheyer/icebath/v2/pkg/ui/space"
 	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
 )
 
@@ -130,11 +131,7 @@ func waited(who string, wait *roomsv1.Pending, why string) string {
 func (r *room) said(e *roomsv1.Event, w int) []string {
 	t := r.d.kit.Env.Theme
 	note := func(text string, paint func(string, theme.Theme) string) []string {
-		var lines []string
-		for _, part := range strings.Split(render.Wrap(text, max(w, 8)), "\n") {
-			lines = append(lines, paint(part, t))
-		}
-		return lines
+		return markRows("", text, w, func(part string) string { return paint(part, t) })
 	}
 	switch e.GetKind() {
 	case kindMessage:
@@ -188,11 +185,11 @@ func (r *room) said(e *roomsv1.Event, w int) []string {
 		for i, member := range creation.GetMembers() {
 			names[i] = r.who(member)
 		}
-		return note(cmp.Or(creation.GetName(), r.Title())+" was made with "+strs.And(names), render.Dim)
+		return note(cmp.Or(creation.GetName(), r.Title())+" was created with "+strs.And(names), render.Dim)
 	case kindRenaming:
 		return note("Renamed to "+e.GetRenaming().GetName(), render.Dim)
 	case kindDisbanding:
-		return note("Disbanded for good", render.Dim)
+		return note("Disbanded permanently", render.Dim)
 	case kindHalt:
 		return note("The work in the room was stopped", render.Dim)
 	case kindActivity:
@@ -224,8 +221,8 @@ func (r *room) said(e *roomsv1.Event, w int) []string {
 		claim := e.GetClaim()
 		text := "The room is hosted by " + claim.GetAuthority() + " from this point, taken over from " + claim.GetPrevious()
 		if claim.GetPromoted() {
-			text = "The room was continued at " + claim.GetAuthority() + " from the copy it kept, as " + claim.GetPrevious() +
-				" hosted it no more"
+			text = "The room was continued at " + claim.GetAuthority() + " from its saved copy, because " + claim.GetPrevious() +
+				" no longer hosted it"
 		}
 		if why := strs.Line(claim.GetReason()); why != "" {
 			text += ": " + why
@@ -233,13 +230,13 @@ func (r *room) said(e *roomsv1.Event, w int) []string {
 		return note(text, render.Warm)
 	case kindLoss:
 		loss := e.GetLoss()
-		return note(loss.GetAuthority()+" took the room over from "+loss.GetPrevious()+", which hosts it no more", render.Warm)
+		return note(loss.GetAuthority()+" took the room over from "+loss.GetPrevious()+", which no longer hosts it", render.Warm)
 	}
 	return nil
 }
 
-// Lines of a message after a blank line: who wrote it, the members it addresses and when, then its text drawn as markdown and its files
-// with their names and sizes and the members they are for, every member for none named
+// Lines of a message at space.Lead: who wrote it, the members it addresses and when, then its text drawn as markdown and its files with
+// their names and sizes and the members they are for, every member for none named, the mark of each file in the mark column
 func (r *room) message(head string, e *roomsv1.Event, text string, files []*roomsv1.File, to []string, w int) []string {
 	t := r.d.kit.Env.Theme
 	switch names, everyone := r.addressed(text); {
@@ -248,10 +245,15 @@ func (r *room) message(head string, e *roomsv1.Event, text string, files []*room
 	case len(names) > 0:
 		head += render.Dim(" · to "+strs.And(names), t)
 	}
-	lines := []string{"", head + render.Dim("  "+render.When(timeOf(e.GetAt())), t)}
+	lines := markRows("", head+render.Dim("  "+render.When(timeOf(e.GetAt())), t), w, nil)
 	if strings.TrimSpace(text) != "" {
-		for _, line := range r.d.md.Lines(text, max(w-2, 10), t) {
-			lines = append(lines, "  "+line)
+		lead := strings.Repeat(" ", space.Lead)
+		for _, line := range r.d.md.Lines(text, max(w-space.Lead, 1), t) {
+			if line == "" {
+				lines = append(lines, "")
+				continue
+			}
+			lines = append(lines, lead+line)
 		}
 	}
 	recipients := ""
@@ -264,7 +266,7 @@ func (r *room) message(head string, e *roomsv1.Event, text string, files []*room
 	}
 	for _, file := range files {
 		about := render.Dim(" · "+render.Bytes(file.GetSize())+recipients, t)
-		lines = append(lines, "  "+render.Warm(t.Glyphs.Attach+" "+file.GetName(), t)+about)
+		lines = append(lines, markRows(render.Warm(t.Glyphs.Attach, t), render.Warm(file.GetName(), t)+about, w, nil)...)
 	}
 	return lines
 }

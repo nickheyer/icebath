@@ -67,7 +67,7 @@ func (p *page) test(f *tui.Flow, request *approvalsv1.TestRequest) tea.Cmd {
 		if len(v.GetVariants()) > 0 {
 			lines = append(lines, "", "How the rules read it:")
 			for _, variant := range v.GetVariants() {
-				lines = append(lines, "  "+variant)
+				lines = append(lines, variant)
 			}
 		}
 		// Wrapped lines are cached by width and rewrapped only when the width changes.

@@ -33,7 +33,6 @@
   other: "%s 件見つかりました"
 "Nothing here yet.": "まだ何もありません。"
 "Nothing matches “%s”.": "「%s」に一致するものはありません。"
-"%s clears the search.": "%s で検索をクリアします。"
 "back": "戻る"
 "close": "閉じる"
 "cancel": "キャンセル"
@@ -44,7 +43,6 @@
 "copy": "コピー"
 "Next": "次へ"
 "choose": "選択"
-"Nothing here starts with that.": "これで始まるものはありません。"
 "+%s more ⟨plural⟩ +%s more":
   other: "+あと %s 件"
 "Reading the folder...": "フォルダーを読み込み中..."
@@ -55,7 +53,6 @@
 "Remove %s?": "%s を外しますか？"
 "Remove": "外す"
 "searching for \"%s\"...": "\"%s\" を検索中..."
-"%d-%d of %d": "%d-%d / %d"
 "playing, %s of %s": "再生中、%s / %s"
 "%s of %s": "%s / %s"
 "Nothing happened yet.": "まだ何も起きていません。"

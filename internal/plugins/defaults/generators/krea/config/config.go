@@ -7,8 +7,7 @@ const (
 	APIKey     = Key + ".api_key"
 	Model      = Key + ".model"
 	Creativity = Key + ".creativity"
-	// Whether Krea enlarges each picture: true, false, or empty for the model's default
-	Upscale = Key + ".upscale"
+	Upscale    = Key + ".upscale"
 )
 
 const (

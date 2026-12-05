@@ -254,7 +254,6 @@ func (t *tools) open(kit *tui.Kit, hub *cards.Hub, ask tui.Ask) tea.Cmd {
 		Context: cards.HubContext,
 		Primary: "hub.use",
 		Pick:    true,
-		Bar:     true,
 		Intro:   func() []string { return shown.intro },
 		Columns: []render.Column{{}, {}, {Flex: 1}},
 		// The rows are made again only once the tools, the pattern or the look changed, and handed back as the very rows while they did not

@@ -18,19 +18,19 @@ func (d *drawer) pictureOf(p *toolsapp.Picture) *gfx.Picture {
 	return g.Picture(p.Data)
 }
 
-// Rows of a picture under the indent of a result, as large as a transcript lets a picture be, drawn as the terminal draws pictures and
+// Rows of a picture at space.Lead, as large as a transcript lets a picture be, drawn as the terminal draws pictures and
 // Images asks. A part that drew rows standing in for it while it is laid out is drawn again once it came ready. Whether it drew any
 func (d *drawer) picture(p *gfx.Picture) bool {
 	if p == nil || d.look.Plain {
 		return false
 	}
-	cols, rows := p.Inline(d.w - 2)
+	cols, rows := p.Inline(d.body())
 	lines, ready := p.Rows(cols, rows, d.look.Surface)
 	if !ready && d.part != nil {
 		d.c.painted.pending[*d.part] = true
 	}
 	for _, line := range lines {
-		d.add("  " + line)
+		d.add(indent + line)
 	}
 	return len(lines) > 0
 }

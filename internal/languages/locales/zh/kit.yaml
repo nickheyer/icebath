@@ -33,7 +33,6 @@
   other: "找到 %s 项"
 "Nothing here yet.": "这里还没有内容。"
 "Nothing matches “%s”.": "没有与“%s”匹配的内容。"
-"%s clears the search.": "按 %s 清除搜索。"
 "back": "返回"
 "close": "关闭"
 "cancel": "取消"
@@ -44,7 +43,6 @@
 "copy": "复制"
 "Next": "下一步"
 "choose": "选择"
-"Nothing here starts with that.": "这里没有以此开头的内容。"
 "+%s more ⟨plural⟩ +%s more":
   other: "+还有 %s 项"
 "Reading the folder...": "正在读取文件夹..."
@@ -55,7 +53,6 @@
 "Remove %s?": "移除 %s？"
 "Remove": "移除"
 "searching for \"%s\"...": "正在搜索“%s”..."
-"%d-%d of %d": "%d-%d / %d"
 "playing, %s of %s": "播放中，%s / %s"
 "%s of %s": "%s / %s"
 "Nothing happened yet.": "还没有发生任何事。"

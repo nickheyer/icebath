@@ -106,7 +106,7 @@ func (c *chat) goalRow(w int) []string {
 	case goal.GetStatus() == agentconfig.GoalPaused && goal.GetPausedReason() != "":
 		line += " · " + goal.GetPausedReason()
 	}
-	rows := []string{"  " + render.Truncate(render.Cool(t.Glyphs.Bullet+" "+line+" · ", t)+strs.Line(goal.GetText()), max(w-2, 8), t)}
+	rows := atLead(render.Cool(t.Glyphs.Bullet, t), render.Cool(line+" · ", t)+strs.Line(goal.GetText()), w, nil)
 	c.goalRows = &goalLine{goal: goal, width: w, look: t.ID(), rows: rows}
 	return rows
 }

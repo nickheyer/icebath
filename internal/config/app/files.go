@@ -292,14 +292,14 @@ func (s *settings) check() tea.Cmd {
 		if problems := report.GetDiagnostics(); len(problems) > 0 {
 			lines = append(lines, render.Heading("Problems", t))
 			for _, problem := range problems {
-				lines = append(lines, render.Warm("  "+problem, t))
+				lines = append(lines, render.Warm(problem, t))
 			}
 		} else {
 			lines = append(lines, render.Good("No problems found in the settings files.", t))
 		}
 		var missing, set, unset []string
 		named := func(variable *configv1.Variable) string {
-			line := "  " + variable.GetName()
+			line := variable.GetName()
 			if about := variable.GetAbout(); about != "" {
 				line += render.Dim("  "+about, t)
 			}

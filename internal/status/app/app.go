@@ -17,6 +17,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/clip"
 	"github.com/nickheyer/icebath/v2/pkg/ui/keys"
 	"github.com/nickheyer/icebath/v2/pkg/ui/render"
+	"github.com/nickheyer/icebath/v2/pkg/ui/space"
 	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
@@ -338,7 +339,7 @@ func (p *page) cells() [][]string {
 		if r.row.GetMark() == statusv1.Mark_MARK_OFF {
 			value = render.Dim(value, t)
 		}
-		cells[i] = []string{mark(r.row.GetMark(), t), strings.Repeat("  ", r.depth) + r.row.GetLabel(), value}
+		cells[i] = []string{mark(r.row.GetMark(), t), strings.Repeat(" ", space.Lead*r.depth) + r.row.GetLabel(), value}
 	}
 	p.table = table{gen: p.gen, ok: true, rows: cells}
 	return cells

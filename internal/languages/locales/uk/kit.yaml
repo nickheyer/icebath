@@ -42,7 +42,6 @@
   other: "%s результату"
 "Nothing here yet.": "Тут поки нічого немає."
 "Nothing matches “%s”.": "Ніщо не відповідає «%s»."
-"%s clears the search.": "%s очищає пошук."
 "back": "назад"
 "close": "закрити"
 "cancel": "скасувати"
@@ -53,7 +52,6 @@
 "copy": "копіювати"
 "Next": "Далі"
 "choose": "вибрати"
-"Nothing here starts with that.": "Тут ніщо так не починається."
 "+%s more ⟨plural⟩ +%s more":
   one: "+ще %s"
   few: "+ще %s"
@@ -67,7 +65,6 @@
 "Remove %s?": "Прибрати %s?"
 "Remove": "Прибрати"
 "searching for \"%s\"...": "пошук \"%s\"..."
-"%d-%d of %d": "%d–%d з %d"
 "playing, %s of %s": "відтворення, %s з %s"
 "%s of %s": "%s з %s"
 "Nothing happened yet.": "Поки нічого не сталося."

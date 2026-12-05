@@ -1,6 +1,7 @@
 package cards
 
 import (
+	"cmp"
 	"os"
 	"slices"
 	"strconv"
@@ -16,18 +17,19 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/keys"
 	"github.com/nickheyer/icebath/v2/pkg/ui/lang"
 	"github.com/nickheyer/icebath/v2/pkg/ui/render"
+	"github.com/nickheyer/icebath/v2/pkg/ui/space"
 	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// Keymap contexts of a form: the keys of every row, of a row typed into and of a row picked from
+// Keymap contexts for a form: the keys on every row, on a typed row, and on a choice row
 const (
 	FormContext     = "form"
 	FormTextContext = "form.text"
 	FormPickContext = "form.pick"
 )
 
-// Keys of forms, registered with the hub keys
+// registerFormKeys registers the form keys, together with the hub keys.
 func registerFormKeys(km *keys.Map) {
 	for name, doc := range map[string]string{FormContext: "forms", FormTextContext: "form text fields", FormPickContext: "form choice fields"} {
 		if keys.ContextDocs[name] == "" {
@@ -53,7 +55,7 @@ func registerFormKeys(km *keys.Map) {
 	}
 }
 
-// Kind of value a form field holds
+// FieldKind is the kind of value in a form field.
 type FieldKind int
 
 const (
@@ -65,11 +67,11 @@ const (
 	FieldNumber
 	// Yes or no
 	FieldBool
-	// One of a set of choices
+	// A choice from a set
 	FieldChoice
-	// Line of text that takes no answer
+	// A line of text without an answer
 	FieldNote
-	// Button that runs something of the caller's when pressed
+	// A button that runs a caller action when pressed
 	FieldButton
 	// FieldList is a list of items, changed in an editor over the form.
 	// Items from a known set are ticked, and any other item is typed.
@@ -77,35 +79,35 @@ const (
 	FieldList
 )
 
-// One choice of a field, the value sent and the words shown
+// Choice is one of a field's choices: the sent value and the shown words.
 type Choice struct {
 	Value   string
 	Label   string
 	Meaning string
 }
 
-// One field of a form
+// Field is one form field.
 type Field struct {
 	ID    string
 	Label string
-	// One line shown under the field while it has the cursor
+	// Help is one line shown under the field while it has the cursor
 	Help string
 	Kind FieldKind
-	// Text of the field, the value of a choice, true or false for a switch
+	// Value is the field's text, a choice's value, or a switch's true or false
 	Value    string
 	Choices  []Choice
 	Required bool
-	// Unset lets a choice be left without a value, which the empty key does.
+	// Unset lets the empty key leave a choice without a value.
 	Unset bool
-	// Unit is the unit a number or a length of time is typed in, shown dim after the field.
+	// Unit is the unit for a typed number or duration, shown dim after the field.
 	Unit string
-	// Kept behind the more options row until it is opened
+	// More keeps the field behind the more options row until that row opens
 	More bool
-	// A choice made in the picker of the caller whatever the number of choices, such as one that ticks several values
+	// Picked makes the caller's picker choose the value regardless of the choice count, such as a picker that ticks several values
 	Picked bool
-	// What a choice shows for a value none of its choices has, the value itself when nil
+	// Says returns a choice's text for a value outside its choices. When nil, the choice shows the value itself
 	Says func(value string) string
-	// The text it opens with is selected, so the first key typed replaces it and a key that moves the cursor keeps it
+	// Select selects the opening text, so the first typed key replaces it and a cursor key keeps it
 	Select bool
 	// Check says what is wrong with a value, empty when it is fine.
 	// A list field checks each typed item with it.
@@ -114,59 +116,59 @@ type Field struct {
 	// Adding is what a list's add row says, such as "Add a skill".
 	Ordered bool
 	Adding  string
-	// A path of this computer of that kind, which tab completes, the last one of text that names several as PATH separates its folders;
-	// none for text that is no path
+	// Path is the kind of local path in the field, which tab completes. For text with several paths separated like PATH, tab completes the
+	// last one. PathNone means the text is not a path
 	Path PathKind
-	// Folder a relative path typed into the field is read in, and completed from, such as the one a session works in. The terminal's when
-	// empty
+	// Base is the folder for reading and completing a typed relative path, such as a session's working folder. Empty means the terminal's
+	// folder
 	Base string
 }
 
-// Form a caller describes: its fields, what sending it does and any keys of its own
+// FormSpec describes a form: its fields, the action that sending runs, and the form's own keys.
 type FormSpec struct {
 	Title string
-	// Lines above the fields, such as the usage line of a command
+	// Intro has the lines above the fields, such as a command's usage line
 	Intro  []string
 	Fields []Field
-	// Word on the button that sends the form
+	// Submit is the send button's word
 	Submit string
-	// Handed the values by field id once every field checks out
+	// Done receives the values by field id after every field passes its checks
 	Done func(f *Form, values map[string]string) tea.Cmd
-	// Runs on the cancel key, nil closing nothing on its own
+	// Cancel runs on the cancel key. When nil, the form closes nothing on its own
 	Cancel func(f *Form) tea.Cmd
-	// Runs once the form leaves its hub, sent or not, such as to stop waiting for an answer that can no longer come
+	// Closed runs after the form leaves its hub, sent or not, such as to stop waiting for an answer that can no longer arrive
 	Closed func(f *Form) tea.Cmd
-	// Opens a long list of choices in a picker of the caller's, nil cycling through them in place
+	// Pick opens a long choice list in the caller's picker. When nil, the field cycles through its choices in place
 	Pick func(f *Form, field Field) tea.Cmd
-	// Runs once a field's answer is given: a switch flipped, a choice made, or text kept as the cursor leaves the field
+	// Changed runs after a field gets an answer: a flipped switch, a made choice, or text saved when the cursor leaves the field
 	Changed func(f *Form, field Field) tea.Cmd
-	// Runs a button field when it is pressed
+	// Press runs a button field when it is pressed
 	Press func(f *Form, field Field) tea.Cmd
 	// Item returns how the caller asks for a list field's item, such as with a picker.
 	// A nil asker has the item typed.
 	Item func(f *Form, field Field) func(heading, was string, done func(item string) tea.Cmd) tea.Cmd
-	// Keymap context of the form's own actions and those actions by id
+	// Context is the keymap context for the form's own actions, and Actions has those actions by id
 	Context string
 	Actions map[string]func(f *Form) tea.Cmd
-	// Buttons for the form's own actions
+	// Hints has the buttons for the form's own actions
 	Hints []wm.Hint
 }
 
-// Row of a form: a field, the row that shows the fields kept back, or the send button
+// formRow is a form row: a field, the row that shows the extra fields, or the send button.
 type formRow struct {
 	field  int
 	more   bool
 	submit bool
 }
 
-// Card of fields typed into or picked from, checked and sent with one key
+// Form is a card of typed and picked fields, checked and sent with one key.
 type Form struct {
 	env    *Env
 	spec   FormSpec
 	fields []Field
-	// Line editor of each field typed into, nil for the others
+	// edits has each typed field's line editor, and nil at the other fields
 	edits []*field.Field
-	// Text of each field typed into as last handed to Changed
+	// kept has each typed field's text from its last Changed call
 	kept  map[string]string
 	focus int
 	more  bool
@@ -174,45 +176,42 @@ type Form struct {
 	errs  map[string]string
 	top   int
 	w, h  int
-	// Cell of the cursor at the last paint, x below zero for none
+	// cx and cy are the cursor's cell at the last paint, with cx below zero when there is no cursor
 	cx, cy int
-	// What the last tab found for the path in the field under the cursor, said under it until the text changes
+	// found is the last tab's result for the focused field's path, shown under the field until the text changes
 	found string
-	// Folders read for completing paths, the field and text a tab waits on a folder for, empty for none, when that wait began and the frame
-	// of the spinner beside it last drawn
+	// paths has the folders read for path completion. waiting is the field and text of a tab that waits on a folder, empty while nothing
+	// waits, since is the wait's start, and spun is the spinner's last drawn frame
 	paths   Folders
 	waiting string
 	since   time.Time
 	spun    int
-	// Revision of what the form holds, moving with every message it takes and every change made to it, and its lines and view as last
-	// laid out and drawn
+	// rev is the form content's revision, which moves with every message and every change. laid and drawn are the last layout and drawing
 	rev   uint64
 	laid  formLayout
 	drawn formShot
-	// Whether the lines ran past the rows at the last paint, so its last two columns went to a scrollbar, the width that was at and the
-	// width the lines were laid out at, the lines there were, one past the row of the thumb held through a drag, and the rows as last
-	// laid beside the bar
-	railed    bool
-	railW, lw int
-	n, held   int
-	side      render.Scrolled
+	// railed reports whether the lines ran past the rows at the last paint, beside a scrollbar, and n is the line count then. held is one
+	// past the thumb row held through a drag, and side has the rows laid beside the scrollbar at the last paint.
+	railed  bool
+	n, held int
+	side    render.Scrolled
 }
 
-// What the lines of a form were laid out for: its revision, the count of changes of what cards show, the width and the theme
+// formKey is the state a form's layout depends on: its revision, the card change count, the width and the theme.
 type formKey struct {
 	rev, news uint64
 	w         int
 	look      look
 }
 
-// Lines of a form as last laid out
+// formLayout is a form's last layout.
 type formLayout struct {
 	ok    bool
 	key   formKey
 	lines []formLine
 }
 
-// View of a form as last drawn, at the height it was drawn at
+// formShot is a form's last drawn view, at its drawing height.
 type formShot struct {
 	ok   bool
 	key  formKey
@@ -220,12 +219,12 @@ type formShot struct {
 	view string
 }
 
-// What the form is laid out and drawn for now
+// key returns the state the form's layout and drawing depend on now.
 func (f *Form) key(w int) formKey {
 	return formKey{rev: f.rev, news: news.Load(), w: w, look: lookOf(f.env.Theme)}
 }
 
-// Window manager interfaces the form answers
+// Window manager interfaces that the form answers
 var _ interface {
 	wm.Card
 	wm.Contexter
@@ -238,16 +237,16 @@ var _ interface {
 	Closer
 } = (*Form)(nil)
 
-// Words said under a field whose tab waits on a folder being read
+// formReading is the text under a field while its tab waits on a folder read.
 const formReading = "Reading the folder..."
 
-// Whether a tab waits on a folder for the text in the field under the cursor
+// reading reports whether a tab waits on a folder for the focused field's text.
 func (f *Form) reading() bool {
 	fd := f.field()
 	return f.waiting != "" && fd != nil && f.waiting == fd.ID+"\x00"+fd.Value
 }
 
-// Turns the spinner beside a folder a tab waits on, the form drawn again only for a frame that moved it
+// Animate turns the spinner while a tab waits on a folder read, and the form draws again only when the frame moved.
 func (f *Form) Animate(float64) bool {
 	if !f.reading() {
 		return false
@@ -261,10 +260,10 @@ func (f *Form) Animate(float64) bool {
 	return true
 }
 
-// Keeps the frames coming while a tab waits on a folder
+// Awake keeps the frames coming while a tab waits on a folder.
 func (f *Form) Awake() bool { return f.reading() }
 
-// Told by the hub that the form left it
+// Closed runs when the hub reports that the form left it.
 func (f *Form) Closed() tea.Cmd {
 	if f.spec.Closed != nil {
 		return f.spec.Closed(f)
@@ -272,10 +271,10 @@ func (f *Form) Closed() tea.Cmd {
 	return nil
 }
 
-// Paths a tab looks at to complete one, and how many of them it names under the field
+// pathLook is the number of paths a tab checks to complete one, and pathNamed is the number it lists under the field.
 const pathLook, pathNamed = 400, 12
 
-// Whether the form has a use for the action: tab completes only in a field that holds a path, and goes on to the next field in any other
+// Answers reports whether the form uses the action: tab completes only in a path field, and moves to the next field in any other field.
 func (f *Form) Answers(id string) bool {
 	if id != "form.complete" {
 		return true
@@ -284,9 +283,9 @@ func (f *Form) Answers(id string) bool {
 	return fd != nil && typed(fd.Kind) && fd.Path != PathNone
 }
 
-// Completes the path in the field under the cursor: one that fits is written in, several write in what they all start with, and when
-// that is all typed already their names are said under the field. The folders are read off the UI loop: a folder not read yet has the tab
-// complete once it is, unless the text changed meanwhile
+// complete completes the focused field's path. It puts a single match into the field, or the common start of several matches, and it shows
+// their names under the field when that start is already typed. Folders are read off the UI loop: for a folder that is not read yet, the tab
+// completes after the read, unless the text changed in the meantime.
 func (f *Form) complete() tea.Cmd {
 	fd := f.field()
 	if fd == nil || fd.Path == PathNone {
@@ -299,8 +298,7 @@ func (f *Form) complete() tea.Cmd {
 	if fd.Base != "" {
 		base = fd.Base
 	}
-	// Text that is no one path but names several, as PATH separates its folders, has its last one completed, those before it staying as
-	// they are
+	// Text with several paths separated like PATH has its last path completed, and the paths before it stay unchanged
 	before, word := "", fd.Value
 	offers, ready, read := f.paths.Offers(f, word, base, fd.Path, pathLook)
 	if at := strings.LastIndexByte(word, os.PathListSeparator); ready && len(offers) == 0 && at >= 0 {
@@ -311,7 +309,7 @@ func (f *Form) complete() tea.Cmd {
 	}
 	f.found = ""
 	if wait := fd.ID + "\x00" + fd.Value; !ready {
-		// A wait for the text already waited on keeps its spinner turning where it was
+		// A repeated wait for the same text keeps its spinner turning from its current frame
 		if f.waiting != wait {
 			f.since = time.Now()
 		}
@@ -321,7 +319,7 @@ func (f *Form) complete() tea.Cmd {
 	f.waiting = ""
 	switch len(offers) {
 	case 0:
-		f.found = lang.T("Nothing here starts with that.")
+		f.found = lang.T("Nothing matches.")
 		return read
 	case 1:
 		f.SetValue(fd.ID, before+offers[0].Text)
@@ -329,7 +327,7 @@ func (f *Form) complete() tea.Cmd {
 	}
 	common := offers[0].Text
 	for _, offer := range offers[1:] {
-		// Cut letter by letter, never inside one
+		// Trim whole letters, never part of one
 		for !strings.HasPrefix(offer.Text, common) {
 			_, size := utf8.DecodeLastRuneInString(common)
 			common = common[:len(common)-size]
@@ -351,7 +349,7 @@ func (f *Form) complete() tea.Cmd {
 	return read
 }
 
-// Builds a form from the spec, the cursor on its first field
+// NewForm builds a form from the spec, with the cursor on its first field.
 func NewForm(env *Env, spec FormSpec) *Form {
 	f := &Form{env: env, spec: spec, errs: map[string]string{}, cx: -1}
 	f.place(spec.Fields)
@@ -359,7 +357,7 @@ func NewForm(env *Env, spec FormSpec) *Form {
 	return f
 }
 
-// Takes the fields in, each typed field with its own line editor
+// place takes the fields in, with a line editor for each typed field.
 func (f *Form) place(fields []Field) {
 	f.fields = slices.Clone(fields)
 	f.edits = make([]*field.Field, len(f.fields))
@@ -377,7 +375,7 @@ func (f *Form) place(fields []Field) {
 	f.rev++
 }
 
-// Replaces the fields, such as when an answer shows or hides others, the cursor staying on the field it was on
+// SetFields replaces the fields, such as when an answer shows or hides other fields, and the cursor stays on its field.
 func (f *Form) SetFields(fields []Field) {
 	at := ""
 	if fd := f.field(); fd != nil {
@@ -393,7 +391,7 @@ func (f *Form) SetFields(fields []Field) {
 	f.focus = f.next(min(f.focus, len(f.rows())-1)-1, 1)
 }
 
-// Sets a field's value and hands it to Changed, as a choice made in a picker of the caller's
+// Commit sets a field's value and passes it to Changed, like a choice made in the caller's picker.
 func (f *Form) Commit(id, value string) tea.Cmd {
 	f.SetValue(id, value)
 	for _, fd := range f.fields {
@@ -404,7 +402,7 @@ func (f *Form) Commit(id, value string) tea.Cmd {
 	return nil
 }
 
-// Hands an answer to Changed
+// changed passes an answer to Changed.
 func (f *Form) changed(fd Field) tea.Cmd {
 	if typed(fd.Kind) {
 		f.kept[fd.ID] = fd.Value
@@ -415,7 +413,7 @@ func (f *Form) changed(fd Field) tea.Cmd {
 	return f.spec.Changed(f, fd)
 }
 
-// Hands the text of the field under the cursor to Changed when it differs from the text last handed on
+// leave passes the focused field's text to Changed when it differs from the text passed last.
 func (f *Form) leave() tea.Cmd {
 	if fd := f.field(); fd != nil && typed(fd.Kind) && f.kept[fd.ID] != fd.Value {
 		return f.changed(*fd)
@@ -423,7 +421,7 @@ func (f *Form) leave() tea.Cmd {
 	return nil
 }
 
-// Moves the cursor to row i, keeping the text of the field it leaves
+// moveTo moves the cursor to row i and saves the text of the field it leaves.
 func (f *Form) moveTo(i int) tea.Cmd {
 	if i == f.focus {
 		return nil
@@ -433,7 +431,7 @@ func (f *Form) moveTo(i int) tea.Cmd {
 	return cmd
 }
 
-// Line editor of the field under the cursor, nil when it is not typed into
+// edit returns the focused field's line editor, nil when the field is not typed.
 func (f *Form) edit() *field.Field {
 	if r := f.row(); r.field >= 0 {
 		return f.edits[r.field]
@@ -441,7 +439,7 @@ func (f *Form) edit() *field.Field {
 	return nil
 }
 
-// Copies the text of the field under the cursor out of its editor
+// sync copies the focused field's text out of its editor.
 func (f *Form) sync() {
 	if r := f.row(); r.field >= 0 && f.edits[r.field] != nil {
 		fd := &f.fields[r.field]
@@ -456,13 +454,13 @@ func (f *Form) sync() {
 func (f *Form) Title() string { return f.spec.Title }
 func (f *Form) Init() tea.Cmd { return nil }
 
-// Whether every field is typed into, a form that then has no row of buttons and no row of fields kept back: enter goes from field to
-// field and sends from the last, and each field shows its help under it always
+// typedOnly reports whether every field is typed. Such a form has neither a button row nor a more options row: enter moves from field to
+// field and sends from the last field, and each field always shows its help under it.
 func (f *Form) typedOnly() bool {
 	return len(f.fields) > 0 && !slices.ContainsFunc(f.fields, func(fd Field) bool { return !typed(fd.Kind) })
 }
 
-// Rows in view order, the fields kept back shown only once opened
+// rows returns the rows in display order, with the extra fields only after they are opened.
 func (f *Form) rows() []formRow {
 	var out []formRow
 	if f.typedOnly() {
@@ -485,10 +483,10 @@ func (f *Form) rows() []formRow {
 	return append(out, formRow{field: -1, submit: true})
 }
 
-// Whether a row takes the cursor, notes being read only
+// focusable reports whether a row takes the cursor. Notes are read-only.
 func (f *Form) focusable(r formRow) bool { return r.field < 0 || f.fields[r.field].Kind != FieldNote }
 
-// Index of the next row from i in direction d that takes the cursor, i when none does
+// next returns the next focusable row from i in direction d, and i when no row is focusable.
 func (f *Form) next(i, d int) int {
 	rows := f.rows()
 	for j := i + d; j >= 0 && j < len(rows); j += d {
@@ -502,14 +500,14 @@ func (f *Form) next(i, d int) int {
 	return i
 }
 
-// Row under the cursor
+// row returns the focused row.
 func (f *Form) row() formRow {
 	rows := f.rows()
 	f.focus = min(max(f.focus, 0), len(rows)-1)
 	return rows[f.focus]
 }
 
-// Field under the cursor, nil on the more and send rows
+// field returns the focused field, nil on the more options and send rows.
 func (f *Form) field() *Field {
 	if r := f.row(); r.field >= 0 {
 		return &f.fields[r.field]
@@ -517,7 +515,7 @@ func (f *Form) field() *Field {
 	return nil
 }
 
-// Reports whether a field is typed into
+// typed reports whether a field kind is typed.
 func typed(k FieldKind) bool { return k == FieldText || k == FieldSecret || k == FieldNumber }
 
 func (f *Form) Contexts() []string {
@@ -531,11 +529,11 @@ func (f *Form) Contexts() []string {
 	return append(out, FormPickContext, FormContext)
 }
 
-// Whether the row in hand is the last that takes the cursor, where enter sends a form of typed fields
+// last reports whether the focused row is the last focusable row, where enter sends a form of typed fields.
 func (f *Form) last() bool { return f.next(f.focus, 1) == f.focus }
 
-// Buttons of the form: what enter does on the row in hand, sending the form when enter does something else, then the form's own. A form
-// of typed fields names only what enter does, going on to the next field or sending from the last
+// Hints returns the form's buttons: enter's action on the focused row, then sending the form when enter does something else, then the
+// form's own buttons. A form of typed fields shows only enter's action, which moves to the next field or sends from the last field.
 func (f *Form) Hints() []wm.Hint {
 	send := f.spec.Submit
 	if send == "" {
@@ -564,14 +562,14 @@ func (f *Form) Hints() []wm.Hint {
 	default:
 		hints = []wm.Hint{{Action: "form.toggle", Label: lang.T("change")}, {Action: "form.submit", Label: send}}
 	}
-	// A choice or a list has no text to delete, so its button says which key empties it
+	// A choice or a list has no text to delete, so its button shows the key that empties it
 	if fd := f.field(); fd != nil && (fd.Kind == FieldChoice || fd.Kind == FieldList) && emptiable(fd) {
 		hints = append(hints, wm.Hint{Action: "form.empty"})
 	}
 	return append(hints, f.spec.Hints...)
 }
 
-// Value of a field by id, empty for an unknown one
+// Value returns a field's value by id, and empty text when no field has the id.
 func (f *Form) Value(id string) string {
 	for _, fd := range f.fields {
 		if fd.ID == id {
@@ -581,7 +579,7 @@ func (f *Form) Value(id string) string {
 	return ""
 }
 
-// Sets the value of a field by id
+// SetValue sets a field's value by id.
 func (f *Form) SetValue(id, value string) {
 	f.rev++
 	for i := range f.fields {
@@ -596,7 +594,7 @@ func (f *Form) SetValue(id, value string) {
 	}
 }
 
-// Shows what is wrong with a field under it, such as a refusal of the value, and puts the cursor on it
+// SetError shows a field's problem under it, such as a refused value, and puts the cursor on the field.
 func (f *Form) SetError(id, text string) {
 	f.rev++
 	f.errs[id] = text
@@ -607,10 +605,10 @@ func (f *Form) SetError(id, text string) {
 	}
 }
 
-// Ignores sending while the caller waits on the last one
+// SetBusy ignores sending while the caller waits on the last send.
 func (f *Form) SetBusy(on bool) { f.busy = on }
 
-// Values of every field by id
+// Values returns every field's value by id.
 func (f *Form) Values() map[string]string {
 	out := make(map[string]string, len(f.fields))
 	for _, fd := range f.fields {
@@ -621,7 +619,7 @@ func (f *Form) Values() map[string]string {
 	return out
 }
 
-// Checks every field and hands the values on, the cursor going to the first field that is wrong
+// submit checks every field and passes the values on, with the cursor going to the first invalid field.
 func (f *Form) submit() tea.Cmd {
 	if f.busy {
 		return nil
@@ -667,12 +665,12 @@ func (f *Form) submit() tea.Cmd {
 	return tea.Batch(kept, f.spec.Done(f, f.Values()))
 }
 
-// Index of the choice holding the field's value, -1 for none
+// choiceAt returns the index of the choice with the field's value, -1 when no choice has it.
 func choiceAt(fd *Field) int {
 	return slices.IndexFunc(fd.Choices, func(c Choice) bool { return c.Value == fd.Value })
 }
 
-// Moves a choice field by d choices, wrapping round
+// cycle moves a choice field by d choices, wrapping around.
 func (f *Form) cycle(fd *Field, d int) {
 	if len(fd.Choices) == 0 {
 		return
@@ -685,10 +683,10 @@ func (f *Form) cycle(fd *Field, d int) {
 	delete(f.errs, fd.ID)
 }
 
-// Choices a field cycles through in place before a picker opens for them
+// pickAbove is the most choices that a field cycles through in place before a picker opens instead.
 const pickAbove = 8
 
-// Changes the row under the cursor: a switch flips, a choice moves on or opens its picker, the more row opens and the button sends
+// toggle changes the focused row: a switch flips, a choice moves on or opens its picker, the more options row opens and the button sends.
 func (f *Form) toggle() tea.Cmd {
 	r := f.row()
 	switch {
@@ -760,8 +758,8 @@ func itemWords(fd Field, item string) string {
 	return item
 }
 
-// Takes a message, every one of which may change what the form holds and, through the callbacks it runs, what other cards show, but the
-// pointer passing over it or letting go, which changes nothing outside the form
+// Update takes a message. Any message may change the form's content and, through the callbacks it runs, other cards' content, except the
+// pointer moving over the form or releasing, which changes nothing outside the form.
 func (f *Form) Update(msg tea.Msg) (wm.Card, tea.Cmd) {
 	f.rev++
 	switch msg.(type) {
@@ -775,7 +773,7 @@ func (f *Form) Update(msg tea.Msg) (wm.Card, tea.Cmd) {
 	}
 	switch msg := msg.(type) {
 	case FolderRead:
-		// A tab that waited on a folder completes now, unless the text it was for changed meanwhile
+		// A tab that waited on a folder completes now, unless its text changed in the meantime
 		if msg.Card == f && f.reading() {
 			return f, f.complete()
 		}
@@ -793,7 +791,7 @@ func (f *Form) Update(msg tea.Msg) (wm.Card, tea.Cmd) {
 		if msg.Text == "" || fd == nil || fd.Kind != FieldChoice {
 			return f, nil
 		}
-		// A typed letter jumps to the next choice whose words start with it
+		// A typed letter jumps to the next choice with words starting with it
 		lower := strings.ToLower(msg.Text)
 		start := choiceAt(fd)
 		for k := 1; k <= len(fd.Choices); k++ {
@@ -828,7 +826,7 @@ func (f *Form) Update(msg tea.Msg) (wm.Card, tea.Cmd) {
 	return f, nil
 }
 
-// Carries out a form action, the caller's own first
+// act runs a form action, checking the caller's own actions first.
 func (f *Form) act(id string) tea.Cmd {
 	if fn, ok := f.spec.Actions[id]; ok {
 		return fn(f)
@@ -924,12 +922,12 @@ func (f *Form) empty() tea.Cmd {
 	return f.changed(*fd)
 }
 
-// Places the cursor on the row painted at line y, a second click changing it, or pages and jumps for a click on the scrollbar
+// click places the cursor on the row painted at line y, and a second click changes the row. A click on the scrollbar pages or jumps.
 func (f *Form) click(x, y int) tea.Cmd {
-	if f.railed && x >= f.w-2 && y >= 0 && y < f.h {
+	if f.railed && x >= f.w-space.Rail && y >= 0 && y < f.h {
 		return f.railClick(y)
 	}
-	lines := f.layout(f.lw)
+	lines := f.layout(f.w)
 	at := y + f.top
 	if at < 0 || at >= len(lines) {
 		return nil
@@ -943,27 +941,30 @@ func (f *Form) click(x, y int) tea.Cmd {
 	return nil
 }
 
-// One painted line of a form and the row it belongs to, -1 for the intro and gaps
+// formLine is one painted form line and its row, -1 for the intro and gaps.
 type formLine struct {
 	text string
 	row  int
-	// Column of the cursor on a field typed into, -1 for none
+	// cursor is the cursor's column on a typed field, -1 when there is no cursor
 	cursor int
 }
 
-// Width of the label column: the widest label shown
-func (f *Form) labelWidth(w int) int {
+// valueLeast is the narrowest value beside a label, and labelLeast is the narrowest label column before its labels wrap.
+const valueLeast, labelLeast = 8, 8
+
+// labelWidth returns the label column's width in text tw columns wide: the widest shown label, less the room that a value needs beside
+// it. A longer label wraps in the column.
+func (f *Form) labelWidth(tw int) int {
 	n := 0
 	for _, r := range f.rows() {
 		if r.field >= 0 && f.fields[r.field].Kind != FieldButton && f.fields[r.field].Kind != FieldNote {
-			n = max(n, ansi.StringWidth(f.fields[r.field].Label)+2)
+			n = max(n, ansi.StringWidth(f.fields[r.field].Label))
 		}
 	}
-	// A label is never cut: its column is as wide as the longest, short of the room a value needs beside it
-	return min(n, max(w-12, 12))
+	return min(n, max(tw-render.ColumnGap-valueLeast, labelLeast))
 }
 
-// Every line of the form at width w, laid out again only once the form changed, a card took a message or the theme changed
+// layout returns every form line at width w, laid out again only when the form changed, a card took a message or the theme changed.
 func (f *Form) layout(w int) []formLine {
 	key := f.key(w)
 	if f.laid.ok && f.laid.key == key {
@@ -974,141 +975,192 @@ func (f *Form) layout(w int) []formLine {
 	return lines
 }
 
-// Every line of the form at width w as it stands
+// lay returns every form line in a pane w columns wide. The intro, the labels and the notes start at the text column, a gap apart from the
+// blocks after them, and every value starts at the value column after the labels. The cursor's mark sits in the mark column, and the
+// focused field's row is lit from the mark column to the last text column. The scrollbar's rail at the right stays clear whether or not a
+// scrollbar shows, so nothing moves when one comes and goes.
 func (f *Form) lay(w int) []formLine {
 	t := f.env.Theme
+	tw, lw := textWidth(w), lineWidth(w)
+	blank := formLine{row: -1, cursor: -1}
 	var out []formLine
 	for _, line := range f.spec.Intro {
-		for _, part := range wrapWords(line, max(w-2, 8)) {
-			out = append(out, formLine{text: " " + render.Dim(part, t), row: -1, cursor: -1})
+		for _, part := range wrapWords(line, tw) {
+			out = append(out, formLine{text: leadPad + render.Dim(part, t), row: -1, cursor: -1})
 		}
 	}
 	if len(out) > 0 {
-		out = append(out, formLine{row: -1, cursor: -1})
+		for range space.Gap {
+			out = append(out, blank)
+		}
 	}
-	lw := f.labelWidth(w)
-	vw := max(w-lw-5, 8)
+	labelW := f.labelWidth(tw)
+	vx := space.Lead + labelW + render.ColumnGap
+	vw := max(tw-labelW-render.ColumnGap, valueLeast)
 	only := f.typedOnly()
+	accent := lipgloss.NewStyle().Foreground(t.Accent)
+	lit := lipgloss.NewStyle().Background(t.Ghost)
+	toValue := strings.Repeat(" ", vx-space.Lead)
 	for i, r := range f.rows() {
 		focused := i == f.focus
-		mark := "  "
+		mark := leadPad
 		if focused {
-			mark = render.Paint(lipgloss.NewStyle().Foreground(t.Accent), "▍ ")
+			mark = render.Paint(accent, t.Glyphs.Cursor) + strings.Repeat(" ", space.Lead-space.Mark)
+		}
+		// first returns a row's first line, lit while the row has the cursor
+		first := func(text string) formLine {
+			if focused {
+				text = render.Paint(lit, padRight(text, lw))
+			}
+			return formLine{text: text, row: i, cursor: -1}
 		}
 		switch {
 		case r.submit:
-			label := " " + f.spec.Submit + " "
-			if f.spec.Submit == "" {
-				label = " " + lang.T("Done") + " "
+			for range space.Gap {
+				out = append(out, blank)
 			}
-			style := lipgloss.NewStyle().Foreground(t.On(t.SteelBright)).Background(t.SteelBright)
-			if focused {
-				style = lipgloss.NewStyle().Foreground(t.Bg).Background(t.Accent).Bold(true)
-			}
-			out = append(out, formLine{row: -1, cursor: -1}, formLine{text: mark + strings.Repeat(" ", lw+1) + render.Paint(style, label), row: i, cursor: -1})
+			out = append(out, first(mark+toValue+f.button(cmp.Or(f.spec.Submit, lang.T("Done")), focused)))
 			continue
 		case r.more:
 			word := lang.T("▸ More options")
 			if f.more {
 				word = lang.T("▾ Fewer options")
 			}
-			out = append(out, formLine{text: mark + render.Dim(word, t), row: i, cursor: -1})
+			out = append(out, first(mark+render.Dim(word, t)))
 			continue
 		}
 		fd := f.fields[r.field]
-		if fd.Kind == FieldNote {
-			for _, part := range wrapWords(fd.Label, max(w-4, 8)) {
-				out = append(out, formLine{text: "  " + render.Dim(part, t), row: i, cursor: -1})
+		switch fd.Kind {
+		case FieldNote:
+			for _, part := range wrapWords(fd.Label, tw) {
+				out = append(out, formLine{text: leadPad + render.Dim(part, t), row: i, cursor: -1})
 			}
 			continue
-		}
-		if fd.Kind == FieldButton {
-			style := lipgloss.NewStyle().Foreground(t.On(t.SteelBright)).Background(t.SteelBright)
-			if focused {
-				style = lipgloss.NewStyle().Foreground(t.Bg).Background(t.Accent).Bold(true)
-			}
-			out = append(out, formLine{text: mark + strings.Repeat(" ", lw+1) + render.Paint(style, " "+fd.Label+" "), row: i, cursor: -1})
+		case FieldButton:
+			out = append(out, first(mark+toValue+f.button(fd.Label, focused)))
 			if focused && fd.Help != "" {
 				for _, part := range wrapWords(fd.Help, vw) {
-					out = append(out, formLine{text: strings.Repeat(" ", lw+3) + render.Dim(part, t), row: i, cursor: -1})
+					out = append(out, formLine{text: strings.Repeat(" ", vx) + render.Dim(part, t), row: i, cursor: -1})
 				}
 			}
 			continue
 		}
-		label := padRight(render.Truncate(fd.Label, lw, t), lw)
-		if focused {
-			label = render.Paint(lipgloss.NewStyle().Foreground(t.Text).Bold(true), label)
-		} else {
-			label = render.Dim(label, t)
-		}
 		if only && i > 0 {
-			out = append(out, formLine{row: -1, cursor: -1})
+			for range space.Gap {
+				out = append(out, blank)
+			}
 		}
-		// After the value on its own row, so nothing below it moves: the unit a number is typed in, then why the value was refused
-		tail := ""
+		// A number's unit follows the value on its first row. The refusal reason follows too while both leave the value its narrowest width,
+		// so nothing below moves. A longer refusal goes under the value
+		tail, refused := "", f.errs[fd.ID]
 		if fd.Unit != "" {
-			tail += " " + render.Dim(fd.Unit, t)
+			tail = " " + render.Dim(fd.Unit, t)
 		}
-		if refused := f.errs[fd.ID]; refused != "" {
-			tail += " " + render.Bad(refused, t)
+		if said := " " + render.Bad(refused, t); refused != "" && vw-ansi.StringWidth(tail+said) >= valueLeast {
+			tail, refused = tail+said, ""
 		}
-		cw := max(vw-ansi.StringWidth(ansi.Strip(tail)), 8)
-		value, cursor := f.valueCell(fd, cw, focused)
+		cw := max(vw-ansi.StringWidth(tail), valueLeast)
+		cells, before, cx, cy := f.valueCells(fd, cw, focused)
+		right := slices.Clone(cells)
 		if tail != "" {
-			value = padRight(value, cw)
+			right[0] = padRight(right[0], cw) + tail
 		}
-		line := formLine{text: mark + label + " " + value + tail, row: i, cursor: -1}
-		if cursor >= 0 {
-			line.cursor = 2 + lw + 1 + cursor
+		if refused != "" {
+			for _, part := range wrapWords(refused, vw) {
+				right = append(right, render.Bad(part, t))
+			}
 		}
-		out = append(out, line)
-		under := ""
-		switch {
-		case only:
-			// A form of typed fields says under every field what to type there, always
-			var said []string
-			if focused && f.reading() {
-				said = append(said, Spinning(lang.T(formReading), f.since, t))
-			}
-			if focused && f.found != "" {
-				said = append(said, render.Warm(f.found, t))
-			}
-			if fd.Help != "" {
-				said = append(said, dimLines(fd.Help, t))
-			}
-			under = strings.Join(said, "\n")
-		case focused && f.reading():
-			under = Spinning(lang.T(formReading), f.since, t)
-			if fd.Help != "" {
-				under += "\n" + dimLines(fd.Help, t)
-			}
-		case focused && fd.Kind == FieldChoice:
-			if c := choiceAt(&fd); c >= 0 && fd.Choices[c].Meaning != "" {
-				under = render.Dim(fd.Choices[c].Meaning, t)
-			} else if fd.Help != "" {
-				under = dimLines(fd.Help, t)
-			}
-		case focused && f.found != "":
-			under = render.Warm(f.found, t)
-			if fd.Help != "" {
-				under += "\n" + dimLines(fd.Help, t)
-			}
-		case focused && fd.Help != "":
-			under = dimLines(fd.Help, t)
-		}
-		for _, said := range strings.Split(under, "\n") {
+		for _, said := range strings.Split(f.under(fd, focused, only), "\n") {
 			if said == "" {
 				continue
 			}
-			for _, part := range wrapWords(said, vw) {
-				out = append(out, formLine{text: strings.Repeat(" ", lw+3) + part, row: i, cursor: -1})
+			right = append(right, wrapWords(said, vw)...)
+		}
+		label := lipgloss.NewStyle().Foreground(t.TextDim)
+		if focused {
+			label = lipgloss.NewStyle().Foreground(t.Text).Bold(true)
+		}
+		labels := wrapWords(fd.Label, labelW)
+		for k := range max(len(labels), len(right)) {
+			lead, gap := leadPad, strings.Repeat(" ", render.ColumnGap)
+			if k == 0 {
+				lead = mark
+				gap = strings.Repeat(" ", max(render.ColumnGap-ansi.StringWidth(before), 0)) + before
 			}
+			text := lead
+			if k < len(labels) {
+				text += padRight(render.Paint(label, labels[k]), labelW)
+			} else {
+				text += strings.Repeat(" ", labelW)
+			}
+			text += gap
+			if k < len(right) {
+				text += right[k]
+			}
+			line := formLine{text: text, row: i, cursor: -1}
+			if focused && k < len(cells) {
+				line.text = render.Paint(lit, padRight(text, lw))
+			}
+			if cx >= 0 && k == cy {
+				line.cursor = vx + cx
+			}
+			out = append(out, line)
 		}
 	}
 	return out
 }
 
-// Text dimmed line by line, so each line of a help of several lines keeps its color once it is split
+// under returns the text under a field: the folder being read for it, what a tab found, and its help. It shows under the focused field, or
+// under every field in a form of typed fields. A choice shows its current choice's meaning when it has one.
+func (f *Form) under(fd Field, focused, only bool) string {
+	t := f.env.Theme
+	switch {
+	case only:
+		var said []string
+		if focused && f.reading() {
+			said = append(said, Spinning(lang.T(formReading), f.since, t))
+		}
+		if focused && f.found != "" {
+			said = append(said, render.Warm(f.found, t))
+		}
+		if fd.Help != "" {
+			said = append(said, dimLines(fd.Help, t))
+		}
+		return strings.Join(said, "\n")
+	case !focused:
+		return ""
+	case f.reading():
+		if fd.Help != "" {
+			return Spinning(lang.T(formReading), f.since, t) + "\n" + dimLines(fd.Help, t)
+		}
+		return Spinning(lang.T(formReading), f.since, t)
+	case fd.Kind == FieldChoice:
+		if c := choiceAt(&fd); c >= 0 && fd.Choices[c].Meaning != "" {
+			return render.Dim(fd.Choices[c].Meaning, t)
+		}
+	case f.found != "":
+		if fd.Help != "" {
+			return render.Warm(f.found, t) + "\n" + dimLines(fd.Help, t)
+		}
+		return render.Warm(f.found, t)
+	}
+	if fd.Help == "" {
+		return ""
+	}
+	return dimLines(fd.Help, t)
+}
+
+// button returns a button's label in its colors, lit in the accent while it has the cursor.
+func (f *Form) button(label string, focused bool) string {
+	t := f.env.Theme
+	style := lipgloss.NewStyle().Foreground(t.On(t.SteelBright)).Background(t.SteelBright)
+	if focused {
+		style = lipgloss.NewStyle().Foreground(t.Bg).Background(t.Accent).Bold(true)
+	}
+	return render.Paint(style, " "+label+" ")
+}
+
+// dimLines dims text line by line, so each line of a multi-line help keeps its color after a split.
 func dimLines(text string, t theme.Theme) string {
 	lines := strings.Split(text, "\n")
 	for i, line := range lines {
@@ -1117,9 +1169,21 @@ func dimLines(text string, t theme.Theme) string {
 	return strings.Join(lines, "\n")
 }
 
-// Value of a field as one cell vw wide, lit while it has the cursor, with the cursor column inside it for a field typed into
-func (f *Form) valueCell(fd Field, vw int, focused bool) (string, int) {
+// valueCells returns a field's value in rows at most cw columns wide, wrapped so it reads in full, with the same rows whether or not the
+// field has the cursor. A focused choice or list shows its marks around its words: before is the mark for the gap before the value, and the
+// last row ends in the other mark. A focused typed field also returns the caret's column and row, and other fields return a negative
+// column.
+func (f *Form) valueCells(fd Field, cw int, focused bool) (cells []string, before string, cx, cy int) {
 	t := f.env.Theme
+	accent := lipgloss.NewStyle().Foreground(t.Accent)
+	marked := func(words string) ([]string, string, int, int) {
+		rows := wrapWords(words, max(cw-2, 1))
+		if !focused {
+			return rows, "", -1, 0
+		}
+		rows[len(rows)-1] += render.Paint(accent, " ›")
+		return rows, render.Paint(accent, "‹ "), -1, 0
+	}
 	switch fd.Kind {
 	case FieldBool:
 		box := "[ ] " + lang.T("No")
@@ -1127,9 +1191,9 @@ func (f *Form) valueCell(fd Field, vw int, focused bool) (string, int) {
 			box = "[x] " + lang.T("Yes")
 		}
 		if focused {
-			return render.Paint(lipgloss.NewStyle().Foreground(t.Accent), box), -1
+			box = render.Paint(accent, box)
 		}
-		return box, -1
+		return []string{box}, "", -1, 0
 	case FieldChoice:
 		label := fd.Value
 		if c := choiceAt(&fd); c >= 0 {
@@ -1137,45 +1201,38 @@ func (f *Form) valueCell(fd Field, vw int, focused bool) (string, int) {
 		} else if fd.Says != nil && label != "" {
 			label = fd.Says(label)
 		}
-		if focused {
-			return render.Paint(lipgloss.NewStyle().Foreground(t.Accent), "‹ ") + label + render.Paint(lipgloss.NewStyle().Foreground(t.Accent), " ›"), -1
-		}
-		return label, -1
+		return marked(label)
 	case FieldList:
 		items := ItemsOf(fd.Value)
 		said := make([]string, len(items))
 		for i, item := range items {
 			said[i] = itemWords(fd, item)
 		}
-		label := render.Truncate(strings.Join(said, ", "), max(vw-4, 1), t)
-		if focused {
-			return render.Paint(lipgloss.NewStyle().Foreground(t.Accent), "‹ ") + label + render.Paint(lipgloss.NewStyle().Foreground(t.Accent), " ›"), -1
+		return marked(strings.Join(said, ", "))
+	}
+	e := f.editOf(fd.ID)
+	if e == nil {
+		return wrapWords(fd.Value, cw), "", -1, 0
+	}
+	// A typed field wraps one column short, leaving the caret a cell at the end of a full row
+	rows, x, y := e.Wrapped(max(cw-1, 1))
+	text := lipgloss.NewStyle().Foreground(t.Text)
+	if focused && e.Whole() {
+		// Text that the next key replaces looks selected
+		text = lipgloss.NewStyle().Foreground(t.Bg).Background(t.Ice)
+	}
+	for k, row := range rows {
+		if row != "" {
+			rows[k] = render.Paint(text, row)
 		}
-		return label, -1
 	}
-	text := fd.Value
-	if fd.Kind == FieldSecret {
-		text = strings.Repeat("•", len([]rune(text)))
-	}
-	// A field shows what was typed into it and nothing else
 	if !focused {
-		return render.Truncate(text, vw, t), -1
+		return rows, "", -1, 0
 	}
-	cell, cursor, selected := text, ansi.StringWidth(text), false
-	if e := f.editOf(fd.ID); e != nil {
-		cell, cursor = e.Line(vw - 1)
-		selected = e.Whole()
-	}
-	pad := strings.Repeat(" ", max(vw-ansi.StringWidth(ansi.Strip(cell)), 0))
-	box := lipgloss.NewStyle().Background(t.Ghost)
-	if selected {
-		// Text the next key replaces shows as a selection does
-		return lipgloss.NewStyle().Foreground(t.Bg).Background(t.Ice).Render(ansi.Strip(cell)) + box.Render(pad), cursor
-	}
-	return render.Paint(box, cell+pad), cursor
+	return rows, "", x, y
 }
 
-// Line editor of the field with the id, nil when it is not typed into
+// editOf returns the line editor for the field with the id, nil when the field is not typed.
 func (f *Form) editOf(id string) *field.Field {
 	for i, fd := range f.fields {
 		if fd.ID == id {
@@ -1185,8 +1242,8 @@ func (f *Form) editOf(id string) *field.Field {
 	return nil
 }
 
-// The lines in view, drawn again only once the form changed, a card took a message, the size or the theme changed: a frame that only moves
-// a spinner beside the form draws nothing of it
+// View returns the visible lines, drawn again only when the form changed, a card took a message, or the size or the theme changed. A frame
+// that only moves a spinner beside the form draws nothing in the form.
 func (f *Form) View(w, h int) string {
 	key := f.key(w)
 	if d := &f.drawn; d.ok && d.key == key && d.h == h {
@@ -1197,28 +1254,15 @@ func (f *Form) View(w, h int) string {
 	return view
 }
 
-// The lines in view at the size, the rows of the field under the cursor kept in view
+// draw returns the visible lines at the size, keeping the focused field's rows visible, beside a scrollbar while the lines run past the rows.
 func (f *Form) draw(w, h int) string {
 	f.w, f.h = w, h
-	// The lines are laid out at the width they took the last time the form was this wide, short of a scrollbar while they run past the
-	// rows, and again at the other width only once that changed
-	lw := w
-	if f.railed && f.railW == w {
-		lw = w - 2
-	}
-	lines := f.layout(lw)
-	if railed := w >= ScrollbarWidth && h > 0 && len(lines) > h; railed != (lw < w) {
-		lw = w
-		if railed {
-			lw = w - 2
-		}
-		lines = f.layout(lw)
-	}
-	f.railed, f.railW, f.lw, f.n = lw < w, w, lw, len(lines)
+	lines := f.layout(w)
+	f.railed, f.n = h > 0 && len(lines) > h, len(lines)
 	if !f.railed {
 		f.held = 0
 	}
-	// The rows of the field under the cursor stay in view
+	// The focused field's rows stay visible
 	first, last := -1, -1
 	for i, l := range lines {
 		if l.row == f.focus {
@@ -1243,7 +1287,7 @@ func (f *Form) draw(w, h int) string {
 		if lines[i].cursor >= 0 {
 			f.cx, f.cy = lines[i].cursor, len(out)
 		}
-		out = append(out, render.Fit(lines[i].text, lw, f.env.Theme))
+		out = append(out, render.Fit(lines[i].text, lineWidth(w), f.env.Theme))
 	}
 	for len(out) < h {
 		out = append(out, "")
@@ -1254,17 +1298,17 @@ func (f *Form) draw(w, h int) string {
 	return strings.Join(out, "\n")
 }
 
-// Scrollbar beside the lines of a form taller than its rows
+// rail returns the scrollbar beside the form's lines while they run past its rows.
 func (f *Form) rail() Scrollbar {
 	return Scrollbar{Height: f.h, Total: f.n, Offset: f.top, Visible: f.h}
 }
 
-// Reports whether a press at the cell takes hold of the thumb of the scrollbar
+// Grabs reports whether a press at the cell grabs the scrollbar's thumb.
 func (f *Form) Grabs(x, y int) bool {
-	return f.railed && x >= f.w-2 && f.rail().OnTrack(y)
+	return f.railed && x >= f.w-space.Rail && f.rail().OnTrack(y)
 }
 
-// Pages the lines for a click on a cap of the scrollbar and takes hold of the thumb for one on its track
+// railClick pages the lines for a click on a scrollbar cap and grabs the thumb for a click on its track.
 func (f *Form) railClick(y int) tea.Cmd {
 	g := f.rail()
 	switch hit, _ := g.Hit(y); hit {
@@ -1279,10 +1323,10 @@ func (f *Form) railClick(y int) tea.Cmd {
 	return nil
 }
 
-// Shows the lines from top on, the cursor going to the first field that starts in view when the field it is on goes out of view, as a
-// click or drag on the scrollbar asks
+// scrollTo shows the lines from top on, for a click or drag on the scrollbar. When the focused field leaves the view, the cursor moves to
+// the first field that starts in the visible lines.
 func (f *Form) scrollTo(top int) tea.Cmd {
-	lines := f.layout(f.lw)
+	lines := f.layout(f.w)
 	top = min(max(top, 0), max(len(lines)-f.h, 0))
 	f.top = top
 	shown := func(r int) bool {
@@ -1305,14 +1349,8 @@ func (f *Form) scrollTo(top int) tea.Cmd {
 	return nil
 }
 
-// Rows the form fills at the width, its lines laid out at the width the last paint at this width gave them, short of a scrollbar it took
-func (f *Form) Rows(w int) int {
-	lw := w
-	if f.railed && f.railW == w {
-		lw = w - 2
-	}
-	return len(f.layout(lw))
-}
+// Rows returns the form's row count at width w.
+func (f *Form) Rows(w int) int { return len(f.layout(w)) }
 
 func (f *Form) Cursor() *tea.Cursor {
 	if f.cx < 0 {
@@ -1321,12 +1359,12 @@ func (f *Form) Cursor() *tea.Cursor {
 	return tea.NewCursor(f.cx, f.cy)
 }
 
-// Lines of text broken between words to fit width cells, a word longer than the width cut, the first line keeping its indent and the
-// rest led by none
+// wrapWords returns text broken between words to fit width cells, and a word longer than the width is broken too. The first line keeps its
+// indent, the other lines lose theirs, and the styling carries over the breaks.
 func wrapWords(text string, width int) []string {
 	lines := strings.Split(ansi.Wrap(text, width, ""), "\n")
 	for i := 1; i < len(lines); i++ {
 		lines[i] = strings.TrimLeft(lines[i], " ")
 	}
-	return lines
+	return render.Carry(lines)
 }

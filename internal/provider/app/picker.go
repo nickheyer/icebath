@@ -325,7 +325,6 @@ func (p *picker) open() tea.Cmd {
 		Shared:  []string{pickerContext},
 		Primary: "hub.use",
 		Pick:    true,
-		Bar:     true,
 		Intro: func() []string {
 			if lack := p.lack(); lack != "" {
 				return append(slices.Clone(p.ask.Intro), lack)

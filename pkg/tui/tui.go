@@ -217,7 +217,7 @@ func place(group string) int {
 type Options struct {
 	Style string
 	Keys  map[string][]string
-	// Frame rate readout in the corner, and the log of the frames slower than the floor to the file
+	// FrameRate shows the frame rate readout on the bar, and FrameLog logs frames slower than FrameLogFloor to FrameLogFile
 	FrameRate, FrameLog bool
 	FrameLogFloor       time.Duration
 	FrameLogFile        string

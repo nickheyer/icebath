@@ -33,7 +33,6 @@
   other: "找到 %s 項"
 "Nothing here yet.": "這裡還沒有內容。"
 "Nothing matches “%s”.": "沒有與「%s」相符的內容。"
-"%s clears the search.": "按 %s 清除搜尋。"
 "back": "返回"
 "close": "關閉"
 "cancel": "取消"
@@ -44,7 +43,6 @@
 "copy": "複製"
 "Next": "下一步"
 "choose": "選擇"
-"Nothing here starts with that.": "這裡沒有以此開頭的內容。"
 "+%s more ⟨plural⟩ +%s more":
   other: "+還有 %s 項"
 "Reading the folder...": "正在讀取資料夾..."
@@ -55,7 +53,6 @@
 "Remove %s?": "移除 %s？"
 "Remove": "移除"
 "searching for \"%s\"...": "正在搜尋「%s」..."
-"%d-%d of %d": "%d-%d／%d"
 "playing, %s of %s": "播放中，%s／%s"
 "%s of %s": "%s／%s"
 "Nothing happened yet.": "還沒有發生任何事。"

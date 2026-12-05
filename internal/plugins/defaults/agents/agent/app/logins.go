@@ -2,7 +2,6 @@ package app
 
 import (
 	"cmp"
-	"fmt"
 	"strconv"
 	"strings"
 
@@ -15,6 +14,8 @@ import (
 	agentv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/agent/v1"
 	"github.com/nickheyer/icebath/v2/pkg/tui"
 	"github.com/nickheyer/icebath/v2/pkg/ui/render"
+	"github.com/nickheyer/icebath/v2/pkg/ui/space"
+	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
@@ -105,40 +106,22 @@ func (q *limitSheet) pick() tea.Cmd {
 	return q.acts[q.row].run()
 }
 
-// Lines of the question at the width: what happened, then each choice with what it does
+// Lines of the question at the width: what happened, then each choice with what it does, then the choice that runs or why the last one did
+// not go through, each block a row apart from the next, its text at space.Lead and the cursor in the mark column
 func (q *limitSheet) lines(w int) []string {
 	look := q.chat.kit.Env.Theme
-	wrap := func(text string, indent int) []string {
-		return strings.Split(render.Wrap(text, max(w-indent, 8)), "\n")
+	paint := func(tint func(string, theme.Theme) string) func(string) string {
+		return func(text string) string { return tint(text, look) }
 	}
-	var lines []string
-	for _, line := range wrap(q.intro, 1) {
-		lines = append(lines, " "+render.Warm(line, look))
-	}
-	lines = append(lines, "")
+	lines := append(atLead("", q.intro, w, paint(render.Warm)), make([]string, space.Gap)...)
 	for r, act := range q.acts {
-		cursor := "  "
-		if r == q.row {
-			cursor = look.Glyphs.Forward + " "
-		}
-		for n, line := range wrap(fmt.Sprintf("%d  %s · %s", r+1, act.label, act.does), 7) {
-			if n > 0 {
-				line = "   " + line
-			}
-			if r == q.row {
-				line = render.Warm(line, look)
-			}
-			lines = append(lines, " "+cursor+line)
-		}
+		lines = append(lines, choiceRows(r+1, len(q.acts), act.label+" · "+act.does, r == q.row, w, look)...)
 	}
 	if q.running {
-		lines = append(lines, "", " "+render.Dim("Working on it...", look))
+		lines = append(append(lines, make([]string, space.Gap)...), atLead("", "Working on it...", w, paint(render.Dim))...)
 	}
 	if q.note != "" {
-		lines = append(lines, "")
-		for _, line := range wrap(q.note, 1) {
-			lines = append(lines, " "+render.Bad(line, look))
-		}
+		lines = append(append(lines, make([]string, space.Gap)...), atLead("", q.note, w, paint(render.Bad))...)
 	}
 	return lines
 }

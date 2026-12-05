@@ -56,28 +56,19 @@ func (c *chat) queueDock(w, limit int) []string {
 		return nil
 	}
 	t := c.kit.Env.Theme
-	cols := max(w-2, 8)
-	head := strs.Count(len(waiting), "message") + " waiting · /queue changes them"
+	cool := func(text string) string { return render.Cool(text, t) }
+	head := strs.Count(len(waiting), "message") + " waiting"
 	if held := c.log.queued.GetHeld(); held != "" && holds(waiting) {
-		head = strs.Count(len(waiting), "message") + " waiting, held because " + held + " · your next message or /queue send sends them"
+		head += ", held because " + held
 	}
-	rows := []string{"  " + render.Truncate(render.Cool(t.Glyphs.Down+" "+head, t), cols, t)}
-	room := min(limit-1, queueDockRows)
-	shown := 0
-	switch {
-	case len(waiting) <= room:
-		shown = len(waiting)
-	case room >= 2:
-		shown = room - 1
+	rows := atLead(cool(t.Glyphs.Down), head, w, cool)
+	items := make([][]string, len(waiting))
+	for i, p := range waiting {
+		items[i] = atLead("", render.Dim(fmt.Sprintf("%d. %s", i+1, strs.Line(p.GetText())), t)+cool(" · "+whereIs(p)), w, nil)
 	}
-	for i, p := range waiting[:shown] {
-		line := fmt.Sprintf("  %d. %s", i+1, strs.Line(p.GetText()))
-		rows = append(rows, "  "+render.Truncate(render.Dim(line, t)+render.Cool(" · "+whereIs(p), t), cols, t))
-	}
-	if more := len(waiting) - shown; shown > 0 && more > 0 {
-		rows = append(rows, "  "+render.Dim(fmt.Sprintf("  and %d more", more), t))
-	}
-	return rows
+	return docked(rows, items, len(rows)+min(limit-len(rows), queueDockRows), func(more int) []string {
+		return atLead("", fmt.Sprintf("and %d more", more), w, func(text string) string { return render.Dim(text, t) })
+	})
 }
 
 // Whether a hold keeps any of the messages out of line

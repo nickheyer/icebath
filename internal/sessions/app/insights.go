@@ -321,7 +321,7 @@ func (p *insightsPage) body(found *sessionsv1.InsightsResponse, w int, t theme.T
 	lines = append(lines, "", render.Group("Day of the week", t))
 	lines = append(lines, weekdays(found.GetWeekdays(), t)...)
 	if found.GetStreak() > 1 {
-		lines = append(lines, render.Dim("  The best streak was "+strs.Count(int(found.GetStreak()), "day")+" in a row.", t))
+		lines = append(lines, render.Dim("The best streak was "+strs.Count(int(found.GetStreak()), "day")+" in a row.", t))
 	}
 	lines = append(lines, modelTable(found.GetModels(), w, t)...)
 	places := make([]*sessionsv1.Tally, len(found.GetSources()))
@@ -341,7 +341,7 @@ func (p *insightsPage) body(found *sessionsv1.InsightsResponse, w int, t theme.T
 		folders[i] = &sessionsv1.Tally{Name: fsx.Tilde(folder.GetName()), Count: folder.GetCount(), Tokens: folder.GetTokens(), Cost: folder.GetCost()}
 	}
 	lines = append(lines, tallied("Folders", folders, "Folder", true, w, t)...)
-	return append(lines, notableLines(found.GetNotable(), t)...)
+	return append(lines, notableLines(found.GetNotable(), w, t)...)
 }
 
 // What the sessions cost: the estimate of the calls that could be priced, what the providers billed, the calls left out for want of a
@@ -402,10 +402,10 @@ func modelTable(models []*sessionsv1.ModelInsight, w int, t theme.Theme) []strin
 	}
 	lines := append([]string{"", render.Group("Models", t)}, strings.Split(render.Table(columns, rows, w, t), "\n")...)
 	if rest := len(models) - insightRows; rest > 0 {
-		lines = append(lines, render.Dim("  And "+strs.Number(float64(rest))+" more.", t))
+		lines = append(lines, render.Dim("And "+strs.Number(float64(rest))+" more.", t))
 	}
 	if part {
-		lines = append(lines, render.Dim("  * Some calls to this model had no known price, so they are not in the cost.", t))
+		lines = append(lines, render.Dim("* Some calls to this model had no known price, so they are not in the cost.", t))
 	}
 	return lines
 }
@@ -426,9 +426,9 @@ func skillLines(skills *sessionsv1.SkillsInsight, w int, t theme.Theme) []string
 		lines = append(lines, "", render.Group("Skills", t))
 		lines = append(lines, strings.Split(render.Table(columns, rows, w, t), "\n")...)
 		if rest := len(used) - insightRows; rest > 0 {
-			lines = append(lines, render.Dim("  And "+strs.Number(float64(rest))+" more.", t))
+			lines = append(lines, render.Dim("And "+strs.Number(float64(rest))+" more.", t))
 		}
-		said := fmt.Sprintf("  %s and %s of %s.", strs.Count(int(skills.GetLoads()), "load"), strs.Count(int(skills.GetEdits()), "change"),
+		said := fmt.Sprintf("%s and %s of %s.", strs.Count(int(skills.GetLoads()), "load"), strs.Count(int(skills.GetEdits()), "change"),
 			strs.Count(len(used), "skill"))
 		if step := skills.GetStep(); step > 1 {
 			said += " Each trend mark is " + strs.Count(int(step), "day") + "."
@@ -445,20 +445,20 @@ func skillLines(skills *sessionsv1.SkillsInsight, w int, t theme.Theme) []string
 		if at := skill.GetLast(); at != nil {
 			last = "last used " + render.When(at.AsTime()) + ", " + strs.Count(int(skill.GetUses()), "use") + " in all"
 		}
-		lines = append(lines, "  "+skill.GetName()+render.Dim("  "+last, t))
+		lines = append(lines, skill.GetName()+render.Dim("  "+last, t))
 	}
 	if rest := len(unused) - insightRows; rest > 0 {
-		lines = append(lines, render.Dim("  And "+strs.Number(float64(rest))+" more, of "+strs.Count(int(skills.GetKnown()), "skill")+" in all.", t))
+		lines = append(lines, render.Dim("And "+strs.Number(float64(rest))+" more, of "+strs.Count(int(skills.GetKnown()), "skill")+" in all.", t))
 	}
 	return lines
 }
 
-// The sessions that stood out: the longest, and those with the most messages, tokens and tool calls
-func notableLines(notable []*sessionsv1.NotableSession, t theme.Theme) []string {
+// The sessions that stood out, laid out as a table: the longest, and those with the most messages, tokens and tool calls
+func notableLines(notable []*sessionsv1.NotableSession, w int, t theme.Theme) []string {
 	if len(notable) == 0 {
 		return nil
 	}
-	lines := []string{"", render.Group("Sessions that stood out", t)}
+	var rows [][]string
 	for _, n := range notable {
 		session := n.GetSession()
 		label, value := "", ""
@@ -474,10 +474,13 @@ func notableLines(notable []*sessionsv1.NotableSession, t theme.Theme) []string 
 		default:
 			continue
 		}
-		lines = append(lines, fmt.Sprintf("  %-16s %-14s %s", label, value, render.Dim(cmp.Or(session.GetTitle(), session.GetId())+", "+
-			render.When(session.GetCreated().AsTime()), t)))
+		rows = append(rows, []string{label, value, render.Dim(cmp.Or(session.GetTitle(), session.GetId())+", "+render.When(session.GetCreated().AsTime()), t)})
 	}
-	return lines
+	if len(rows) == 0 {
+		return nil
+	}
+	columns := []render.Column{{}, {}, {Flex: 1}}
+	return append([]string{"", render.Group("Sessions that stood out", t)}, strings.Split(render.Table(columns, rows, w, t), "\n")...)
 }
 
 // Asks where to save the insights read, then saves them: as JSON as the service answered for a file ending in .json, otherwise as the page
@@ -531,7 +534,7 @@ func perDay(days []*sessionsv1.Tally, w int, t theme.Theme) []string {
 	if len(days) == 0 {
 		return nil
 	}
-	room := max(w-2, 1)
+	room := max(w, 1)
 	if len(days) > room {
 		days = days[len(days)-room:]
 	}
@@ -541,7 +544,7 @@ func perDay(days []*sessionsv1.Tally, w int, t theme.Theme) []string {
 	}
 	first, last := shortDay(days[0].GetName()), shortDay(days[len(days)-1].GetName())
 	gap := max(len(days)-len(first)-len(last), 1)
-	return []string{"  " + render.Cool(render.Spark(counts, t), t), render.Dim("  "+first+strings.Repeat(" ", gap)+last, t)}
+	return []string{render.Cool(render.Spark(counts, t), t), render.Dim(first+strings.Repeat(" ", gap)+last, t)}
 }
 
 // A date of the insights as a user reads it, such as Jul 5
@@ -561,7 +564,7 @@ func hours(counts []int64, t theme.Theme) []string {
 	for hour := 0; hour < 24; hour += 6 {
 		marks.WriteString(fmt.Sprintf("%-6s", fmt.Sprintf("%02d", hour)))
 	}
-	return []string{"  " + render.Cool(render.Spark(counts, t), t), render.Dim("  "+strings.TrimRight(marks.String(), " "), t)}
+	return []string{render.Cool(render.Spark(counts, t), t), render.Dim(strings.TrimRight(marks.String(), " "), t)}
 }
 
 // The sessions started on each day of the week as a bar each, Monday first
@@ -577,7 +580,7 @@ func weekdays(counts []int64, t theme.Theme) []string {
 	for i := range 7 {
 		day := (i + 1) % 7
 		n := counts[day]
-		out = append(out, fmt.Sprintf("  %s  %s %s", time.Weekday(day).String()[:3], render.Cool(render.ShareBar(n, top, insightBar, t), t),
+		out = append(out, fmt.Sprintf("%s  %s %s", time.Weekday(day).String()[:3], render.Cool(render.ShareBar(n, top, insightBar, t), t),
 			render.Dim(strs.Number(float64(n)), t)))
 	}
 	return out
@@ -610,7 +613,7 @@ func tallied(heading string, tallies []*sessionsv1.Tally, name string, sessions 
 	}
 	lines := append([]string{"", render.Group(heading, t)}, strings.Split(render.Table(columns, rows, w, t), "\n")...)
 	if rest := len(tallies) - insightRows; rest > 0 {
-		lines = append(lines, render.Dim("  And "+strs.Number(float64(rest))+" more.", t))
+		lines = append(lines, render.Dim("And "+strs.Number(float64(rest))+" more.", t))
 	}
 	return lines
 }

@@ -48,7 +48,6 @@
   other: "%s نتيجة"
 "Nothing here yet.": "لا شيء هنا بعد."
 "Nothing matches “%s”.": "لا شيء يطابق «%s»."
-"%s clears the search.": "%s يمسح البحث."
 "back": "رجوع"
 "close": "إغلاق"
 "cancel": "إلغاء"
@@ -59,7 +58,6 @@
 "copy": "نسخ"
 "Next": "التالي"
 "choose": "اختيار"
-"Nothing here starts with that.": "لا شيء هنا يبدأ بهذا."
 "+%s more ⟨plural⟩ +%s more":
   zero: "+%s أخرى"
   one: "+%s أخرى"
@@ -75,7 +73,6 @@
 "Remove %s?": "هل تريد إزالة %s؟"
 "Remove": "إزالة"
 "searching for \"%s\"...": "جارٍ البحث عن \"%s\"..."
-"%d-%d of %d": "%d-%d من %d"
 "playing, %s of %s": "قيد التشغيل، %s من %s"
 "%s of %s": "%s من %s"
 "Nothing happened yet.": "لم يحدث شيء بعد."

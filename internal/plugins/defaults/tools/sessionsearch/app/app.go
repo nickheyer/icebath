@@ -9,6 +9,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/charmbracelet/x/ansi"
+
 	sessionsearchtools "github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/sessionsearch/tools"
 	sessionsapp "github.com/nickheyer/icebath/v2/internal/sessions/app"
 	toolsapp "github.com/nickheyer/icebath/v2/internal/tools/app"
@@ -191,11 +193,17 @@ func transcript(r answer, look theme.Theme) *toolsapp.Shown {
 	if r.Cut && r.Count > len(r.Messages) {
 		gap = sessionsearchtools.ReadHead
 	}
+	// Who wrote each message takes the width of the widest writer and a column of space, so every message starts on one column
+	label := func(m message) string { return cmp.Or(roles[m.Role], strs.Capital(m.Role)) }
+	widest := 0
+	for _, m := range r.Messages {
+		widest = max(widest, ansi.StringWidth(label(m)))
+	}
 	for i, m := range r.Messages {
 		if i == gap {
 			shown.Rows = append(shown.Rows, render.Dim(strs.Count(r.Count-len(r.Messages), "more message")+" between", look))
 		}
-		who := fmt.Sprintf("%-6s", cmp.Or(roles[m.Role], strs.Capital(m.Role)))
+		who := label(m) + strings.Repeat(" ", widest-ansi.StringWidth(label(m))+1)
 		text := strs.Line(m.Content)
 		if text == "" && len(m.Calls) > 0 {
 			text = render.Dim("Used "+strs.Count(len(m.Calls), "tool"), look)

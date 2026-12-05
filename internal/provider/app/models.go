@@ -202,7 +202,6 @@ func (p *providers) models(name string) tea.Cmd {
 		Context: cards.HubContext,
 		Primary: "hub.use",
 		Pick:    true,
-		Bar:     true,
 		Intro: func() []string {
 			return []string{"The models of " + current().GetDisplayName() + " that the model list offers. While none is ticked, it offers them all."}
 		},

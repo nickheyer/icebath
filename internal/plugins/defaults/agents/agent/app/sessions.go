@@ -150,7 +150,6 @@ func (b *browser) open(filter string) tea.Cmd {
 		Shared:  []string{sessionsContext},
 		Primary: "hub.use",
 		Pick:    true,
-		Bar:     true,
 		Columns: sessionColumns,
 		Yield:   []int{3, 4},
 		// Made again only once the sessions were read again, what the server runs changed, a window opened or closed here, the look changed
@@ -901,7 +900,6 @@ func showDeeds(kit *tui.Kit, hub *cards.Hub, title string, deeds []deed) tea.Cmd
 		Context: cards.HubContext,
 		Primary: "hub.use",
 		Pick:    true,
-		Bar:     len(deeds) > 8,
 		Columns: []render.Column{{}, {Right: true}},
 		Rows: func() [][]string {
 			rows := make([][]string, len(deeds))

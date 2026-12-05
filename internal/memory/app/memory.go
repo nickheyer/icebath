@@ -878,5 +878,6 @@ func changeLines(change *memoryv1.Change, t theme.Theme) []string {
 	case change.GetAfter() == "":
 		return quoted("Removes  ", change.GetBefore())
 	}
-	return append(quoted("Now  ", change.GetBefore()), quoted("Then  ", change.GetAfter())...)
+	// Both labels take the width of the wider one, so the two texts start on one column
+	return append(quoted("Now   ", change.GetBefore()), quoted("Then  ", change.GetAfter())...)
 }

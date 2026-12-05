@@ -227,7 +227,6 @@ func (s *settings) pick(setting *configv1.Setting, options []*configv1.Option, h
 		Context: cards.HubContext,
 		Primary: "hub.use",
 		Pick:    true,
-		Bar:     len(options) > 8,
 		Columns: []render.Column{{}, {Flex: 1, Whole: true}},
 		Rows: func() [][]string {
 			now := held()

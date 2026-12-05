@@ -111,7 +111,7 @@ func keysCommand(kit *tui.Kit, settings configv1connect.ConfigServiceClient, arg
 						refused = append(refused, strs.Capital(strings.TrimSuffix(refusal(err), "."))+".")
 					}
 				}
-				told := "Read your keys again. " + strs.Count(len(saved), "key") + " differ from their defaults."
+				told := "Reloaded your shortcuts, with " + strs.Count(len(saved), "key") + " changed from the defaults."
 				if len(refused) > 0 {
 					return kit.WM.Toast(told+" Left on their defaults: "+strings.Join(refused, " "), wm.Warn, wm.DefaultToastTTL)
 				}
@@ -121,7 +121,7 @@ func keysCommand(kit *tui.Kit, settings configv1connect.ConfigServiceClient, arg
 	case len(words) == 2 && words[0] == "option" && (words[1] == "on" || words[1] == "off"):
 		return keep(kit, settings, appconfig.Option, strconv.FormatBool(words[1] == "on"))
 	case len(words) > 0 && words[0] == "option":
-		return kit.WM.Toast("/keys option takes on or off.", wm.Warn, wm.DefaultToastTTL)
+		return kit.WM.Toast("Usage: /keys option on|off", wm.Warn, wm.DefaultToastTTL)
 	}
 	return kit.Open(generalScreen, strings.TrimSpace(atKeys+" "+argument))
 }
@@ -143,16 +143,12 @@ func (b *bindings) push(target string) tea.Cmd {
 		Context: cards.HubContext,
 		Primary: "hub.use",
 		Pick:    true,
-		Bar:     true,
-		Intro: func() []string {
-			return []string{"Shortcuts grouped by context. Press Enter to change a shortcut."}
-		},
 		Columns: []render.Column{{}, {}, {Flex: 1, Whole: true}},
 		Rows:    b.table,
 		Group:   func(i int) string { return b.groups[i] },
 		Words:   func(i int) string { return b.words[i] },
 		Detail:  b.detail,
-		Empty:   func() string { return "There are no keys to show." },
+		Empty:   func() string { return "No shortcuts yet." },
 		Hints: func(_ *cards.List, i int) []wm.Hint {
 			if i < 0 || i >= len(b.rows) {
 				return nil
@@ -180,8 +176,8 @@ func (b *bindings) push(target string) tea.Cmd {
 				if len(bound.Keys(action.ID)) == 0 {
 					return nil
 				}
-				l.Confirm(cards.Question{Text: "Clear the keys of " + b.title(action) + "? This action will have no shortcut.", Verb: "Clear"}, func() tea.Cmd {
-					return b.set(action, nil, b.title(action)+" has no key now.")
+				l.Confirm(cards.Question{Text: "Clear the shortcuts for " + b.title(action) + "? This action will have no shortcut.", Verb: "Clear"}, func() tea.Cmd {
+					return b.set(action, nil, b.title(action)+" has no shortcut now.")
 				})
 				return nil
 			},
@@ -279,7 +275,7 @@ func (b *bindings) defaults(action keys.Action) string {
 	for i, chord := range action.Default {
 		shown[i] = spelled(b.kit.Env.Keys, action, chord)
 	}
-	return "It runs on " + strs.And(shown) + " again."
+	return "Its shortcut goes back to " + strs.And(shown) + "."
 }
 
 // Actions in the order the screen lists them: those that work everywhere first, the palette, the leader and the screens leading, then every
@@ -345,7 +341,7 @@ func (b *bindings) record(action keys.Action, kept []string, refused string) tea
 		pressed := spelled(b.kit.Env.Keys, action, chord)
 		holder := b.kit.Env.Keys.Holder(action.ID, chord)
 		if holder == "" {
-			return b.set(action, append(slices.Clone(kept), chord), b.title(action)+" now runs on "+pressed+".")
+			return b.set(action, append(slices.Clone(kept), chord), pressed+" now runs "+b.title(action)+".")
 		}
 		other, _ := b.kit.Env.Keys.Action(holder)
 		b.list.Confirm(cards.Question{Text: pressed + " runs " + b.title(other) + " now. Move it to " + b.title(action) + "?", Verb: "Move"}, func() tea.Cmd {
@@ -353,7 +349,7 @@ func (b *bindings) record(action keys.Action, kept []string, refused string) tea
 			if err := b.kit.Env.Keys.Set(holder, rest); err != nil {
 				return b.hub.Fail("The key could not be moved. " + strs.Capital(strings.TrimSuffix(refusal(err), ".")) + ".")
 			}
-			return b.set(action, append(slices.Clone(kept), chord), pressed+" now runs "+b.title(action)+" in place of "+b.title(other)+".")
+			return b.set(action, append(slices.Clone(kept), chord), pressed+" now runs "+b.title(action)+" instead of "+b.title(other)+".")
 		})
 		return nil
 	})

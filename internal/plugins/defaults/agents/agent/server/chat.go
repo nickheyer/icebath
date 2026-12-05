@@ -134,7 +134,7 @@ func (a *Agent) SetModel(ctx context.Context, id, name, model string, clear bool
 	if err := a.keepOwn(ctx, r, map[string]any{agentconfig.Provider: nil, agentconfig.Model: nil, agentconfig.ModelOnce: nil}); err != nil {
 		return "", err
 	}
-	return "Model is back to " + a.modelWords(r) + " in this session, as in new sessions.", nil
+	return "Model is back to " + a.modelWords(r), nil
 }
 
 // Settings that hold the session to the model, of the provider named or of the one in effect for the session itself, a shortcut running
@@ -217,10 +217,10 @@ func efforts() string {
 	return strs.Or(provider.Efforts)
 }
 
-// Reasoning effort in words, as the settings name it. The model's default for none
+// Reasoning effort in words, as the settings name it
 func effortWords(effort string) string {
 	if effort == "" {
-		return "The model's default"
+		return "default"
 	}
 	for _, option := range provider.LadderOptions() {
 		if option.Value == effort {

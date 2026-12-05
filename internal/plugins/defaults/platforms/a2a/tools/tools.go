@@ -85,7 +85,7 @@ func allowed(ctx context.Context, call *tools.Call, peer a2a.Peer, doing string)
 		where = parsed.Scheme + "://" + parsed.Host
 	}
 	if call.Env == nil || call.Env.Approve == nil {
-		return fmt.Errorf("Error: %s is none of the %s, and nobody is there to allow reaching it.", peer.URL, whereNamed)
+		return fmt.Errorf("Error: %s is not one of the %s, and nobody is there to allow reaching it.", peer.URL, whereNamed)
 	}
 	if err := call.Env.Approve(ctx, fmt.Sprintf("The agent wants to %s %s, an agent your settings do not name.", doing, peer.URL), "a2a:"+where); err != nil {
 		return fmt.Errorf("Error: the user did not allow reaching %s. Do not retry without their direction.", peer.URL)
@@ -112,7 +112,7 @@ func discover(ctx context.Context, call *tools.Call) string {
 		if status, answered := errors.AsType[*a2a.Status](err); answered {
 			return fmt.Sprintf("Error: discovery failed: HTTP %d from %s.", status.Code, peer.Shown())
 		}
-		return fmt.Sprintf("Error: could not reach %s — %s.", peer.Shown(), err)
+		return fmt.Sprintf("Error: could not reach %s: %s.", peer.Shown(), err)
 	}
 	can, _ := card["capabilities"].(map[string]any)
 	skills, _ := card["skills"].([]any)
@@ -164,7 +164,7 @@ func failure(agent string, err error) string {
 	if refused, answered := errors.AsType[*a2a.Refused](err); answered {
 		return refused.Said
 	}
-	return fmt.Sprintf("Error: call to %q failed — %s.", agent, err)
+	return fmt.Sprintf("Error: call to %q failed: %s.", agent, err)
 }
 
 // Sends one agent a task and gives its answer, under a line that names the talk to go on in

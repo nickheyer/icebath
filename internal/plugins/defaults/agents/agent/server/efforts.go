@@ -98,7 +98,7 @@ func (a *Agent) effortSaid(r *run) string {
 	case effortProfile:
 		return "from the profile's Reasoning effort setting"
 	}
-	return "the model's default"
+	return "default"
 }
 
 // Effort Reasoning by model gives the model the session runs on, empty for none

@@ -18,6 +18,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/terminal/v1/terminalv1connect"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 	"github.com/nickheyer/icebath/v2/pkg/ui/render"
+	"github.com/nickheyer/icebath/v2/pkg/ui/space"
 	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
 )
 
@@ -156,39 +157,42 @@ func (p *processes) draw(rows []row, width, limit int, t theme.Theme, folded boo
 	if over := len(rows) - live; over > 0 {
 		counts = append(counts, strconv.Itoa(over)+" ended")
 	}
-	cols := max(width-2, 8)
-	head := func(text string) string {
-		return "  " + lipgloss.NewStyle().Foreground(t.Accent).Bold(true).Render(render.Truncate(text, cols, t))
+	// Each row has its mark in the mark column and its words at space.Lead, as every row above a session's prompt does
+	cols := max(width-space.Lead, 8)
+	accent := lipgloss.NewStyle().Foreground(t.Accent).Bold(true)
+	head := func(mark, text string) string {
+		return accent.Render(mark) + strings.Repeat(" ", max(space.Lead-ansi.StringWidth(mark), 1)) + accent.Render(render.Truncate(text, cols, t))
 	}
 	if folded {
-		summary := "▸ Background processes: " + strings.Join(counts, ", ")
+		summary := "Background processes: " + strings.Join(counts, ", ")
 		if room := cols - ansi.StringWidth(summary) - 3; room >= 12 {
 			summary += " · " + render.Truncate(strs.Line(rows[0].command), room, t)
 		}
-		return []string{head(summary)}
+		return []string{head("▸", summary)}
 	}
 	shown := rows
 	if limit > 0 && len(rows) > limit {
 		shown = rows[:limit]
 	}
-	text := "▾ Background processes: " + strings.Join(counts, ", ")
+	text := "Background processes: " + strings.Join(counts, ", ")
 	if hidden := len(rows) - len(shown); hidden > 0 {
 		text += ", " + strconv.Itoa(hidden) + " more"
 	}
-	out := []string{head(text)}
+	out := []string{head("▾", text)}
 	for _, r := range shown {
-		out = append(out, "  "+line(r, cols, t))
+		out = append(out, line(r, cols, t))
 	}
 	return out
 }
 
-// One process as its glyph, command and activity
-func line(r row, width int, t theme.Theme) string {
+// One process as its glyph in the mark column, then its command and activity at space.Lead in the columns given
+func line(r row, cols int, t theme.Theme) string {
 	glyph, tone := glyph(r.status, t)
 	activity := r.activity()
-	command := render.Truncate(strs.Line(r.command), max(8, width-ansi.StringWidth(activity)-6), t)
+	command := render.Truncate(strs.Line(r.command), max(8, cols-ansi.StringWidth(activity)-3), t)
 	ink := func(text string, c color.Color) string { return lipgloss.NewStyle().Foreground(c).Render(text) }
-	return render.Truncate(ink(glyph+" ", tone)+ink(command, t.Text)+ink(" · "+activity, t.TextDim), width, t)
+	return ink(glyph, tone) + strings.Repeat(" ", max(space.Lead-ansi.StringWidth(glyph), 1)) +
+		render.Truncate(ink(command, t.Text)+ink(" · "+activity, t.TextDim), cols, t)
 }
 
 // Glyph and color of a process's status

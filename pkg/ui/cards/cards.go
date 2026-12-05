@@ -1,4 +1,4 @@
-// Window manager cards sharing one environment of theme, keys and settings
+// Package cards has the window manager's cards, which share one environment for the theme, the keys and the settings.
 package cards
 
 import (
@@ -15,24 +15,25 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/gfx"
 	"github.com/nickheyer/icebath/v2/pkg/ui/keys"
 	"github.com/nickheyer/icebath/v2/pkg/ui/render"
+	"github.com/nickheyer/icebath/v2/pkg/ui/space"
 	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
 )
 
-// Rows of scrollback a terminal window keeps when no setting names a count
+// DefaultScrollback is the number of scrollback rows a terminal window keeps when no setting gives a count.
 const DefaultScrollback = 10000
 
-// Changes of what cards show counted so far: a card drawn again reads what it shows from its spec again only once the count moved since
-// it last read it, so a frame that only moves a spinner or draws a card again beside another reads and measures nothing
+// news counts the changes to the cards' content so far. A card drawn again reads its spec again only when the count moved since its last
+// read, so a frame that only moves a spinner, or that draws a card again beside another card, reads and measures nothing.
 var news atomic.Uint64
 
-// Counts a change of what cards show, so each card reads what it shows again the next time it is drawn. The cards count every message they
-// take but their own cursor and scroll moving. A card of another package calls it when it changes, on a message no card of this package
-// takes, something the cards show
+// Stir counts a change to the cards' content, so each card reads its content again the next time it is drawn. The cards count every message
+// they take except their own cursor and scroll moves. Another package calls it when it changes the cards' content on a message that no card
+// in this package takes.
 func Stir() { news.Add(1) }
 
-// What a theme paints with, comparable, so a card that keeps what it drew knows to draw it again once the theme changed: its name and the
-// serial a style handed in again under that name takes, its colors, its border and its set of marks, known by the spinner frames each set
-// comes with
+// look is what a theme paints with, in a comparable form, so a card that keeps its drawing knows to draw again after the theme changed. It
+// has the theme's name and serial, which changes when a style is loaded again under the same name, its colors, its border and its glyph
+// set, known by the set's spinner frames.
 type look struct {
 	id     theme.ID
 	plain  bool
@@ -41,7 +42,7 @@ type look struct {
 	marks  *string
 }
 
-// Look of the theme, to compare with the look something was drawn in
+// lookOf returns the theme's look, to compare with an earlier drawing's look.
 func lookOf(t theme.Theme) look {
 	l := look{id: t.ID(), plain: t.Plain, border: t.Border,
 		colors: [12]color.Color{t.Bg, t.Surface, t.Text, t.TextDim, t.Steel, t.SteelBright, t.Ghost, t.Accent, t.Ice, t.Pulse, t.Alive, t.Alarm}}
@@ -51,49 +52,50 @@ func lookOf(t theme.Theme) look {
 	return l
 }
 
-// Names of the settings the cards read from the environment
+// Setting names that the cards read from the environment
 const (
-	// Command line of the program a terminal window starts, the shell of the system when empty
+	// TerminalShell is the command line that a terminal window starts. Empty means the system shell.
 	TerminalShell = "terminal_shell"
-	// Rows of scrollback a terminal window keeps
+	// TerminalScrollback is the number of scrollback rows a terminal window keeps.
 	TerminalScrollback = "terminal_scrollback"
-	// Whether the message put aside last comes back into the prompt once the next line is sent, true or false
+	// StashReturn says whether the last stashed message returns to the prompt after the next line is sent, true or false.
 	StashReturn = "prompt_stash_return"
-	// Lines and characters from which a paste folds into a chip of the prompt, as whole numbers, 0 never folding by it
+	// FoldLines and FoldCharacters are the line and character counts at which a paste folds into a prompt chip, as whole numbers. Zero
+	// turns that limit off.
 	FoldLines      = "prompt_fold_lines"
 	FoldCharacters = "prompt_fold_characters"
 )
 
-// Live state every card may read, nil members standing for parts the app did not build
+// Env is the live state that every card can read. A nil member is a part that the app did not build.
 type Env struct {
 	Theme theme.Theme
 	Keys  *keys.Map
-	// Lifetime of the app
+	// Ctx lives as long as the app
 	Ctx context.Context
-	// Setting values as the app holds them keyed by name, empty while unset
+	// Settings returns the app's setting values by name, empty while unset
 	Settings func() map[string]string
-	// Directory the active session works in, Root while unset
+	// WorkDir returns the active session's working folder, Root while unset
 	WorkDir func() string
-	// Directory exports and the shell fallback use
+	// ProjectDir is the folder that exports and the shell fallback use
 	ProjectDir string
-	// Project root the sessions of this instance belong to
+	// Root is the project root for this instance's sessions
 	Root string
-	// Version of the program, handed to the shells of terminal windows
+	// Version is the program's version, passed to terminal window shells
 	Version string
-	// Styles this app draws with: those of the kit and the ones the profile and its extensions bring, kept for this app alone
+	// Styles has this app's styles: the kit's styles and the styles from the profile and its extensions, kept for this app only
 	Styles *theme.Set
-	// Variables the shells of terminal windows run with over this process's own as KEY=value, such as the folder and profile the window runs
-	// on as it starts the shell, so an icebath started in one works on the same profile. nil for none
+	// ShellEnv returns extra KEY=value variables for terminal window shells, on top of this process's variables, such as the window's folder
+	// and profile when the shell starts, so an icebath started in that shell works on the same profile. It is nil when there are none.
 	ShellEnv func() []string
-	// Terminal graphics as probed, what the terminal draws and how big its cells are, and the one picture element every card draws a
-	// picture with (gfx.Picture)
+	// Graphics is the probed terminal graphics: what the terminal draws, its cell size, and the shared picture element that every card
+	// draws pictures with (gfx.Picture)
 	Graphics *gfx.Terminal
-	// Hands a message to the program from outside its update loop
+	// Send passes a message to the program from outside its update loop
 	Send func(tea.Msg)
 }
 
-// Program a terminal window starts: the command line the settings name, otherwise the shell of the system, which is looked for on the disk
-// the first time it is asked for
+// Shell returns the program that a terminal window starts: the command line in the settings, otherwise the system shell, which is found on
+// the disk the first time it is needed.
 func (e *Env) Shell() term.Command {
 	if own, named := e.OwnShell(); named {
 		return own
@@ -101,8 +103,8 @@ func (e *Env) Shell() term.Command {
 	return term.DefaultShell()
 }
 
-// Command line the settings name for a terminal window to start, false when they name none that can be read as one: nothing is read
-// from the disk for it, so a card asks it on the UI loop and looks for the shell of the system elsewhere
+// OwnShell returns the command line in the settings for a terminal window to start, and false when the settings have no readable command
+// line. It reads nothing from the disk, so a card calls it on the UI loop and finds the system shell elsewhere.
 func (e *Env) OwnShell() (term.Command, bool) {
 	if e.Settings == nil {
 		return term.Command{}, false
@@ -118,7 +120,7 @@ func (e *Env) OwnShell() (term.Command, bool) {
 	return term.Command{Path: words[0], Args: words[1:]}, true
 }
 
-// Runs a command from a step that can hand none back, its message sent to the program
+// run runs a command from a step that cannot return one, and sends the command's message to the program.
 func (e *Env) run(cmd tea.Cmd) {
 	if cmd == nil || e.Send == nil {
 		return
@@ -133,23 +135,15 @@ func (e *Env) run(cmd tea.Cmd) {
 // key returns the keys that fire the action, spelled for a legend.
 func (e *Env) key(id string) string { return e.Keys.Reach(id) }
 
-// Text led by the first key of the action, the text alone while the action is unbound
-func (e *Env) keyed(id, text string) string {
-	if k := e.key(id); k != "" {
-		return k + " " + text
-	}
-	return text
-}
-
-// Image file attached to a message
+// Attachment is an image file attached to a message.
 type Attachment struct {
 	Path      string
 	MediaType string
 	Data      []byte
 }
 
-// Input a session composer sends to its agent: the text with every chip of a paste expanded, and as typed with its chips where it held
-// any, empty when the text is as typed
+// SubmitMsg is the input that a session composer sends to its agent. Text has every paste chip expanded. Shown is the text as typed, with
+// its chips, and it is empty when the text had no chips.
 type SubmitMsg struct {
 	Session     string
 	Text        string
@@ -157,26 +151,26 @@ type SubmitMsg struct {
 	Attachments []Attachment
 }
 
-// Slash command a session composer parsed
+// CommandMsg is a slash command that a session composer parsed.
 type CommandMsg struct {
 	Session string
 	Name    string
 	Args    string
 }
 
-// Setting the app applied, sent to every card so those showing it follow
+// SettingChangedMsg is a setting that the app applied, sent to every card so the cards showing it follow.
 type SettingChangedMsg struct {
 	Key   string
 	Value string
 }
 
-// The memory of the process nears what it may use, sent to every card so each lets go of what it drew and keeps to draw again: what it
-// drew for another size, and with All everything it keeps, each drawn again as it shows next
+// ShedMsg says that the process nears its memory limit. It is sent to every card, so each card drops the drawings it keeps for another
+// size, and with All every drawing it keeps, and draws them again when they show next.
 type ShedMsg struct {
 	All bool
 }
 
-// Row a list movement action leaves the cursor on, among n rows with page rows in view
+// listMove returns the cursor's row after a list movement action, among n rows with page rows visible.
 func listMove(id string, sel, n, page int) int {
 	last := max(n-1, 0)
 	switch id {
@@ -196,17 +190,34 @@ func listMove(id string, sel, n, page int) int {
 	return sel
 }
 
-// Dim text centered in w by h, for a card with nothing to show
+// textWidth returns the text width in a pane w columns wide: the pane less the mark column and its blank on the left, and less the
+// scrollbar's rail on the right.
+func textWidth(w int) int { return max(w-space.Lead-space.Rail, 1) }
+
+// lineWidth returns the row width in a pane w columns wide, from the mark column to the last text column, which a highlight spans.
+func lineWidth(w int) int { return max(w-space.Rail, 1) }
+
+// leadPad is the run of blanks that sets text at a pane's text column.
+var leadPad = strings.Repeat(" ", space.Lead)
+
+// ruled is the number of rows that a rule takes between two blocks in a pane, with a gap above it and a gap below it.
+const ruled = space.Gap + 1 + space.Gap
+
+// gaps returns the blank rows between two blocks in a pane.
+func gaps() []string { return make([]string, space.Gap) }
+
+// emptyView returns the dim text centered in w by h, for a card with nothing to show. The text wraps to a pane's text width, which is
+// centered in the pane.
 func emptyView(w, h int, text string, t theme.Theme) string {
-	return placed(w, h, render.Dim(text, t))
+	return placed(w, h, render.Dim(render.Wrap(text, textWidth(w)), t))
 }
 
-// Text styled already, centered in w by h
+// placed returns styled text centered in w by h.
 func placed(w, h int, text string) string {
 	return lipgloss.Place(w, max(h, 1), lipgloss.Center, lipgloss.Center, text)
 }
 
-// Lines cut or padded to h rows with the foot on the last ones, as they are when there is no foot
+// footed returns the lines cut or padded to h rows with the foot on the last rows, or only cut to h rows when there is no foot.
 func footed(lines, foot []string, h int) string {
 	if len(foot) == 0 {
 		return strings.Join(lines[:min(len(lines), max(h, 0))], "\n")

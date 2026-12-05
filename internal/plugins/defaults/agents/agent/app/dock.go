@@ -81,6 +81,27 @@ func (c *chat) nudge() {
 	}
 }
 
+// docked returns the head of a dock and as many of its items as fit whole in the limit of rows, in order. When not all of them fit, the
+// rows saying how many more there are take the last place, unless no item fits at all, when the head shows alone.
+func docked(head []string, items [][]string, limit int, more func(n int) []string) []string {
+	rows, shown := head, 0
+	for i, item := range items {
+		need := len(item)
+		if i < len(items)-1 {
+			need += len(more(len(items) - i - 1))
+		}
+		if len(rows)+need > limit {
+			break
+		}
+		rows = append(rows, item...)
+		shown++
+	}
+	if left := len(items) - shown; shown > 0 && left > 0 {
+		rows = append(rows, more(left)...)
+	}
+	return rows
+}
+
 // Rows the docks show above the prompt of a window of the size, the rows they list split between them
 func (c *chat) dock(w, h int) []string {
 	limit := max(1, min(dockMaxRows, (h-10)/6))

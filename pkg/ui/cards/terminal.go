@@ -21,6 +21,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/keys"
 	"github.com/nickheyer/icebath/v2/pkg/ui/lang"
 	"github.com/nickheyer/icebath/v2/pkg/ui/render"
+	"github.com/nickheyer/icebath/v2/pkg/ui/space"
 	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
 	"github.com/nickheyer/icebath/v2/pkg/ui/wheel"
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
@@ -1036,9 +1037,9 @@ func (t *Terminal) copy() tea.Cmd {
 	return tea.Batch(clip.Copy(text), wm.Notify(lang.N(n, "Copied %d line.", "Copied %d lines.", n), wm.Success))
 }
 
-// Position of a content cell in absolute rows
+// Position of a content cell in absolute rows, a cell in the scrollbar's rail taken as the program's last column
 func (t *Terminal) posAt(x, y int) term.Pos {
-	return term.Pos{Row: t.top() + uint64(max(y, 0)), Col: max(x, 0)}
+	return term.Pos{Row: t.top() + uint64(max(y, 0)), Col: min(max(x, 0), max(t.w-1, 0))}
 }
 
 // Pointer event as the emulator encodes it
@@ -1051,6 +1052,8 @@ func (t *Terminal) track(mo tea.Mouse, kind term.MouseKind) bool {
 	if !t.live() || t.scroll > 0 {
 		return false
 	}
+	// A cell in the scrollbar's rail reaches the program as its last column
+	mo.X = min(mo.X, max(t.w-1, 0))
 	b, ok := t.sess.Emu.Mouse(mouseOf(mo, kind))
 	if ok {
 		t.sess.Input(b)
@@ -1338,7 +1341,9 @@ func (t *Terminal) kept(w, h int, look look) bool {
 // window parked out of sight takes up its output again here, as being drawn says it is in sight
 func (t *Terminal) Paint(buf *uv.Buffer) {
 	w, h := buf.Width(), buf.Height()
-	t.fit(w, h)
+	// The program never draws in the scrollbar's rail when the window is wide enough for a rail, so the scrollbar that appears on scrolling
+	// back never covers its text, and nothing moves when it appears or leaves
+	t.fit(t.columns(w), h)
 	if t.parked {
 		t.unpark()
 	}
@@ -1384,7 +1389,7 @@ func (t *Terminal) Paint(buf *uv.Buffer) {
 	// The question sits on the bottom row until it is answered.
 	if t.ask != nil {
 		base := lipgloss.NewStyle().Background(th.Steel)
-		t.paintText(buf, h-1, base.Foreground(th.Over(th.Steel, th.Text)).Render(" "+t.ask.Text+" "))
+		t.paintText(buf, h-1, t.band(base, "", base.Foreground(th.Over(th.Steel, th.Text)).Render(t.ask.Text), ""))
 	}
 	if t.searching {
 		t.paintSearch(buf)
@@ -1400,6 +1405,15 @@ func (t *Terminal) Paint(buf *uv.Buffer) {
 	copyBuffer(t.frame, buf)
 }
 
+// columns returns the columns of a window w cells wide that the program draws in, short of the scrollbar's rail when it is wide enough for
+// one.
+func (t *Terminal) columns(w int) int {
+	if w >= ScrollbarWidth {
+		return w - space.Rail
+	}
+	return w
+}
+
 // Copies every cell of src into dst, both the same size
 func copyBuffer(dst, src *uv.Buffer) {
 	for y := range src.Lines {
@@ -1407,20 +1421,38 @@ func copyBuffer(dst, src *uv.Buffer) {
 	}
 }
 
-// Text shown before the shell is up, beside a spinner while it starts
+// Text shown before the shell is up, beside a spinner while it starts: its mark in the mark column and its words at space.Lead
 func (t *Terminal) startText() string {
 	th := t.env.Theme
 	if t.err != nil {
-		return lipgloss.NewStyle().Foreground(th.Alarm).Render(th.Glyphs.Fail+" "+lang.Error(t.err)) + lipgloss.NewStyle().Foreground(th.TextDim).Render(", "+lang.T("Press enter to restart the shell"))
+		return markLead(lipgloss.NewStyle().Foreground(th.Alarm).Render(th.Glyphs.Fail)) +
+			lipgloss.NewStyle().Foreground(th.Alarm).Render(lang.Error(t.err)) + lipgloss.NewStyle().Foreground(th.TextDim).Render(", "+lang.T("Press enter to restart the shell"))
 	}
 	said := lang.T("Starting the shell")
 	if t.program != "" {
 		said = lang.T("Starting %s", t.program)
 	}
-	if !t.starting {
-		return render.Dim(said, th)
+	spinner := ""
+	if t.starting {
+		spinner = render.Spinner(SpinFrame(t.startAt), th)
 	}
-	return Spinning(said, t.startAt, th)
+	return markLead(render.Cool(spinner, th)) + render.Dim(said, th)
+}
+
+// markLead returns a mark followed by the blanks that bring the text after it to space.Lead, the blanks alone for no mark.
+func markLead(mark string) string {
+	return mark + strings.Repeat(" ", max(space.Lead-ansi.StringWidth(mark), 1))
+}
+
+// band lays out a row across the program's columns on the band's background: the mark in the mark column, the words at space.Lead and the
+// right part ending the blank short of the band's end that mirrors the blank before the words. The parts come styled on the background
+func (t *Terminal) band(base lipgloss.Style, mark, left, right string) string {
+	head := mark + base.Render(strings.Repeat(" ", max(space.Lead-ansi.StringWidth(mark), 1)))
+	if right != "" {
+		right += base.Render(strings.Repeat(" ", space.Lead-space.Mark))
+	}
+	pad := max(t.w-ansi.StringWidth(head)-ansi.StringWidth(left)-ansi.StringWidth(right), 0)
+	return head + left + base.Render(strings.Repeat(" ", pad)) + right
 }
 
 // Turns the spinner while the program starts, the window drawn again only when its frame moved
@@ -1450,49 +1482,53 @@ func (t *Terminal) endedText() string {
 	return lang.T("exit %d", t.exit.Code)
 }
 
-// Banner naming how the shell ended and how to start it again
+// Banner naming how the shell ended, its mark in the mark column, and how to start it again at its right
 func (t *Terminal) exitText() string {
 	th := t.env.Theme
 	base := lipgloss.NewStyle().Background(th.Steel)
-	var state string
+	bad := base.Foreground(th.Over(th.Steel, th.Alarm))
+	mark, state := bad.Render(th.Glyphs.Fail), ""
 	switch {
 	case t.err != nil:
-		state = base.Foreground(th.Over(th.Steel, th.Alarm)).Render(" " + th.Glyphs.Fail + " " + lang.Error(t.err) + " ")
+		state = bad.Render(lang.Error(t.err))
 	case t.exit.Err != nil:
-		state = base.Foreground(th.Over(th.Steel, th.Alarm)).Render(" " + th.Glyphs.Fail + " " + lang.Error(t.exit.Err) + " ")
+		state = bad.Render(lang.Error(t.exit.Err))
 	case t.exit.Signal != "":
-		state = base.Foreground(th.Over(th.Steel, th.Alarm)).Render(" " + th.Glyphs.Fail + " " + t.exit.Signal + " ")
+		state = bad.Render(t.exit.Signal)
 	case t.exit.Code != 0:
-		state = base.Foreground(th.Over(th.Steel, th.Alarm)).Render(" " + th.Glyphs.Fail + " " + lang.T("exit %d", t.exit.Code) + " ")
+		state = bad.Render(lang.T("exit %d", t.exit.Code))
 	default:
-		state = base.Foreground(th.Over(th.Steel, th.Alive)).Render(" " + th.Glyphs.Success + " " + lang.T("exit %d", 0) + " ")
+		good := base.Foreground(th.Over(th.Steel, th.Alive))
+		mark, state = good.Render(th.Glyphs.Success), good.Render(lang.T("exit %d", 0))
 	}
+	next := lang.T("Press enter to restart the shell")
 	if t.ended {
-		return state + base.Foreground(th.Over(th.Steel, th.TextDim)).Render(" "+lang.T("Press enter to close")+" ")
+		next = lang.T("Press enter to close")
 	}
-	return state + base.Foreground(th.Over(th.Steel, th.TextDim)).Render(" "+lang.T("Press enter to restart the shell")+" ")
+	return t.band(base, mark, state, base.Foreground(th.Over(th.Steel, th.TextDim)).Render(next))
 }
 
-// Writes styled text on one row of the buffer, from the left edge
+// Writes styled text on one row of the buffer across the program's columns, from the left edge
 func (t *Terminal) paintText(buf *uv.Buffer, y int, text string) {
 	if y < 0 || y >= buf.Height() {
 		return
 	}
-	uv.NewStyledString(ansi.Truncate(text, buf.Width(), t.env.Theme.Glyphs.Ellipsis)).Draw(cells{buf}, uv.Rect(0, y, buf.Width(), 1))
+	w := min(t.w, buf.Width())
+	uv.NewStyledString(ansi.Truncate(text, w, t.env.Theme.Glyphs.Ellipsis)).Draw(cells{buf}, uv.Rect(0, y, w, 1))
 }
 
-// Draws the search bar on the bottom row with the query and the match count
+// searchRoom returns the columns the query of the search bar takes: the band less its head, the count and the blanks around it.
+func (t *Terminal) searchRoom() int {
+	return max(t.w-space.Lead-ansi.StringWidth(t.searchCount())-(space.Lead-space.Mark)-1, 1)
+}
+
+// Draws the search bar on the bottom row: the search mark in the mark column, the query at space.Lead and the match count at its right
 func (t *Terminal) paintSearch(buf *uv.Buffer) {
 	th := t.env.Theme
-	w := buf.Width()
 	base := lipgloss.NewStyle().Background(th.Steel)
-	right := base.Foreground(th.Over(th.Steel, th.TextDim)).Render(" " + t.searchCount() + " ")
-	room := max(w-ansi.StringWidth(right)-4, 1)
-	query, _ := t.input().Line(room)
-	left := base.Foreground(th.Over(th.Steel, th.Accent)).Render(" "+th.Glyphs.Search+" ") + base.Foreground(th.Over(th.Steel, th.Text)).Render(query)
-	pad := max(w-ansi.StringWidth(left)-ansi.StringWidth(right), 0)
-	line := left + base.Render(strings.Repeat(" ", pad)) + right
-	uv.NewStyledString(ansi.Truncate(line, w, "")).Draw(cells{buf}, uv.Rect(0, buf.Height()-1, w, 1))
+	query, _ := t.input().Line(t.searchRoom())
+	t.paintText(buf, buf.Height()-1, t.band(base, base.Foreground(th.Over(th.Steel, th.Accent)).Render(th.Glyphs.Search),
+		base.Foreground(th.Over(th.Steel, th.Text)).Render(query), base.Foreground(th.Over(th.Steel, th.TextDim)).Render(t.searchCount())))
 }
 
 // Count of the matches with the one in view, or that there is none
@@ -1548,8 +1584,8 @@ func (t *Terminal) Cursor() *tea.Cursor {
 		return nil
 	}
 	if t.searching {
-		_, caret := t.input().Line(max(t.w-ansi.StringWidth(t.searchCount())-6, 1))
-		return tea.NewCursor(min(3+caret, max(t.w-1, 0)), max(t.h-1, 0))
+		_, caret := t.input().Line(t.searchRoom())
+		return tea.NewCursor(min(space.Lead+caret, max(t.w-1, 0)), max(t.h-1, 0))
 	}
 	if !t.live() || t.scroll > 0 {
 		return nil
