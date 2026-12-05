@@ -19,7 +19,7 @@ require (
 	github.com/daytona/clients/api-client-go v0.227.3
 	github.com/daytona/clients/sdk-go v0.227.3
 	github.com/dlclark/regexp2/v2 v2.2.1
-	github.com/ebitengine/purego v0.10.1
+	github.com/ebitengine/purego v0.11.3
 	github.com/gen2brain/avif v0.6.0
 	github.com/gen2brain/heic v0.7.2
 	github.com/google/uuid v1.6.0
