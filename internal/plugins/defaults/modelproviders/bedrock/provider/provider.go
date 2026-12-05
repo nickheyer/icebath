@@ -17,19 +17,16 @@ func (specs) Specs() []provider.Spec {
 	return []provider.Spec{{
 		Name:               bedrockconfig.Name,
 		DisplayName:        bedrockconfig.Title,
-		Description:        "Claude and other models on AWS, with AWS credentials or a Bedrock key",
+		Description:        "Models on AWS, with AWS credentials or a Bedrock key",
 		BaseURL:            bedrockconfig.BaseURL,
 		BaseURLEnv:         bedrockconfig.BaseURLEnv,
 		Mode:               provider.ModeBedrockConverse,
 		Auth:               provider.AuthAWSSigV4,
 		Aliases:            []string{"aws", "aws-bedrock", "amazon-bedrock", "amazon"},
-		DefaultModel:       bedrockconfig.DefaultModel,
 		VisionToolMessages: true,
-		StaticModels:       []string{"us.anthropic.claude-sonnet-5", "us.anthropic.claude-opus-5-5", "us.anthropic.claude-sonnet-4-6", "us.anthropic.claude-opus-4-6-v1", "us.anthropic.claude-haiku-4-5-20251001-v1:0", "us.anthropic.claude-sonnet-4-5-20250929-v1:0", "openai.gpt-6-astra", "openai.gpt-6.1-sol", "openai.gpt-6-sol", "openai.gpt-6-luna", "openai.gpt-5.5", "openai.gpt-5.6-sol", "openai.gpt-5.6-terra", "openai.gpt-5.6-luna", "us.amazon.nova-pro-v1:0", "us.amazon.nova-lite-v1:0", "us.amazon.nova-micro-v1:0", "deepseek.v3.2", "us.meta.llama4-maverick-17b-instruct-v1:0", "us.meta.llama4-scout-17b-instruct-v1:0"},
-		ProbeAlways:        true,
-		Prices:             prices,
+		ModelsDevID:        "amazon-bedrock",
+		PriceSource:        priceSource,
 		TierShares:         tierShares,
-		DottedModels:       true,
 		AutoLast:           true,
 		Route:              route,
 		RequestHeaders:     guardrailHeaders,
@@ -61,7 +58,7 @@ func (specs) Specs() []provider.Spec {
 					config.Option{Value: "enabled", Title: "On", About: "Report why the guardrail acted"},
 					config.Option{Value: "enabled_full", Title: "Full", About: "Report why the guardrail acted, in full detail"})},
 		},
-		// An account is a Bedrock key or a profile of the AWS settings, so two AWS identities are two accounts of one provider
+		// An account is a Bedrock key or an AWS settings profile, so two AWS identities are two accounts in one provider
 		Account: []config.Setting{providerconfig.APIKey(),
 			{Key: bedrockconfig.Profile, Title: "AWS profile", About: "AWS settings profile for this account's sign-in.",
 				Help: "Profiles come from the files in AWS_CONFIG_FILE and AWS_SHARED_CREDENTIALS_FILE, by default ~/.aws/config and " +

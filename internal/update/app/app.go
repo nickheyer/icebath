@@ -300,14 +300,14 @@ func (p *page) cells(r row) []string {
 		case o.GetNewer():
 			return []string{"Newest", "", render.Good(o.GetVersion()+" is out", t)}
 		}
-		return []string{"Newest", "", render.Dim(cmp.Or(o.GetVersion(), st.GetBuild().GetShown())+", this one", t)}
+		return []string{"Newest", "", render.Dim(cmp.Or(o.GetVersion(), st.GetBuild().GetShown())+" (up to date)", t)}
 	case rowUpdate:
 		if p.updating {
 			return []string{"Update", "", render.Cool("In progress", t)}
 		}
 		return []string{"Update", "", ""}
 	case rowOwed:
-		return []string{"Owed", "", render.Warm(fmt.Sprintf("%d steps", max(len(st.GetOwed()), 1)), t)}
+		return []string{"Unfinished steps", "", render.Warm(fmt.Sprintf("%d", max(len(st.GetOwed()), 1)), t)}
 	case rowUpdates:
 		rec := r.receipt
 		shown := rec.GetFrom().GetShown()
@@ -344,12 +344,12 @@ func (p *page) detail(r row) []string {
 	case rowVersion:
 		lines := []string{st.GetBuild().GetLine()}
 		if in := st.GetInstall(); in.GetSteward() == "" && in.GetCheckout() != "" {
-			lines = append(lines, "An update moves the source checkout and builds it again.")
+			lines = append(lines, "Updating changes the source checkout to the new revision and rebuilds icebath.")
 		}
 		return lines
 	case rowChannel:
 		about := "Stable follows releases, and main follows main-branch builds. Other channels follow their published builds."
-		return []string{"This icebath follows " + st.GetChannel() + chosen(st.GetFrom()) + ".", render.Dim(about, t)}
+		return []string{"Update channel: " + st.GetChannel() + chosen(st.GetFrom()) + ".", render.Dim(about, t)}
 	case rowNewest:
 		o := st.GetOffer()
 		if o == nil {
@@ -409,11 +409,11 @@ func (p *page) facts(r row) []render.Fact {
 func chosen(from string) string {
 	switch from {
 	case "record":
-		return ", which was chosen for it"
+		return " (saved choice)"
 	case "stamp":
-		return ", which its installer was given"
+		return " (set at installation)"
 	}
-	return ", the default"
+	return " (default)"
 }
 
 // One update kept, as the detail under its row says it
@@ -434,7 +434,7 @@ func receiptLines(r *updatev1.Receipt, t theme.Theme) []string {
 			cmp.Or(proc.GetOutcome(), proc.GetAnswer(), proc.GetWant())), t))
 	}
 	for _, f := range r.GetFollowups() {
-		lines = append(lines, render.Warm("Owed: "+f.GetReason()+" "+f.GetRetry(), t))
+		lines = append(lines, render.Warm("Unfinished step: "+f.GetReason()+" "+f.GetRetry(), t))
 	}
 	for _, a := range r.GetActions() {
 		lines = append(lines, render.Warm("To do: "+a.GetReason(), t))

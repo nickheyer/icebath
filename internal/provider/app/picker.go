@@ -137,7 +137,7 @@ func owner(ask tui.Ask) string {
 // picked, which leaves the setting's own words
 func shownModel(kept *names, ask tui.Ask) string {
 	// An item of a list of models names its provider itself, as provider:model, where the part before the colon is a provider of the
-	// profile. A model such as qwen3:8b stays one model
+	// profile. A model whose id holds a colon, such as model-a:large, stays one model
 	if ask.Item {
 		id, model := providerconfig.Split(decoded.get(held(ask, ask.Key, "")), func(id string) bool { return kept.has(ask.Profile, id) })
 		if id == "" {
@@ -673,7 +673,7 @@ func shownNames(providers []*providerv1.Provider) map[string]string {
 // Asks for the name of a model of the row's provider, then hands it back
 func (p *picker) typing(row *offer) tea.Cmd {
 	name := p.named(row.provider)
-	field := cards.Field{Label: "Model", Help: "The exact model name that " + name + " uses.",
+	field := cards.Field{Label: "Model", Help: "Enter the exact model ID used by " + name + ".",
 		Check: func(value string) string {
 			if strings.ContainsFunc(strings.TrimSpace(value), unicode.IsSpace) {
 				return "Type the name without spaces."

@@ -92,6 +92,7 @@ func (e *Engine) Overview(ctx context.Context, cfg *config.Config) Overview {
 		}
 		if resident[m.Status] {
 			l.Granted = e.Granted(ctx, o.Server, m.ID)
+			e.noteSpeed(m.ID, e.metric(ctx, o.Server, m.ID, "llamacpp:predicted_tokens_seconds"))
 		}
 		if model, ok := e.Model(m.ID); ok {
 			l.Memory = e.Held(model, b, cmp.Or(l.Granted, l.Window))

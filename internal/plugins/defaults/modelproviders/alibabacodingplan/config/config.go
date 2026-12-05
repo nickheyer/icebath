@@ -1,17 +1,15 @@
 package config
 
 const (
-	IntlName         = "alibaba-coding-plan"
-	IntlTitle        = "Alibaba Cloud (Coding Plan)"
-	IntlBaseURL      = "https://coding-intl.dashscope.aliyuncs.com/v1"
-	IntlDefaultModel = ""
+	IntlName    = "alibaba-coding-plan"
+	IntlTitle   = "Alibaba Cloud (Coding Plan)"
+	IntlBaseURL = "https://coding-intl.dashscope.aliyuncs.com/v1"
 )
 
 const (
-	CNName         = "alibaba-coding-plan-cn"
-	CNTitle        = "Alibaba Cloud (Coding Plan, China)"
-	CNBaseURL      = "https://coding.dashscope.aliyuncs.com/v1"
-	CNDefaultModel = ""
+	CNName    = "alibaba-coding-plan-cn"
+	CNTitle   = "Alibaba Cloud (Coding Plan, China)"
+	CNBaseURL = "https://coding.dashscope.aliyuncs.com/v1"
 )
 
 const (

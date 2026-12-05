@@ -1,17 +1,15 @@
 package config
 
 const (
-	GlobalName         = "kimi-coding"
-	GlobalTitle        = "Kimi / Moonshot"
-	GlobalBaseURL      = GlobalEndpoint
-	GlobalDefaultModel = "kimi-k2-turbo-preview"
+	GlobalName    = "kimi-coding"
+	GlobalTitle   = "Moonshot AI"
+	GlobalBaseURL = GlobalEndpoint
 )
 
 const (
-	CNName         = "kimi-coding-cn"
-	CNTitle        = "Kimi / Moonshot (China)"
-	CNBaseURL      = CNEndpoint
-	CNDefaultModel = "kimi-k2-turbo-preview"
+	CNName    = "kimi-coding-cn"
+	CNTitle   = "Moonshot AI (China)"
+	CNBaseURL = CNEndpoint
 )
 
 const (

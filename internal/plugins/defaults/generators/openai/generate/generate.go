@@ -2,89 +2,100 @@ package generate
 
 import (
 	"context"
-	"fmt"
-	"slices"
 	"strings"
+	"time"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/credentials"
 	"github.com/nickheyer/icebath/v2/internal/generation"
+	"github.com/nickheyer/icebath/v2/internal/models"
 	openaiconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/generators/openai/config"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/generators/openai/shaping"
 	openaiprovider "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/openaiapi/config"
 	codexprovider "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/openaicodex/config"
 	"github.com/nickheyer/icebath/v2/internal/provider"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// One picture model of OpenAI as image_gen.openai.model names it, the API model it calls and the quality it asks for
-type tier struct {
-	id, title, speed, strengths string
-	api                         string
-	// Quality asked for, none when the model is one the settings named that no tier is
-	quality string
-}
+// pickerLimit bounds how long a picker, a setting or a tool schema waits for a model list that is read again.
+const pickerLimit = 10 * time.Second
 
-// GPT Image 2 tiers, which the Codex sign-in draws with too
-var tiers = []tier{
-	{id: "gpt-image-2-low", title: "GPT Image 2 Low", speed: "About 15 seconds", strengths: "Fast tries at the lowest cost", api: "gpt-image-2", quality: "low"},
-	{id: "gpt-image-2-medium", title: "GPT Image 2 Medium", speed: "About 40 seconds", strengths: "Balanced, and the default", api: "gpt-image-2", quality: "medium"},
-	{id: "gpt-image-2-high", title: "GPT Image 2 High", speed: "About 2 minutes", strengths: "The most faithful, follows prompts most closely", api: "gpt-image-2", quality: "high"},
-}
-
-const defaultTier = openaiconfig.DefaultModel
-
-// GPT Image 2 tiers, then every quality of GPT Image 2.5 Flare and Sunburst
-var models = func() []tier {
-	out := slices.Clone(tiers)
-	for _, variant := range []struct{ id, name, speed, strengths string }{
-		{"gpt-image-2.5-flare", "Flare", "Fast", "Everyday images and edits"},
-		{"gpt-image-2.5-sunburst", "Sunburst", "Slower", "Precise images and edits"},
-	} {
-		for _, quality := range []string{"auto", "low", "medium", "high", "xhigh", "max"} {
-			id := variant.id + "-" + quality
-			if quality == "auto" {
-				id = variant.id
-			}
-			out = append(out, tier{id: id, title: fmt.Sprintf("GPT Image 2.5 %s %s", variant.name, strs.Capital(quality)), speed: variant.speed,
-				strengths: variant.strengths, api: variant.id, quality: quality})
-		}
-	}
-	return out
-}()
-
-// Tier of the list the model names, otherwise when passthrough a model of OpenAI's that no tier is, otherwise the default
-func pick(list []tier, model string, passthrough bool) tier {
-	model = strings.TrimSpace(model)
-	if i := slices.IndexFunc(list, func(t tier) bool { return t.id == model }); i >= 0 && model != "" {
-		return list[i]
-	}
-	if passthrough && model != "" {
-		return tier{id: model, title: model, api: model}
-	}
-	return list[slices.IndexFunc(list, func(t tier) bool { return t.id == defaultTier })]
-}
-
-// Picker rows of the tiers, every price varying
-func rows(list []tier) []generation.Model {
-	out := make([]generation.Model, len(list))
-	for i, t := range list {
-		out[i] = generation.Model{ID: t.id, Title: t.title, Speed: t.speed, Strengths: t.strengths, Price: "Varies"}
-	}
-	return out
-}
-
-type services struct {
+// Services draws through OpenAI's images API with the profile's OpenAI key, and through the ChatGPT images endpoint with the Codex sign-in.
+type Services struct {
 	providers *provider.Registry
 	creds     *credentials.Registry
+	models    *models.Models
 }
 
-func Register(registry *generation.Registry, providers *provider.Registry, creds *credentials.Registry) {
-	registry.Register(services{providers, creds})
+// Register adds both services and returns them, for the settings that offer what their refusals taught.
+func Register(registry *generation.Registry, providers *provider.Registry, creds *credentials.Registry, m *models.Models) *Services {
+	s := &Services{providers: providers, creds: creds, models: m}
+	registry.Register(s)
+	return s
 }
 
-func (s services) Services(*config.Config) []generation.Service {
-	edits := func(*config.Config) generation.ImageTakes { return generation.ImageTakes{Edits: true, References: 16} }
-	fixed := func(context.Context, *config.Config) string { return defaultTier }
+// list returns the OpenAI image list for the route: the OpenAI provider's model listing, each row with the facts that the listing and the
+// models.dev registry state.
+func (s *Services) list(cfg *config.Config, route provider.Route) generation.Listing {
+	return generation.Listing{Service: openaiconfig.Name, Name: "image", Source: []string{route.BaseURL, route.APIKey},
+		Read: func(ctx context.Context) ([]generation.Model, error) { return shaping.Rows(ctx, s.models, cfg, route) }}
+}
+
+// codexList returns the ChatGPT images endpoint's list. The endpoint has no listing, so it is what its refusals taught.
+func codexList() generation.Listing {
+	return generation.Listing{Service: openaiconfig.Codex, Name: "image"}
+}
+
+// imageModels returns the rows that the OpenAI picker offers: models stated to draw first, then models with an unstated output.
+func (s *Services) imageModels(ctx context.Context, cfg *config.Config) []generation.Model {
+	rows, _ := generation.Listed(ctx, cfg, s.list(cfg, s.view(cfg)), false)
+	return shaping.Offered(cfg, openaiconfig.Name, rows, generation.Image)
+}
+
+// imageDefault returns the model OpenAI draws with when its setting is empty: the first listed model stated to draw.
+func (s *Services) imageDefault(ctx context.Context, cfg *config.Config) string {
+	return generation.Default(ctx, cfg, s.list(cfg, s.view(cfg)), shaping.Fits(cfg, openaiconfig.Name, generation.Image))
+}
+
+func (s *Services) codexModels(ctx context.Context, cfg *config.Config) []generation.Model {
+	rows, _ := generation.Listed(ctx, cfg, codexList(), false)
+	return rows
+}
+
+func (s *Services) codexDefault(ctx context.Context, cfg *config.Config) string {
+	return generation.Default(ctx, cfg, codexList(), nil)
+}
+
+// chosen returns the model the service's setting names, otherwise its default, waiting a short while at most for a list read again.
+func (s *Services) chosen(cfg *config.Config, service string) string {
+	setting, fallback := openaiconfig.Model, s.imageDefault
+	if service == openaiconfig.Codex {
+		setting, fallback = openaiconfig.CodexModel, s.codexDefault
+	}
+	if model := strings.TrimSpace(cfg.GetString(setting)); model != "" {
+		return model
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), pickerLimit)
+	defer cancel()
+	return fallback(ctx, cfg)
+}
+
+// takes returns what the service's model accepts: edits unless the service refused them for it, with as many pictures as a refusal stated.
+func (s *Services) takes(service string) func(cfg *config.Config) generation.ImageTakes {
+	return func(cfg *config.Config) generation.ImageTakes {
+		model := s.chosen(cfg, service)
+		known := generation.Known(cfg, service, generation.Model{ID: model})
+		_, refused := known.Refused[shaping.Edits]
+		return generation.ImageTakes{Edits: !refused, References: shaping.References(known)}
+	}
+}
+
+// Qualities returns the image qualities that the service's refusals taught for the model its settings choose.
+func (s *Services) Qualities(cfg *config.Config, service string) []config.Option {
+	model := s.chosen(cfg, service)
+	return shaping.Options(generation.Known(cfg, service, generation.Model{ID: model}).Qualities)
+}
+
+func (s *Services) Services(*config.Config) []generation.Service {
 	return []generation.Service{
 		{
 			Name:  openaiconfig.Name,
@@ -96,9 +107,9 @@ func (s services) Services(*config.Config) []generation.Service {
 				About:    "Images and edits from OpenAI, needs an OpenAI API key",
 				Section:  openaiconfig.Key,
 				Model:    openaiconfig.Model,
-				Models:   func(context.Context, *config.Config) []generation.Model { return rows(models) },
-				Default:  fixed,
-				Takes:    edits,
+				Models:   s.imageModels,
+				Default:  s.imageDefault,
+				Takes:    s.takes(openaiconfig.Name),
 				Generate: s.draw,
 			},
 		},
@@ -113,9 +124,9 @@ func (s services) Services(*config.Config) []generation.Service {
 				About:    "Images from OpenAI with your ChatGPT sign-in, no API key needed",
 				Section:  openaiconfig.CodexKey,
 				Model:    openaiconfig.CodexModel,
-				Models:   func(context.Context, *config.Config) []generation.Model { return rows(tiers) },
-				Default:  fixed,
-				Takes:    edits,
+				Models:   s.codexModels,
+				Default:  s.codexDefault,
+				Takes:    s.takes(openaiconfig.Codex),
 				Generate: s.drawCodex,
 			},
 		},

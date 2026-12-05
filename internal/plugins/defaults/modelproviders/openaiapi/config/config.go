@@ -3,10 +3,9 @@ package config
 import "github.com/nickheyer/icebath/v2/internal/provider"
 
 const (
-	Name         = "openai-api"
-	Title        = "OpenAI API"
-	BaseURL      = "https://api.openai.com/v1"
-	DefaultModel = ""
+	Name    = "openai-api"
+	Title   = "OpenAI API"
+	BaseURL = "https://api.openai.com/v1"
 )
 
 const (

@@ -15,16 +15,16 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/provider"
-	"github.com/nickheyer/icebath/v2/pkg/httpx"
 )
 
 const (
-	// How long a kind of server found at an address is trusted, and the finding that none answered
+	// serverTTL and serverMissTTL are how long a kind of server found at an address is trusted, and the finding that none answered.
 	serverTTL     = time.Hour
 	serverMissTTL = 5 * time.Minute
-	// How long probes skip a host after one timed out connecting
+	// blackholeTTL is how long probes skip a host after one timed out connecting.
 	blackholeTTL = 30 * time.Second
-	// How long another process trusts what a local server said, and this one a window it reported
+	// probeDiskTTL is how long another process trusts the kind of server found at an address, and probeTTL how long this one trusts what
+	// a server stated of a model.
 	probeDiskTTL = 5 * time.Minute
 	probeTTL     = 30 * time.Second
 )
@@ -33,8 +33,8 @@ const probeCache = "local_endpoint_probes.json"
 
 var tailscale = netip.MustParsePrefix("100.64.0.0/10")
 
-// Whether the address is on this machine or its network: loopback, a container's or a .local name, a bare host name, a private, link local
-// or Tailscale address
+// Local reports whether the address is on this machine or its network: loopback, a container's or a .local name, a bare host name, a
+// private, link local or Tailscale address.
 func Local(base string) bool {
 	parsed := parse(base, "http")
 	if parsed == nil {
@@ -55,7 +55,7 @@ func Local(base string) bool {
 	return false
 }
 
-// Address with a scheme put in front when it has none, nil when empty or malformed
+// parse returns the address with a scheme put in front when it has none. It is nil when the address is empty or malformed.
 func parse(base, scheme string) *url.URL {
 	normalized := strings.TrimRight(strings.TrimSpace(base), "/")
 	if normalized == "" {
@@ -73,17 +73,17 @@ func parse(base, scheme string) *url.URL {
 
 var localhost = regexp.MustCompile(`^(https?://)localhost([:/]|$)`)
 
-// Address with localhost spelled as the IPv4 loopback, which skips the wait for IPv6 on hosts that have both
+// ipv4 returns the address with localhost spelled as the IPv4 loopback, which skips the wait for IPv6 on hosts that have both.
 func ipv4(address string) string {
 	return localhost.ReplaceAllString(address, "${1}127.0.0.1${2}")
 }
 
-// Root of a local server, without its v1 path
+// serverRoot returns the root of a local server, without its v1 path.
 func serverRoot(base string) string {
 	return strings.TrimSuffix(ipv4(strings.TrimRight(base, "/")), "/v1")
 }
 
-// Root of an LM Studio server for its own API, its /api/v1, /api or /v1 taken off
+// LMStudioRoot returns the root of an LM Studio server for its own API, with its /api/v1, /api or /v1 path removed.
 func LMStudioRoot(base string) string {
 	root := strings.TrimRight(strings.TrimSpace(base), "/")
 	for _, suffix := range []string{"/api/v1", "/api", "/v1"} {
@@ -94,7 +94,7 @@ func LMStudioRoot(base string) string {
 	return root
 }
 
-// Host and port of an address, so every probe of one server counts as one
+// hostKey returns the host and port of an address, so every probe of one server counts as one.
 func hostKey(base string) string {
 	parsed := parse(base, "http")
 	if parsed == nil || parsed.Hostname() == "" {
@@ -118,7 +118,7 @@ func (s *state) blackhole(base string) {
 	}
 }
 
-// Whether a probe of the host timed out connecting a moment ago
+// blackholedHost reports whether a probe of the host timed out connecting a moment ago.
 func (s *state) blackholedHost(base string) bool {
 	key := hostKey(base)
 	s.mu.Lock()
@@ -131,7 +131,7 @@ func (s *state) blackholedHost(base string) bool {
 	return ok
 }
 
-// What a local server said lately, as another process may have heard it
+// probeDisk returns what a local server reported recently, which another process may have heard.
 func (s *state) probeDisk(kind, key string) any {
 	entry, ok := readJSON(s.file(probeCache))[kind+":"+key].(map[string]any)
 	if !ok {
@@ -152,7 +152,7 @@ func (s *state) saveProbe(kind, key string, value any) {
 		return ok && now-ts < probeDiskTTL.Seconds()
 	}
 	if err := updateCache(s.file(probeCache), fresh, kind+":"+key, map[string]any{"value": value, "ts": now}); err != nil {
-		log.Debug().Err(err).Msg("failed to save the probe disk cache")
+		log.Debug().Err(err).Msg("A local server probe could not be saved")
 	}
 }
 
@@ -161,11 +161,11 @@ type verdict struct {
 	at   time.Time
 }
 
-// Kind of local server at the address, found by the endpoints only it answers: lm-studio, ollama, llamacpp or vllm. Empty for a known
-// provider's host or when none answers
+// ServerType returns the kind of server at an address that no provider kind claims, found by the endpoints only that kind answers:
+// lm-studio, ollama, llamacpp or vllm. It is empty for a claimed address and when no server answers.
 func (m *Models) ServerType(ctx context.Context, cfg *config.Config, base, key string) string {
 	normalized := ipv4(strings.TrimRight(strings.TrimSpace(base), "/"))
-	if kind := m.Kind(normalized); kind != "" && kind != "ollama-cloud" {
+	if normalized == "" || m.Kind(normalized) != "" {
 		return ""
 	}
 	s := m.of(cfg)
@@ -230,321 +230,144 @@ probing:
 type probeKey struct{ kind, model, base string }
 
 type probeHit struct {
-	window int
-	at     time.Time
+	facts provider.Facts
+	ok    bool
+	at    time.Time
 }
 
-// Window a probe found, kept half a minute when it found one
-func (s *state) memoProbe(key probeKey, probe func() int) int {
+// memoProbe returns the facts a probe found, cached half a minute.
+func (s *state) memoProbe(key probeKey, probe func() (provider.Facts, bool)) (provider.Facts, bool) {
 	s.mu.Lock()
 	hit, ok := s.probes[key]
 	s.mu.Unlock()
 	if ok && time.Since(hit.at) < probeTTL {
-		return hit.window
+		return hit.facts.Clone(), hit.ok
 	}
-	n := probe()
-	if n > 0 {
-		s.mu.Lock()
-		s.probes[key] = probeHit{n, time.Now()}
-		s.mu.Unlock()
-	}
-	return n
+	facts, found := probe()
+	s.mu.Lock()
+	s.probes[key] = probeHit{facts: facts, ok: found, at: time.Now()}
+	s.mu.Unlock()
+	return facts.Clone(), found
 }
 
-// What an Ollama server's show answer says of the model, asked in the profile's environment, nil when it doesn't answer
-func show(ctx context.Context, env httpx.Env, root, key, model string, timeout time.Duration) (map[string]any, error) {
-	reply, err := send(ctx, env, "POST", root+"/api/show", bearer(key), []byte(`{"name":`+strconv.Quote(model)+`}`), timeout, false)
+// show returns an Ollama server's show reply for the model, asked through the profile's network settings. It is nil when the server does
+// not answer.
+func show(ctx context.Context, cfg *config.Config, root, key, model string, timeout time.Duration) (map[string]any, error) {
+	reply, err := send(ctx, cfg.Getenv, "POST", root+"/api/show", bearer(key), []byte(`{"name":`+strconv.Quote(model)+`}`), timeout, false)
 	if err != nil || reply.status != 200 {
 		return nil, err
 	}
 	return reply.object(), nil
 }
 
-// Window an Ollama show answer gives: the num_ctx it runs with, or the most its weights were trained for, the latter first when asked;
-// the first at least the minimum
-func showWindow(data map[string]any, trainedFirst bool, minimum int) (int, bool) {
-	var running, trained []int
+// shownFacts maps an Ollama show reply to facts. running is true for a server on this machine: its window is the num_ctx in the model's
+// Modelfile, and the window the weights were trained for is the largest window it accepts on request. For any other server the trained
+// window is the window. ok is false when the reply does not state any fact.
+func shownFacts(id string, data map[string]any, running bool) (provider.Facts, bool) {
+	facts := provider.Facts{ID: id}
+	if len(data) == 0 {
+		return facts, false
+	}
+	numCtx := 0
 	parameters, _ := data["parameters"].(string)
 	for _, line := range strings.Split(parameters, "\n") {
 		fields := strings.Fields(line)
-		if strings.Contains(line, "num_ctx") && len(fields) >= 2 {
-			if n, err := strconv.Atoi(fields[len(fields)-1]); err == nil {
-				running = append(running, n)
+		if len(fields) >= 2 && fields[0] == "num_ctx" {
+			if n, ok := plausible(fields[len(fields)-1]); ok {
+				numCtx = n
 			}
 		}
 	}
+	trained := 0
 	info, _ := data["model_info"].(map[string]any)
 	for _, key := range slices.Sorted(maps.Keys(info)) {
-		if n, ok := info[key].(float64); ok && strings.Contains(key, "context_length") {
-			trained = append(trained, int(n))
+		if n, ok := plausible(info[key]); ok && strings.HasSuffix(key, ".context_length") && trained == 0 {
+			trained = n
+		}
+		if strings.HasSuffix(key, ".vision.block_count") {
+			seesImages(&facts)
 		}
 	}
-	order := [][]int{running, trained}
-	if trainedFirst {
-		order = [][]int{trained, running}
-	}
-	for _, values := range order {
-		for _, n := range values {
-			if minimum <= 0 || n >= minimum {
-				return n, true
-			}
+	switch {
+	case running && numCtx > 0:
+		facts.Window = numCtx
+		if trained > numCtx {
+			facts.Largest = trained
 		}
+	case trained > 0:
+		facts.Window = trained
+	default:
+		facts.Window = numCtx
 	}
-	return 0, false
+	listedAbilities(data["capabilities"], &facts)
+	if facts.Kind == "" && facts.Window > 0 {
+		facts.Kind = "chat"
+	}
+	return facts, facts.Window > 0 || facts.Reasoning.Known || facts.Tools != provider.Unknown
 }
 
-// Window any server answering Ollama's show for the model reports, from its weights first as a hosted one runs them
-func (m *Models) ollamaShow(ctx context.Context, cfg *config.Config, model, base, key string) int {
+// OllamaShow returns the facts a server that answers Ollama's show request states for the route's model: its window, and whether it calls
+// tools, thinks and sees images. A plugin for a provider that serves Ollama's API reads its models through it. ok is false when the server
+// does not answer.
+func (m *Models) OllamaShow(ctx context.Context, cfg *config.Config, route provider.Route) (provider.Facts, bool) {
+	base := strings.TrimRight(strings.TrimSpace(route.BaseURL), "/")
+	if base == "" || strings.TrimSpace(route.Model) == "" {
+		return provider.Facts{}, false
+	}
 	s := m.of(cfg)
-	return s.memoProbe(probeKey{"ollama_show", bareModel(m, model), strings.TrimRight(base, "/")}, func() int {
+	return s.memoProbe(probeKey{"ollama_show", route.Model, base}, func() (provider.Facts, bool) {
 		root := serverRoot(base)
 		if s.blackholedHost(root) {
-			return 0
+			return provider.Facts{}, false
 		}
-		data, err := show(ctx, cfg.Getenv, root, key, model, 5*time.Second)
+		data, err := show(ctx, cfg, root, route.APIKey, route.Model, 5*time.Second)
 		if err != nil && connectTimeout(err) {
 			s.blackhole(root)
 		}
-		n, _ := showWindow(data, true, 1024)
-		return n
+		return shownFacts(route.Model, data, route.Local || Local(base))
 	})
 }
 
-// Window an Ollama server on this machine runs the model with, its Modelfile's num_ctx before its weights' most. false when the server
-// is no Ollama or doesn't answer
-func (m *Models) OllamaWindow(ctx context.Context, cfg *config.Config, model, base, key string) (int, bool) {
-	bare, root := bareModel(m, model), serverRoot(base)
-	if m.ServerType(ctx, cfg, base, key) != "ollama" {
-		return 0, false
+// Served returns the facts the server at the route's address states for the route's model, for a server on this machine or at an address
+// that no provider kind claims: Ollama's show reply, otherwise the model's row in the server's models listing, read in the server's own
+// format. ok is false for any other route and when the server does not state any fact.
+func (m *Models) Served(ctx context.Context, cfg *config.Config, route provider.Route) (provider.Facts, bool) {
+	base := strings.TrimRight(strings.TrimSpace(route.BaseURL), "/")
+	if base == "" || strings.TrimSpace(route.Model) == "" {
+		return provider.Facts{}, false
+	}
+	local := route.Local || Local(base)
+	if !local && m.Kind(base) != "" {
+		return provider.Facts{}, false
+	}
+	kind := m.ServerType(ctx, cfg, base, route.APIKey)
+	if kind == "ollama" {
+		return m.OllamaShow(ctx, cfg, route)
+	}
+	if kind == "" && !local {
+		return provider.Facts{}, false
 	}
 	s := m.of(cfg)
-	if hit, ok := s.probeDisk("ollama_num_ctx", root+"|"+bare).(float64); ok && hit > 0 {
-		return int(hit), true
-	}
-	data, _ := show(ctx, cfg.Getenv, root, key, bare, 3*time.Second)
-	if data == nil {
-		return 0, false
-	}
-	n, ok := showWindow(data, false, 0)
-	if ok {
-		s.saveProbe("ollama_num_ctx", root+"|"+bare, n)
-	}
-	return n, ok
-}
-
-// Whether a server answering Ollama's show reports thinking for the model, and whether it said: a model it lists without thinking is
-// known not to think, and the answer is kept half a minute either way
-func (m *Models) OllamaThinks(ctx context.Context, cfg *config.Config, model, base, key string) (bool, bool) {
-	bare := strings.TrimSuffix(strings.TrimSuffix(strings.TrimSpace(model), ":cloud"), "-cloud")
-	root := serverRoot(base)
-	if root == "" || bare == "" {
-		return false, false
-	}
-	// 2 for a model that thinks, 1 for one that doesn't, 0 when the server said nothing
-	answer := m.of(cfg).memoProbe(probeKey{"ollama_thinking", bare, root}, func() int {
-		data, _ := show(ctx, cfg.Getenv, root, key, bare, 5*time.Second)
-		capabilities, ok := data["capabilities"].([]any)
+	return s.memoProbe(probeKey{"served", route.Model, base}, func() (provider.Facts, bool) {
+		rows, ok := m.Endpoint(ctx, cfg, route)
 		if !ok {
-			return 0
+			return provider.Facts{}, false
 		}
-		for _, capability := range capabilities {
-			if text(capability) == "thinking" {
-				return 2
-			}
+		if row, ok := Find(rows, route.Model); ok {
+			return row, true
 		}
-		return 1
-	})
-	return answer == 2, answer > 0
-}
-
-// Whether an Ollama server's model sees images, and whether the server said: its capabilities, otherwise a vision block in its weights
-func (m *Models) OllamaVision(ctx context.Context, cfg *config.Config, route provider.Route) (bool, bool) {
-	bare := bareModel(m, route.Model)
-	if bare == "" || route.BaseURL == "" || m.ServerType(ctx, cfg, route.BaseURL, route.APIKey) != "ollama" {
-		return false, false
-	}
-	data, _ := show(ctx, cfg.Getenv, serverRoot(route.BaseURL), route.APIKey, bare, 3*time.Second)
-	if data == nil {
-		return false, false
-	}
-	if capabilities, ok := data["capabilities"].([]any); ok && len(capabilities) > 0 {
-		for _, capability := range capabilities {
-			if strings.EqualFold(text(capability), "vision") {
-				return true, true
-			}
+		// A server that serves one model answers every request with it, whatever id the request has.
+		if len(rows) == 1 {
+			row := rows[0]
+			row.ID = route.Model
+			return row, true
 		}
-		return false, true
-	}
-	info, _ := data["model_info"].(map[string]any)
-	for key := range info {
-		if strings.Contains(strings.ToLower(key), "vision.block_count") {
-			return true, true
-		}
-	}
-	return false, false
-}
-
-// Window a server on this machine runs the model with, asked the way its kind answers and then the ways any OpenAI style one does; kept
-// half a minute
-func (m *Models) localWindow(ctx context.Context, cfg *config.Config, model, base, key string) int {
-	s := m.of(cfg)
-	return s.memoProbe(probeKey{"", bareModel(m, model), strings.TrimRight(base, "/")}, func() int {
-		model := bareModel(m, model)
-		root := serverRoot(base)
-		if s.blackholedHost(root) {
-			return 0
-		}
-		kind := m.ServerType(ctx, cfg, base, key)
-		get := func(target string) (*answer, error) {
-			return send(ctx, cfg.Getenv, "GET", target, bearer(key), nil, 3*time.Second, false)
-		}
-		var probes []func() (int, bool, error)
-		switch kind {
-		case "ollama":
-			probes = append(probes, func() (int, bool, error) {
-				data, err := show(ctx, cfg.Getenv, root, key, model, 3*time.Second)
-				n, ok := showWindow(data, false, 0)
-				return n, ok, err
-			})
-		case "lm-studio":
-			probes = append(probes, func() (int, bool, error) {
-				reply, err := get(ipv4(LMStudioRoot(base)) + "/api/v1/models")
-				if err != nil || reply.status != 200 {
-					return 0, false, err
-				}
-				listed, _ := reply.object()["models"].([]any)
-				for _, item := range listed {
-					entry, _ := item.(map[string]any)
-					if names(text(entry["key"]), model) || names(text(entry["id"]), model) {
-						n := loadedWindow(entry)
-						return n, n > 0, nil
-					}
-				}
-				return 0, false, nil
-			})
-		case "llamacpp":
-			probes = append(probes, func() (int, bool, error) { return llamacppWindow(get, root, model) })
-		}
-		probes = append(probes, func() (int, bool, error) {
-			if kind == "" {
-				return 0, false, nil
-			}
-			reply, err := get(root + "/v1/models/" + model)
-			if err != nil || reply.status != 200 {
-				return 0, false, err
-			}
-			n, ok := payloadWindow(reply.object())
-			return n, ok, nil
-		}, func() (int, bool, error) {
-			reply, err := get(root + "/v1/models")
-			if err != nil || reply.status != 200 {
-				return 0, false, err
-			}
-			listed, _ := reply.object()["data"].([]any)
-			var matched map[string]any
-			for _, item := range listed {
-				if entry, ok := item.(map[string]any); ok && names(text(entry["id"]), model) {
-					matched = entry
-					break
-				}
-			}
-			if matched == nil && len(listed) == 1 {
-				matched, _ = listed[0].(map[string]any)
-			}
-			if matched == nil {
-				return 0, false, nil
-			}
-			sources := []map[string]any{matched}
-			if meta, ok := matched["meta"].(map[string]any); ok {
-				sources = append(sources, meta)
-			}
-			for _, source := range sources {
-				if n := positive(source["n_ctx"]); n > 0 {
-					return n, true, nil
-				}
-			}
-			for _, source := range sources {
-				if n, ok := payloadWindow(source); ok {
-					return n, true, nil
-				}
-			}
-			return 0, false, nil
-		})
-		for _, probe := range probes {
-			n, ok, err := probe()
-			if err != nil {
-				if connectTimeout(err) {
-					s.blackhole(root)
-				}
-				return 0
-			}
-			if ok {
-				return n
-			}
-		}
-		return 0
+		return provider.Facts{}, false
 	})
 }
 
-// Window llama.cpp allocated, from its props for the model or as a whole, otherwise the --ctx-size its router launched the model with
-func llamacppWindow(get func(string) (*answer, error), root, model string) (int, bool, error) {
-	for _, path := range []string{"/props?model=" + url.QueryEscape(model) + "&autoload=false", "/props"} {
-		reply, err := get(root + path)
-		if err != nil {
-			return 0, false, nil
-		}
-		if reply.status != 200 {
-			continue
-		}
-		settings, _ := reply.object()["default_generation_settings"].(map[string]any)
-		if n := positive(settings["n_ctx"]); n > 0 {
-			return n, true, nil
-		}
-	}
-	reply, err := get(root + "/models")
-	if err != nil || reply.status != 200 {
-		return 0, false, nil
-	}
-	data, _ := reply.object()["data"].([]any)
-	for _, item := range data {
-		entry, _ := item.(map[string]any)
-		if !names(text(entry["id"]), model) {
-			continue
-		}
-		status, _ := entry["status"].(map[string]any)
-		args := texts(status["args"])
-		for i := 0; i+1 < len(args); i++ {
-			if args[i] == "--ctx-size" || args[i] == "-c" {
-				if n, err := strconv.Atoi(args[i+1]); err == nil && n > 0 {
-					return n, true, nil
-				}
-			}
-		}
-	}
-	return 0, false, nil
-}
-
-// Whether a listed id is the model: the same, or a publisher's slug ending in it
-func names(id, model string) bool {
-	return id == model || strings.Contains(id, "/") && id[strings.LastIndex(id, "/")+1:] == model
-}
-
-// Tags Ollama puts after a colon, which a provider's name before one is not followed by
-var ollamaTag = regexp.MustCompile(`(?i)^(\d+\.?\d*b|latest|stable|q\d|fp?\d|instruct|chat|coder|vision|text)`)
-
-// Model without a provider's name put before it with a colon, an Ollama tag after one kept
-func bareModel(m *Models, model string) string {
-	if !strings.Contains(model, ":") || strings.HasPrefix(model, "http") {
-		return model
-	}
-	prefix, suffix, _ := strings.Cut(model, ":")
-	if _, known := m.providers.Spec(prefix); known && !ollamaTag.MatchString(strings.TrimSpace(suffix)) {
-		return suffix
-	}
-	return model
-}
-
-// Kind of provider an address belongs to: the kind claiming its host, otherwise the kind whose base URL has that host. Empty for none
+// Kind returns the kind of provider an address belongs to: the kind claiming its host, otherwise the kind whose base URL has that host.
+// It is empty when no kind claims the address.
 func (m *Models) Kind(base string) string {
 	plugins := m.providers.Plugins()
 	m.mu.Lock()
@@ -563,17 +386,17 @@ func (m *Models) Kind(base string) string {
 	return kind
 }
 
-// Most addresses whose kind is kept before the record starts over
+// kindsLimit is the count of addresses whose kind is cached before the cache starts over.
 const kindsLimit = 256
 
-// Kind an address was found to be of, with the count of plugins giving kinds it was found among, since what kinds claim moves only as one
-// is registered
+// kindOf is the kind an address was found to be of, with the count of plugins it was found among, because what kinds claim changes only
+// when a plugin is registered.
 type kindOf struct {
 	plugins int
 	kind    string
 }
 
-// Kind whose hosts or base URL the address is at, read from every kind
+// claimed returns the kind whose hosts or base URL the address is at, read from every kind.
 func (m *Models) claimed(base string) string {
 	parsed := parse(base, "https")
 	if parsed == nil {

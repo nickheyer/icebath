@@ -235,19 +235,19 @@ func (p *page) reach(argument string) tea.Cmd {
 		if p.hook(event, command) != nil {
 			return p.hookPage(event, command)
 		}
-		return p.hub.Fail("There is no hook " + command + " on " + shellconfig.PointOf(event).Title + " now.")
+		return p.hub.Fail("Hook not found for " + shellconfig.PointOf(event).Title + ": " + command)
 	case strings.HasPrefix(argument, folderOf):
 		name := strings.TrimPrefix(argument, folderOf)
 		if p.folder(name) != nil {
 			return p.folderPage(name)
 		}
-		return p.hub.Fail("There is no hook folder " + name + " now.")
+		return p.hub.Fail("Hook folder not found: " + name)
 	case strings.HasPrefix(argument, webhookOf):
 		key := strings.TrimPrefix(argument, webhookOf)
 		if p.webhook(key) != nil {
 			return p.webhookPage(key)
 		}
-		return p.hub.Fail("That webhook is no longer there.")
+		return p.hub.Fail("Webhook not found.")
 	case strings.HasPrefix(argument, sectionOf):
 		return p.sectionPage(strings.TrimPrefix(argument, sectionOf))
 	}
@@ -499,7 +499,7 @@ func (p *page) detail(r row) []string {
 		}
 		return lines
 	case r.addWebhook:
-		return []string{"A web address that receives what the agent does, such as your team's bot."}
+		return []string{"Send agent events to a URL, such as a webhook for your team's bot."}
 	case r.act != nil:
 		return []string{r.act.about}
 	case r.setting != nil:

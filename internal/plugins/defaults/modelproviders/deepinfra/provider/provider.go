@@ -26,9 +26,7 @@ func (specs) Specs() []provider.Spec {
 		Auth:               provider.AuthAPIKey,
 		KeyEnv:             []string{deepinfraconfig.APIKeyEnv},
 		Aliases:            []string{"deep-infra", "deepinfra-ai"},
-		DefaultModel:       deepinfraconfig.DefaultModel,
-		FallbackModels:     []string{},
 		VisionToolMessages: true,
-		DefaultAuxModel:    "deepseek-ai/DeepSeek-V4-Flash",
+		ModelsDevID:        deepinfraconfig.Name,
 	}}
 }

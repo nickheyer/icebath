@@ -91,7 +91,7 @@ func TestOnlyReadsGoAgainUnsaid(t *testing.T) {
 		t.Error("a call its service says is idempotent may not go again")
 	}
 	changed := (&TimedOut{Procedure: "/icebath.sessions.v1.SessionService/Delete", Wait: time.Minute, Changes: true}).Said()
-	if changed != "icebath did not answer Session delete within 1 minute, and it may have been done already." {
+	if changed != "Session delete timed out after 1 minute. Check whether the change took effect before retrying." {
 		t.Errorf("a call that changes something reads %q", changed)
 	}
 }
@@ -111,11 +111,11 @@ func TestCallsAreSaidInWords(t *testing.T) {
 		}
 	}
 	timed := (&TimedOut{Procedure: "/icebath.sessions.v1.SessionService/List", Wait: 2 * time.Minute}).Error()
-	if !strings.HasPrefix(timed, "icebath did not answer Session list within 2 minutes.") {
+	if !strings.HasPrefix(timed, "Session list timed out after 2 minutes.") {
 		t.Errorf("a call that timed out reads %q", timed)
 	}
 	silent := (&Silent{Procedure: "/icebath.plugins.agent.v1.AgentService/Watch", Wait: 90 * time.Second}).Error()
-	if !strings.HasPrefix(silent, "icebath sent nothing on Agent watch for 90 seconds") {
+	if !strings.HasPrefix(silent, "Agent watch was idle for 90 seconds") {
 		t.Errorf("a stream that went quiet reads %q", silent)
 	}
 }

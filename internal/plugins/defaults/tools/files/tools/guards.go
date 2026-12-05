@@ -23,27 +23,27 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Reasons the file tools hand the approval prompt
+// Reasons that the file tools send to the approval prompt.
 const (
 	sshConfigRisk    = "writes the SSH client config"
 	instructionsRisk = "protected_instruction_file"
 )
 
-// Device and descriptor paths whose reads hang or never end
+// blockedDevices has device and descriptor paths with reads that hang or never end.
 var blockedDevices = strs.Set("/dev/zero", "/dev/random", "/dev/urandom", "/dev/full", "/dev/stdin", "/dev/tty", "/dev/console", "/dev/stdout", "/dev/stderr",
 	"/dev/fd/0", "/dev/fd/1", "/dev/fd/2")
 
 // Proc files that leak secrets, arguments, memory layout or memory
 var blockedProc = []string{"/fd/0", "/fd/1", "/fd/2", "/environ", "/cmdline", "/maps", "/smaps", "/smaps_rollup", "/numa_maps", "/mem", "/auxv", "/pagemap"}
 
-// Credential folders of a home the file tools never write
+// credentialDirs has a home's credential folders, which the file tools never write.
 var credentialDirs = []string{".ssh", ".aws", ".gnupg", ".kube", ".docker", ".azure", ".config/gh", ".config/gcloud"}
 
-// Places of icebath's folders the generic file tools never write: the session store, tokens, vaults and sign-ins
+// protectedSubpaths has the icebath folder paths that the generic file tools never write: the session store, tokens, vaults and sign-ins.
 var protectedSubpaths = []string{"sessions.db", "sessions.db-wal", "sessions.db-shm", "sessions.db-journal", "state.db", "sessions", "mcp-tokens",
 	"pairing", "vault", "browser-profile", "webapp"}
 
-// Folders of icebath's folders the file tools never read, with what a read of the folder and of a file in it is told
+// readDenied has the icebath subfolders that the file tools never read, with the messages for a folder read and for a file read in it.
 var readDenied = []struct{ dir, folder, file string }{
 	{"mcp-tokens", "is the icebath MCP token directory and cannot be read directly.", "is an icebath MCP token file and cannot be read directly."},
 	{"browser-profile", "is the icebath real-profile browser snapshot directory (copied cookies and sign-ins) and cannot be read directly.",
@@ -65,7 +65,7 @@ var (
 // Base names of files that steer agents, in any folder
 var instructionNames = strs.Set("agents.md", "claude.md", "soul.md", ".cursorrules")
 
-// Path made absolute and clean as the guards compare it: links resolved on this machine, lexically in a sandbox
+// canonical returns the absolute, clean path that the guards compare: with links resolved locally, and lexically in a sandbox.
 func (o *ops) canonical(p string) string {
 	if o.host {
 		return fsx.Resolved(o.hostTilde(p))
@@ -76,7 +76,7 @@ func (o *ops) canonical(p string) string {
 	return p
 }
 
-// Folders of icebath the guards cover: the profile's own and the one every profile is kept in
+// icebath returns the icebath folders that the guards cover: the profile's folder and the folder for all profiles.
 func (o *ops) icebath() []string {
 	dirs := []string{fsx.Resolved(o.cfg.ProfileDir(o.cfg.Profile()))}
 	if root := fsx.Resolved(o.cfg.Dir()); root != dirs[0] {
@@ -85,7 +85,7 @@ func (o *ops) icebath() []string {
 	return dirs
 }
 
-// Whether a path is a device or descriptor whose read hangs, or a proc file that leaks a process's state
+// blockedDevice reports whether a path is a device or descriptor with a hanging read, or a proc file that leaks a process's state.
 func blockedDevice(p string) bool {
 	if blockedDevices[p] {
 		return true
@@ -140,7 +140,7 @@ func (o *ops) device(raw string) bool {
 	return blockedDevice(posixClean(fsx.Resolved(text)))
 }
 
-// Kind of special file a host path is whose read would hang, empty for a regular file, a folder or a path that is not there
+// specialKind returns a host path's special file kind when a read would hang. A regular file, a folder or a missing path returns "".
 func specialKind(p string) string {
 	st, err := os.Stat(p)
 	if err != nil {
@@ -161,7 +161,8 @@ func specialKind(p string) string {
 	return "a special (non-regular) file"
 }
 
-// Why a read of the resolved path is refused: icebath's credential stores, token folders and skills hub cache, and project env files
+// readBlock returns the reason that a resolved path's read is refused: icebath's credential stores, token folders and skills hub cache,
+// and project env files.
 func (o *ops) readBlock(raw, resolved string) string {
 	if refusal := ntRefusal(raw, "Read"); refusal != "" {
 		return refusal
@@ -203,8 +204,8 @@ func (o *ops) readBlock(raw, resolved string) string {
 	return "Access denied: " + raw + " " + reason
 }
 
-// Why the file tools may not read the resolved path: their own refusal, otherwise, for a file of this machine, that of another plugin that
-// guards paths, such as the file of a task board
+// unreadable returns the reason that the file tools must not read the resolved path: their own refusal, otherwise, for a local file,
+// another guarding plugin's refusal, such as for a task board file.
 func (o *ops) unreadable(raw, resolved string) string {
 	if block := o.readBlock(raw, resolved); block != "" || !o.host {
 		return block
@@ -212,8 +213,8 @@ func (o *ops) unreadable(raw, resolved string) string {
 	return o.r.checkers.Guarded(o.r, o.cfg, resolved, false)
 }
 
-// Why the file tools may not write, delete or move the path: their own refusal, otherwise, for a file of this machine, that of another
-// plugin that guards paths, such as the file of a task board
+// unwritable returns the reason that the file tools must not write, delete or move the path: their own refusal, otherwise, for a local
+// file, another guarding plugin's refusal, such as for a task board file.
 func (o *ops) unwritable(p, verb string, entry bool) string {
 	if denied := o.denied(p, verb, entry); denied != "" || !o.host {
 		return denied
@@ -221,8 +222,8 @@ func (o *ops) unwritable(p, verb string, entry bool) string {
 	return o.r.checkers.Guarded(o.r, o.cfg, o.full(p), true)
 }
 
-// Whether reads of the resolved path need the passes that mask secret assignments, and whether they need them whatever the hide secrets
-// setting says, as icebath's own config files hold its keys
+// secretFile reports whether the resolved path's reads need the secret masking passes, and whether they need them regardless of the hide
+// secrets setting, because icebath's own config files contain its keys.
 func (o *ops) secretFile(resolved string) (secret, forced bool) {
 	p := o.canonical(resolved)
 	inside := func(path, root string) bool { return fsx.Within(o.canonical(path), root) }
@@ -238,7 +239,8 @@ func (o *ops) secretFile(resolved string) (secret, forced bool) {
 	return true, false
 }
 
-// Every home the write guards cover: the user's, the home commands get, the profile's home folder, and the home of a ~name the path names
+// homes returns every home that the write guards cover: the user's home, the command home, the profile's home folder, and the home for
+// a ~name in the path.
 func (o *ops) homes(raw string) []string {
 	homes := map[string]bool{}
 	if home, err := os.UserHomeDir(); err == nil {
@@ -355,7 +357,7 @@ var (
 	runtimePath string
 )
 
-// Path of the icebath binary this process runs from, case folded where the file system ignores case
+// runningBinary returns the path to this process's icebath binary, case folded when the file system ignores case.
 func runningBinary() string {
 	runtimeOnce.Do(func() {
 		if exe, err := os.Executable(); err == nil {
@@ -462,7 +464,7 @@ func (o *ops) denied(p, verb string, entry bool) string {
 	return verb + " denied: '" + p + "' is a protected system/credential file."
 }
 
-// Refusal of a write to a system path, to icebath's settings, or to a path that climbs above a sandbox home that could not be found
+// sensitive refuses a write to a system path, to icebath's settings, or to a path that climbs above an unknown sandbox home.
 func (o *ops) sensitive(raw, resolved string) string {
 	if refusal := ntRefusal(raw, "Write"); refusal != "" {
 		return refusal
@@ -517,7 +519,8 @@ func (o *ops) skillLock(paths []string) string {
 	return ""
 }
 
-// Label of a file that steers agents the path names, by what was written or where it resolves. Empty for any other or one inside icebath
+// instructionFile returns the label for an agent instruction file at the path, by its written form or resolved location. Other files and
+// files inside icebath return "".
 func (o *ops) instructionFile(raw, resolved string) string {
 	if !o.cfg.GetBool(filesconfig.ProtectInstructions) {
 		return ""
@@ -570,7 +573,8 @@ func blocked(what, targets string, err error, after string) string {
 	return "BLOCKED: write to " + what + " (" + targets + ") " + why + after
 }
 
-// Asks once before a write that touches a file that steers agents, every such path of the call in the one prompt. Empty when approved
+// approveInstructions asks once before a write to agent instruction files, with every such path in the call in one prompt. It returns
+// "" when approved.
 func (o *ops) approveInstructions(raws, resolved []string) string {
 	var labels []string
 	for i, raw := range raws {
@@ -596,7 +600,8 @@ func (o *ops) approveInstructions(raws, resolved []string) string {
 	return ""
 }
 
-// Asks before a write to the SSH client config, whose directives can run commands. Empty when approved or none is written
+// approveSSHConfig asks before a write to the SSH client config, because its directives can run commands. It returns "" when approved
+// or when the call does not write it.
 func (o *ops) approveSSHConfig(raws, resolved []string) string {
 	var targets []string
 	for i, raw := range raws {
@@ -625,7 +630,7 @@ const mirrorWarning = "Sandbox-mirror write blocked by soft guard: %s sits under
 	"(e.g. ``memory`` for memories), or address the host path directly. To bypass %s with ``cross_profile=True``. (A defense in depth, not a " +
 	"security boundary, because the terminal tool can still get around it.)"
 
-// Soft refusal of a write that lands on a sandbox's copy of icebath's folder, which icebath never reads back. Empty for any other path
+// mirror softly refuses a write to a sandbox's copy of icebath's folder, which icebath never reads back. Other paths return "".
 func (o *ops) mirror(resolved string) string {
 	if o.host {
 		target := o.canonical(resolved)
@@ -664,7 +669,7 @@ func (o *ops) mirror(resolved string) string {
 		"The authoritative file is '"+inner+"' under the real icebath folder.", "after explicit user direction, retry")
 }
 
-// Folder the backend keeps icebath's files in, ~ expanded with the sandbox home
+// sandboxHomePath returns the backend's icebath folder, with ~ expanded to the sandbox home.
 func (o *ops) sandboxHomePath(home string) string {
 	if strings.HasPrefix(home, "~") {
 		return fsx.Expand(home, o.sandboxHome())
@@ -672,7 +677,7 @@ func (o *ops) sandboxHomePath(home string) string {
 	return home
 }
 
-// Refusal of a text write that would corrupt a document, a SQLite sidecar or an existing binary file
+// binaryWrite refuses a text write that would corrupt a document, a SQLite sidecar or an existing binary file.
 func (o *ops) binaryWrite(raw, resolved string) string {
 	extension := ext(raw)
 	switch {

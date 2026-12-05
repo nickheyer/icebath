@@ -23,10 +23,10 @@ func (o ownVoices) Voices(*config.Config) []Voice {
 			Catalog: &Catalog{Setting: "extensions.test.voices.narrator.voice", Picks: true, Title: "Narrator of the extension test",
 				Find: func(_ context.Context, _ *Job, search Search) (Page, error) {
 					if search.Cursor == "" {
-						return Page{Voices: []Persona{{ID: "calm", Name: "Calm", Languages: []string{"en-GB"}, Gender: "Female", Rate: 24000},
-							{ID: "deep", Name: "Deep", Styles: []string{"narration"}}}, Next: "2", Total: 3}, nil
+						return Page{Voices: []Persona{{ID: "voice-a", Name: "Voice A", Languages: []string{"en-GB"}, Gender: "Female", Rate: 24000},
+							{ID: "voice-b", Name: "Voice B", Styles: []string{"narration"}}}, Next: "2", Total: 3}, nil
 					}
-					return Page{Voices: []Persona{{ID: "calm", Name: "Calm again"}, {ID: "bright"}}}, nil
+					return Page{Voices: []Persona{{ID: "voice-a", Name: "Voice A again"}, {ID: "voice-c"}}}, nil
 				}},
 			Stream: &Stream{Rank: 100, Open: func(context.Context, *Job, string) (*PCM, error) { return o.pieces.PCM(), nil }}},
 		// A voice of a name a built in voice has, which the host leaves out
@@ -179,14 +179,14 @@ func TestCatalogVoicesMergedWithBuiltIn(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(picks) != 3 || picks[0].Value != "calm" || picks[0].About != "en-GB · female · 24 kHz" || picks[1].About != "narration" ||
-		picks[2].Value != "bright" || picks[2].Title != "bright" {
+	if len(picks) != 3 || picks[0].Value != "voice-a" || picks[0].About != "en-GB · female · 24 kHz" || picks[1].About != "narration" ||
+		picks[2].Value != "voice-c" || picks[2].Title != "voice-c" {
 		t.Fatalf("picks %+v", picks)
 	}
-	if narrator.Picker == nil || narrator.Picker.Valid("calm") != nil || narrator.Picker.Valid("") == nil {
+	if narrator.Picker == nil || narrator.Picker.Valid("voice-a") != nil || narrator.Picker.Valid("") == nil {
 		t.Fatal("the model can't pick a voice of the catalog")
 	}
-	page, err := narrator.Picker.Find(context.Background(), &Job{Config: cfg}, map[string]any{"query": "calm", "page_size": 500})
+	page, err := narrator.Picker.Find(context.Background(), &Job{Config: cfg}, map[string]any{"query": "voice-a", "page_size": 500})
 	if err != nil {
 		t.Fatal(err)
 	}

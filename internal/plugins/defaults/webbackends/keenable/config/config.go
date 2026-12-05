@@ -6,6 +6,6 @@ const (
 	Key    = webconfig.Key + ".keenable"
 	APIKey = Key + ".api_key"
 
-	// Environment variable of the key, named in the texts that say what to set
+	// The key's environment variable, which the setup texts mention
 	APIKeyEnv = "KEENABLE_API_KEY"
 )

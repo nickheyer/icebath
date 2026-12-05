@@ -791,7 +791,7 @@ func (p *page) skillPage(name string) tea.Cmd {
 			}
 			return []string{acts[i].about + "."}
 		},
-		Empty: func() string { return "There is no skill " + name + " now." },
+		Empty: func() string { return "Skill not found: " + name },
 		Hints: func(_ *cards.List, i int) []wm.Hint {
 			if i < 0 || i >= len(acts) || acts[i].run == nil {
 				return []wm.Hint{}

@@ -21,15 +21,15 @@ type Retry struct {
 // Name of the caller's own schedule in the log
 const DefaultPolicy = "default"
 
-// Retry n, counted from 1, of a request on the route that the kind refused with the failure, given the caller's own wait and retries: the
-// kind's schedule when its Backoff claims the failure and the provider named no wait of its own, never with fewer retries than the
-// caller's, otherwise the caller's
-func (s Spec) Retry(route Route, model string, failure *APIError, attempt int, wait time.Duration, retries int) Retry {
+// Retry n, counted from 1, of a request on the route that the kind refused with the failure, given what is known of the route's model and
+// the caller's own wait and retries: the kind's schedule when its Backoff claims the failure and the provider named no wait of its own,
+// never with fewer retries than the caller's, otherwise the caller's
+func (s Spec) Retry(route Route, facts Facts, failure *APIError, attempt int, wait time.Duration, retries int) Retry {
 	retry := Retry{Wait: wait, Retries: retries, Reason: failure.waiting(wait), Policy: DefaultPolicy}
 	if s.Backoff == nil || failure.RetryAfter > 0 {
 		return retry
 	}
-	own, ok := s.Backoff(route, model, failure, attempt, wait)
+	own, ok := s.Backoff(route, facts, failure, attempt, wait)
 	if !ok {
 		return retry
 	}

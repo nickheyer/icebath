@@ -57,7 +57,7 @@ type Screen struct {
 	// Settings the screen follows by key, each run with the value as YAML once the app starts and again whenever it changes
 	Follows map[string]func(kit *Kit, value string) tea.Cmd
 	// Key of the settings section the screen is the page of. The screen is then one area of the settings menu: the palette, its slash
-	// commands, Kit.Open and the menu itself all show it there
+	// commands, Kit.Open and the menu itself all show it there, and the palette names it by the trail to it, the menu's name before its own
 	Area string
 	// Opens the settings menu on the area with the section key and hands the argument to the page of that area. Only the screen of the
 	// menu itself has one
@@ -183,7 +183,8 @@ func (p Page) Shows(key string) bool {
 	return false
 }
 
-// One area of the settings menu as the palette lists it: the key of its section, its name, the heading of its group and what is set there
+// One area of the settings menu as the palette lists it: the key of its section, its name, which the palette shows after the menu's as the
+// trail to the area, the heading of its group and what is set there
 type Area struct {
 	ID, Title, Group, About string
 }
@@ -619,7 +620,7 @@ func (k *Kit) Add(screens ...Screen) (tea.Cmd, error) {
 			}
 			if chords, ok := k.saved[id]; ok {
 				if err := k.Env.Keys.Set(id, chords); err != nil {
-					log.Warn().Str("action", id).Err(err).Msg("A saved key was left out")
+					log.Warn().Str("action", id).Err(err).Msg("Could not apply a saved shortcut")
 				}
 			}
 		}
@@ -701,7 +702,7 @@ func (k *Kit) ready(screen Screen) ([]string, error) {
 	// A context has a key on one action only, so a default key that another action has is left out and logged
 	for _, refused := range left {
 		log.Warn().Str("screen", screen.ID).Str("action", refused.Action).Str("key", keys.Format(refused.Chord)).Str("why", refused.Why).
-			Msg("A screen's default key was left out")
+			Msg("Could not apply a default screen shortcut")
 	}
 	return actionsOf(screen), nil
 }
@@ -1216,7 +1217,7 @@ func newModel(ctx context.Context, screens []Screen, options Options) (*model, e
 			continue
 		}
 		if err := bindings.Set(id, chords); err != nil {
-			log.Warn().Str("action", id).Err(err).Msg("A saved key was left out")
+			log.Warn().Str("action", id).Err(err).Msg("Could not apply a saved shortcut")
 		}
 	}
 	lang.InstallKeys(bindings.Display)
@@ -1481,9 +1482,9 @@ func (m *model) suspend() tea.Cmd {
 // Line written to the terminal given back as the window is suspended to the shell: how to bring it back and, where the server the window
 // runs on is this process's own, that the replies under way wait meanwhile
 func (m *model) suspended() string {
-	line := "\n" + lang.T("icebath has been suspended. Run `fg` to bring icebath back.")
+	line := "\n" + lang.T("icebath suspended. Run `fg` to resume.")
 	if m.kit.own {
-		line += " " + lang.T("Replies in progress wait until then.")
+		line += " " + lang.T("Active replies are paused.")
 	}
 	return line
 }
@@ -1531,13 +1532,27 @@ func (m *model) commands() []wm.Command {
 // ID of the command that opens the screen: the one it names, otherwise open. and its id
 func commandOf(screen Screen) string { return cmp.Or(screen.Command, "open."+screen.ID) }
 
+// inside names a command that opens a place inside the settings menu by the trail to that place, the one the menu's frame shows once the
+// place is open: the menu's name, the theme's forward mark, then the place's own name. The trail is put together each time it is shown, so
+// it follows the language and the theme. A menu without a name leaves the place under its own name.
+func (m *model) inside(menu Screen, place wm.Command) wm.Command {
+	home, own := wm.Command{ID: commandOf(menu), Title: menu.Title}, place
+	if home.Title == "" || own.Title == "" {
+		return place
+	}
+	place.Text = func() string {
+		return home.TitleText() + " " + m.kit.Env.Theme.Glyphs.Forward + " " + own.TitleText()
+	}
+	return place
+}
+
 // Commands of the screens under their headings, the areas of the settings menu and those of the app itself
 func (m *model) list() []wm.Command {
 	commands := []wm.Command{
 		{ID: "interrupt", Run: m.interrupt},
 	}
 	// Screens under their headings, in the order of the headings and then their own, each heading's areas of the settings menu after its
-	// screens. An area is listed once, by its name: the screen that is its page is not listed beside it
+	// screens. An area is listed once, by the trail to it: the screen that is its page is not listed beside it
 	screens := slices.Clone(m.kit.screens)
 	slices.SortStableFunc(screens, func(a, b Screen) int {
 		return cmp.Or(cmp.Compare(place(a.Group), place(b.Group)), cmp.Compare(a.Order, b.Order))
@@ -1561,16 +1576,20 @@ func (m *model) list() []wm.Command {
 			}
 			command := wm.Command{ID: commandOf(screen), Title: screen.Title, Detail: screen.Short, Group: group, When: ready,
 				Run: func() tea.Cmd { return m.kit.open(screen, "") }}
+			switch {
 			// Kept untitled, so the screen's own keys still open it without a second row for its area
-			if listed(screen) {
+			case listed(screen):
 				command.Title, command.Detail = "", ""
+			// The page of an area the menu has not listed yet opens inside the menu all the same
+			case menued && screen.Area != "":
+				command = m.inside(menu, command)
 			}
 			commands = append(commands, command)
 		}
 		for _, area := range areas {
 			if place(area.Group) == at {
-				commands = append(commands, wm.Command{ID: "area." + area.ID, Title: area.Title, Detail: area.About, Group: group,
-					Run: func() tea.Cmd { return menu.Menu(m.kit, area.ID, "") }})
+				commands = append(commands, m.inside(menu, wm.Command{ID: "area." + area.ID, Title: area.Title, Detail: area.About, Group: group,
+					Run: func() tea.Cmd { return menu.Menu(m.kit, area.ID, "") }}))
 			}
 		}
 	}

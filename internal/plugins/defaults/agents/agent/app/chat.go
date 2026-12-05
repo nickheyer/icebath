@@ -105,7 +105,7 @@ type chat struct {
 	// Profile the session runs on, empty for the terminal's own until the session is made
 	profile string
 	title   string
-	// Title asked for with /new before the session is made
+	// Title asked for with /new or /clear before the session is made
 	named string
 	// number is the window's number among this terminal's windows, which names it "Session N" until its session has a title or a first
 	// message. first is the text of the session's first message once the transcript had it, kept for the life of the window, and scanned the
@@ -115,7 +115,7 @@ type chat struct {
 	scanned int
 	// Folder the session worked in as its state last said, empty before its first state
 	folder string
-	// Session the window that this one replaced with /new showed, named with the first message so the session hooks hear of it
+	// Session the window that this one replaced with /clear showed, named with the first message so the session hooks hear of it
 	left string
 	// When the window opened, which the summary as the app quits measures its time from
 	tookUp time.Time
@@ -132,9 +132,7 @@ type chat struct {
 	replyTo string
 	outcome string
 	unseen  bool
-	// Characters the reply running streamed so far, its reasoning among them, and whether the key of the agents view was said for it
-	// (working.go)
-	flowed     int
+	// Whether the key of the agents view was said for this reply (working.go)
 	agentsTold bool
 	// Why the agent can't answer in this window yet, by the one test of whether a provider is ready. Empty while it can
 	stranded string
@@ -936,11 +934,11 @@ func (c *chat) status() string {
 	case c.log.activity != "":
 		return c.log.activity
 	case c.log.busy && c.outcome != "":
-		return "working" + c.flowing() + " · " + c.outcome
+		return "working · " + c.outcome
 	case c.log.busy && !c.composer.Empty() && whileBusy[c.log.state.GetBusyInputMode()] != "":
-		return "working" + c.flowing() + " · " + whileBusy[c.log.state.GetBusyInputMode()]
+		return "working · " + whileBusy[c.log.state.GetBusyInputMode()]
 	case c.log.busy:
-		return "working" + c.flowing()
+		return "working"
 	}
 	return c.composer.Status()
 }

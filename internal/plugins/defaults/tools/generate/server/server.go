@@ -2,6 +2,8 @@ package server
 
 import (
 	"context"
+	"slices"
+	"strings"
 
 	"connectrpc.com/connect/v2"
 
@@ -140,8 +142,16 @@ func (s *service) Models(ctx context.Context, request *generatev1.ModelsRequest)
 		models, response.Default = svc.Images.Models(ctx, cfg), svc.Images.Default(ctx, cfg)
 	}
 	for _, m := range models {
-		response.Models = append(response.Models, &generatev1.Model{Id: m.ID, Title: m.Title, Speed: m.Speed, Strengths: m.Strengths, Price: m.Price,
-			Modalities: m.Modalities, MinDuration: int32(m.MinDuration), MaxDuration: int32(m.MaxDuration)})
+		strengths := m.Strengths
+		if m.Deprecated {
+			strengths = strings.TrimSpace("Deprecated. " + strengths)
+		}
+		lo, hi := m.MinDuration, m.MaxDuration
+		if len(m.Durations) > 0 {
+			lo, hi = slices.Min(m.Durations), slices.Max(m.Durations)
+		}
+		response.Models = append(response.Models, &generatev1.Model{Id: m.ID, Title: m.Title, Speed: m.Speed, Strengths: strengths, Price: m.Price,
+			Modalities: m.Modalities, MinDuration: int32(lo), MaxDuration: int32(hi)})
 	}
 	return response, nil
 }

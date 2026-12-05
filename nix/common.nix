@@ -62,7 +62,7 @@ let
         '';
         example = literalExpression ''
           {
-            agent.model = "anthropic/claude-sonnet-4.5";
+            agent.model = "vendor/model-a";
             approvals.mode = "smart";
           }
         '';

@@ -401,7 +401,7 @@ func (m *Mode) heard(ctx context.Context, got capture, e ending) (string, bool, 
 	if e.trace {
 		m.debug(fmt.Sprintf("%s: transcribe -> success=%t text=%q err=%q", e.where, t.Success, text, t.Error))
 	}
-	if !t.Success || text == "" || speech.Hallucination(text) && !m.StopPhrase(text) {
+	if !t.Success || text == "" || t.Filtered {
 		return "", false, ""
 	}
 	if m.StopPhrase(text) {

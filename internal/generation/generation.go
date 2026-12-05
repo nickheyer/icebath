@@ -3,6 +3,7 @@ package generation
 import (
 	"context"
 	"fmt"
+	"math"
 	"slices"
 	"strings"
 
@@ -91,24 +92,60 @@ type Videos struct {
 	Generate func(ctx context.Context, job *Job, request VideoRequest) Result
 }
 
-// One model of a service as the pickers list it
+// Model is one model of a service with the facts the service states about it, as its listing, its published request schema and its
+// refusals give them, and as the pickers list it. A field is empty while no source states it.
 type Model struct {
-	ID        string
-	Title     string
-	Speed     string
-	Strengths string
-	Price     string
+	ID    string `json:"id"`
+	Title string `json:"title,omitempty"`
+	// Speed is how long the model took on this profile, measured from its own past jobs
+	Speed string `json:"speed,omitempty"`
+	// Strengths is the service's own description of the model
+	Strengths string `json:"strengths,omitempty"`
+	// Price is the service's stated price, written for a person
+	Price string `json:"price,omitempty"`
 	// What it makes videos from, text and image. Its lengths in seconds, zero when not known
-	Modalities  []string
-	MinDuration int
-	MaxDuration int
+	Modalities  []string `json:"modalities,omitempty"`
+	MinDuration int      `json:"min_duration,omitempty"`
+	MaxDuration int      `json:"max_duration,omitempty"`
+	// Kind is what it makes, image or video, as the service states it
+	Kind Kind `json:"kind,omitempty"`
+	// Inputs lists what the service states it takes besides text, such as image, video or audio
+	Inputs []string `json:"inputs,omitempty"`
+	// Edit is the id the service lists for editing pictures with this model, when that is another id
+	Edit string `json:"edit,omitempty"`
+	// Image is the id the service lists for making videos from a still with this model, when that is another id
+	Image string `json:"image,omitempty"`
+	// Aspects, Resolutions, Sizes, Durations and Qualities are the values the service lists for those request fields
+	Aspects     []string `json:"aspects,omitempty"`
+	Resolutions []string `json:"resolutions,omitempty"`
+	Sizes       []string `json:"sizes,omitempty"`
+	Durations   []int    `json:"durations,omitempty"`
+	Qualities   []string `json:"qualities,omitempty"`
+	// References is the most pictures it takes in one request, 0 when not stated
+	References int `json:"references,omitempty"`
+	// Prompt is the longest prompt it takes, in characters, 0 when not stated
+	Prompt int `json:"prompt,omitempty"`
+	// Schema is the JSON schema of the request input the service publishes for the model, nil when it publishes none
+	Schema map[string]any `json:"schema,omitempty"`
+	// Refused maps a request field the service refused for the model to the value or the field to send in its place, empty to leave it out
+	Refused map[string]string `json:"refused,omitempty"`
+	// Took holds how many seconds the model's last jobs on this profile took, newest last
+	Took       []float64 `json:"took,omitempty"`
+	Default    bool      `json:"default,omitempty"`
+	Deprecated bool      `json:"deprecated,omitempty"`
+	// Extra holds listing fields only the service's own code reads
+	Extra map[string]any `json:"extra,omitempty"`
 }
+
+// Uncapped is the picture count that ImageTakes and VideoTakes give for a model that takes a list of pictures while no listing, schema
+// or refusal has stated how many.
+const Uncapped = math.MaxInt32
 
 // What the picture model of a service takes
 type ImageTakes struct {
 	// Edits or restyles the pictures it is handed, besides drawing from text
 	Edits bool
-	// Most pictures it takes in all, the main one and its references
+	// Most pictures it takes in all, the main one and its references, Uncapped when no source states the limit
 	References int
 	// Takes the high resolution pass of image_generate's upscale
 	Upscale bool

@@ -117,12 +117,11 @@ func (a *Agent) upgradeTitle(ctx context.Context, r *run, store sessions.Store, 
 	}
 	request := sessions.TitleRequest{Message: message, Preview: preview}
 	task := auxiliary.Task{Name: sessions.TitleTask}
-	if aux.Config.GetBool(task.Key(sessions.TitlePreferFast)) && route.Model != "" {
+	if aux.Config.GetBool(task.Key(sessions.TitleHelper)) && route.Model != "" {
 		if pinned := aux.Config.GetString(task.Key(auxiliaryconfig.Provider)); pinned == "" || pinned == auxiliaryconfig.Auto || pinned == auxiliaryconfig.Main {
-			if ids := a.models.Host().Catalog(ctx, aux.Config, route, false).IDs; len(ids) > 0 {
-				if fast := sessions.FastModel(ids); fast != "" && fast != route.Model {
-					request.Model = fast
-				}
+			// The provider's cheapest priced model with tools and a long enough context. Default: the session's own model
+			if helper := a.models.Host().HelperModel(ctx, aux.Config, route, ""); helper != "" && helper != route.Model {
+				request.Model = helper
 			}
 		}
 	}

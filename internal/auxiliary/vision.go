@@ -10,7 +10,6 @@ import (
 
 	auxiliaryconfig "github.com/nickheyer/icebath/v2/internal/auxiliary/config"
 	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/models"
 	"github.com/nickheyer/icebath/v2/internal/provider"
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
@@ -28,32 +27,41 @@ const (
 // Kinds whose tool results take images, whatever their models
 var toolMedia = []string{"openrouter", "vertex", "bedrock", "anthropic", "openai-codex", "openai-api", "azure-foundry"}
 
-// Kinds that refuse images inside tool results though their models see
+// toolMediaRefused lists the kinds, and the model makers on an aggregator, that refuse images inside tool results even for models that see
+// images.
 var toolMediaRefused = []string{"opencode-go", "xiaomi"}
 
-// Whether the model of the route sees images, and whether that is known: the capabilities its kind lists, what the models catalog knows of
-// it, the model's own limits in /providers among them, then the server itself for a model on this machine
+// ToolMedia is the request part a provider's refusal of images inside tool results is kept under in a model's learned facts
+// (provider.Facts.Refused), with the remedy drop. After that, images that a tool returns are described to the model instead.
+const ToolMedia = "tool_media"
+
+// toolMediaFields lists the request paths whose learned refusal means a model takes no images inside tool results: ToolMedia, and the
+// function response parts that the Gemini wire learns its refusals under.
+var toolMediaFields = []string{ToolMedia, "contents.parts.functionResponse.parts"}
+
+// Sees reports whether the route's model sees images, and whether that is known. The facts come from the profile's overrides, the
+// provider's listing, the provider's past replies, the models.dev registry, and for a model on this computer the server itself.
 func (c *Client) Sees(ctx context.Context, route provider.Route) (bool, bool) {
 	if route.Model == "" {
 		return false, false
-	}
-	spec, _ := c.Providers.RouteSpec(route)
-	for _, field := range []string{"supports_vision", "vision"} {
-		if sees, ok := spec.ModelCapabilities[route.Model][field].(bool); ok {
-			return sees, true
-		}
 	}
 	catalog := c.Tasks.catalog()
 	if catalog == nil {
 		return false, false
 	}
-	if caps, ok := catalog.Capabilities(c.Config, route, true); ok && caps.Vision != nil {
-		return *caps.Vision, true
+	facts := catalog.Facts(ctx, c.Config, route)
+	if len(facts.Inputs) == 0 {
+		return false, false
 	}
-	if route.Local || models.Local(route.BaseURL) {
-		return catalog.OllamaVision(ctx, c.Config, route)
+	return facts.Takes("image"), true
+}
+
+// RefusedToolImages records that the route's provider refused images inside a tool result for the route's model, so tools' images are
+// described to it after that.
+func (c *Client) RefusedToolImages(route provider.Route) {
+	if catalog := c.Tasks.catalog(); catalog != nil {
+		catalog.Learn(c.Config, route, func(learned *provider.Facts) { learned.Refuse(ToolMedia, provider.RemedyDrop) })
 	}
-	return false, false
 }
 
 // Whether the images a message hands the main model reach it as they are, rather than being left out for it, as Shown sends them
@@ -88,28 +96,32 @@ func (c *Client) visionPinned() bool {
 	return ok && c.settings(task).explicit()
 }
 
-// Whether the route takes images inside tool results
+// toolImages reports whether the route accepts images inside tool results. It is false after the provider refused them for the model, and
+// on a kind or a model maker that refuses them. It is true on a kind with image tool results for every model or with models that see
+// images in tool messages. Otherwise it is true when the model is known to see images.
 func (c *Client) toolImages(ctx context.Context, route provider.Route) bool {
 	if route.Model == "" || slices.Contains(toolMediaRefused, route.Spec) {
 		return false
 	}
-	if spec, ok := c.Providers.RouteSpec(route); ok && spec.Aggregator {
-		if vendor, _, routed := strings.Cut(route.Model, "/"); routed && slices.Contains(toolMediaRefused, strings.ToLower(vendor)) {
+	var facts provider.Facts
+	if catalog := c.Tasks.catalog(); catalog != nil {
+		facts = catalog.Facts(ctx, c.Config, route)
+	}
+	for _, field := range toolMediaFields {
+		if !facts.Sends(field) {
 			return false
 		}
+	}
+	if spec, ok := c.Providers.RouteSpec(route); ok && spec.Aggregator && slices.Contains(toolMediaRefused, strings.ToLower(facts.Vendor)) {
+		return false
 	}
 	if slices.Contains(toolMedia, route.Spec) {
 		return true
 	}
-	if route.Spec == "gemini" {
-		model := strings.ToLower(route.Model)
-		return strings.Contains(model, "gemini-3") || strings.Contains(model, "gemini-pro-3") || strings.Contains(model, "gemini-flash-3")
-	}
 	if spec, ok := c.Providers.RouteSpec(route); ok && (spec.Vision || spec.VisionToolMessages) {
 		return true
 	}
-	sees, known := c.Sees(ctx, route)
-	return known && sees
+	return len(facts.Inputs) > 0 && facts.Takes("image")
 }
 
 // Messages as the main model gets them. Images of the turn under way always go. Earlier ones only for the most recent keep of them, in

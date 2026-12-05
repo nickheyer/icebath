@@ -33,7 +33,7 @@ const (
 	relogin   = "Sign in to xAI again in /providers."
 )
 
-// Grok sign-ins kept in accounts
+// xAI sign-ins kept in accounts
 type oauth struct{}
 
 func (oauth) Credential(account credentials.Account) (credentials.Credential, bool) {
@@ -48,7 +48,7 @@ func (oauth) Credential(account credentials.Account) (credentials.Credential, bo
 		Expires: credentials.JWTExpiry(token), Identity: credentials.Identity(token)}, true
 }
 
-// Address of xAI's inference API for a Grok bearer of the provider: ICEBATH_XAI_BASE_URL, otherwise the provider's base URL, kept only when
+// Address of xAI's inference API for an xAI sign-in bearer of the provider: ICEBATH_XAI_BASE_URL, otherwise the provider's base URL, kept only when
 // it is HTTPS on x.ai so the bearer never leaves xAI. One refused is told as the provider's settings write it
 func Inference(instance provider.Instance, fields interface {
 	LookupEnv(name string) (string, bool)
@@ -63,7 +63,7 @@ func Inference(instance provider.Instance, fields interface {
 	}
 	if problem := origin(candidate); problem != "" {
 		log.Warn().Str("base_url", instance.Address.Put(candidate)).Str("problem", problem).
-			Msg("An xAI base URL that would send the Grok sign-in elsewhere was refused, so xAI's own is used")
+			Msg("An xAI base URL that would send the xAI sign-in elsewhere was refused, so xAI's own is used")
 		return xaiconfig.OAuthBaseURL
 	}
 	return candidate
@@ -127,7 +127,7 @@ func (oauth) Renew(ctx context.Context, account credentials.Account) (bool, erro
 	return true, account.Rewrite(tokens.fields())
 }
 
-// Tokens of a Grok sign-in and the endpoint they renew at
+// Tokens of an xAI sign-in and the endpoint they renew at
 type Tokens struct {
 	Access, Refresh, ID string
 	Endpoint            string
@@ -185,11 +185,11 @@ func endpoint(raw, field string) error {
 		strconv.Quote(parsed.Hostname()), relogin), "xai_discovery_invalid", false)
 }
 
-// Renews a Grok sign-in at its token endpoint through the proxy of the environment, discovering it when none is kept. The old refresh
+// Renews an xAI sign-in at its token endpoint through the proxy of the environment, discovering it when none is kept. The old refresh
 // token stays when none rotates in
 func Refresh(ctx context.Context, env httpx.Env, refresh, tokenEndpoint string, wait time.Duration) (Tokens, error) {
 	if strings.TrimSpace(refresh) == "" {
-		return Tokens{}, failed("This Grok sign-in keeps no way to renew itself. "+relogin, "xai_auth_missing_refresh_token", true)
+		return Tokens{}, failed("This xAI sign-in keeps no way to renew itself. "+relogin, "xai_auth_missing_refresh_token", true)
 	}
 	if strings.TrimSpace(tokenEndpoint) == "" {
 		var err error
@@ -234,7 +234,7 @@ func issued(payload map[string]any, refresh, tokenEndpoint string) Tokens {
 		ID: credentials.Text(payload["id_token"]), Endpoint: tokenEndpoint, Refreshed: time.Now().UTC().Format("2006-01-02T15:04:05.000000Z")}
 }
 
-// Sign-in to xAI Grok (SuperGrok, Premium+) by device code
+// SignIn signs in to an xAI account with SuperGrok or Premium+ by device code.
 var SignIn = credentials.SignIn{Spec: xaiconfig.OAuthName, Title: "Grok account with SuperGrok or Premium+", Type: credentials.OAuth, Run: signIn}
 
 func signIn(p *credentials.Prompter) (credentials.Signed, error) {

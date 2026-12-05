@@ -26,12 +26,13 @@ type startChange struct {
 // comes first.
 type notified map[string]map[string][2]int
 
-// sharePercent returns the window share that starts a summary for the session's model. The Start per model table wins. The provider's start
-// share comes next when provided is set and Provider start is on, and Start at is last.
+// sharePercent returns the window share that starts a summary for the session's model. The Start per model table wins. The share at which
+// the provider wants the session compacted comes next when provided is set, Provider start is on and the provider states a share, and Start
+// at is last.
 func (c *compressor) sharePercent(provided bool) float64 {
 	percent := c.s.threshold
-	if provided && c.s.providerStart {
-		percent = c.start.Over(percent)
+	if provided && c.s.providerStart && c.start > 0 && c.start <= 1 {
+		percent = c.start
 	}
 	return resolveModelThreshold(c.route.Model, c.s.modelThresholds, percent, c.route.Provider)
 }
@@ -50,7 +51,7 @@ func (c *compressor) triggerAt(percent float64) int {
 
 // moved returns the trigger that the settings give without Provider start, and whether Provider start changed the trigger in force.
 func (c *compressor) moved() (int, bool) {
-	if !c.s.providerStart || c.start.Share <= 0 {
+	if !c.s.providerStart || c.start <= 0 {
 		return 0, false
 	}
 	without := c.triggerAt(c.sharePercent(false))

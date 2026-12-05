@@ -2092,6 +2092,11 @@ type View struct {
 	within string
 }
 
+// Config returns the profile settings that the view reads. It is nil for a view without settings.
+func (v View) Config() *Config {
+	return v.config
+}
+
 // View whose writes are kept only while the table it names is kept, such as the fields of one account: a write to one of them never
 // makes the account again once something removed it
 func (v View) Within() View {

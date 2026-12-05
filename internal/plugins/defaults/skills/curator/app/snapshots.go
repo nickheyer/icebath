@@ -302,7 +302,7 @@ func (p *page) snapshotPage(id string, reread func() tea.Cmd) tea.Cmd {
 		},
 		Empty: func() string {
 			if loaded && failure == nil && snap == nil {
-				return "There is no snapshot " + id + " now."
+				return "Snapshot not found: " + id
 			}
 			return tui.Waiting(loaded, failure, "")
 		},

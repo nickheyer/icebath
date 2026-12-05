@@ -3,17 +3,13 @@ package models
 import (
 	"cmp"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"maps"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/rs/zerolog/log"
@@ -24,413 +20,219 @@ import (
 	openaicodexconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/openaicodex/config"
 	"github.com/nickheyer/icebath/v2/internal/provider"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Catalog and windows of the models a ChatGPT account reaches through Codex, as its backend lists them for the account's token
-type catalog struct {
-	mu sync.Mutex
-	// Windows and largest windows the backend listed for each token and address, and when. An empty listing is tried again sooner
-	listed map[string]listing
-}
-
-type listing struct {
-	windows map[string]int
-	largest map[string]int
-	// Speed tiers and cyber access programs listed for each slug, a slug listing none of either absent
-	tiers, programs map[string]map[string]bool
-	// Whether the backend listed any model
-	any bool
-	at  time.Time
-}
-
+// Facts.Extra keys that a Codex listing row fills. Each has the same-named listing field, unchanged, except FromCLI.
 const (
-	listedTTL   = time.Hour
-	unlistedTTL = 5 * time.Minute
-	// Tokens whose listings are kept at once
-	listedMax = 128
+	// ExtraDescription is the model's description.
+	ExtraDescription = "description"
+	// ExtraSupportedInAPI reports whether OpenAI's own API serves the model too.
+	ExtraSupportedInAPI = "supported_in_api"
+	// ExtraApplyPatchTool, ExtraShellType, ExtraToolMode and ExtraWebSearchTool are the tool shapes the model calls: the patch tool's type,
+	// the shell tool's type, the tool mode and the web search tool's type.
+	ExtraApplyPatchTool = "apply_patch_tool_type"
+	ExtraShellType      = "shell_type"
+	ExtraToolMode       = "tool_mode"
+	ExtraWebSearchTool  = "web_search_tool_type"
+	// ExtraTruncationPolicy is the object {mode, limit} that says how the backend truncates tool output for the model.
+	ExtraTruncationPolicy = "truncation_policy"
+	// ExtraDefaultVerbosity is the text verbosity the model uses unasked, and ExtraSupportVerbosity reports whether it takes one.
+	ExtraDefaultVerbosity = "default_verbosity"
+	ExtraSupportVerbosity = "support_verbosity"
+	// ExtraReasoningSummary is the reasoning summary the model gives unasked.
+	ExtraReasoningSummary = "default_reasoning_summary"
+	// ExtraReasoningLevels is the list of {effort, description} objects the backend lists for the model's efforts.
+	ExtraReasoningLevels = "supported_reasoning_levels"
+	// ExtraUpgrade is the object {model, migration_markdown, retirement_at} that names the model replacing this one and when it retires.
+	ExtraUpgrade = "upgrade"
+	// ExtraAccessPrograms is the object of access programs the model offers, such as its cyber programs and their availability.
+	ExtraAccessPrograms = "available_access_programs"
+	// ExtraAvailability is the notice the backend shows with the model, an object with a message.
+	ExtraAvailability = "availability_nux"
+	// ExtraServiceTiers is the list of {id, name, description} service tiers, and ExtraSpeedTiers the list of extra speed tier words.
+	ExtraServiceTiers = "service_tiers"
+	ExtraSpeedTiers   = "additional_speed_tiers"
+	// ExtraTools is the list of experimental tools the model takes, and ExtraSearchTool reports whether it takes the search tool.
+	ExtraTools      = "experimental_supported_tools"
+	ExtraSearchTool = "supports_search_tool"
+	// ExtraImageDetail reports whether the model takes images at their original detail.
+	ExtraImageDetail = "supports_image_detail_original"
+	// ExtraEffortUpdates reports whether the model takes a change of effort within a turn.
+	ExtraEffortUpdates = "supports_reasoning_effort_updates"
+	// FromCLI is true on rows read from the Codex CLI's cached listing because the backend could not be read.
+	FromCLI = "from_codex_cli"
 )
 
-// The catalog every request of the kind reads, its listings shared with the speed tiers the provider negotiates
-var shared = &catalog{listed: map[string]listing{}}
+// copied lists the listing fields that go into Facts.Extra unchanged.
+var copied = []string{ExtraDescription, ExtraSupportedInAPI, ExtraApplyPatchTool, ExtraShellType, ExtraToolMode, ExtraWebSearchTool,
+	ExtraTruncationPolicy, ExtraDefaultVerbosity, ExtraSupportVerbosity, ExtraReasoningSummary, ExtraReasoningLevels, ExtraUpgrade,
+	ExtraAccessPrograms, ExtraAvailability, ExtraServiceTiers, ExtraSpeedTiers, ExtraTools, ExtraSearchTool, ExtraImageDetail,
+	ExtraEffortUpdates}
 
+// toolTypes lists the fields in which the listing states a tool shape the model calls.
+var toolTypes = []string{ExtraApplyPatchTool, ExtraShellType, ExtraToolMode, ExtraWebSearchTool}
+
+// lister reads the models the Codex backend lists for a ChatGPT account.
+type lister struct{}
+
+// Register registers the Codex listing with the models host.
 func Register(registry *models.Registry) {
-	registry.Register(shared)
+	registry.Register(lister{})
 }
 
-// Speed tiers the token's catalog lists for the model, legacy fast as priority, read through the profile's network settings. nil when the
-// catalog says nothing of them
-func Tiers(ctx context.Context, cfg *config.Config, token, base, model string) map[string]bool {
-	return shared.listing(ctx, cfg, token, base).tiers[strings.TrimSuffix(strings.TrimSpace(model), VariantSuffix)]
-}
-
-// Cyber access programs the token's catalog lists for the model, read through the profile's network settings. nil when the catalog says
-// nothing of them
-func Programs(ctx context.Context, cfg *config.Config, token, base, model string) map[string]bool {
-	return shared.listing(ctx, cfg, token, base).programs[strings.TrimSuffix(strings.TrimSpace(model), VariantSuffix)]
-}
-
-// Speed tiers an entry lists: its service_tiers' ids, otherwise its additional_speed_tiers with fast as priority. None for an empty list,
-// nil when it lists neither or lists them malformed
-func tiersOf(entry map[string]any) map[string]bool {
-	tiers, isList := entry["service_tiers"].([]any)
-	if isList && len(tiers) > 0 {
-		out := map[string]bool{}
-		for _, item := range tiers {
-			object, ok := item.(map[string]any)
-			id, named := object["id"].(string)
-			if !ok || !named {
-				return nil
-			}
-			out[id] = true
-		}
-		return out
-	}
-	if speeds, ok := entry["additional_speed_tiers"].([]any); ok {
-		out := map[string]bool{}
-		for _, item := range speeds {
-			speed, ok := item.(string)
-			if !ok {
-				return nil
-			}
-			if speed == "fast" {
-				speed = "priority"
-			}
-			out[speed] = true
-		}
-		return out
-	}
-	if isList {
-		return map[string]bool{}
-	}
-	return nil
-}
-
-// Cyber access programs an entry lists, nil when it lists none or lists them malformed
-func programsOf(entry map[string]any) map[string]bool {
-	programs, _ := entry["available_access_programs"].(map[string]any)
-	cyber, ok := programs["cyber"].([]any)
-	if !ok {
-		return nil
-	}
-	out := map[string]bool{}
-	for _, item := range cyber {
-		program, ok := item.(string)
-		if !ok {
-			return nil
-		}
-		out[program] = true
-	}
-	return out
-}
-
-// Answered by the catalog below
-func (c *catalog) Models(context.Context, *config.Config, provider.Route) ([]string, bool) {
-	return nil, false
-}
-
-// Models the backend lists for the account, otherwise those the Codex CLI pins or last listed and the curated ones, a stand in
-func (c *catalog) Catalog(ctx context.Context, env *models.Env) (models.Catalog, bool) {
+// List returns the models the Codex backend lists for the route's ChatGPT account, each with every fact its listing states. When the route
+// has no token the backend takes, or the backend cannot be read, the rows are the Codex CLI's own cached listing on this computer with the
+// CLI's pinned model, marked FromCLI.
+func (lister) List(ctx context.Context, env *models.Env) ([]provider.Facts, bool) {
 	route := env.Route
 	if route.Spec != openaicodexconfig.Name {
-		return models.Catalog{}, false
+		return nil, false
 	}
-	if route.APIKey != "" {
-		if ids := fetchModels(ctx, env.Config, route.APIKey, route.BaseURL); len(ids) > 0 {
-			return models.Catalog{IDs: finalize(ids)}, true
+	base := cmp.Or(strings.TrimSpace(route.BaseURL), openaicodexconfig.BaseURL)
+	if probeable(route.APIKey, base) {
+		listed, err := entries(ctx, env.Config, route.APIKey, base)
+		if err != nil {
+			log.Debug().Err(err).Msg("The Codex model listing could not be read")
+		}
+		if rows := Rows(listed); len(rows) > 0 {
+			return rows, true
 		}
 	}
-	home := codexHome(env.Config)
-	var ids []string
-	if pinned := pinnedModel(home); pinned != "" {
-		ids = append(ids, pinned)
-	}
-	ids = append(ids, cliModels(home)...)
-	ids = append(ids, defaults...)
-	ids = slices.DeleteFunc(strs.Unique(ids), func(id string) bool { return strings.HasPrefix(strings.ToLower(id), "gpt-6-astra") })
-	return models.Catalog{IDs: finalize(ids), Fallback: true}, true
+	rows := cliRows(codexHome(env.Config))
+	return rows, len(rows) > 0
 }
 
-// Curated Codex catalog with the newer slugs and 900k variants it stands for
-func Curated() []string {
-	return finalize(defaults)
+// Rows returns every model's facts in a Codex listing's models array, in the backend's priority order, with unranked models last.
+func Rows(entries []any) []provider.Facts {
+	rows := models.Rows(entries, read)
+	slices.SortStableFunc(rows, func(a, b provider.Facts) int {
+		switch {
+		case a.Rank == b.Rank:
+			return 0
+		case a.Rank == 0:
+			return 1
+		case b.Rank == 0:
+			return -1
+		}
+		return a.Rank - b.Rank
+	})
+	return rows
 }
 
-// Curated Codex catalog, only slugs the ChatGPT backend accepts
-var defaults = []string{"gpt-6-sol", "gpt-6-luna", "gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna", "gpt-5.5", "gpt-5.4-mini", "gpt-5.4", "gpt-5.3-codex-spark"}
-
-// Newer slugs offered when an older one they stand in for is listed
-var forward = []struct {
-	slug      string
-	templates []string
-}{
-	{"gpt-6-sol", []string{"gpt-5.6-sol", "gpt-5.5"}},
-	{"gpt-6-luna", []string{"gpt-5.6-luna", "gpt-5.5"}},
-	{"gpt-5.6-sol", []string{"gpt-5.5", "gpt-5.4"}},
-	{"gpt-5.6-terra", []string{"gpt-5.5", "gpt-5.4"}},
-	{"gpt-5.6-luna", []string{"gpt-5.5", "gpt-5.4"}},
-	{"gpt-5.5", []string{"gpt-5.4", "gpt-5.4-mini"}},
-	{"gpt-5.3-codex-spark", []string{"gpt-5.4", "gpt-5.5"}},
-}
-
-// Slugs with the newer ones their listed templates stand for, each eligible one followed by its 900k variant
-func finalize(ids []string) []string {
-	ordered := strs.Unique(ids)
-	for _, f := range forward {
-		if !slices.Contains(ordered, f.slug) && slices.ContainsFunc(f.templates, func(t string) bool { return slices.Contains(ordered, t) }) {
-			ordered = append(ordered, f.slug)
+// read adds to the facts models.Listed takes from a Codex listing item the facts only the Codex listing states: the model is a chat model
+// the agent converses with, it calls tools when the item states a tool shape, its speed and service tiers, its replacement, and the fields
+// listed in copied under Facts.Extra.
+func read(item map[string]any, facts *provider.Facts) {
+	facts.Kind = cmp.Or(facts.Kind, "chat")
+	for _, key := range copied {
+		if value, ok := item[key]; ok && value != nil {
+			if facts.Extra == nil {
+				facts.Extra = map[string]any{}
+			}
+			facts.Extra[key] = value
 		}
 	}
-	var out []string
-	for _, id := range ordered {
-		out = append(out, id)
-		if variant := id + VariantSuffix; Eligible(id) && !slices.Contains(ordered, variant) && !slices.Contains(out, variant) {
-			out = append(out, variant)
+	for _, key := range toolTypes {
+		if kind, ok := item[key].(string); ok && strings.TrimSpace(kind) != "" {
+			facts.Tools = provider.Yes
+			break
+		}
+	}
+	if modes := tierModes(item); len(modes) > 0 {
+		facts.Modes = modes
+	}
+	if upgrade, ok := item[ExtraUpgrade].(map[string]any); ok {
+		replacement, _ := upgrade["model"].(string)
+		retires, _ := upgrade["retirement_at"].(string)
+		if strings.TrimSpace(replacement) != "" || strings.TrimSpace(retires) != "" {
+			facts.Deprecated = true
+		}
+	} else if raw, stated := item[ExtraUpgrade]; stated && raw != nil {
+		log.Debug().Str("model", facts.ID).Msg("A Codex listing row has an upgrade that is not an object, so it was left out")
+	}
+}
+
+// tierModes returns the speed and service tiers an item lists, each with the request field that asks for it: the service tiers by their
+// ids, then the speed tiers the item adds, fast asked as the priority service tier. It is nil when the item lists neither, and a malformed
+// list is logged and left out.
+func tierModes(item map[string]any) map[string]provider.Mode {
+	modes := map[string]provider.Mode{}
+	if tiers, ok := item[ExtraServiceTiers].([]any); ok {
+		for _, raw := range tiers {
+			tier, _ := raw.(map[string]any)
+			id, _ := tier["id"].(string)
+			if id = strings.TrimSpace(id); id == "" {
+				log.Debug().Msg("A Codex listing row has a service tier without an id, so it was left out")
+				continue
+			}
+			modes[id] = provider.Mode{Body: map[string]any{"service_tier": id}}
+		}
+	}
+	if speeds, ok := item[ExtraSpeedTiers].([]any); ok {
+		for _, raw := range speeds {
+			speed, _ := raw.(string)
+			if speed = strings.TrimSpace(speed); speed == "" {
+				log.Debug().Msg("A Codex listing row has a speed tier that is not a word, so it was left out")
+				continue
+			}
+			asked := speed
+			if provider.TierOfMode(speed) == "priority" {
+				asked = "priority"
+			}
+			if _, listed := modes[asked]; !listed {
+				modes[speed] = provider.Mode{Body: map[string]any{"service_tier": asked}}
+			}
+		}
+	}
+	if len(modes) == 0 {
+		return nil
+	}
+	return modes
+}
+
+// StatedTiers returns the tiers the listing states for the model, the service tier each asks for, and whether the listing states any tier
+// list at all, empty included.
+func StatedTiers(facts provider.Facts) ([]string, bool) {
+	_, services := facts.Extra[ExtraServiceTiers]
+	_, speeds := facts.Extra[ExtraSpeedTiers]
+	return facts.Tiers(), services || speeds
+}
+
+// Programs returns the access programs that the listing states for the model under the kind, such as cyber.
+func Programs(facts provider.Facts, kind string) []string {
+	var listed []any
+	switch programs := facts.Extra[ExtraAccessPrograms].(type) {
+	case map[string]any:
+		listed, _ = programs[kind].([]any)
+	case nil:
+		return nil
+	default:
+		log.Debug().Str("model", facts.ID).Msg("A Codex listing row has access programs that are not an object, so they were left out")
+		return nil
+	}
+	out := make([]string, 0, len(listed))
+	for _, raw := range listed {
+		if program, ok := raw.(string); ok && strings.TrimSpace(program) != "" {
+			out = append(out, strings.TrimSpace(program))
 		}
 	}
 	return out
 }
 
-// Suffix of the picker only variants that opt a model into the window its backend accepts above the one it advertises
-const VariantSuffix = "-900k"
-
-var (
-	eligible  = []string{"gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna", "gpt-6-sol", "gpt-6-luna", "gpt-5.4", "gpt-daybreak-blue-latest", "gpt-6-astra", "gpt-6.1-sol"}
-	snapshots = []string{"gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna", "gpt-6-sol", "gpt-6-luna"}
-	dated     = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}$`)
-)
-
-// Lower case slug without a vendor before it
-func slug(model string) string {
-	model = strings.ToLower(strings.TrimSpace(model))
-	return model[strings.LastIndex(model, "/")+1:]
-}
-
-// Whether the model has a 900k variant: an eligible slug, or a dated snapshot of one
-func Eligible(model string) bool {
-	s := slug(model)
-	if s == "" || strings.HasSuffix(s, VariantSuffix) {
-		return false
-	}
-	if slices.Contains(eligible, s) {
-		return true
-	}
-	for _, base := range snapshots {
-		if rest, ok := strings.CutPrefix(s, base+"-"); ok && dated.MatchString(rest) {
-			return true
-		}
-	}
-	return false
-}
-
-// Eligible base of a 900k variant, empty for anything else
-func variantBase(model string) string {
-	s := slug(model)
-	base, ok := strings.CutSuffix(s, VariantSuffix)
-	if !ok || !Eligible(base) {
-		return ""
-	}
-	return base
-}
-
-// Windows of Codex models when the backend says nothing, lower than the direct API's for the same slugs
-var windows = []struct {
-	key    string
-	window int
-}{
-	{"gpt-6-astra", 272_000}, {"gpt-6.1-sol", 272_000}, {"gpt-6-sol", 272_000}, {"gpt-6-luna", 272_000},
-	{"gpt-5.1-codex-max", 272_000}, {"gpt-5.1-codex-mini", 272_000}, {"gpt-5.3-codex", 272_000},
-	{"gpt-5.3-codex-spark", 128_000}, {"gpt-5.2-codex", 272_000}, {"gpt-5.4-mini", 272_000},
-	{"gpt-5.6-sol", 272_000}, {"gpt-5.6-terra", 272_000}, {"gpt-5.6-luna", 272_000}, {"gpt-daybreak-blue-latest", 272_000},
-	{"gpt-5.5", 272_000}, {"gpt-5.4", 272_000}, {"gpt-5.2", 272_000}, {"gpt-5", 272_000},
-}
-
-// The window the backend advertises that a verified one may stand in for
-const advertised = 272_000
-
-// Model families with a window that the backend caps at the advertised one, far below the window the same models have on the direct API
-var capped = []string{"gpt-5.4", "gpt-5.5", "gpt-5.6", "gpt-6-sol", "gpt-6.1-sol", "gpt-6-luna"}
-
-// cappedStart is the window share at which sessions on a capped model are summarized, so more of the small window is used first.
-const cappedStart = 0.85
-
-// StartShare returns the start share for a capped model when its window here is at most the advertised one. A 900k variant counts as
-// capped when the backend did not give it a larger window.
-func StartShare(model string, window int) (provider.StartShare, bool) {
-	s := slug(model)
-	if base := variantBase(s); base != "" {
-		s = base
-	} else {
-		s = strings.TrimSuffix(s, VariantSuffix)
-	}
-	if window > advertised || !cappedFamily(s) {
-		return provider.StartShare{}, false
-	}
-	return provider.StartShare{Share: cappedStart, Floor: true}, true
-}
-
-// cappedFamily reports whether the slug belongs to a capped model family.
-func cappedFamily(s string) bool {
-	if strings.Contains(s, "astra") || s == "gpt-daybreak-blue-latest" {
-		return true
-	}
-	return slices.ContainsFunc(capped, func(family string) bool {
-		return s == family || strings.HasPrefix(s, family+"-") || strings.HasPrefix(s, family+".")
-	})
-}
-
-// Window verified above the advertised one for the base of a 900k variant
-func verified(model string) (int, bool) {
-	base := variantBase(model)
-	if base == "" {
-		return 0, false
-	}
-	if slices.Contains([]string{"gpt-5.4", "gpt-daybreak-blue-latest", "gpt-6-astra", "gpt-6.1-sol"}, base) {
-		return 900_000, true
-	}
-	for _, family := range []string{"gpt-5.6", "gpt-6-sol", "gpt-6-luna"} {
-		if base == family || strings.HasPrefix(base, family+"-") || strings.HasPrefix(base, family+".") {
-			return 900_000, true
-		}
-	}
-	return 0, false
-}
-
-// Window of the route's Codex model: what the backend lists for the account, otherwise the fallback table. A 900k variant at its verified
-// window, capped by the largest the backend lists. A Codex proxy at an address no kind claims answers from the table, capped the same way
-func (c *catalog) ContextLength(ctx context.Context, env *models.Env) (int, bool) {
-	route := env.Route
-	proxy := route.Mode == provider.ModeCodexResponses && env.Host.Kind(route.BaseURL) == ""
-	if route.Spec != openaicodexconfig.Name && !proxy {
-		return 0, false
-	}
-	model := strings.TrimSpace(route.Model)
-	if model == "" {
-		return 0, false
-	}
-	lookup := slug(model)
-	if base := variantBase(model); base != "" {
-		lookup = base
-	}
-	largest := 0
-	if route.APIKey != "" && (!proxy || variantBase(model) != "") {
-		listed := c.listing(ctx, env.Config, route.APIKey, route.BaseURL)
-		largest = find(listed.largest, lookup)
-		if n := find(listed.windows, lookup); n > 0 && !proxy {
-			return c.bump(model, n, largest), true
-		}
-	}
-	for _, row := range slices.SortedStableFunc(slices.Values(windows), func(a, b struct {
-		key    string
-		window int
-	}) int {
-		return len(b.key) - len(a.key)
-	}) {
-		if strings.Contains(lookup, row.key) || strings.Contains(strings.ReplaceAll(lookup, ".", "-"), strings.ReplaceAll(row.key, ".", "-")) {
-			n := c.bump(model, row.window, largest)
-			if proxy {
-				log.Info().Msgf("Using Codex OAuth context length %d for model %q (codex_responses route at %s)", n, model, route.Shown())
-			}
-			return n, true
-		}
-	}
-	return 0, false
-}
-
-// Verified window of a 900k variant over the advertised one, capped by the largest the backend lists
-func (c *catalog) bump(model string, n, largest int) int {
-	raised, ok := verified(model)
-	if !ok || n != advertised {
-		return n
-	}
-	if largest > 0 && largest < raised {
-		raised = largest
-	}
-	log.Debug().Msgf("Codex OAuth context for %s: advertised %d raised to live-verified %d", model, n, raised)
-	return raised
-}
-
-// Window listed for the slug, exactly then ignoring case
-func find(listed map[string]int, s string) int {
-	if n, ok := listed[s]; ok {
-		return n
-	}
-	for _, key := range slices.Sorted(maps.Keys(listed)) {
-		if strings.EqualFold(key, s) {
-			return listed[key]
-		}
-	}
-	return 0
-}
-
-// Windows the backend lists for the token at the address, asked through the proxy of the profile, kept an hour, five minutes when it
-// listed none
-func (c *catalog) listing(ctx context.Context, cfg *config.Config, token, base string) listing {
-	if !Probeable(token, base) {
-		return listing{}
-	}
-	sum := sha256.Sum256([]byte(token + "\n" + strings.TrimRight(strings.TrimSpace(base), "/")))
-	key := hex.EncodeToString(sum[:])[:16]
-	c.mu.Lock()
-	held, ok := c.listed[key]
-	c.mu.Unlock()
-	if ok && (held.any && time.Since(held.at) < listedTTL || !held.any && time.Since(held.at) < unlistedTTL) {
-		return held
-	}
-	found := listing{windows: map[string]int{}, largest: map[string]int{}, tiers: map[string]map[string]bool{}, programs: map[string]map[string]bool{},
-		at: time.Now()}
-	entries, err := Entries(ctx, cfg, token, base)
-	if err != nil {
-		log.Debug().Err(err).Msg("Codex /models probe failed")
-	}
-	for _, raw := range entries {
-		item, _ := raw.(map[string]any)
-		name, _ := item["slug"].(string)
-		if name = strings.TrimSpace(name); name == "" {
-			continue
-		}
-		found.any = true
-		if tiers := tiersOf(item); tiers != nil {
-			found.tiers[name] = tiers
-		}
-		if programs := programsOf(item); programs != nil {
-			found.programs[name] = programs
-		}
-		if window, ok := item["context_window"].(float64); ok && window > 0 {
-			found.windows[strings.TrimSpace(name)] = int(window)
-			if most, ok := item["max_context_window"].(float64); ok && most > 0 {
-				found.largest[strings.TrimSpace(name)] = int(most)
-			}
-		}
-	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if len(c.listed) >= listedMax {
-		oldest := ""
-		for other, entry := range c.listed {
-			if oldest == "" || entry.at.Before(c.listed[oldest].at) {
-				oldest = other
-			}
-		}
-		delete(c.listed, oldest)
-	}
-	c.listed[key] = found
-	return found
-}
-
-// Catalog the Codex backend lists, at the route's address or the default one
+// catalogEndpoint is the Codex backend's model listing when the route gives no address.
 const catalogEndpoint = "https://chatgpt.com/backend-api/codex/models"
 
-// Whether a probe may take the token to the address: chatgpt.com only takes the ChatGPT account's JWTs
-func Probeable(token, base string) bool {
+// probeable reports whether a listing request may take the token to the address: chatgpt.com only takes the ChatGPT account's JWTs.
+func probeable(token, base string) bool {
 	if token == "" {
 		return false
 	}
 	return !provider.BaseHostMatches(cmp.Or(strings.TrimSpace(base), catalogEndpoint), "chatgpt.com") || len(credentials.Claims(token)) > 0
 }
 
-// Models of the first catalog address answering with some, newest client version first, asked through the proxy of the profile
-func Entries(ctx context.Context, cfg *config.Config, token, base string) ([]any, error) {
+// entries returns the models array in the first listing reply that has models, asking with the newest client version first, then the
+// oldest. Requests go through the profile's network settings.
+func entries(ctx context.Context, cfg *config.Config, token, base string) ([]any, error) {
 	endpoint := catalogEndpoint
 	if base = strings.TrimRight(strings.TrimSpace(base), "/"); base != "" {
 		endpoint = base + "/models"
@@ -445,57 +247,19 @@ func Entries(ctx context.Context, cfg *config.Config, token, base string) ([]any
 		if err != nil {
 			return nil, err
 		}
-		if entries, ok := payload["models"].([]any); ok && len(entries) > 0 {
-			return entries, nil
+		listed, ok := payload["models"].([]any)
+		if !ok {
+			log.Debug().Str("address", endpoint).Msg("A Codex model listing reply has no models array, so it was not read")
+			continue
+		}
+		if len(listed) > 0 {
+			return listed, nil
 		}
 	}
 	return nil, nil
 }
 
-// Visible slugs the backend lists for the account, by their priority then name. None when it refuses or can't be reached
-func fetchModels(ctx context.Context, cfg *config.Config, token, base string) []string {
-	if !Probeable(token, cmp.Or(base, openaicodexconfig.BaseURL)) {
-		return nil
-	}
-	entries, err := Entries(ctx, cfg, token, cmp.Or(base, openaicodexconfig.BaseURL))
-	if err != nil {
-		log.Debug().Err(err).Msg("Failed to fetch Codex models from API")
-		return nil
-	}
-	return ranked(entries)
-}
-
-// Slugs of listed models that are not hidden, by their priority then name
-func ranked(entries []any) []string {
-	type row struct {
-		rank int
-		slug string
-	}
-	var rows []row
-	for _, raw := range entries {
-		item, _ := raw.(map[string]any)
-		name, _ := item["slug"].(string)
-		if strings.TrimSpace(name) == "" {
-			continue
-		}
-		if visibility, _ := item["visibility"].(string); strings.EqualFold(strings.TrimSpace(visibility), "hide") || strings.EqualFold(strings.TrimSpace(visibility), "hidden") {
-			continue
-		}
-		rank := 10_000
-		if priority, ok := item["priority"].(float64); ok {
-			rank = int(priority)
-		}
-		rows = append(rows, row{rank, strings.TrimSpace(name)})
-	}
-	slices.SortStableFunc(rows, func(a, b row) int { return cmp.Or(a.rank-b.rank, strings.Compare(a.slug, b.slug)) })
-	out := make([]string, 0, len(rows))
-	for _, r := range rows {
-		out = append(out, r.slug)
-	}
-	return strs.Unique(out)
-}
-
-// Folder of the Codex CLI: CODEX_HOME of the profile's environment, otherwise .codex in the home folder
+// codexHome returns the Codex CLI's folder: CODEX_HOME in the profile's environment, otherwise .codex in the home folder.
 func codexHome(cfg *config.Config) string {
 	if explicit := strings.TrimSpace(cfg.Getenv("CODEX_HOME")); explicit != "" {
 		return fsx.ExpandHome(explicit)
@@ -503,7 +267,40 @@ func codexHome(cfg *config.Config) string {
 	return fsx.ExpandHome(filepath.Join("~", ".codex"))
 }
 
-// Model the Codex CLI's config pins at its top level, empty when none
+// cliRows returns the Codex CLI's cached listing on this computer as rows, read by the same reader as the backend's, each marked FromCLI.
+// The model the CLI's config pins is marked Default, and is added as its own row when the cached listing lacks it.
+func cliRows(home string) []provider.Facts {
+	var rows []provider.Facts
+	if raw, err := os.ReadFile(filepath.Join(home, "models_cache.json")); err == nil {
+		var cache map[string]any
+		if err := json.Unmarshal([]byte(strings.TrimPrefix(string(raw), "\xef\xbb\xbf")), &cache); err != nil {
+			log.Debug().Err(err).Msg("The Codex CLI's cached model listing is not JSON, so it was not read")
+		} else if listed, ok := cache["models"].([]any); ok {
+			rows = Rows(listed)
+		} else {
+			log.Debug().Msg("The Codex CLI's cached model listing has no models array, so it was not read")
+		}
+	}
+	if pinned := pinnedModel(home); pinned != "" {
+		at := slices.IndexFunc(rows, func(row provider.Facts) bool { return row.ID == pinned })
+		if at < 0 {
+			rows = append(rows, provider.Facts{ID: pinned})
+			at = len(rows) - 1
+		}
+		rows[at].Default = true
+	}
+	for i := range rows {
+		extra := maps.Clone(rows[i].Extra)
+		if extra == nil {
+			extra = map[string]any{}
+		}
+		extra[FromCLI] = true
+		rows[i].Extra = extra
+	}
+	return rows
+}
+
+// pinnedModel returns the model the Codex CLI's config sets at its top level. It is empty when the config sets none.
 func pinnedModel(home string) string {
 	raw, err := os.ReadFile(filepath.Join(home, "config.toml"))
 	if err != nil {
@@ -532,27 +329,13 @@ func pinnedModel(home string) string {
 	return ""
 }
 
-// Slugs the Codex CLI last listed, by their priority
-func cliModels(home string) []string {
-	raw, err := os.ReadFile(filepath.Join(home, "models_cache.json"))
-	if err != nil {
-		return nil
-	}
-	var cache map[string]any
-	if json.Unmarshal([]byte(strings.TrimPrefix(string(raw), "\xef\xbb\xbf")), &cache) != nil {
-		return nil
-	}
-	entries, _ := cache["models"].([]any)
-	return ranked(entries)
-}
-
-// ChatGPT account claims of a token
+// account returns a token's ChatGPT account claims.
 func account(token string) map[string]any {
 	auth, _ := credentials.Claims(token)["https://api.openai.com/auth"].(map[string]any)
 	return auth
 }
 
-// Headers the Codex backend takes the account's id and residency from
+// AccountHeaders returns the headers the Codex backend reads the account's id and residency from.
 func AccountHeaders(token string) map[string]string {
 	headers := map[string]string{}
 	auth := account(token)
@@ -569,8 +352,8 @@ func AccountHeaders(token string) map[string]string {
 	return headers
 }
 
-// Identity a request to the Codex backend is made under, icebath's own on OpenAI's host and the Codex CLI's on a proxy of it, with the
-// account the token signs in
+// Headers returns the identity for a request to the Codex backend: icebath's own on OpenAI's host and the Codex CLI's on a proxy, with the
+// token's account.
 func Headers(token, base string) map[string]string {
 	h := map[string]string{"User-Agent": "codex_cli_rs/0.0.0 (Icebath Agent)", "originator": "codex_cli_rs"}
 	if provider.OfficialCodex(base) {
@@ -580,7 +363,7 @@ func Headers(token, base string) map[string]string {
 	return h
 }
 
-// Non secret id of the ChatGPT account and user a token signs in, empty when it names neither
+// Identity returns the non-secret id for the ChatGPT account and user that a token signs in. It is empty when the token has neither.
 func Identity(token string) string {
 	id, _ := account(token)["chatgpt_account_id"].(string)
 	subject, _ := credentials.Claims(token)["sub"].(string)

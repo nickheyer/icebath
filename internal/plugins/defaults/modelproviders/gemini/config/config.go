@@ -1,10 +1,9 @@
 package config
 
 const (
-	Name         = "gemini"
-	Title        = "Google AI Studio"
-	BaseURL      = "https://generativelanguage.googleapis.com/v1beta"
-	DefaultModel = "gemini-3.6-flash"
+	Name    = "gemini"
+	Title   = "Google AI Studio"
+	BaseURL = "https://generativelanguage.googleapis.com/v1beta"
 )
 
 const (

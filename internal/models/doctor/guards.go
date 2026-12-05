@@ -20,7 +20,7 @@ func (c checks) guards(ctx context.Context, cfg *config.Config) ([]doctor.Findin
 		if never := g.Never(); len(never) > 0 {
 			out = append(out, doctor.Finding{Status: doctor.Warn, Text: model + ", picked as " + picked.Where + ", is refused wherever it is used",
 				Detail: warnings(never), Key: key,
-				Fix: "Pick another model in " + picked.Where + " in /settings, or change Model guards there to allow it."})
+				Fix: "Pick another model in " + picked.Where + " in /settings, or change Model safeguards there to allow it."})
 			continue
 		}
 		stopping := g.Stopping()
@@ -29,13 +29,13 @@ func (c checks) guards(ctx context.Context, cfg *config.Config) ([]doctor.Findin
 		}
 		out = append(out, doctor.Finding{Status: doctor.Warn, Text: model + ", picked as " + picked.Where + ", has guard warnings, so " +
 			"unattended runs refuse it", Detail: warnings(stopping), Key: key,
-			Fix: "Confirm it, which adds it to Models not asked about under Model guards in /settings, or pick another model in " + picked.Where +
+			Fix: "Confirm it, which adds it to Approved models under Model safeguards in /settings, or pick another model in " + picked.Where +
 				". " + g.Text(),
 			Repair: func(context.Context) (string, error) {
 				if err := c.models.Allow(cfg, g); err != nil {
 					return "", err
 				}
-				return "Added " + model + " to Models not asked about, so runs nobody watches use it.", nil
+				return "Added " + model + " to Approved models, so unattended runs can use it.", nil
 			}})
 	}
 	return out, nil

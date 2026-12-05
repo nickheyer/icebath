@@ -215,6 +215,12 @@ func (c checks) models(_ context.Context, _ *config.Config) ([]doctor.Finding, e
 				Key: "broken:" + m.ID, Fix: "Delete it and download it again in /local."})
 			continue
 		}
+		if m.Needs != "" {
+			out = append(out, doctor.Finding{Status: doctor.Warn, Text: m.ID + " needs a newer engine", Key: "engine:" + m.ID,
+				Detail: fmt.Sprintf("Its %s architecture needs llama.cpp %s or newer", m.Facts.Architecture, m.Needs),
+				Fix:    "Update the engine in Programs."})
+			continue
+		}
 		if record, ok := downloads[m.ID]; ok {
 			for _, f := range record.Files {
 				info, err := os.Stat(f.Path)
@@ -263,8 +269,8 @@ func (c checks) files(ctx context.Context, _ *config.Config) ([]doctor.Finding, 
 	return out, nil
 }
 
-// Room on the disk of the models folder: almost full, too little for the pick of the catalog for this computer, or enough
-func (c checks) disk(_ context.Context, _ *config.Config) ([]doctor.Finding, error) {
+// Room on the disk of the models folder: almost full, too little for the catalog's pick for this computer, or enough
+func (c checks) disk(ctx context.Context, cfg *config.Config) ([]doctor.Finding, error) {
 	dir := c.engine.ModelsDir()
 	at := dir
 	for !fsx.IsDir(at) && filepath.Dir(at) != at {
@@ -278,13 +284,13 @@ func (c checks) disk(_ context.Context, _ *config.Config) ([]doctor.Finding, err
 		return []doctor.Finding{{Status: doctor.Fail, Text: "The disk of the models folder is almost full", Key: "full",
 			Detail: engine.Size(free) + " free", Fix: "Delete unused models in /local, or move the models folder to a larger disk."}}, nil
 	}
-	for _, f := range c.engine.Fits() {
+	for _, f := range c.engine.Fits(ctx, cfg, false) {
 		if !f.Recommended || f.Downloaded != "" {
 			continue
 		}
-		if need := f.Entry.DownloadSize(f.Variant); need+almostFull > free {
+		if need := f.Size; need+almostFull > free {
 			return []doctor.Finding{{Status: doctor.Warn, Text: "Not enough disk space for the recommended model",
-				Key: "small", Detail: fmt.Sprintf("%s needs %s, and %s is free", f.Entry.Name, engine.Size(need), engine.Size(free)),
+				Key: "small", Detail: fmt.Sprintf("%s needs %s, and %s is free", f.Offer.Title(), engine.Size(need), engine.Size(free)),
 				Fix: "Delete unused models in /local, or move the models folder to a larger disk."}}, nil
 		}
 	}

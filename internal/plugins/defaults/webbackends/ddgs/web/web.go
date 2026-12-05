@@ -10,7 +10,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/web"
 )
 
-// Longest a whole search may take
+// timeout is the time limit for a complete search.
 const timeout = 30 * time.Second
 
 type backends struct{}
@@ -31,7 +31,7 @@ func (backends) Backends(*config.Config) []web.Backend {
 			About: "Search only, so pair DuckDuckGo with a service that reads pages",
 		}},
 		Search: search,
-		// Off until a web backend setting names it
+		// Off until a web backend setting selects it
 		Ready: func(cfg *config.Config) bool { return web.Picked(cfg, "ddgs") },
 		Rank:  8,
 	}}
@@ -48,7 +48,7 @@ func search(ctx context.Context, cfg *config.Config, query string, limit int) (*
 	case ctx.Err() != nil:
 		return web.Failed("DuckDuckGo search interrupted"), nil
 	case capped.Err() != nil:
-		return web.Failed(fmt.Sprintf("DuckDuckGo search timed out after %s, as DuckDuckGo may be rate-limiting or slow. Try again later or switch to a different search provider.", timeout)), nil
+		return web.Failed(fmt.Sprintf("DuckDuckGo search timed out after %s because DuckDuckGo may be rate-limiting or slow. Try again later or switch to a different search provider.", timeout)), nil
 	}
 	return web.Failed("DuckDuckGo search failed: " + err.Error()), nil
 }

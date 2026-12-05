@@ -17,7 +17,7 @@ func Register(cfg *config.Config) {
 				Help: "Leave empty to use the model limit.", Default: 0, Empty: true, Least: config.Num(1), Counts: "tokens", Advanced: true},
 			{Key: Fallbacks, Title: "Provider fallback", About: "Allow Anthropic to use its fallback model for rejected requests.",
 				Default: false, Advanced: true},
-			{Key: BedrockBaseURL, Title: "Bedrock URL", About: "API URL for Claude on Bedrock.",
+			{Key: BedrockBaseURL, Title: "Bedrock URL", About: "Bedrock runtime address for Anthropic Messages requests.",
 				Help: "Leave empty to use the region default.", Default: "", Empty: true, Env: []string{BedrockBaseURLEnv}, Advanced: true},
 		},
 	}})

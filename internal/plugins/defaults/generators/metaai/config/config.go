@@ -7,7 +7,4 @@ const (
 	Model = Key + ".model"
 )
 
-const (
-	Name         = "meta-ai"
-	DefaultModel = "muse-image-1.0"
-)
+const Name = "meta-ai"

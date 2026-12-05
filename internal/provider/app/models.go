@@ -149,7 +149,7 @@ func (p *providers) models(name string) tea.Cmd {
 				p.hub.Over(note)
 				switch {
 				case err != nil:
-					return p.hub.Fail("The models could not be fetched. " + strs.Full(tui.Reason(err)))
+					return p.hub.Fail("Couldn't load the model list. " + strs.Full(tui.Reason(err)))
 				case refresh:
 					return p.hub.Done("Fetched " + strs.Count(len(l.listed), "model") + ".")
 				}
@@ -190,7 +190,7 @@ func (p *providers) models(name string) tea.Cmd {
 		Context: cards.HubContext,
 		Primary: "hub.use",
 		Pick:    true,
-		Intro:   func() []string { return []string{"Leave all unticked to offer every model."} },
+		Intro:   func() []string { return []string{"Select the models to show in the model list. Leave all unchecked to show them all."} },
 		Columns: []render.Column{{}, {}, {}, {}, {Flex: 1}},
 		// The very rows are handed back while they were not made again, which the list takes as rows that did not change
 		Rows:  rows,
@@ -220,7 +220,7 @@ func (p *providers) models(name string) tea.Cmd {
 				if model := o.ids[i]; model != "" {
 					return tick(model, !o.ticked[model])
 				}
-				field := cards.Field{Label: "Model", Help: "The exact model name that " + current().GetDisplayName() + " uses."}
+				field := cards.Field{Label: "Model", Help: "Enter the exact model ID used by " + current().GetDisplayName() + "."}
 				return p.kit.Ask(p.hub, "Other model", field, "Add", func(typed string) tea.Cmd { return tick(typed, true) })
 			},
 			"hub.refresh": func(*cards.List, int) tea.Cmd { return read(true) },

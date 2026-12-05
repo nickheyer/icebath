@@ -15,9 +15,6 @@ const (
 	TransientRetries = Key + ".transient_retries"
 )
 
-// DefaultOpenRouterModel is the free model side jobs use on OpenRouter.
-const DefaultOpenRouterModel = "nvidia/nemotron-3-ultra-550b-a55b:free"
-
 // Names of the settings every task keeps below its own key
 const (
 	// Provider of the profile the task runs on, by its id, or one of the choices below

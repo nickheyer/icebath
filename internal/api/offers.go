@@ -170,8 +170,9 @@ func (a *API) offered(ctx context.Context, cfg *config.Config, refresh, every bo
 				return
 			}
 			row["models"], row["total_models"] = append([]string{}, offered.GetModels()...), len(offered.GetModels())
+			// Models the provider could not list are the models.dev registry's models for the kind
 			if offered.GetFallback() {
-				row["source"] = "fallback"
+				row["source"] = "models.dev"
 			}
 			if offered.GetUnlisted() != "" {
 				row["warning"] = offered.GetUnlisted()

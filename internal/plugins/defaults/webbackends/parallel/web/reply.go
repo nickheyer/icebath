@@ -41,7 +41,7 @@ func (d document) page(contents ...json.RawMessage) *web.Page {
 	return web.Document(d.URL.String(), d.Title.String(), text)
 }
 
-// Page Parallel could not read
+// refusal is a page that Parallel could not read.
 type refusal struct {
 	URL       required `json:"url"`
 	Status    any      `json:"http_status_code"`
@@ -64,12 +64,12 @@ func (r *required) UnmarshalJSON(data []byte) error {
 	return r.Text.UnmarshalJSON(data)
 }
 
-// Failure of a reply that lacks a field its model requires
+// missing returns the failure for a reply without a field that its model requires.
 func missing(name, field string) error {
 	return fmt.Errorf("the %s reply has no %s field", name, field)
 }
 
-// Decodes a reply object into v, failing with what it got and the field read first from it when it is something else
+// model decodes a reply object into v. When the reply is not an object, the failure gives the received value and the first field read.
 func model(data []byte, field string, v any) error {
 	if got := web.Kind(data); got != web.KindMapping {
 		return fmt.Errorf("expected a mapping with %s, got %s", field, got)
@@ -77,7 +77,7 @@ func model(data []byte, field string, v any) error {
 	return json.Unmarshal(data, v)
 }
 
-// Items of a list, none when the value holds nothing
+// items returns a list's items, or nil when the value is empty.
 func items(data []byte) ([]json.RawMessage, error) {
 	if !web.Holds(data) {
 		return nil, nil

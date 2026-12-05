@@ -1,7 +1,6 @@
 package provider
 
 import (
-	"cmp"
 	"maps"
 	"slices"
 	"strings"
@@ -14,66 +13,52 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/provider"
 )
 
-// Model id as the Codex backend names it: its own prefix or OpenAI's dropped
-func native(spec provider.Spec, model string) string {
-	if stripped := provider.Unprefixed(spec, model); stripped != model {
-		return stripped
-	}
-	for _, prefix := range []string{"openai/", "openai:"} {
-		if rest, ok := strings.CutPrefix(model, prefix); ok {
-			return rest
-		}
-	}
-	return model
-}
-
-// Identity the Codex backend takes a request under, with the account the token signs in
+// identity returns the identity the Codex backend takes a request under, with the token's account.
 func identity(call *provider.Call) map[string]string {
 	return codexmodels.Headers(call.Route.APIKey, call.Route.BaseURL)
 }
 
-// Cyber access program the research access setting asks for
+// daybreakProgram is the cyber access program the research access setting asks for.
 const daybreakProgram = "daybreak_blue"
 
-// The user's own surfaces, the only sessions research access is asked in
+// ownSurfaces lists the user's own surfaces, the only sessions research access is asked in.
 var ownSurfaces = []string{"cli", "tui", "gui", "desktop", "oneshot"}
 
-// The request as the account's catalog takes it on OpenAI's own backend: a faster tier asked for clamped to one the catalog lists for the
-// model, the default when it lists neither. And research access asked for in the user's own sessions when it is on and listed
+// finish shapes the request the way the account's listing takes it on OpenAI's own backend: a faster tier asked for is moved onto one the
+// listing states for the model, and to the usual tier when the listing states tiers and none of them fits. Research access is asked for in
+// the user's own sessions when it is on and the listing offers it for the model.
 func finish(call *provider.Call, body map[string]any) {
 	token := strings.TrimSpace(call.Route.APIKey)
 	if !provider.OfficialCodex(call.Route.BaseURL) || token == "" || len(credentials.Claims(token)) == 0 {
 		return
 	}
-	model, _ := body["model"].(string)
-	model = cmp.Or(model, call.Model)
 	if requested, _ := body["service_tier"].(string); requested == "ultrafast" || requested == "priority" {
-		if supported := codexmodels.Tiers(call.Context, call.Config, token, call.Route.BaseURL, model); supported != nil {
+		if tiers, stated := codexmodels.StatedTiers(call.Facts); stated {
 			candidates := []string{"priority"}
 			if requested == "ultrafast" {
 				candidates = []string{"ultrafast", "priority"}
 			}
-			effective := "default"
+			effective := ""
 			for _, tier := range candidates {
-				if supported[tier] {
+				if slices.Contains(tiers, tier) {
 					effective = tier
 					break
 				}
 			}
-			if effective == "default" {
+			if effective == "" {
 				delete(body, "service_tier")
 			} else {
 				body["service_tier"] = effective
 			}
 			if effective != requested {
-				log.Debug().Msgf("Codex service tier %s -> %s: not advertised for selected credential", requested, effective)
+				log.Debug().Str("asked", requested).Str("sent", effective).Msg("A Codex service tier was moved to one the model's listing states")
 			}
 		}
 	}
 	if !call.Settings.GetBool(openaicodexconfig.Daybreak) || !slices.Contains(ownSurfaces, call.Source) {
 		return
 	}
-	if !codexmodels.Programs(call.Context, call.Config, token, call.Route.BaseURL, model)[daybreakProgram] {
+	if !slices.Contains(codexmodels.Programs(call.Facts, "cyber"), daybreakProgram) {
 		return
 	}
 	access, _ := body["access_programs"].(map[string]any)

@@ -153,9 +153,8 @@ type mixing struct {
 	advice   []advice
 	asked    bool
 	steps    int
-	// The session's fallback state and what its route turned down of reasoning, set aside while the acting model runs the turn
-	prior   *failover
-	refused refusals
+	// The session's fallback state, set aside while the acting model runs the turn
+	prior *failover
 }
 
 // One adviser's advice, or why it gave none in words a user reads
@@ -224,11 +223,9 @@ func (a *Agent) bindMixture(ctx context.Context, r *run, settings *config.Config
 	}
 	mix := &mixing{m: m, instance: instance, route: route}
 	r.mu.Lock()
-	// A failure of the acting model walks the chain from where the session stands, and what the session's route turned down of reasoning
-	// is not the acting model's, as for a turn the voice mode model runs
-	mix.prior, mix.refused = r.failover, r.refused
+	// An acting model failure walks the chain from the session's current entry, like a turn the voice mode model runs
+	mix.prior = r.failover
 	r.failover = r.failover.fresh()
-	r.refused = refusals{}
 	r.mix = mix
 	r.mu.Unlock()
 	a.changed(r)
@@ -245,24 +242,18 @@ func (r *run) actingTemperature() *float64 {
 	return new(r.mix.m.actingTemp)
 }
 
-// Lets go of the turn's mixture, the session's own route and its fallback state in effect again. The acting model learned to reason at its
-// weakest is kept for it
+// unbindMixture removes the turn's mixture, and the session's own route and fallback state apply again. The acting model's reasoning
+// refusals stay learned for that model.
 func (a *Agent) unbindMixture(r *run) {
-	settings := a.settings(r)
 	r.mu.Lock()
 	mix := r.mix
 	r.mix = nil
-	floored := false
 	if mix != nil {
-		floored = r.refused.floor
-		r.failover, r.refused = mix.prior, mix.refused
+		r.failover = mix.prior
 	}
 	r.mu.Unlock()
 	if mix == nil {
 		return
-	}
-	if floored {
-		a.auxiliary.Floor(settings.Profile(), mix.route)
 	}
 	a.changed(r)
 }

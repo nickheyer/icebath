@@ -69,8 +69,8 @@ func (s *scaffolds) find(content string) string {
 	return best
 }
 
-// How a request's prompt is cached: whether it carries cache markers, whether they go on blocks as the Anthropic API places them, the
-// time the provider keeps the cache, the part of the system prompt that stays the same, and where markers may go
+// How a request's prompt is cached: whether it carries cache markers, whether they go on blocks as the Anthropic Messages API places them,
+// the time the provider keeps the cache, the part of the system prompt that stays the same, and where markers may go
 type Caching struct {
 	On     bool
 	Native bool
@@ -90,13 +90,41 @@ var machinePaced = []string{"subagent", "cron", "oneshot", "webhook", "kanban", 
 // Words the cache time setting takes for off
 var cacheOff = []string{transportconfig.CacheOff, "false", "disabled", "no", "none"}
 
-// How the request to the route is cached: off when the setting turns caching off or the route takes no markers. The kind decides first for
-// its own models. Otherwise the Anthropic API and Claude on any Anthropic endpoint get blocks marked as Anthropic places them, and Claude
-// and Kimi through OpenRouter, and Claude through a LiteLLM proxy, get markers on the OpenAI message shape
-func (r *Registry) Caching(cfg *config.Config, request *provider.Request, route provider.Route, spec provider.Spec) Caching {
+// Caching returns how the request to the route is cached. Off when the setting turns caching off, for an API that takes no markers, once
+// the provider refused the markers for the model, and when a source says the model caches nothing. Otherwise the markers go when a source
+// says the model caches, and when none says either way on an API that takes them: the Anthropic Messages API, whose blocks are marked as
+// Anthropic places them, and chat completions, marked on the OpenAI message shape, at any address but a server on this machine. The reply's
+// cache counts and a refusal of the markers then teach which. The cache is kept for the longer time when the setting asks it, until the
+// provider refuses that lifetime for the model.
+func (r *Registry) Caching(cfg *config.Config, request *provider.Request, route provider.Route, facts provider.Facts) Caching {
+	ttl := cacheTime(cfg, request)
+	if ttl == "" {
+		return Caching{}
+	}
+	if _, refused := facts.Remedy(FieldCacheTTL); refused {
+		ttl = transportconfig.CacheShort
+	}
+	anthropic := route.Mode == provider.ModeAnthropicMessages
+	if !anthropic && route.Mode != provider.ModeChatCompletions || !facts.Sends(FieldCacheMarkers) {
+		return Caching{}
+	}
+	c := Caching{TTL: ttl, Static: request.StaticSystemPrefix, ToolParts: !litellmRoute(route), Native: anthropic,
+		DirectTools: anthropic && provider.BaseHost(route.BaseURL) == "api.anthropic.com", scaffolds: r.shared().scaffolds}
+	switch facts.Caching {
+	case provider.Yes:
+		c.On = true
+	case provider.Unknown:
+		c.On = anthropic || !route.Local
+	}
+	return c
+}
+
+// cacheTime returns how long the request's prompt is cached as the cache duration setting asks: the longer time, or the shorter one for a
+// session run at a machine's pace when the setting is automatic. Empty when the setting turns caching off.
+func cacheTime(cfg *config.Config, request *provider.Request) string {
 	ttl := strings.ToLower(strings.TrimSpace(cfg.GetString(transportconfig.PromptCacheTTL)))
 	if slices.Contains(cacheOff, ttl) {
-		return Caching{}
+		return ""
 	}
 	if ttl == transportconfig.CacheAuto {
 		source := strings.ToLower(strings.TrimSpace(request.Source))
@@ -109,43 +137,15 @@ func (r *Registry) Caching(cfg *config.Config, request *provider.Request, route 
 		}
 	}
 	if ttl != transportconfig.CacheLong {
-		ttl = transportconfig.CacheShort
+		return transportconfig.CacheShort
 	}
-	model := strings.ToLower(request.Model)
-	anthropic := route.Mode == provider.ModeAnthropicMessages
-	litellm := route.Mode == provider.ModeChatCompletions && strings.Contains(model, "claude") && litellmRoute(route)
-	c := Caching{TTL: ttl, Static: request.StaticSystemPrefix, ToolParts: !litellmRoute(route),
-		DirectTools: anthropic && provider.BaseHost(route.BaseURL) == "api.anthropic.com", scaffolds: r.shared().scaffolds}
-	if spec.CacheTTL != nil && ttl == transportconfig.CacheLong {
-		c.TTL = spec.CacheTTL(request.Model)
-	} else if ttl == transportconfig.CacheLong && strings.Contains(model, "qwen") {
-		c.TTL = transportconfig.CacheShort
-	}
-	if c.TTL != transportconfig.CacheLong {
-		c.TTL = transportconfig.CacheShort
-	}
-	if route.Mode != provider.ModeAnthropicMessages && route.Mode != provider.ModeChatCompletions {
-		return Caching{}
-	}
-	if capability, ok := spec.ModelCapabilities[request.Model]["prompt_caching"].(bool); ok {
-		c.On, c.Native = capability, capability && anthropic
-		return c
-	}
-	if spec.Caching != nil {
-		if on, native, ok := spec.Caching(request.Model, route.Mode); ok {
-			c.On, c.Native = on, native
-			return c
-		}
-	}
-	claude := strings.Contains(model, "claude")
-	kimi := strings.Contains(model, "kimi") || strings.Contains(model, "moonshot") || strings.HasPrefix(provider.BareModel(model), "k3")
-	switch {
-	case anthropic && (route.Spec == "anthropic" || provider.BaseHost(route.BaseURL) == "api.anthropic.com"), anthropic && claude:
-		c.On, c.Native = true, true
-	case provider.BaseHostMatches(route.BaseURL, "openrouter.ai") && (claude || kimi), litellm:
-		c.On = true
-	}
-	return c
+	return ttl
+}
+
+// LongCache reports whether the cache duration setting asks the longer cache for the request, which a wire asks of a provider whose cache
+// lifetime is its own field.
+func LongCache(cfg *config.Config, request *provider.Request) bool {
+	return cacheTime(cfg, request) == transportconfig.CacheLong
 }
 
 // Whether a route is a LiteLLM proxy, by a whole litellm token in its provider's name or its host

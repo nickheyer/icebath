@@ -20,11 +20,12 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/speech/xai/config"
 	"github.com/nickheyer/icebath/v2/internal/speech"
+	"github.com/nickheyer/icebath/v2/internal/speech/listing"
 	"github.com/nickheyer/icebath/v2/pkg/httpx"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Bounds of live xAI speech
+// Limits for live xAI speech.
 const (
 	openTimeout    = 10 * time.Second
 	receiveTimeout = 60 * time.Second
@@ -35,12 +36,12 @@ const (
 	sentenceCap    = 16 << 20
 	// Chunks read ahead of the player
 	queued = 64
-	// Redirects an open follows before it gives up
+	// maxRedirects is the redirect limit when opening a socket.
 	maxRedirects = 10
 )
 
-// PCM of a sentence at 24 kHz as xAI's speech socket makes it: the text sent, then each audio.delta until audio.done, read ahead of the
-// player on a goroutine of its own
+// stream opens a sentence's speech in 24 kHz PCM from xAI's speech socket: the text is sent, then each audio.delta is read until
+// audio.done, ahead of the player on its own goroutine.
 func stream(ctx context.Context, job *speech.Job, text string) (*speech.PCM, error) {
 	return &speech.PCM{Rate: config.DefaultRate, Chunks: func(yield func([]byte, error) bool) {
 		queue, stop, failure := make(chan []byte, queued), make(chan struct{}), make(chan error, 1)
@@ -60,7 +61,20 @@ func stream(ctx context.Context, job *speech.Job, text string) (*speech.PCM, err
 	}}, nil
 }
 
-// Sends the sentence and queues every decoded audio.delta until audio.done, an error event or the byte cap of a sentence
+// streamVoice returns the voice for streamed speech: the setting's voice, otherwise the first voice in xAI's listing, otherwise an empty
+// voice, so xAI uses its default voice.
+func streamVoice(ctx context.Context, job *speech.Job) string {
+	if voice := job.Text(config.VoiceID, ""); voice != "" {
+		return voice
+	}
+	rows, _ := job.Rows(ctx, voices(job), false)
+	if row, ok := speech.First(rows, nil); ok {
+		return row.ID
+	}
+	return ""
+}
+
+// pump sends the sentence and queues every decoded audio.delta until audio.done, an error event, or the sentence's byte limit.
 func pump(ctx context.Context, job *speech.Job, text string, queue chan<- []byte, stop <-chan struct{}) error {
 	bearer, ok := job.XAI(true)
 	if !ok || bearer.Key == "" {
@@ -71,8 +85,12 @@ func pump(ctx context.Context, job *speech.Job, text string, queue chan<- []byte
 	if strings.Contains(address, "?") {
 		separator = "&"
 	}
-	address += separator + "voice=" + url.QueryEscape(job.Text(config.VoiceID, config.DefaultVoice)) + "&language=" +
-		url.QueryEscape(job.Text(config.TTSLanguage, config.DefaultLanguage)) + "&codec=pcm&sample_rate=" + strconv.Itoa(config.DefaultRate)
+	query := url.Values{"language": {job.Text(config.TTSLanguage, config.DefaultLanguage)}, "codec": {"pcm"},
+		"sample_rate": {strconv.Itoa(config.DefaultRate)}}
+	if voice := streamVoice(ctx, job); voice != "" {
+		query.Set("voice", voice)
+	}
+	address += separator + query.Encode()
 	conn, err := connect(ctx, job.Config.Getenv, address, http.Header{"Authorization": {"Bearer " + bearer.Key}, "User-Agent": {speech.Agent}})
 	if err != nil {
 		return err
@@ -139,7 +157,7 @@ func pump(ctx context.Context, job *speech.Job, text string, queue chan<- []byte
 		}
 		event, isObject := decoded.(map[string]any)
 		if !isObject {
-			return fmt.Errorf("TTS stream event is %s where a mapping holding type was expected", speech.Kind(decoded))
+			return fmt.Errorf("TTS stream event is %s instead of a mapping with a type", speech.Kind(decoded))
 		}
 		switch event["type"] {
 		case "audio.delta":
@@ -149,14 +167,14 @@ func pump(ctx context.Context, job *speech.Job, text string, queue chan<- []byte
 			}
 			encoded, isText := delta.(string)
 			if !isText {
-				return fmt.Errorf("audio payload is %s where base64 text was expected", speech.Kind(delta))
+				return fmt.Errorf("audio payload is %s instead of base64 text", speech.Kind(delta))
 			}
 			pcm, err := speech.Base64(encoded)
 			if err != nil {
 				return err
 			}
 			if total += len(pcm); total > sentenceCap {
-				log.Warn().Msgf("xAI streaming TTS exceeded %d bytes for one sentence; closing upstream", sentenceCap)
+				log.Warn().Msgf("xAI streaming TTS exceeded %d bytes for one sentence, so the upstream is closed", sentenceCap)
 				return nil
 			}
 			select {
@@ -179,7 +197,7 @@ func pump(ctx context.Context, job *speech.Job, text string, queue chan<- []byte
 	}
 }
 
-// Meanings of close codes, as a closed socket's frames are told
+// closeMeanings maps close codes to the meanings shown in a closed socket's frames.
 var closeMeanings = map[int]string{
 	1000: "OK", 1001: "going away", 1002: "protocol error", 1003: "unsupported data", 1005: "no status received [internal]",
 	1006: "abnormal closure [internal]", 1007: "invalid frame payload data", 1008: "policy violation", 1009: "message too big",
@@ -222,8 +240,8 @@ func socketAddress(raw string) (*url.URL, error) {
 	return parsed, nil
 }
 
-// Opens the socket within ten seconds through the proxy and with the authorities of the environment, following redirects that stay on a
-// secure address
+// connect opens the socket within ten seconds through the environment's proxy and certificate authorities, and follows redirects that stay
+// on a secure address.
 func connect(ctx context.Context, env httpx.Env, address string, headers http.Header) (*websocket.Conn, error) {
 	dialing, cancel := context.WithTimeout(ctx, openTimeout)
 	defer cancel()
@@ -266,7 +284,7 @@ func connect(ctx context.Context, env httpx.Env, address string, headers http.He
 	return nil, fmt.Errorf("more than %d redirects", maxRedirects)
 }
 
-// Pings every twenty seconds and fails the socket with 1011 when no pong answers in time
+// keepalive pings every twenty seconds, and fails the socket with 1011 when a pong does not arrive in time.
 func keepalive(conn *websocket.Conn, pongs <-chan struct{}, done <-chan struct{}, failed *atomic.Bool) {
 	for {
 		select {
@@ -294,7 +312,7 @@ func keepalive(conn *websocket.Conn, pongs <-chan struct{}, done <-chan struct{}
 	}
 }
 
-// What closed a socket whose read failed, true for a clean close by the service
+// closedText returns the reason that a socket read failed, and reports whether the service closed the socket cleanly.
 func closedText(err error, failed bool) (string, bool) {
 	closed, isClose := errors.AsType[*websocket.CloseError](err)
 	switch {
@@ -323,7 +341,7 @@ func closeGracefully(conn *websocket.Conn, peerClosed bool) {
 	conn.Close()
 }
 
-// Why text is not UTF-8 and where, as a decoder words it. false for valid text
+// invalidUTF8 returns the reason and position for text that is not UTF-8, in a decoder's wording. It is false for valid text.
 func invalidUTF8(data []byte) (string, bool) {
 	for i := 0; i < len(data); {
 		r, size := utf8.DecodeRune(data[i:])
@@ -336,7 +354,7 @@ func invalidUTF8(data []byte) (string, bool) {
 	return "", false
 }
 
-// Failure of the sequence a bad byte starts: a byte no sequence starts with, a continuation byte out of range, or a sequence cut short
+// utf8Failure returns the failure for a bad byte's sequence: an invalid start byte, a continuation byte out of range, or a cut sequence.
 func utf8Failure(seq []byte) string {
 	lead := seq[0]
 	var need int
@@ -379,17 +397,22 @@ func live(ctx context.Context, job *speech.Job, hints speech.Hints, partial func
 	if key == "" {
 		return nil, nil
 	}
-	query := url.Values{"sample_rate": {strconv.Itoa(speech.LiveRate)}, "encoding": {"pcm"}, "interim_results": {"true"},
-		"model": {Model(job.Text(config.STTModel, ""))}}
+	query := url.Values{"sample_rate": {strconv.Itoa(speech.LiveRate)}, "encoding": {"pcm"}, "interim_results": {"true"}}
+	if hints.Model != "" {
+		query.Set("model", hints.Model)
+	}
 	if hints.Language != "" {
 		query.Set("language", hints.Language)
 	}
 	address := speech.SocketURL(job.Text(config.STTBaseURL, config.DefaultBase), "/stt", query.Encode())
-	return speech.Socketed(ctx, job.Config.Getenv, config.Name, address, http.Header{"Authorization": {"Bearer " + key}}, speech.LiveRate, &interim{}, partial), nil
+	return speech.Socketed(ctx, job.Config.Getenv, config.Name, address, http.Header{"Authorization": {"Bearer " + key}}, speech.LiveRate,
+		&interim{job: job, model: hints.Model}, partial), nil
 }
 
-// Wire of an xAI live session: whole utterances, final chunks of the one going on, and its interim words
+// interim is the wire for an xAI live session: complete utterances, final chunks in the current utterance, and its interim words.
 type interim struct {
+	job        *speech.Job
+	model      string
 	created    bool
 	utterances []string
 	chunks     []string
@@ -437,7 +460,11 @@ func (w *interim) Event(session *speech.Session, event map[string]any) (*speech.
 	case "transcript.done":
 		return session.Heard(w.text()), nil
 	case "error":
-		return session.Refused(strs.Filled(speech.Field(event, "message"), "provider error")), nil
+		message := strs.Filled(speech.Field(event, "message"), "provider error")
+		if raw, err := json.Marshal(event); err == nil {
+			taught(w.job, w.model, listing.Read(http.StatusBadRequest, string(raw)))
+		}
+		return session.Refused(message), nil
 	}
 	return nil, nil
 }

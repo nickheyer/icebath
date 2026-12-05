@@ -10,7 +10,7 @@ import (
 // Files a feature downloaded once into icebath's folder and keeps for every profile, such as the tokenizer of a model: listed with the
 // programs, checked and removed with them, and downloaded again by the feature when it needs them
 type Keeping struct {
-	// Name the package manager knows it by, such as tokenizer:Qwen/Qwen3-8B, and what a user calls it
+	// Name the package manager knows it by, such as tokenizer:vendor/model-a, and what a user calls it
 	Name, Title string
 	// What it is, a sentence, and the feature that keeps it
 	About, Feature string

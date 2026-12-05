@@ -1,96 +1,62 @@
 package models
 
 import (
-	"context"
 	"slices"
 	"strings"
 	"time"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/rs/zerolog/log"
+
 	"github.com/nickheyer/icebath/v2/internal/models"
 	aigatewayconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/aigateway/config"
 	"github.com/nickheyer/icebath/v2/internal/provider"
 )
 
-// The AI Gateway's models, and the prices it lists for them kept by address: an hour, two minutes when it listed none, one read of an address
-// at a time
-type catalog struct {
-	prices *models.Reads[map[string]provider.Price]
-}
-
-// How long prices read stand, and how long a read that gave none stands
-const (
-	pricesTTL   = time.Hour
-	pricesRetry = 2 * time.Minute
-)
-
 func Register(registry *models.Registry) {
-	registry.Register(catalog{prices: &models.Reads[map[string]provider.Price]{}})
-	registry.Register(models.Listed{Provider: aigatewayconfig.Name})
+	registry.Register(models.Listing{Provider: aigatewayconfig.Name, Public: true, Read: read})
 }
 
-func (catalog) Models(ctx context.Context, cfg *config.Config, route provider.Route) ([]string, bool) {
-	key := strings.TrimSpace(route.APIKey)
-	if route.Spec != aigatewayconfig.Name || key == "" {
-		return nil, false
-	}
-	headers := map[string]string{"Authorization": "Bearer " + key, "User-Agent": provider.UserAgent("icebath-cli")}
-	data, err := models.GetJSON(ctx, cfg, strings.TrimRight(strings.TrimSpace(route.BaseURL), "/")+"/models", 5*time.Second, headers)
-	if err != nil {
-		return nil, false
-	}
-	document, ok := data.(map[string]any)
-	if !ok {
-		return nil, false
-	}
-	items, _ := document["data"].([]any)
-	ids := []string{}
-	for _, item := range items {
-		row, _ := item.(map[string]any)
-		id, _ := row["id"].(string)
-		tags, _ := row["tags"].([]any)
-		if id != "" && row["type"] == "language" && slices.Contains(tags, any("tool-use")) {
-			ids = append(ids, id)
+// read takes the facts that only the AI Gateway's listing states for a model: the abilities in its tags, and its release time. The host
+// reads the rest of the item: the id, name, owner, type, window, output limit and token prices. A tags field
+// that is not a list of words is logged and read as stating nothing.
+func read(item map[string]any, facts *provider.Facts) {
+	if raw, stated := item["tags"]; stated && raw != nil {
+		list, ok := raw.([]any)
+		if !ok {
+			log.Debug().Str("model", facts.ID).Msg("The AI Gateway listed a model's tags in an unknown shape, so they were not read")
+		} else {
+			tags := make([]string, 0, len(list))
+			for _, tag := range list {
+				if word, ok := tag.(string); ok {
+					tags = append(tags, strings.ToLower(strings.TrimSpace(word)))
+				}
+			}
+			tagged(tags, facts)
 		}
 	}
-	return ids, len(ids) > 0
+	if released, ok := item["released"].(float64); ok && released > 0 && facts.Released.IsZero() {
+		facts.Released = time.Unix(int64(released), 0).UTC()
+	}
 }
 
-// Prices the AI Gateway lists for its models, its input and output a token
-func (c catalog) Prices(ctx context.Context, env *models.Env) (map[string]provider.Price, bool) {
-	if env.Route.Spec != aigatewayconfig.Name {
-		return nil, false
+// tagged sets the abilities that the gateway's tags state. The gateway tags every ability a model has, so a missing tag states that the
+// model lacks it.
+func tagged(tags []string, facts *provider.Facts) {
+	facts.Tools = provider.TriOf(slices.Contains(tags, "tool-use"))
+	facts.Reasoning.Known, facts.Reasoning.Takes = true, slices.Contains(tags, "reasoning")
+	if slices.Contains(tags, "implicit-caching") {
+		facts.Caching = provider.Yes
 	}
-	base := strings.TrimRight(env.Route.BaseURL, "/")
-	return c.prices.Get(ctx, base, env.Refresh, func(ctx context.Context) (map[string]provider.Price, time.Duration) {
-		prices := fetchPrices(ctx, env, base)
-		if len(prices) == 0 {
-			return prices, pricesRetry
-		}
-		return prices, pricesTTL
-	}), true
-}
-
-// Prices the AI Gateway at the address lists now, nil when it can't be read
-func fetchPrices(ctx context.Context, env *models.Env, base string) map[string]provider.Price {
-	data, err := models.Request(ctx, env.Config, "GET", base+"/models", map[string]string{"Accept": "application/json"}, nil, 8*time.Second)
-	if err != nil {
-		return nil
+	inputs := []string{"text"}
+	if slices.Contains(tags, "vision") {
+		inputs = append(inputs, "image")
 	}
-	prices := map[string]provider.Price{}
-	items, _ := data["data"].([]any)
-	for _, item := range items {
-		row, _ := item.(map[string]any)
-		id, _ := row["id"].(string)
-		listed, ok := row["pricing"].(map[string]any)
-		if id == "" || !ok {
-			continue
-		}
-		r := models.Row{Pricing: map[string]string{"prompt": models.Scalar(listed["input"]), "completion": models.Scalar(listed["output"]),
-			"cache_read": models.Scalar(listed["input_cache_read"]), "cache_write": models.Scalar(listed["input_cache_write"])}}
-		if price, ok := r.Price(); ok {
-			prices[id] = price
+	if slices.Contains(tags, "file-input") {
+		inputs = append(inputs, "pdf")
+	}
+	for _, input := range inputs {
+		if !slices.Contains(facts.Inputs, input) {
+			facts.Inputs = append(facts.Inputs, input)
 		}
 	}
-	return prices
 }

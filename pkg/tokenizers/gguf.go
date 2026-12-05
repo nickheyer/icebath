@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/url"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -217,7 +218,7 @@ func (g *GGUF) list(key string) []any {
 	return v
 }
 
-// The model's architecture, such as llama or qwen3
+// Architecture returns the model architecture that the file states under general.architecture.
 func (g *GGUF) Architecture() string { return g.String("general.architecture") }
 
 // The context length the model was trained for, 0 when the file says none
@@ -286,8 +287,11 @@ const (
 	ggufByte        = 6
 )
 
-// The tokenizer the file carries, built as llama.cpp reads it: an embedded tokenizer.json whole, a gpt2 vocabulary as the Hugging Face
-// pipeline its pre-tokenizer names, a llama vocabulary as SentencePiece BPE, a t5 one as SentencePiece unigram, a bert one as WordPiece
+// Tokenizer returns the file's tokenizer, read with llama.cpp's rules for the vocabulary type in tokenizer.ggml.model: an embedded
+// tokenizer.json in full, a byte-level BPE vocabulary (gpt2) cut by the split rules for the pre-tokenizer in tokenizer.ggml.pre, a
+// SentencePiece BPE vocabulary (llama), a SentencePiece unigram vocabulary (t5) and a WordPiece vocabulary (bert). The type selects the
+// algorithm and its text switches. Special token ids, and whether they frame a sequence, come from the file only: a file without them
+// frames nothing.
 func (g *GGUF) Tokenizer() (*Snapshot, error) {
 	template := map[string]string{}
 	if t := g.ChatTemplate(); t != "" {
@@ -297,6 +301,13 @@ func (g *GGUF) Tokenizer() (*Snapshot, error) {
 		t, err := FromJSON([]byte(embedded))
 		if err != nil {
 			return nil, err
+		}
+		for role, key := range ggufRoles {
+			if id, ok := g.Int(key); ok {
+				if content, ok := t.Token(id); ok {
+					t.roles[role] = content
+				}
+			}
 		}
 		return &Snapshot{Tokenizer: t, Templates: template}, nil
 	}
@@ -318,36 +329,32 @@ func (g *GGUF) Tokenizer() (*Snapshot, error) {
 			types[i] = int(v)
 		}
 	}
-	idOf := func(key string, fallback int) int {
-		if n, ok := g.Int(key); ok {
-			return n
-		}
-		return fallback
-	}
 	flag := func(key string, fallback bool) bool {
 		if v, ok := g.Bool(key); ok {
 			return v
 		}
 		return fallback
 	}
-	snapshot := &Snapshot{Templates: template}
+	snapshot := &Snapshot{Templates: template, AddBOS: flag("tokenizer.ggml.add_bos_token", false), AddEOS: flag("tokenizer.ggml.add_eos_token", false)}
+	var before, after []int
+	if id, ok := g.id(texts, "tokenizer.ggml.bos_token_id"); ok && snapshot.AddBOS {
+		before = []int{id}
+	}
+	if id, ok := g.id(texts, "tokenizer.ggml.eos_token_id"); ok && snapshot.AddEOS {
+		after = []int{id}
+	}
 	var err error
 	switch kind {
 	case "llama":
-		snapshot.AddBOS, snapshot.AddEOS = flag("tokenizer.ggml.add_bos_token", true), flag("tokenizer.ggml.add_eos_token", false)
-		snapshot.Tokenizer, err = g.spm(texts, types, idOf("tokenizer.ggml.bos_token_id", 1), idOf("tokenizer.ggml.eos_token_id", 2),
-			snapshot.AddBOS, snapshot.AddEOS, flag("tokenizer.ggml.add_space_prefix", true), flag("tokenizer.ggml.remove_extra_whitespaces", false),
-			g.String("tokenizer.ggml.metaspace.prepend_scheme") == "first")
+		snapshot.Tokenizer, err = g.spm(texts, types, before, after, flag("tokenizer.ggml.add_space_prefix", true),
+			flag("tokenizer.ggml.remove_extra_whitespaces", false), g.String("tokenizer.ggml.metaspace.prepend_scheme") == "first")
 	case "t5":
-		snapshot.AddBOS, snapshot.AddEOS = flag("tokenizer.ggml.add_bos_token", false), flag("tokenizer.ggml.add_eos_token", true)
-		snapshot.Tokenizer, err = g.ugm(texts, types, idOf("tokenizer.ggml.eos_token_id", 1), snapshot.AddEOS,
-			flag("tokenizer.ggml.add_space_prefix", true), flag("tokenizer.ggml.remove_extra_whitespaces", true))
+		snapshot.Tokenizer, err = g.ugm(texts, types, before, after, flag("tokenizer.ggml.add_space_prefix", true),
+			flag("tokenizer.ggml.remove_extra_whitespaces", true))
 	case "gpt2":
-		snapshot.Tokenizer, snapshot.AddBOS, err = g.bpe(texts, types)
+		snapshot.Tokenizer, err = g.bpe(texts, types, before, after)
 	case "bert":
-		snapshot.AddBOS = true
-		snapshot.Tokenizer, err = g.wpm(texts, types, idOf("tokenizer.ggml.bos_token_id", 101), idOf("tokenizer.ggml.seperator_token_id", 102),
-			idOf("tokenizer.ggml.unknown_token_id", 100))
+		snapshot.Tokenizer, err = g.wpm(texts, types)
 	default:
 		return nil, fmt.Errorf("tokenizers: the GGUF file's tokenizer has the kind %q, which icebath only reads from the model's own files", kind)
 	}
@@ -355,6 +362,28 @@ func (g *GGUF) Tokenizer() (*Snapshot, error) {
 		return nil, err
 	}
 	return snapshot, nil
+}
+
+// id returns the token id that the file states under the key, when the vocabulary has that id.
+func (g *GGUF) id(texts []string, key string) (int, bool) {
+	id, ok := g.Int(key)
+	return id, ok && id >= 0 && id < len(texts)
+}
+
+// ggufRoles maps each special token role to the key a GGUF file states its id under.
+var ggufRoles = map[string]string{"bos": "tokenizer.ggml.bos_token_id", "eos": "tokenizer.ggml.eos_token_id",
+	"unk": "tokenizer.ggml.unknown_token_id", "sep": "tokenizer.ggml.seperator_token_id", "pad": "tokenizer.ggml.padding_token_id",
+	"cls": "tokenizer.ggml.cls_token_id", "mask": "tokenizer.ggml.mask_token_id"}
+
+// roles returns the special tokens by role, for each role with an id in the file.
+func (g *GGUF) roles(texts []string) map[string]string {
+	out := map[string]string{}
+	for role, key := range ggufRoles {
+		if id, ok := g.id(texts, key); ok {
+			out[role] = texts[id]
+		}
+	}
+	return out
 }
 
 // The special and user defined tokens of a vocabulary, as llama.cpp cuts them out of a text: user defined ones always, control and
@@ -372,9 +401,9 @@ func ggufSpecials(texts []string, types []int) *matcher {
 	return m
 }
 
-// A llama vocabulary: SentencePiece BPE over pieces and scores, a space put before the text and, unless the scheme says first, after
-// every special token, as llama.cpp's SPM tokenizer does
-func (g *GGUF) spm(texts []string, types []int, bos, eos int, addBOS, addEOS, prefix, removeSpaces, first bool) (Tokenizer, error) {
+// A SentencePiece BPE vocabulary: BPE over pieces and scores, a space put before the text and, unless the scheme says first, after every
+// special token. This is what llama.cpp's SPM tokenizer does
+func (g *GGUF) spm(texts []string, types []int, before, after []int, prefix, removeSpaces, first bool) (Tokenizer, error) {
 	scores := g.list("tokenizer.ggml.scores")
 	pieces := make([]sentencepiece.Piece, len(texts))
 	fallback := false
@@ -396,18 +425,12 @@ func (g *GGUF) spm(texts []string, types []int, bos, eos int, addBOS, addEOS, pr
 	if err != nil {
 		return nil, err
 	}
-	t := &ggufPieces{model: p, special: ggufSpecials(texts, types), prefix: prefix, first: first, texts: texts, types: types}
-	if addBOS {
-		t.before = []int{bos}
-	}
-	if addEOS {
-		t.after = []int{eos}
-	}
-	return t, nil
+	return &ggufPieces{model: p, special: ggufSpecials(texts, types), prefix: prefix, first: first, texts: texts, types: types, before: before,
+		after: after, roles: g.roles(texts)}, nil
 }
 
-// A t5 vocabulary: SentencePiece unigram with the precompiled map the file carries
-func (g *GGUF) ugm(texts []string, types []int, eos int, addEOS, prefix, removeSpaces bool) (Tokenizer, error) {
+// A SentencePiece unigram vocabulary with the precompiled map the file carries
+func (g *GGUF) ugm(texts []string, types []int, before, after []int, prefix, removeSpaces bool) (Tokenizer, error) {
 	scores := g.list("tokenizer.ggml.scores")
 	pieces := make([]sentencepiece.Piece, len(texts))
 	fallback := false
@@ -430,11 +453,8 @@ func (g *GGUF) ugm(texts []string, types []int, eos int, addEOS, prefix, removeS
 	if err != nil {
 		return nil, err
 	}
-	t := &ggufPieces{model: p, special: ggufSpecials(texts, types), texts: texts, types: types, whole: true}
-	if addEOS {
-		t.after = []int{eos}
-	}
-	return t, nil
+	return &ggufPieces{model: p, special: ggufSpecials(texts, types), texts: texts, types: types, whole: true, before: before, after: after,
+		roles: g.roles(texts)}, nil
 }
 
 // Encodes with a SentencePiece model built from a GGUF vocabulary between the special tokens it cuts out
@@ -446,6 +466,7 @@ type ggufPieces struct {
 	prefix, first, whole bool
 	texts                []string
 	types                []int
+	roles                map[string]string
 }
 
 func (t *ggufPieces) Encode(s string, opts Options) (*Encoding, error) {
@@ -524,26 +545,17 @@ func (t *ggufPieces) Token(id int) (string, bool) {
 
 func (t *ggufPieces) Size() int { return len(t.texts) }
 
-func (t *ggufPieces) Roles() map[string]string {
-	out := map[string]string{}
-	if len(t.before) > 0 {
-		out["bos"] = t.texts[t.before[0]]
-	}
-	if len(t.after) > 0 {
-		out["eos"] = t.texts[t.after[0]]
-	}
-	return out
-}
+func (t *ggufPieces) Roles() map[string]string { return t.roles }
 
-// A gpt2 vocabulary: byte level BPE with the merges the file carries, cut first as the Hugging Face pre-tokenizer its pre name stands for
-func (g *GGUF) bpe(texts []string, types []int) (Tokenizer, bool, error) {
-	name := g.String("tokenizer.ggml.pre")
-	if name == "" {
-		name = "default"
+// A byte-level BPE vocabulary with the file's merges, cut first by the split rules for the file's stated pre-tokenizer
+func (g *GGUF) bpe(texts []string, types []int, before, after []int) (Tokenizer, error) {
+	stated := g.String("tokenizer.ggml.pre")
+	if stated == "" {
+		stated = "default"
 	}
-	pre, ok := ggufPre[name]
+	pre, ok := ggufPre[stated]
 	if !ok {
-		return nil, false, fmt.Errorf("tokenizers: the GGUF file's pre-tokenizer %q is one icebath reads only from the model's own files", name)
+		return nil, fmt.Errorf("tokenizers: the GGUF file's pre-tokenizer %q is one icebath reads only from the model's own files", stated)
 	}
 	vocab := make(map[string]int, len(texts))
 	for i, text := range texts {
@@ -554,7 +566,7 @@ func (g *GGUF) bpe(texts []string, types []int) (Tokenizer, bool, error) {
 		line, _ := m.(string)
 		left, right, ok := strings.Cut(line, " ")
 		if !ok {
-			return nil, false, fmt.Errorf("tokenizers: the GGUF merge %q is not two tokens", line)
+			return nil, fmt.Errorf("tokenizers: the GGUF merge %q is not two tokens", line)
 		}
 		merges = append(merges, [2]string{left, right})
 	}
@@ -580,31 +592,21 @@ func (g *GGUF) bpe(texts []string, types []int) (Tokenizer, bool, error) {
 	doc["added_tokens"] = added
 	data, err := json.Marshal(doc)
 	if err != nil {
-		return nil, false, err
+		return nil, err
 	}
 	t, err := FromJSON(data)
 	if err != nil {
-		return nil, false, err
-	}
-	addBOS := pre.addBOS
-	if v, ok := g.Bool("tokenizer.ggml.add_bos_token"); ok {
-		addBOS = v
-	}
-	addEOS, _ := g.Bool("tokenizer.ggml.add_eos_token")
-	var before, after []int
-	if bos, ok := g.Int("tokenizer.ggml.bos_token_id"); ok && addBOS {
-		before = []int{bos}
-	}
-	if eos, ok := g.Int("tokenizer.ggml.eos_token_id"); ok && addEOS {
-		after = []int{eos}
+		return nil, err
 	}
 	t.post = &postProcessor{single: []templatePiece{{seq: -1, ids: before}, {seq: 0}, {seq: -1, ids: after}}, pair: defaultPair}
-	return t, addBOS, nil
+	t.roles = g.roles(texts)
+	return t, nil
 }
 
-// A bert vocabulary: llama.cpp stores word starts with ▁ before them and continuations bare, which become WordPiece's bare starts and
-// ## continuations again
-func (g *GGUF) wpm(texts []string, types []int, cls, sep, unk int) (Tokenizer, error) {
+// A WordPiece vocabulary: llama.cpp stores word starts with ▁ before them and continuations bare, which become WordPiece's bare starts and
+// ## continuations again. The unknown token is the file's stated unknown token, otherwise the first token with the unknown type. The
+// classification and separator tokens frame a sequence when the file states both.
+func (g *GGUF) wpm(texts []string, types []int) (Tokenizer, error) {
 	vocab := make(map[string]int, len(texts))
 	for i, text := range texts {
 		switch {
@@ -620,8 +622,10 @@ func (g *GGUF) wpm(texts []string, types []int, cls, sep, unk int) (Tokenizer, e
 	if v, ok := g.Bool("tokenizer.ggml.normalizer.lowercase"); ok {
 		lower = v
 	}
-	unkToken := "[UNK]"
-	if unk >= 0 && unk < len(texts) {
+	unkToken := ""
+	if unk, ok := g.id(texts, "tokenizer.ggml.unknown_token_id"); ok {
+		unkToken = texts[unk]
+	} else if unk := slices.Index(types, ggufUnknown); unk >= 0 {
 		unkToken = texts[unk]
 	}
 	doc := part{
@@ -647,7 +651,15 @@ func (g *GGUF) wpm(texts []string, types []int, cls, sep, unk int) (Tokenizer, e
 	if err := t.added.add(added, t.normalizer); err != nil {
 		return nil, err
 	}
-	t.post = &postProcessor{single: []templatePiece{{seq: -1, ids: []int{cls}}, {seq: 0}, {seq: -1, ids: []int{sep}}},
-		pair: []templatePiece{{seq: -1, ids: []int{cls}}, {seq: 0}, {seq: -1, ids: []int{sep}}, {seq: 1, typeID: 1}, {seq: -1, ids: []int{sep}, typeID: 1}}}
+	t.roles = g.roles(texts)
+	cls, clsStated := g.id(texts, "tokenizer.ggml.cls_token_id")
+	if !clsStated {
+		cls, clsStated = g.id(texts, "tokenizer.ggml.bos_token_id")
+	}
+	sep, sepStated := g.id(texts, "tokenizer.ggml.seperator_token_id")
+	if clsStated && sepStated {
+		t.post = &postProcessor{single: []templatePiece{{seq: -1, ids: []int{cls}}, {seq: 0}, {seq: -1, ids: []int{sep}}},
+			pair: []templatePiece{{seq: -1, ids: []int{cls}}, {seq: 0}, {seq: -1, ids: []int{sep}}, {seq: 1, typeID: 1}, {seq: -1, ids: []int{sep}, typeID: 1}}}
+	}
 	return t, nil
 }

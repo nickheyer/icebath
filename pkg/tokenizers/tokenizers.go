@@ -1,6 +1,6 @@
 // Package tokenizers counts and makes the tokens of a text exactly as a model's own tokenizer does, in Go: the Hugging Face tokenizer.json
 // pipeline of either version, the files a model snapshot ships instead (vocab.json with merges.txt, vocab.txt, SentencePiece models,
-// tiktoken rank files, Mistral's tekken.json), and the tokenizer a GGUF model file carries
+// tiktoken rank files, tekken.json), and the tokenizer a GGUF model file carries
 package tokenizers
 
 // What every tokenizer does, whichever family it is of

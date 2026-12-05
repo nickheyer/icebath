@@ -1,10 +1,9 @@
 package config
 
 const (
-	Name         = "actual"
-	Title        = "Actual Computer"
-	BaseURL      = DefaultBaseURL
-	DefaultModel = ""
+	Name    = "actual"
+	Title   = "Actual Computer"
+	BaseURL = DefaultBaseURL
 )
 
 const (

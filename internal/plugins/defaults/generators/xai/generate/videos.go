@@ -9,7 +9,6 @@ import (
 	"io"
 	"net/http"
 	"path/filepath"
-	"slices"
 	"strings"
 	"time"
 
@@ -18,6 +17,7 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/generation"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/generators/openai/shaping"
 	xaiconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/generators/xai/config"
 	"github.com/nickheyer/icebath/v2/internal/web"
 	"github.com/nickheyer/icebath/v2/pkg/httpx"
@@ -25,61 +25,55 @@ import (
 )
 
 const (
-	textVideoModel     = xaiconfig.DefaultVideoModel
-	imageVideoModel    = "grok-imagine-video-1.5"
-	defaultLength      = 8
-	defaultExtension   = 6
-	pollFor            = 240 * time.Second
-	pollEvery          = 5 * time.Second
-	maxVideoReferences = 7
-	publicHint         = "(e.g. the `image`/`public_url` from a prior Imagine result)"
-	noVideoKey         = "No xAI sign-in found. Sign in to xAI in /providers with SuperGrok or Premium+, or set XAI_API_KEY from https://console.x.ai/."
+	pollFor    = 240 * time.Second
+	pollEvery  = 5 * time.Second
+	publicHint = "(such as the `image` or `public_url` from an earlier xAI result)"
+	noVideoKey = "No xAI sign-in found. Sign in to xAI in /providers with SuperGrok or Premium+, or set XAI_API_KEY from https://console.x.ai/."
 )
 
-var (
-	videoAspects     = []string{"1:1", "16:9", "2:3", "3:2", "3:4", "4:3", "9:16"}
-	videoResolutions = []string{"480p", "720p"}
-	ended            = strs.Set("done", "failed", "error", "expired", "cancelled")
-	// Names of the image to video model the text model stands in for
-	imageVideoAliases = strs.Set("grok-imagine-video-1.5-preview", "grok-imagine-video-1.5-2026-05-30")
-)
+var ended = strs.Set("done", "failed", "error", "expired", "cancelled")
 
-var videoModels = []generation.Model{
-	{ID: textVideoModel, Title: "Grok Imagine Video", Speed: "1 to 4 minutes", Strengths: "Video from text, and from an image the older way",
-		Price: "See https://docs.x.ai/developers/models/grok-imagine-video", Modalities: []string{"text", "image"}},
-	{ID: imageVideoModel, Title: "Grok Imagine Video 1.5", Speed: "1 to 4 minutes", Strengths: "The newest xAI model that turns an image into video",
-		Price: "See https://docs.x.ai/developers/pricing", Modalities: []string{"image"}},
+// length returns the seconds asked for within the limits that a listing or a refusal stated: the nearest listed length, no more than the
+// limit given and no less than the model's least when they are known. It is nil when no length was asked for, so the request goes without
+// one and the model's default applies.
+func length(asked *int, known generation.Model, most int) *int {
+	if asked == nil || *asked <= 0 {
+		return nil
+	}
+	seconds := *asked
+	if len(known.Durations) > 0 {
+		best := known.Durations[0]
+		for _, candidate := range known.Durations[1:] {
+			if d, b := abs(candidate-seconds), abs(best-seconds); d < b || d == b && candidate < best {
+				best = candidate
+			}
+		}
+		seconds = best
+	}
+	if most > 0 {
+		seconds = min(seconds, most)
+	}
+	if known.MinDuration > 0 {
+		seconds = max(seconds, known.MinDuration)
+	}
+	return &seconds
 }
 
-// Model for what the video is made from: one named explicitly as it is, otherwise the image model for a still and the text model otherwise
-func modelFor(model, modality string, explicit bool) string {
-	requested := strings.TrimSpace(model)
-	switch {
-	case explicit && requested != "":
-		return requested
-	case modality == "image":
-		return imageVideoModel
-	case requested == "" || requested == imageVideoModel || imageVideoAliases[requested]:
-		return textVideoModel
+func abs(n int) int {
+	if n < 0 {
+		return -n
 	}
-	return requested
+	return n
 }
 
-// Seconds asked for within one and max, ten at most when references guide the video
-func length(asked *int, references bool, most, fallback int) int {
-	d := fallback
-	if asked != nil {
-		d = *asked
-	}
-	limit := most
-	if references {
-		limit = 10
-	}
-	return min(max(1, min(most, d)), limit)
+// learnedLength returns a length limit in seconds that a refusal stated for one kind of the model's requests, 0 while none has.
+func learnedLength(cfg *config.Config, model, key string) int {
+	most, _ := generation.Learned(cfg, xaiconfig.Name, model).Extra[key].(float64)
+	return int(most)
 }
 
-// Address xAI takes for a media source of the kind: a URL or matching data URL as it is, a file of the kind of this machine inlined; empty
-// when it can take none
+// media returns the address that xAI accepts for a media source: a URL or a matching data URL directly, or an inlined local file with the
+// media kind. It is empty when xAI can't accept the source.
 func (s *Services) media(job *generation.Job, source, kind, fallback string) (string, error) {
 	ref := strings.TrimSpace(source)
 	lower := strings.ToLower(ref)
@@ -103,30 +97,30 @@ func (s *Services) media(job *generation.Job, source, kind, fallback string) (st
 	return generation.DataURL(mime, data), nil
 }
 
-// Makes a video from text, a still or reference pictures with the model video_gen.xai.model names, otherwise the one for what it is made
-// from
+// Generate makes a video from text, a still or reference pictures, with the model video_gen.xai.model names when it takes the input,
+// otherwise the first listed model that does.
 func (s *Services) Generate(ctx context.Context, job *generation.Job, request generation.VideoRequest) generation.Result {
 	return s.run(ctx, job.Config, "generation", request.Prompt, request.Model, request.Aspect, func(bearer web.XAI) (generation.Result, error) {
 		return s.generate(ctx, job, bearer, request)
 	})
 }
 
-// Edits a video xAI stored
+// Edit edits a video xAI stored.
 func (s *Services) Edit(ctx context.Context, job *generation.Job, prompt, video string) generation.Result {
 	return s.run(ctx, job.Config, "edit", prompt, "", generation.DefaultVideoAspect, func(bearer web.XAI) (generation.Result, error) {
-		return s.mutate(ctx, job, bearer, prompt, video, "edits", "edit", defaultLength)
+		return s.mutate(ctx, job, bearer, prompt, video, "edits", "edit", nil)
 	})
 }
 
-// Extends a video xAI stored by the seconds asked for, one to ten, six when none are
+// Extend extends a video xAI stored by the requested seconds, within the limit that a refusal stated. Without a requested length, xAI's
+// default applies.
 func (s *Services) Extend(ctx context.Context, job *generation.Job, prompt, video string, seconds *int) generation.Result {
-	extension := length(seconds, false, 10, defaultExtension)
 	return s.run(ctx, job.Config, "extend", prompt, "", generation.DefaultVideoAspect, func(bearer web.XAI) (generation.Result, error) {
-		return s.mutate(ctx, job, bearer, prompt, video, "extensions", "extend", extension)
+		return s.mutate(ctx, job, bearer, prompt, video, "extensions", "extend", seconds)
 	})
 }
 
-// Runs a flow with xAI's bearer, an error it left becoming the failure of the call
+// run runs a flow with xAI's bearer. An error the flow returns becomes the call's failure.
 func (s *Services) run(ctx context.Context, cfg *config.Config, label, prompt, model, aspect string, flow func(bearer web.XAI) (generation.Result, error)) generation.Result {
 	bearer, ok := s.bearer(ctx, cfg)
 	if !ok {
@@ -135,13 +129,14 @@ func (s *Services) run(ctx context.Context, cfg *config.Config, label, prompt, m
 	result, err := flow(bearer)
 	if err != nil {
 		log.Warn().Msgf("xAI video %s unexpected failure: %v", label, err)
-		return generation.Call{Provider: xaiconfig.Name, Model: cmp.Or(model, textVideoModel), Prompt: prompt, Aspect: aspect}.
+		return generation.Call{Provider: xaiconfig.Name, Model: model, Prompt: prompt, Aspect: aspect}.
 			Fail(fmt.Sprintf("xAI video %s failed: %v", label, err), "api_error")
 	}
 	return result
 }
 
-// Checks the inputs, takes the aspect and resolution xAI has nearest, and submits one generation job
+// generate checks the inputs, picks the model for them, and submits one generation job shaped by what the model's listing and refusals
+// state.
 func (s *Services) generate(ctx context.Context, job *generation.Job, bearer web.XAI, request generation.VideoRequest) (generation.Result, error) {
 	prompt, image := strings.TrimSpace(request.Prompt), strings.TrimSpace(request.Image)
 	fail := func(text, kind string) (generation.Result, error) {
@@ -177,49 +172,70 @@ func (s *Services) generate(ctx context.Context, job *generation.Job, bearer web
 		return fail("reference_image_urls must be public HTTPS URLs or data URIs "+publicHint, "invalid_reference_image_urls")
 	case prompt == "":
 		return fail("prompt is required for xAI video generation", "missing_prompt")
-	case len(refs) > maxVideoReferences:
-		return fail(fmt.Sprintf("reference_image_urls supports at most %d images on xAI", maxVideoReferences), "too_many_references")
-	case still != nil && len(refs) > 0:
-		return fail("image_url and reference_image_urls cannot be combined on xAI", "conflicting_inputs")
 	}
-	aspect := strings.TrimSpace(request.Aspect)
-	if !slices.Contains(videoAspects, aspect) {
-		aspect = generation.DefaultVideoAspect
-	}
-	resolution := strings.ToLower(strings.TrimSpace(request.Resolution))
-	if !slices.Contains(videoResolutions, resolution) {
-		resolution = generation.DefaultVideoResolution
-	}
-	modality := "text"
+	modality, wanted := "text", []string{"text"}
 	switch {
 	case len(refs) > 0:
-		modality = "reference"
+		modality, wanted = "reference", []string{"text", "image"}
 	case still != nil:
-		modality = "image"
+		modality, wanted = "image", []string{"image"}
 	}
-	model := modelFor(request.Model, modality, false)
-	if len(refs) > 0 {
-		model = textVideoModel
+	list := s.videoList(job.Config, bearer)
+	model, _, note, err := pick(ctx, job.Config, list, xaiconfig.VideoModel, request.Model, wanted...)
+	if err != nil {
+		return fail(err.Error(), "no_model_available")
 	}
-	seconds := length(request.Duration, len(refs) > 0, 15, defaultLength)
-	payload := map[string]any{"model": model, "prompt": prompt, "duration": seconds, "aspect_ratio": aspect, "resolution": resolution}
-	if still != nil {
-		payload["image"] = still
+	build := func(known generation.Model) (map[string]any, []string) {
+		var notes []string
+		if note != "" {
+			notes = append(notes, note)
+		}
+		sent, cut := shaping.Prompt(known, prompt)
+		if cut {
+			notes = append(notes, fmt.Sprintf("the prompt was cut to the model's %d character limit", known.Prompt))
+		}
+		payload := map[string]any{"model": model, "prompt": sent}
+		most := known.MaxDuration
+		if len(refs) > 0 {
+			most = cmp.Or(learnedLength(job.Config, model, referenceLength), most)
+		}
+		if seconds := length(request.Duration, known, most); seconds != nil {
+			payload["duration"] = *seconds
+		}
+		if aspect := strings.TrimSpace(request.Aspect); aspect != "" {
+			payload["aspect_ratio"] = strs.Filled(generation.Nearest(aspect, known.Aspects), aspect)
+		}
+		if resolution := strings.ToLower(strings.TrimSpace(request.Resolution)); resolution != "" {
+			payload["resolution"] = strs.Filled(generation.Nearest(resolution, known.Resolutions), resolution)
+		}
+		if request.Seed != nil {
+			payload["seed"] = *request.Seed
+		}
+		if still != nil {
+			payload["image"] = still
+		}
+		if len(refs) > 0 {
+			used := refs
+			if most := known.References; most > 0 && len(used) > most {
+				notes = append(notes, fmt.Sprintf("%s supplied but this model accepts %d, so the extras were dropped", strs.Count(len(used), "reference image"), most))
+				used = used[:most]
+			}
+			payload["reference_images"] = used
+		}
+		return payload, notes
 	}
-	if len(refs) > 0 {
-		payload["reference_images"] = refs
-	}
-	return s.submit(ctx, job, bearer, "generations", payload, modality, "generate", aspect, seconds, resolution)
+	return s.submit(ctx, job, bearer, list, "generations", model, build, modality, "generate", referenceLength)
 }
 
-// Whether xAI can fetch a still from the address: an http(s) URL or an image data URL
+// usable reports whether xAI can fetch a still from the address: an http(s) URL or an image data URL.
 func usable(address string) bool {
 	lower := strings.ToLower(address)
 	return address != "" && (strings.HasPrefix(lower, "http://") || strings.HasPrefix(lower, "https://") || strings.HasPrefix(lower, "data:image/"))
 }
 
-// Edit or extension of a video at a public URL, or a video file of this machine inlined
-func (s *Services) mutate(ctx context.Context, job *generation.Job, bearer web.XAI, prompt, video, endpoint, operation string, seconds int) (generation.Result, error) {
+// mutate edits or extends a video at a public URL, or an inlined local video file, with the configured video model when it takes video,
+// otherwise the first listed model that takes video.
+func (s *Services) mutate(ctx context.Context, job *generation.Job, bearer web.XAI, prompt, video, endpoint, operation string, seconds *int) (generation.Result, error) {
 	prompt = strings.TrimSpace(prompt)
 	ref := strings.TrimSpace(video)
 	var input map[string]any
@@ -240,43 +256,98 @@ func (s *Services) mutate(ctx context.Context, job *generation.Job, bearer web.X
 		return call.Fail("prompt is required for xAI video edit/extend", "missing_prompt"), nil
 	}
 	if input == nil {
-		return call.Fail("video_url must be a public HTTPS MP4 URL (the `video`/`public_url` from a prior Imagine result)", "missing_video"), nil
+		return call.Fail("video_url must be a public HTTPS MP4 URL (the `video` or `public_url` from an earlier xAI result)", "missing_video"), nil
 	}
-	payload := map[string]any{"model": modelFor("", "text", false), "prompt": prompt, "video": input}
-	if endpoint == "extensions" {
-		payload["duration"] = seconds
+	list := s.videoList(job.Config, bearer)
+	model, _, note, err := pick(ctx, job.Config, list, xaiconfig.VideoModel, job.Config.GetString(xaiconfig.VideoModel), "video")
+	if err != nil {
+		return call.Fail(err.Error(), "no_model_available"), nil
 	}
-	return s.submit(ctx, job, bearer, endpoint, payload, operation, operation, generation.DefaultVideoAspect, seconds, "")
+	build := func(known generation.Model) (map[string]any, []string) {
+		var notes []string
+		if note != "" {
+			notes = append(notes, note)
+		}
+		sent, cut := shaping.Prompt(known, prompt)
+		if cut {
+			notes = append(notes, fmt.Sprintf("the prompt was cut to the model's %d character limit", known.Prompt))
+		}
+		payload := map[string]any{"model": model, "prompt": sent, "video": input}
+		if endpoint == "extensions" {
+			if extension := length(seconds, generation.Model{}, learnedLength(job.Config, model, extensionLength)); extension != nil {
+				payload["duration"] = *extension
+			}
+		}
+		return payload, notes
+	}
+	return s.submit(ctx, job, bearer, list, endpoint, model, build, operation, operation, extensionLength)
 }
 
-// Submits the job, waits for it to finish, telling whoever watches the job how it stands, and words what came of it
-func (s *Services) submit(ctx context.Context, job *generation.Job, bearer web.XAI, endpoint string, payload map[string]any, modality, operation,
-	aspect string, seconds int, resolution string) (generation.Result, error) {
+// submit submits the job, waits for it to finish, reports its status to the job's watcher, and words the outcome. A refusal that says
+// how to shape the request is saved for the model, and the request is sent again. A length limit in the refusal is saved under limit for a
+// request made from references or an extension, otherwise as the model's MaxDuration.
+func (s *Services) submit(ctx context.Context, job *generation.Job, bearer web.XAI, list generation.Listing, endpoint, model string,
+	build func(known generation.Model) (map[string]any, []string), modality, operation, limit string) (generation.Result, error) {
 	cfg := job.Config
-	prompt, _ := payload["prompt"].(string)
-	model, _ := payload["model"].(string)
-	call := generation.Call{Provider: xaiconfig.Name, Model: model, Prompt: prompt}
+	call := generation.Call{Provider: xaiconfig.Name, Model: model}
 	st := storageOf(cfg, xaiconfig.VideoKey)
-	if options := st.options("icebath-xai-video", "mp4"); options != nil {
-		payload["storage_options"] = options
-	}
 	notice := st.once(cfg, "video_gen")
-	body, err := json.Marshal(payload)
-	if err != nil {
-		return generation.Result{}, err
-	}
-	status, raw, err := send(ctx, cfg.Getenv, http.MethodPost, bearer.BaseURL+"/videos/"+endpoint, bearer.Key, body, 60*time.Second)
-	if err == nil && status == 401 && bearer.Source == web.XAIOAuth && web.RenewXAI(ctx, s.providers, s.creds, cfg) == nil {
-		if renewed, ok := s.bearer(ctx, cfg); ok {
-			bearer = renewed
-			status, raw, err = send(ctx, cfg.Getenv, http.MethodPost, bearer.BaseURL+"/videos/"+endpoint, bearer.Key, body, 60*time.Second)
+	started := time.Now()
+	var payload map[string]any
+	var notes []string
+	var raw []byte
+	for attempt := 0; ; attempt++ {
+		rows, _ := generation.Listed(ctx, cfg, list, false)
+		known, found := shaping.Find(rows, model)
+		if !found {
+			known = generation.Known(cfg, xaiconfig.Name, generation.Model{ID: model})
 		}
-	}
-	if err != nil {
-		return generation.Result{}, httpx.Said(err, bearer.BaseURL, bearer.Shown)
-	}
-	if status < 200 || status > 299 {
-		return call.Fail(fmt.Sprintf("xAI submit failed (%d): %s", status, strs.Filled(string(raw), generation.Status(status, bearer.Shown+"/videos/"+endpoint).Error())),
+		payload, notes = build(known)
+		shaping.Apply(known, payload)
+		call.Prompt, _ = payload["prompt"].(string)
+		call.Aspect, _ = payload["aspect_ratio"].(string)
+		if options := st.options("icebath-xai-video", "mp4"); options != nil {
+			payload["storage_options"] = options
+		}
+		body, err := json.Marshal(payload)
+		if err != nil {
+			return generation.Result{}, err
+		}
+		var status int
+		status, raw, err = send(ctx, cfg.Getenv, http.MethodPost, bearer.BaseURL+"/videos/"+endpoint, bearer.Key, body, 60*time.Second)
+		if err == nil && status == 401 && bearer.Source == web.XAIOAuth && web.RenewXAI(ctx, s.providers, s.creds, cfg) == nil {
+			if renewed, ok := s.bearer(ctx, cfg); ok {
+				bearer = renewed
+				status, raw, err = send(ctx, cfg.Getenv, http.MethodPost, bearer.BaseURL+"/videos/"+endpoint, bearer.Key, body, 60*time.Second)
+			}
+		}
+		if err != nil {
+			return generation.Result{}, httpx.Said(err, bearer.BaseURL, bearer.Shown)
+		}
+		if status >= 200 && status <= 299 {
+			break
+		}
+		refusal, field, refused := shaping.Read(status, string(raw), payload)
+		_, extended := payload["video"]
+		_, referenced := payload["reference_images"]
+		switch {
+		case refused && field == "model":
+			generation.Refuse(cfg, xaiconfig.Name, model, "model", "")
+		case refused && attempt == 0 && field == "duration" && (extended || referenced):
+			if seconds, ok := refusal.Seconds(); ok && learnedLength(cfg, model, limit) != int(seconds) {
+				generation.Learn(cfg, xaiconfig.Name, model, func(l *generation.Model) {
+					if l.Extra == nil {
+						l.Extra = map[string]any{}
+					}
+					l.Extra[limit] = seconds
+				})
+				continue
+			}
+		case refused && attempt == 0 && shaping.Teach(cfg, xaiconfig.Name, model, payload, refusal, field):
+			continue
+		}
+		said := generation.Message(status, raw)
+		return call.Fail(fmt.Sprintf("xAI submit failed (%d): %s", status, strs.Filled(said, generation.Status(status, bearer.Shown+"/videos/"+endpoint).Error())),
 			"api_error"), nil
 	}
 	var submitted map[string]any
@@ -323,7 +394,7 @@ func (s *Services) submit(ctx context.Context, job *generation.Job, bearer web.X
 		if message == "" {
 			message = generation.Text(reply, "message")
 		}
-		failed := generation.Call{Provider: xaiconfig.Name, Model: model, Prompt: prompt}
+		failed := generation.Call{Provider: xaiconfig.Name, Model: model, Prompt: call.Prompt}
 		return failed.Fail(strs.Filled(message, fmt.Sprintf("xAI video request ended with status '%s'", state)), "xai_"+state), nil
 	}
 	video := generation.Object(reply["video"])
@@ -333,8 +404,9 @@ func (s *Services) submit(ctx context.Context, job *generation.Job, bearer web.X
 	if address == "" {
 		return call.Fail("xAI video request completed without a video URL", "empty_response"), nil
 	}
+	shaping.Worked(cfg, xaiconfig.Name, model, generation.Video, time.Since(started))
 	extra := map[string]any{"request_id": submitted["request_id"], "operation": operation, "storage_enabled": st.enabled}
-	if resolution != "" {
+	if resolution, ok := payload["resolution"]; ok {
 		extra["resolution"] = resolution
 	}
 	if notice != "" {
@@ -354,16 +426,23 @@ func (s *Services) submit(ctx context.Context, job *generation.Job, bearer web.X
 	if usage := reply["usage"]; usage != nil {
 		extra["usage"] = usage
 	}
-	call.Aspect = aspect
+	if len(notes) > 0 {
+		extra["notes"] = notes
+	}
+	if call.Aspect == "" {
+		call.Aspect = generation.DefaultVideoAspect
+	}
 	made := call.Made(address, modality, extra)
-	made.Duration = seconds
+	if seconds, ok := payload["duration"].(int); ok {
+		made.Duration = seconds
+	}
 	if d, ok := video["duration"].(float64); ok && d != 0 {
 		made.Duration = int(d)
 	}
 	return made, nil
 }
 
-// One request to xAI's videos API through the proxy of the environment with a limit on each wait, the status and the body
+// send sends one xAI videos API request through the environment's proxy, with a limit on each wait, and returns the status and the body.
 func send(ctx context.Context, env httpx.Env, method, address, key string, body []byte, limit time.Duration) (int, []byte, error) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()

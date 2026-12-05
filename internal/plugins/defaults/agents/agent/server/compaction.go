@@ -199,14 +199,22 @@ func (a *Agent) window(ctx context.Context, settings *config.Config, route provi
 	return 0
 }
 
-// startShare returns the window share at which the route's provider wants sessions on its model summarized, given the model's window. It is
-// zero when the provider follows the profile's Start at.
-func (a *Agent) startShare(ctx context.Context, settings *config.Config, route provider.Route, window int) provider.StartShare {
+// facts returns everything known about the route's model: what its provider's listing, the profile's overrides, the provider's replies and
+// refusals and the models.dev registry state. It is the zero value with the model's id when no models host is registered or the route has
+// no model.
+func (a *Agent) facts(ctx context.Context, settings *config.Config, route provider.Route) provider.Facts {
 	if host := a.models.Host(); host != nil && route.Model != "" {
-		start, _ := host.StartShare(ctx, settings, route, window)
-		return start
+		return host.Facts(ctx, settings, route)
 	}
-	return provider.StartShare{}
+	return provider.Facts{ID: route.Model}
+}
+
+// learn records a fact that the route provider's reply or refusal taught about the route's model. Every later request on the route, in
+// this session and in later ones, starts from it.
+func (a *Agent) learn(settings *config.Config, route provider.Route, change func(learned *provider.Facts)) {
+	if host := a.models.Host(); host != nil && route.Model != "" {
+		host.Learn(settings, route, change)
+	}
 }
 
 // What the session's engine works with for a step of its turn on the route
@@ -219,6 +227,7 @@ func (a *Agent) contextEnv(ctx context.Context, r *run, settings *config.Config,
 	}
 	counter := a.counter(settings, route)
 	window := a.window(ctx, settings, route)
+	facts := a.facts(ctx, settings, route)
 	r.mu.Lock()
 	id, oneshot, native := r.sessionID(), r.oneshot, !r.cx.nativeOff
 	r.cx.counter = counter
@@ -232,7 +241,7 @@ func (a *Agent) contextEnv(ctx context.Context, r *run, settings *config.Config,
 		Route:      route,
 		Window:     window,
 		Reserve:    instance.Spec.DefaultMaxTokens,
-		StartShare: a.startShare(ctx, settings, route, window),
+		StartShare: facts.StartShare(),
 		Measure: func(ctx context.Context, route provider.Route) int {
 			if host := a.models.Host(); host != nil {
 				return host.ContextLength(ctx, settings, route)
@@ -240,7 +249,7 @@ func (a *Agent) contextEnv(ctx context.Context, r *run, settings *config.Config,
 			return 0
 		},
 		Location: location,
-		Native:   native && nativeCompaction(settings, route) != nil,
+		Native:   native && nativeCompaction(settings, route, facts) != nil,
 		Ending:   oneshot,
 		Notify:   func(text string) { a.tell(r, text) },
 	}
@@ -359,8 +368,8 @@ func requestCount(counter contexts.Counter, system []*sessionsv1.Message, messag
 // Longest the provider is waited for to count a request a decision rests on
 const measureWait = 10 * time.Second
 
-// Size of a request in tokens as the model's own tokenizer or, where none is here and Ask the provider is on, the provider counts it, for
-// a decision that rests on the exact number. The estimate given and false where neither counted it
+// Size of a request in tokens for a decision that rests on the exact number: the provider's count where Ask the provider is on and the
+// provider counts requests, otherwise the count from the model's own tokenizer. The estimate given and false where neither counted it
 func (a *Agent) measured(ctx context.Context, settings *config.Config, route provider.Route, system, messages []*sessionsv1.Message,
 	definitions []map[string]any, estimate int) (int, bool) {
 	if a.tokenizers == nil {

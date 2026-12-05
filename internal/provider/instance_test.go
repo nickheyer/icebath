@@ -13,7 +13,7 @@ import (
 type specs struct{}
 
 func (specs) Specs() []provider.Spec {
-	return []provider.Spec{{Name: "acme", DisplayName: "Acme", BaseURL: "https://acme.test/v1", DefaultModel: "a1", Mode: provider.ModeChatCompletions,
+	return []provider.Spec{{Name: "acme", DisplayName: "Acme", BaseURL: "https://acme.test/v1", Mode: provider.ModeChatCompletions,
 		Auth: provider.AuthAPIKey, Aliases: []string{"acme-ai"}}}
 }
 
@@ -49,8 +49,15 @@ func TestInstancesOfOneKind(t *testing.T) {
 	if got, _ := p.Instance(cfg, "acme-two"); got.Spec.BaseURL != "https://other.test" {
 		t.Fatalf("base URL of the second is %q", got.Spec.BaseURL)
 	}
-	if got, _ := p.Instance(cfg, "acme"); got.Spec.BaseURL != "https://acme.test/v1" || got.Spec.DefaultModel != "a1" {
-		t.Fatalf("the first lost its defaults: %+v", got.Spec)
+	// A kind names no model, so a provider's default model is empty until its setting names one
+	if got, _ := p.Instance(cfg, "acme"); got.Spec.BaseURL != "https://acme.test/v1" || got.Model.Read != "" {
+		t.Fatalf("the first lost its defaults: %+v, default model %q", got.Spec, got.Model.Read)
+	}
+	if err := cfg.Set("providers.acme.default_model", "model-a"); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := p.Instance(cfg, "acme"); got.Model.Read != "model-a" {
+		t.Fatalf("the default model setting reads as %q", got.Model.Read)
 	}
 	// An alias typed at input finds the first of its kind. A stored name is an id alone, so an alias there finds nothing
 	if got, ok := p.Named(cfg, "acme-ai"); !ok || got.ID != "acme" {
@@ -75,9 +82,12 @@ func TestAccounts(t *testing.T) {
 	if _, err := p.Add(cfg, "acme", "", "", ""); err != nil {
 		t.Fatal(err)
 	}
+	if err := cfg.Set("providers.acme.default_model", "model-a"); err != nil {
+		t.Fatal(err)
+	}
 	t.Setenv("ICEBATH_TEST_ACME_KEY", "from-env")
 	instance, _ := p.Instance(cfg, "acme")
-	if route, err := creds.Route(context.Background(), instance, "", nil); err != nil || route.APIKey != "from-env" || route.Model != "a1" {
+	if route, err := creds.Route(context.Background(), instance, "", nil); err != nil || route.APIKey != "from-env" || route.Model != "model-a" {
 		t.Fatalf("with no account: %+v %v", route, err)
 	}
 	work, err := p.Connect(cfg, "acme", "", "Work", "", map[string]any{providerconfig.APIKeyField: "work-key"})

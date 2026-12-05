@@ -143,7 +143,7 @@ type Missing struct {
 }
 
 func (m *Missing) Error() string {
-	return "Pasting an image needs " + m.Program + ", of the package " + m.Package + ", on this desktop."
+	return "Pasting images requires " + m.Program + " (package: " + m.Package + ")."
 }
 
 // What installs it here: the command of the package manager of this system, otherwise the package to install
@@ -160,7 +160,7 @@ type Unreachable struct {
 }
 
 func (u *Unreachable) Error() string {
-	return "No desktop clipboard is reachable from this terminal, " + u.Why + " Paste or drop the image file's path into the prompt."
+	return u.Why + " Paste or drop the image path into the prompt instead."
 }
 
 // Programs that read clipboard images, each with the package of each package manager that installs it
@@ -193,7 +193,7 @@ func Blocker(sys System, has func(program string) bool) error {
 		}
 		return &powershell
 	case sys.Termux:
-		return &Unreachable{Why: "because the Termux clipboard only supports text."}
+		return &Unreachable{Why: "Termux only supports clipboard text."}
 	case sys.WSL && has("powershell.exe"):
 		return nil
 	case sys.Wayland:
@@ -207,13 +207,13 @@ func Blocker(sys System, has func(program string) bool) error {
 		}
 		return &xclip
 	case sys.WSL:
-		return &Unreachable{Why: "because this WSL distribution can't start the Windows powershell.exe."}
+		return &Unreachable{Why: "WSL cannot start powershell.exe to read the Windows clipboard."}
 	case sys.Remote:
-		return &Unreachable{Why: "because it reaches this computer over SSH, which has no desktop."}
+		return &Unreachable{Why: "This SSH session cannot read the desktop clipboard."}
 	case sys.Contained:
-		return &Unreachable{Why: "as icebath runs in a container."}
+		return &Unreachable{Why: "This container cannot read the desktop clipboard."}
 	}
-	return &Unreachable{Why: "because this computer has no desktop session."}
+	return &Unreachable{Why: "No desktop session is available."}
 }
 
 // Programs that read the clipboard image of the system, tried in this order
@@ -468,7 +468,7 @@ func Made(ctx context.Context, run Runner, data []byte) (Image, error) {
 			made, err = magick(ctx, run, data)
 		}
 		if err != nil {
-			return Image{}, errors.New("The clipboard image is in a format that icebath can't convert to PNG.")
+			return Image{}, errors.New("Cannot convert this clipboard image format to PNG.")
 		}
 		data = made
 	}

@@ -119,8 +119,8 @@ func (p *page) open() tea.Cmd {
 }
 
 // Words of the phases of the runtime
-var phases = map[string]string{"stopped": "Starts with the next message", "installing": "Being installed", "starting": "Starting",
-	"running": "Running", "waiting": "Ended, and starts again shortly", "broken": "Can't start"}
+var phases = map[string]string{"stopped": "Starts with the next message", "installing": "Installing", "starting": "Starting",
+	"running": "Running", "waiting": "Waiting to restart", "broken": "Can't start"}
 
 // lines returns the page's lines at width w: whether NeMo Relay is on, its runtime and plugins as kit facts, its counts, what its plugins
 // saw lately and what went wrong, each a block, and last the warning that a restart is needed, so its coming and going moves nothing
@@ -140,11 +140,11 @@ func (p *page) lines(w int) []string {
 	case !s.GetOn():
 		lines = append(lines, render.Dim(t.Glyphs.Hollow+" Off", t))
 	case s.GetPhase() == "running" && (s.GetPluginsState() == "failed" || s.GetPluginsState() == "foreign"):
-		lines = append(lines, render.Warm(t.Glyphs.Warn+" On, and the plugins are not active", t))
+		lines = append(lines, render.Warm(t.Glyphs.Warn+" Running, but plugins are inactive", t))
 	case s.GetPhase() == "running":
 		lines = append(lines, render.Good(t.Glyphs.Live+" On", t))
 	case s.GetPhase() == "broken":
-		lines = append(lines, render.Bad(t.Glyphs.Fail+" On, and its runtime can't start", t))
+		lines = append(lines, render.Bad(t.Glyphs.Fail+" Enabled, but the runtime can't start", t))
 	default:
 		lines = append(lines, render.Warm(t.Glyphs.Warn+" On, "+strings.ToLower(phases[s.GetPhase()]), t))
 	}
@@ -389,7 +389,7 @@ func (p *page) keep() tea.Cmd {
 		choices = append(choices, tui.Choice{ID: plugin.GetName(), Title: plugin.GetName(), Detail: detail, Verb: verb})
 	}
 	if len(choices) == 0 {
-		return p.hub.Fail("The plugins file sets up no plugin to keep off.")
+		return p.hub.Fail("No plugins are configured in the plugins file.")
 	}
 	return p.kit.Pick(p.hub, "Disable plugin", "Disable", choices, "", func(choice tui.Choice) tea.Cmd {
 		off := choice.Verb == "Disable"
@@ -407,12 +407,12 @@ func (p *page) keep() tea.Cmd {
 
 // Starts the runtime again
 func (p *page) restart() tea.Cmd {
-	p.hub.Busy("Starting NeMo Relay again...")
+	p.hub.Busy("Restarting NeMo Relay...")
 	return tui.Call(p.hub, func() (*nemorelayv1.StatusResponse, error) {
 		return p.service.Restart(p.kit.Env.Ctx, &nemorelayv1.ProfileRequest{Profile: p.profile})
 	}, func(restarted *nemorelayv1.StatusResponse) tea.Cmd {
 		p.standing = restarted.GetStanding()
-		return p.hub.Done("NeMo Relay started again. " + restarted.GetStanding().GetPluginsSaid())
+		return p.hub.Done("NeMo Relay restarted. " + restarted.GetStanding().GetPluginsSaid())
 	})
 }
 

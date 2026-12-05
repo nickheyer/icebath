@@ -2,411 +2,270 @@ package models
 
 import (
 	"context"
+	"math/big"
 	"slices"
-	"strconv"
 	"strings"
-	"sync"
-	"time"
-
-	"github.com/dlclark/regexp2/v2"
-	"github.com/rs/zerolog/log"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
-	modelsconfig "github.com/nickheyer/icebath/v2/internal/models/config"
 	"github.com/nickheyer/icebath/v2/internal/provider"
-	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
-// Structured catalog types that mean the row is not a chat completion
-var generationTypes = map[string]bool{
-	"image": true, "image_generation": true, "image-generation": true, "image-gen": true,
-	"video": true, "video_generation": true, "video-generation": true, "video-gen": true,
-}
-
-var generationOutputs = map[string]bool{"image": true, "video": true}
-
-var chatOutputs = map[string]bool{"text": true, "chat": true}
-
-// Separator qualified generation tokens, vision and vl stay chat
-var generationIDRe = regexp2.MustCompile(
-	`(?i)(?:^|[/_.-])(?:image(?:[/_.-]gen(?:eration)?)?|video(?:[/_.-]gen(?:eration)?)?|text[/_.-]to[/_.-](?:image|video)|stable-diffusion|sdxl|flux)(?=$|[/_.-])`,
-	regexp2.None)
-
-var (
-	seenGenerationMu  sync.Mutex
-	seenGenerationIDs = map[string]bool{}
-)
-
-// Remembers an id a live catalog row proved to be generation only
-func NoteGenerationModel(modelID any) {
-	key := strings.ToLower(strings.TrimSpace(stringOf(modelID)))
-	if key == "" {
-		return
-	}
-	seenGenerationMu.Lock()
-	seenGenerationIDs[key] = true
-	seenGenerationMu.Unlock()
-}
-
-// Whether the id names an image or video generation surface
-func ModelIDIsGeneration(modelID any) bool {
-	m, _ := generationIDRe.MatchString(strings.TrimSpace(stringOf(modelID)))
-	return m
-}
-
-func tagListIsGeneration(tags any) bool {
-	list, ok := tags.([]any)
-	if !ok {
-		return false
-	}
-	for _, tag := range list {
-		if generationTypes[strings.ToLower(strings.TrimSpace(stringOf(tag)))] {
-			return true
-		}
-	}
-	return false
-}
-
-func outputModalitiesAreGeneration(outputs any) bool {
-	list, ok := outputs.([]any)
-	if !ok || len(list) == 0 {
-		return false
-	}
-	kinds := map[string]bool{}
-	for _, item := range list {
-		if s := strings.ToLower(strings.TrimSpace(stringOf(item))); s != "" {
-			kinds[s] = true
-		}
-	}
-	hasGen, hasChat := false, false
-	for k := range kinds {
-		hasGen = hasGen || generationOutputs[k]
-		hasChat = hasChat || chatOutputs[k]
-	}
-	return hasGen && !hasChat
-}
-
-// Whether a catalog row is of a generation model: false unless the row's own type or name proves it is generation only
-func CatalogItemIsGeneration(item any) bool {
-	row, ok := item.(map[string]any)
-	if !ok {
-		return false
-	}
-	if ModelIDIsGeneration(row["id"]) {
-		return true
-	}
-	if caps, ok := row["capabilities"].(map[string]any); ok {
-		if generationTypes[strings.ToLower(strings.TrimSpace(stringOf(caps["type"])))] {
-			return true
-		}
-		if tagListIsGeneration(caps["tags"]) {
-			return true
-		}
-	}
-	if topType, ok := row["type"].(string); ok && generationTypes[strings.ToLower(strings.TrimSpace(topType))] {
-		return true
-	}
-	if tagListIsGeneration(row["tags"]) {
-		return true
-	}
-	if arch, ok := row["architecture"].(map[string]any); ok && outputModalitiesAreGeneration(arch["output_modalities"]) {
-		return true
-	}
-	if meta, ok := row["metadata"].(map[string]any); ok && tagListIsGeneration(meta["tags"]) {
-		return true
-	}
-	return false
-}
-
-// Remembers a generation row, and whether it must leave the chat catalog
-func NoteCatalogItem(item any) bool {
-	if !CatalogItemIsGeneration(item) {
-		return false
-	}
-	if row, ok := item.(map[string]any); ok {
-		NoteGenerationModel(row["id"])
-	}
-	return true
-}
-
-// Whether the shape of the name or an already parsed catalog item says the model is not one to chat with
-func IsKnownNonChatModel(model string) bool {
-	mid := strings.TrimSpace(model)
-	if ModelIDIsGeneration(mid) {
-		return true
-	}
-	seenGenerationMu.Lock()
-	defer seenGenerationMu.Unlock()
-	return seenGenerationIDs[strings.ToLower(mid)]
-}
-
-// Ids with the generation ones left out, the same slice when none were
-func WithoutGenerationModels(models []string) []string {
-	if len(models) == 0 {
-		return models
-	}
-	kept := make([]string, 0, len(models))
-	for _, m := range models {
-		if !IsKnownNonChatModel(m) {
-			kept = append(kept, m)
-		}
-	}
-	if len(kept) == len(models) {
-		return models
-	}
-	return kept
-}
-
-// Model ids of a models payload, its generation rows left out
-func ChatCatalogIDs(items any) []string {
-	list, ok := items.([]any)
-	if !ok {
-		return []string{}
-	}
-	ids := []string{}
-	for _, item := range list {
-		row, ok := item.(map[string]any)
-		if !ok {
-			continue
-		}
-		id, has := row["id"]
-		if !has {
-			continue
-		}
-		if NoteCatalogItem(item) {
-			continue
-		}
-		ids = append(ids, stringOf(id))
-	}
-	return ids
-}
-
-func stringOf(v any) string {
-	s, _ := v.(string)
-	return s
-}
-
-// Models a provider offers: their ids, whether they stand in for a list it could not give, and words shown beside some
+// Catalog lists the chat models a route's provider offers, in the provider's own order, with the picker's details for each model.
 type Catalog struct {
-	IDs      []string
-	Fallback bool
-	// Such as recommended, free or default, by model id
-	Notes map[string]string
-	// Why the provider gave no list of its own, nil when it gave one or was not asked
+	// IDs has every row's id, in the rows' order.
+	IDs  []string
+	Rows []CatalogRow
+	// StandIn is true when the provider could not be asked, and the rows are the models.dev registry's models for the route's kind.
+	StandIn bool
+	// Unlisted is the reason the provider did not give its own list. It is nil when the provider gave a list now or earlier.
 	Unlisted *Unlisted
 }
 
-const (
-	catalogCache = "provider_models_cache.json"
-	// A stale catalog is offered up to catalogStaleMax, a stand-in up to catalogStandIn.
-	catalogStaleMax = 7 * 24 * time.Hour
-	catalogStandIn  = time.Minute
-	// How long a read of a provider's list that gave no models stands before the provider is asked again
-	catalogRetry = time.Minute
-)
+// CatalogRow is one model in a catalog: every fact known without asking the provider again, and a short note that sets the model apart,
+// such as free, the provider's default, or deprecated.
+type CatalogRow struct {
+	Facts provider.Facts
+	Note  string
+}
 
-// Models the route's provider offers, kept on disk for the credential it was read with: a fresh copy as it is, a stale one while a refresh
-// runs in the background, otherwise read now. Refresh reads it now whatever is kept. Two callers that read the same list at once read it
-// once, and a read that gave no models stands a minute, so the callers after it in that minute do not ask the provider again
+// Row returns the catalog row with the id, matched exactly and then regardless of case.
+func (c Catalog) Row(id string) (CatalogRow, bool) {
+	for _, exact := range []bool{true, false} {
+		for _, row := range c.Rows {
+			if exact && row.Facts.ID == id || !exact && strings.EqualFold(row.Facts.ID, id) {
+				return row, true
+			}
+		}
+	}
+	return CatalogRow{}, false
+}
+
+// Catalog returns the route provider's chat models: the listing rows that answer in text and are not hidden, in the provider's order.
+// When the provider can't be asked, the rows are the models.dev registry's chat models for the route's kind, marked as a stand-in. When
+// the kind has no models.dev id either, the catalog is empty and Unlisted gives the reason. refresh reads the provider now.
 func (m *Models) Catalog(ctx context.Context, cfg *config.Config, route provider.Route, refresh bool) Catalog {
-	s := m.of(cfg)
-	key, fp := route.Provider, catalogPrint(route)
-	kept, keptOK := s.keptCatalog(key, fp)
-	if !refresh && keptOK {
-		limit := cfg.GetDuration(modelsconfig.KeptFor)
-		if kept.Fallback {
-			limit = catalogStandIn
-		}
-		age := time.Since(kept.at)
-		if age < limit {
-			return kept.Catalog
-		}
-		if !kept.Fallback && age < catalogStaleMax {
-			s.background("catalog:"+key, func() {
-				if live := m.live(context.WithoutCancel(ctx), cfg, route, true); len(live.IDs) > 0 {
-					s.keepCatalog(key, fp, live)
-				}
-			})
-			return kept.Catalog
-		}
+	read := m.listing(ctx, cfg, route, refresh)
+	if read.ok {
+		return m.catalogOf(ctx, cfg, route, read.rows)
 	}
-	live := s.lists.Get(ctx, key+"\x00"+fp+"\x00"+strconv.FormatBool(refresh), refresh, func(ctx context.Context) (Catalog, time.Duration) {
-		live := m.live(ctx, cfg, route, refresh)
-		if len(live.IDs) == 0 {
-			return live, catalogRetry
-		}
-		if !live.Fallback || !keptOK || kept.Fallback {
-			s.keepCatalog(key, fp, live)
-		}
-		return live, 0
-	})
-	if len(live.IDs) == 0 {
-		if keptOK {
-			return kept.Catalog
-		}
-		return live
+	unlisted := read.unlisted
+	if unlisted == nil || unlisted.URL == "" && unlisted.Err == nil && unlisted.Status == 0 && !unlisted.Shape {
+		unlisted = &Unlisted{None: true}
 	}
-	if live.Fallback && keptOK && !kept.Fallback {
-		return kept.Catalog
-	}
-	return live
+	catalog := m.catalogOf(ctx, cfg, route, m.Registered(cfg, route, true))
+	catalog.StandIn, catalog.Unlisted = len(catalog.Rows) > 0, unlisted
+	return catalog
 }
 
-// catalogPrint returns what a kept model list holds for: the provider's address and the account.
-// A changed address or account finds no kept list, so its list is fetched at once.
-func catalogPrint(route provider.Route) string {
-	return fingerprint(strings.TrimRight(route.BaseURL, "/") + "\x00" + route.Account)
+// catalogOf returns a catalog with the rows that answer in text and are not hidden, each row with every known fact.
+func (m *Models) catalogOf(ctx context.Context, cfg *config.Config, route provider.Route, rows []provider.Facts) Catalog {
+	var catalog Catalog
+	for _, row := range rows {
+		if !row.Chat() || row.Hidden {
+			continue
+		}
+		facts := m.merged(ctx, cfg, route, &row, false)
+		catalog.IDs = append(catalog.IDs, facts.ID)
+		catalog.Rows = append(catalog.Rows, CatalogRow{Facts: facts, Note: noteOf(facts)})
+	}
+	return catalog
 }
 
-type keptCatalog struct {
-	Catalog
-	at time.Time
+// noteOf returns what sets a model apart in a picker: the provider's default, free, deprecated.
+func noteOf(facts provider.Facts) string {
+	var notes []string
+	if facts.Default {
+		notes = append(notes, "default")
+	}
+	if Free(facts.Price) {
+		notes = append(notes, "free")
+	}
+	if facts.Deprecated {
+		notes = append(notes, "deprecated")
+	}
+	return strings.Join(notes, ", ")
 }
 
-// Catalog kept on disk for the provider and credential, the file decoded once for each version of it, which its readers only read.
-// Each account has its own entry, so accounts that take turns never fetch in turn.
-func (s *state) keptCatalog(key, fp string) (keptCatalog, bool) {
-	path := s.file(catalogCache)
-	data, _, _ := s.catalogFile.read(path, func() map[string]any { return readJSON(path) })
-	entry, ok := data[key+"\x00"+fp].(map[string]any)
-	if !ok || entry["fp"] != fp {
-		return keptCatalog{}, false
+// Free reports whether a price is stated and every rate it states is zero.
+func Free(price *provider.Price) bool {
+	if price == nil {
+		return false
 	}
-	at, ok := entry["at"].(float64)
-	ids := texts(entry["models"])
-	if !ok || len(ids) == 0 {
-		return keptCatalog{}, false
+	stated := false
+	for _, rate := range []string{price.Input, price.Output, price.Request} {
+		if strings.TrimSpace(rate) == "" {
+			continue
+		}
+		value, ok := new(big.Rat).SetString(strings.TrimSpace(rate))
+		if !ok || value.Sign() != 0 {
+			return false
+		}
+		stated = true
 	}
-	notes := map[string]string{}
-	if raw, ok := entry["notes"].(map[string]any); ok {
-		for id, note := range raw {
-			notes[id] = text(note)
+	return stated
+}
+
+// total returns the cost of a million tokens read and a million written at the price. ok is false when the price states neither.
+func total(price *provider.Price) (*big.Rat, bool) {
+	if price == nil {
+		return nil, false
+	}
+	sum, stated := new(big.Rat), false
+	for _, rate := range []string{price.Input, price.Output} {
+		if value, ok := new(big.Rat).SetString(strings.TrimSpace(rate)); ok && strings.TrimSpace(rate) != "" {
+			sum.Add(sum, value)
+			stated = true
 		}
 	}
-	return keptCatalog{Catalog{IDs: WithoutGenerationModels(ids), Fallback: config.Truthy(entry["fallback"]), Notes: notes},
-		time.Unix(0, int64(at*1e9))}, true
+	return sum, stated
 }
 
-func (s *state) keepCatalog(key, fp string, catalog Catalog) {
-	s.catalogs.Lock()
-	defer s.catalogs.Unlock()
-	path := s.file(catalogCache)
-	release, err := fsx.Lock(context.Background(), path+".lock", 5*time.Second)
-	if err != nil {
-		log.Debug().Err(err).Msg("Skipping model list cache update")
-		return
+// candidates returns the route provider's models with every known fact: its listing, read when no listing is cached, otherwise the
+// models.dev registry's models for its kind.
+func (m *Models) candidates(ctx context.Context, cfg *config.Config, route provider.Route) []provider.Facts {
+	rows, ok := m.Listing(ctx, cfg, route, false)
+	if !ok {
+		rows = m.Registered(cfg, route, true)
 	}
-	defer release()
-	data := readJSON(path)
-	if data == nil {
-		data = map[string]any{}
-	}
-	entry := map[string]any{"fp": fp, "at": float64(time.Now().UnixNano()) / 1e9, "models": catalog.IDs}
-	if catalog.Fallback {
-		entry["fallback"] = true
-	}
-	if len(catalog.Notes) > 0 {
-		entry["notes"] = catalog.Notes
-	}
-	data[key+"\x00"+fp] = entry
-	err = writeJSON(path, data)
-	s.catalogFile.forget()
-	if err != nil {
-		log.Debug().Err(err).Msg("Failed to save model list cache")
-	}
+	return m.filled(ctx, cfg, route, rows)
 }
 
-// Models the route's provider offers now: what its plugin makes of them, otherwise what it lists merged with its curated models, otherwise
-// the curated ones with what models.dev knows of the kind and why the provider listed none, as its requests met it. Generation models left
-// out
-func (m *Models) live(ctx context.Context, cfg *config.Config, route provider.Route, refresh bool) Catalog {
-	spec := m.Spec(route)
-	unlisted := &Unlisted{}
-	ctx = noting(Routed(ctx, cfg, route), unlisted)
-	// The address a listing met is told as the route's settings write it
-	if catalog, ok := m.Registry.curated(ctx, m.env(cfg, route, refresh)); ok {
-		catalog.IDs = WithoutGenerationModels(catalog.IDs)
-		if len(catalog.IDs) == 0 && unlisted.URL != "" {
-			unlisted.URL = route.Address.Put(unlisted.URL)
-			catalog.Unlisted = unlisted
-		}
-		return catalog
-	}
-	listed, ok := m.Registry.Models(ctx, cfg, route)
-	if !ok || len(listed) == 0 {
-		catalog := m.Curated(cfg, route)
-		if unlisted.URL != "" {
-			unlisted.URL = route.Address.Put(unlisted.URL)
-			catalog.Unlisted = unlisted
-		}
-		return catalog
-	}
-	curated := m.KindList(cfg, spec, refresh)
-	ids := listed
-	switch {
-	case len(curated) == 0:
-	case spec.LiveFirst:
-		ids = Merge(listed, curated)
-	default:
-		ids = Merge(curated, listed)
-	}
-	return Catalog{IDs: WithoutGenerationModels(delisted(spec, ids))}
-}
-
-// Models the route's kind offers without asking its provider: those its catalog curates, after those models.dev knows when the registry
-// describes the kind better, a stand in for a list it could not give
-func (m *Models) Curated(cfg *config.Config, route provider.Route) Catalog {
-	spec := m.Spec(route)
-	ids := m.KindList(cfg, spec, false)
-	if spec.ModelsDevPreferred {
-		ids = Merge(m.Agentic(cfg, route, true), ids)
-	}
-	return Catalog{IDs: WithoutGenerationModels(delisted(spec, ids)), Fallback: true}
-}
-
-// Ids of the first list as they are, then those of the second not already there, case aside
-func Merge(first, second []string) []string {
-	out := slices.Clone(first)
-	seen := map[string]bool{}
-	for _, id := range first {
-		seen[strings.ToLower(id)] = true
-	}
-	for _, id := range second {
-		if !seen[strings.ToLower(id)] {
-			seen[strings.ToLower(id)] = true
-			out = append(out, id)
-		}
+// filled returns the rows, each with every fact known without asking a server again.
+func (m *Models) filled(ctx context.Context, cfg *config.Config, route provider.Route, rows []provider.Facts) []provider.Facts {
+	out := make([]provider.Facts, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, m.merged(ctx, cfg, route, &row, false))
 	}
 	return out
 }
 
-// Ids without those the kind still lists but no longer serves
-func delisted(spec provider.Spec, ids []string) []string {
-	if len(spec.Delisted) == 0 {
-		return ids
+// pickDefault returns the default model among a provider's rows: a row the listing marks as its default, then the row the provider ranks
+// first among rows not hidden or deprecated, then the newest released chat row that calls tools, then the first chat row. When the user
+// picked models for the provider, only the picked models count, and the first picked model is the default when the listing lacks all of
+// them. It is empty when there is no chat row.
+func pickDefault(rows []provider.Facts, picked []string) string {
+	usable := slices.DeleteFunc(slices.Clone(rows), func(row provider.Facts) bool { return !row.Chat() || row.Hidden })
+	if len(picked) > 0 {
+		chosen := slices.DeleteFunc(slices.Clone(usable), func(row provider.Facts) bool {
+			return !slices.ContainsFunc(picked, func(id string) bool { return strings.EqualFold(id, row.ID) })
+		})
+		if len(chosen) == 0 {
+			return strings.TrimSpace(picked[0])
+		}
+		usable = chosen
 	}
-	return slices.DeleteFunc(slices.Clone(ids), func(id string) bool { return slices.Contains(spec.Delisted, strings.ToLower(id)) })
-}
-
-// Model the provider uses when nothing names one, the one rule every screen and every route takes: the one its settings write, otherwise
-// the one its kind starts with, otherwise the online catalog's default for its kind, otherwise its kind's catalog default, otherwise the
-// first model its kind curates
-func (m *Models) DefaultModel(cfg *config.Config, instance provider.Instance) string {
-	spec := instance.Spec
-	if model := strings.TrimSpace(spec.DefaultModel); model != "" {
-		return model
-	}
-	// With no models host, as where nothing registered one, the kind's own default models alone stand
-	if m != nil {
-		if labeled := m.ManifestDefault(cfg, spec.Name); labeled != "" {
-			return labeled
+	for _, row := range usable {
+		if row.Default {
+			return row.ID
 		}
 	}
-	if spec.CatalogDefault != "" {
-		return spec.CatalogDefault
+	current := slices.DeleteFunc(slices.Clone(usable), func(row provider.Facts) bool { return row.Deprecated })
+	best := -1
+	for i, row := range current {
+		if row.Rank > 0 && (best < 0 || row.Rank < current[best].Rank) {
+			best = i
+		}
 	}
-	if len(spec.StaticModels) > 0 {
-		return spec.StaticModels[0]
+	if best >= 0 {
+		return current[best].ID
+	}
+	for i, row := range current {
+		if row.Tools == provider.Yes && !row.Released.IsZero() && (best < 0 || row.Released.After(current[best].Released)) {
+			best = i
+		}
+	}
+	if best >= 0 {
+		return current[best].ID
+	}
+	if len(usable) > 0 {
+		return usable[0].ID
 	}
 	return ""
+}
+
+// DefaultModel returns the provider's default model, the rule every screen and every route follows: the provider's default model
+// setting, otherwise the model the selection rules pick from its newest cached listing, otherwise from the models.dev registry's models
+// for its kind. Nothing is fetched, so it is empty for a provider that was never listed and that models.dev does not describe.
+// RouteDefault reads the listing when no listing is cached.
+func (m *Models) DefaultModel(cfg *config.Config, instance provider.Instance) string {
+	if set := strings.TrimSpace(instance.Model.Read); set != "" || m == nil {
+		return set
+	}
+	route := provider.Route{Provider: instance.ID, Spec: instance.Spec.Name, BaseURL: instance.Spec.BaseURL, Mode: instance.Spec.Mode}
+	rows, ok := m.keptOf(cfg, instance.ID)
+	if !ok {
+		rows = m.Registered(cfg, route, false)
+	}
+	return pickDefault(m.filled(context.Background(), cfg, route, rows), instance.Models)
+}
+
+// RouteDefault returns the route provider's default model by the DefaultModel rules, and reads the route's listing when no listing is
+// cached.
+func (m *Models) RouteDefault(ctx context.Context, cfg *config.Config, route provider.Route) string {
+	instance, known := m.providers.Instance(cfg, route.Provider)
+	if known {
+		if set := strings.TrimSpace(instance.Model.Read); set != "" {
+			return set
+		}
+	}
+	return pickDefault(m.candidates(ctx, cfg, route), instance.Models)
+}
+
+// cheapest returns the row with the lowest price for a million tokens read and a million written among the rows that pass the test. ok is
+// false when no priced row passes the test.
+func cheapest(rows []provider.Facts, test func(provider.Facts) bool) (provider.Facts, bool) {
+	var best provider.Facts
+	var lowest *big.Rat
+	for _, row := range rows {
+		if !test(row) {
+			continue
+		}
+		if cost, ok := total(row.Price); ok && (lowest == nil || cost.Cmp(lowest) < 0) {
+			best, lowest = row, cost
+		}
+	}
+	return best, lowest != nil
+}
+
+// HelperModel returns the side jobs' model at the route's provider: the model in the job's setting, otherwise the cheapest priced chat
+// model that calls tools and accepts at least MinimumContext tokens, otherwise the route's own model, which is the session's main model
+// when the side job runs on the session's provider. It is empty when no such model is known.
+func (m *Models) HelperModel(ctx context.Context, cfg *config.Config, route provider.Route, set string) string {
+	if set = strings.TrimSpace(set); set != "" {
+		return set
+	}
+	if row, ok := cheapest(m.candidates(ctx, cfg, route), func(row provider.Facts) bool {
+		return row.Chat() && !row.Hidden && !row.Deprecated && row.Tools == provider.Yes && row.Window >= MinimumContext
+	}); ok {
+		return row.ID
+	}
+	return route.Model
+}
+
+// VisionModel returns the image side jobs' model at the route's provider: the route's own model when it accepts images, otherwise the
+// cheapest listed chat model that accepts images, otherwise the first such model listed. ok is false when no model on the provider is
+// known to accept images.
+func (m *Models) VisionModel(ctx context.Context, cfg *config.Config, route provider.Route) (string, bool) {
+	if route.Model != "" && m.Facts(ctx, cfg, route).Takes("image") {
+		return route.Model, true
+	}
+	sees := func(row provider.Facts) bool {
+		return row.Chat() && !row.Hidden && !row.Deprecated && row.Takes("image")
+	}
+	rows := m.candidates(ctx, cfg, route)
+	if row, ok := cheapest(rows, sees); ok {
+		return row.ID, true
+	}
+	if i := slices.IndexFunc(rows, sees); i >= 0 {
+		return rows[i].ID, true
+	}
+	return "", false
+}
+
+// OfKind returns the route provider's models of one kind, such as speech, transcription, image or embedding, with every known fact, in
+// the provider's order. Without a listing they are the models.dev registry's models of that kind.
+func (m *Models) OfKind(ctx context.Context, cfg *config.Config, route provider.Route, kind string) []provider.Facts {
+	return slices.DeleteFunc(m.candidates(ctx, cfg, route), func(row provider.Facts) bool {
+		return row.Hidden || !strings.EqualFold(row.Kind, kind)
+	})
 }

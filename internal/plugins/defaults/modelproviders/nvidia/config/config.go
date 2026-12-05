@@ -1,10 +1,9 @@
 package config
 
 const (
-	Name         = "nvidia"
-	Title        = "NVIDIA NIM"
-	BaseURL      = "https://integrate.api.nvidia.com/v1"
-	DefaultModel = ""
+	Name    = "nvidia"
+	Title   = "NVIDIA NIM"
+	BaseURL = "https://integrate.api.nvidia.com/v1"
 )
 
 const (

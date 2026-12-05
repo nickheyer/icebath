@@ -4,7 +4,6 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"math/big"
-	"regexp"
 	"slices"
 	"strings"
 
@@ -31,40 +30,53 @@ type carried struct {
 	Reasoning string `json:"reasoning_content,omitempty"`
 	// Structured reasoning entries, replayed as they came
 	Details []any `json:"reasoning_details,omitempty"`
-	// Gemini thought signature of the reply, and those of its tool calls by id
+	// Thought signature of the reply, and those of its tool calls by id
 	Signature string                 `json:"thought_signature,omitempty"`
 	Calls     map[string]callCarried `json:"tool_calls,omitempty"`
+	// Provider and model that gave the signatures, which go back to them alone
+	Issuer string `json:"issuer,omitempty"`
 	// Fields kinds declare their replies carry, such as Copilot's reasoning_opaque and reasoning_text, by name
 	Fields map[string]string `json:"fields,omitempty"`
 }
 
-// Signature a tool call came with: Gemini's thought_signature of its function, and its extra_content
+// Signature a tool call came with: the thought_signature of its function, and its extra_content
 type callCarried struct {
 	Signature string `json:"thought_signature,omitempty"`
 	Extra     any    `json:"extra_content,omitempty"`
 }
 
-// Model id parts of Mistral's models, which take only nine character tool call ids
-var mistralModels = []string{"mistral", "magistral", "mixtral", "devstral", "codestral", "ministral", "pixtral", "voxtral"}
+// Length of the tool call ids a kind that takes only short ones is sent, and of those a refusal asked letters and digits of without a length
+const (
+	shortLength = 9
+	plainLength = 24
+)
 
-// Whether the route takes only Mistral's nine character tool call ids
-func (c *client) shortIDs(p *prepared) bool {
-	return p.spec.ShortToolIDs || p.hosted.ShortToolIDs || strings.EqualFold(c.route.Provider, "mistral") ||
-		provider.BaseHostMatches(c.route.BaseURL, "mistral.ai") || provider.Contains(strings.ToLower(c.route.Model), mistralModels...)
+// idLength returns the length of the letters and digits the route's tool call ids are sent as: the kind's short ids, otherwise the length
+// a refusal of the ids named. 0 sends them as they are.
+func (c *client) idLength(p *prepared) int {
+	if p.spec.ShortToolIDs || p.hosted.ShortToolIDs {
+		return shortLength
+	}
+	remedy, ok := p.call.Facts.Remedy(transport.FieldToolCallIDs)
+	if !ok || remedy.Kind != provider.RemedyValue {
+		return 0
+	}
+	if n, ok := remedy.Value.(float64); ok && n > 0 {
+		return int(n)
+	}
+	return plainLength
 }
-
-var mistralID = regexp.MustCompile(`^[A-Za-z0-9]{9}$`)
 
 const base62 = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
 
-// Nine character base62 digest of a tool call id, the id itself when it already is one
-func shortID(id string) string {
-	if id == "" || mistralID.MatchString(id) {
+// shortID returns a base62 digest of a tool call id of the length given, the id itself when it already is letters and digits that long.
+func shortID(id string, length int) string {
+	if id == "" || len(id) == length && strings.IndexFunc(id, func(r rune) bool { return !strings.ContainsRune(base62, r) }) < 0 {
 		return id
 	}
 	sum := sha256.Sum256([]byte(id))
-	n := new(big.Int).SetBytes(sum[:8])
-	out := make([]byte, 9)
+	n := new(big.Int).SetBytes(sum[:])
+	out := make([]byte, length)
 	for i := range out {
 		var rem big.Int
 		n.DivMod(n, big.NewInt(62), &rem)
@@ -92,38 +104,38 @@ func (c *client) carriers(p *prepared) []string {
 	return set
 }
 
-// Model id parts of the families that refuse a tool call turn whose reasoning isn't echoed back
-var echoModels = []string{"deepseek", "mimo", "stealth/missingno"}
-
-// Whether the route refuses a tool call turn without the reasoning_content of the replayed messages
-func (c *client) echoes(p *prepared, cfg *config.Config) bool {
-	return cfg.GetBool(chatconfig.ReasoningEcho) || p.spec.EchoesReasoning || p.hosted.EchoesReasoning ||
-		provider.Contains(strings.ToLower(c.route.Model), echoModels...)
-}
-
-// Whether the route reads Gemini thought signatures back
-func (c *client) signs(p *prepared) bool {
-	model := strings.ToLower(c.route.Model)
-	return strings.Contains(model, "gemini") || strings.Contains(model, "gemma") || p.spec.ReplaysToolCallSignatures ||
-		p.hosted.ReplaysToolCallSignatures || provider.BaseHostMatches(c.route.BaseURL, "generativelanguage.googleapis.com") ||
-		provider.BaseHostMatches(c.route.BaseURL, "aiplatform.googleapis.com")
-}
-
-// Whether tool calls are replayed with the thought signatures of their functions, as the kind claiming the address asks
-func (c *client) functionSignatures(p *prepared) bool {
-	for _, spec := range []provider.Spec{p.spec, p.hosted} {
-		if spec.FunctionSignatures != nil && spec.FunctionSignatures(c.route.Model, c.route.BaseURL) {
-			return true
+// echoed returns the reasoning fields every replayed assistant turn carries, empty when the reply had none: reasoning_content when the
+// settings or the kind ask it, and each field a refusal of a turn without it named.
+func (c *client) echoed(p *prepared, cfg *config.Config) []string {
+	var out []string
+	if cfg.GetBool(chatconfig.ReasoningEcho) || p.spec.EchoesReasoning || p.hosted.EchoesReasoning {
+		out = append(out, reasoningContent)
+	}
+	for _, field := range []string{reasoningContent, reasoningField, reasoningDetails} {
+		if remedy, ok := p.call.Facts.Remedy(transport.EchoField(field)); ok && remedy.Kind == provider.RemedyOn && !slices.Contains(out, field) {
+			out = append(out, field)
 		}
 	}
-	return false
+	return out
+}
+
+// issuer returns what a reply's signatures are kept with, so they go back only to the provider and model that gave them.
+func issuer(route provider.Route, model string) string {
+	return route.Provider + "\x00" + model
 }
 
 // Messages of the request as the wire sends them
 func (c *client) messages(p *prepared, cfg *config.Config) []map[string]any {
-	set := c.carriers(p)
-	pad := c.echoes(p, cfg) && slices.Contains(set, reasoningContent)
-	signs, functions, short := c.signs(p), c.functionSignatures(p), c.shortIDs(p)
+	set, pad := c.carriers(p), c.echoed(p, cfg)
+	for _, field := range pad {
+		if !slices.Contains(set, field) {
+			set = append(slices.Clone(set), field)
+		}
+	}
+	facts := p.call.Facts
+	signs := replays{issuer: issuer(c.route, p.request.Model), message: facts.Sends("messages.extra_content"),
+		calls: facts.Sends("messages.tool_calls.extra_content"), functions: facts.Sends("messages.tool_calls.function.thought_signature")}
+	length := c.idLength(p)
 	var replay func(map[string]string) map[string]string
 	for _, spec := range []provider.Spec{p.spec, p.hosted} {
 		if spec.Replay != nil {
@@ -132,8 +144,8 @@ func (c *client) messages(p *prepared, cfg *config.Config) []map[string]any {
 		}
 	}
 	id := func(id string) string {
-		if short {
-			return shortID(id)
+		if length > 0 {
+			return shortID(id, length)
 		}
 		return id
 	}
@@ -147,16 +159,25 @@ func (c *client) messages(p *prepared, cfg *config.Config) []map[string]any {
 		case sessionsv1.Role_ROLE_TOOL:
 			out = append(out, map[string]any{"role": "tool", "tool_call_id": id(m.GetToolCallId()), "content": content(m.GetText(), m.GetMedia())})
 		case sessionsv1.Role_ROLE_ASSISTANT:
-			out = append(out, assistant(m, set, pad, signs, functions, id, replay))
+			out = append(out, assistant(m, set, pad, signs, id, replay))
 		}
 	}
 	return out
 }
 
-// Replayed assistant message with the reasoning fields the route reads, the signatures it takes and the carriers its kind wants back
-func assistant(m *sessionsv1.Message, set []string, pad, signs, functions bool, id func(string) string,
+// replays says which of the signatures a reply came with go back with it: those the same provider and model gave, in each place the
+// provider has not refused them.
+type replays struct {
+	issuer                    string
+	message, calls, functions bool
+}
+
+// Replayed assistant message with the reasoning fields the route reads, those every turn carries even when empty, the signatures its own
+// provider and model gave and the carriers its kind wants back
+func assistant(m *sessionsv1.Message, set, pad []string, signs replays, id func(string) string,
 	replay func(map[string]string) map[string]string) map[string]any {
 	kept := transport.Carried[carried](m, carrier)
+	own := kept.Issuer == signs.issuer
 	text := m.GetText()
 	if kept.Content != "" {
 		text = kept.Content
@@ -169,19 +190,24 @@ func assistant(m *sessionsv1.Message, set []string, pad, signs, functions bool, 
 	if strings.TrimSpace(reasoning) == "" {
 		reasoning = m.GetReasoning()
 	}
-	if slices.Contains(set, reasoningContent) && (strings.TrimSpace(reasoning) != "" || pad) {
-		out[reasoningContent] = reasoning
-		if strings.TrimSpace(reasoning) == "" {
-			out[reasoningContent] = " "
+	for _, field := range []string{reasoningContent, reasoningField} {
+		if !slices.Contains(set, field) {
+			continue
+		}
+		switch {
+		case strings.TrimSpace(reasoning) != "":
+			out[field] = reasoning
+		case slices.Contains(pad, field):
+			out[field] = " "
 		}
 	}
-	if slices.Contains(set, reasoningField) && strings.TrimSpace(reasoning) != "" {
-		out[reasoningField] = reasoning
-	}
-	if slices.Contains(set, reasoningDetails) && len(kept.Details) > 0 {
+	switch {
+	case slices.Contains(set, reasoningDetails) && len(kept.Details) > 0:
 		out[reasoningDetails] = kept.Details
+	case slices.Contains(pad, reasoningDetails):
+		out[reasoningDetails] = []any{}
 	}
-	if signs && kept.Signature != "" {
+	if own && signs.message && kept.Signature != "" {
 		out["extra_content"] = map[string]any{"google": map[string]any{"thought_signature": kept.Signature}}
 	}
 	if replay != nil && len(kept.Fields) > 0 {
@@ -193,11 +219,11 @@ func assistant(m *sessionsv1.Message, set []string, pad, signs, functions bool, 
 	for _, call := range m.GetToolCalls() {
 		function := map[string]any{"name": call.GetName(), "arguments": call.GetArguments()}
 		entry := map[string]any{"id": id(call.GetId()), "type": "function", "function": function}
-		if signature := kept.Calls[call.GetId()]; signs {
-			if functions && signature.Signature != "" {
+		if signature := kept.Calls[call.GetId()]; own {
+			if signs.functions && signature.Signature != "" {
 				function["thought_signature"] = signature.Signature
 			}
-			if signature.Extra != nil && thoughtSignature(signature.Extra) != "" {
+			if signs.calls && signature.Extra != nil && thoughtSignature(signature.Extra) != "" {
 				entry["extra_content"] = signature.Extra
 			}
 		}
@@ -226,7 +252,7 @@ func content(text string, media []*sessionsv1.Media) any {
 	return parts
 }
 
-// Gemini thought signature of an extra_content record, under google or at its top
+// Thought signature of an extra_content record, under google or at its top
 func thoughtSignature(extra any) string {
 	object, ok := extra.(map[string]any)
 	if !ok {

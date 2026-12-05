@@ -209,7 +209,7 @@ func (a *Agent) resolveRoute(parent *run, cfg *config.Config, route delegation.R
 		}
 		p.provider, p.pinned = instance.ID, true
 	}
-	// Model guards judge a subagent's own provider or model as they judge any model the settings pick, nobody there to ask
+	// Model safeguards judge a subagent's own provider or model as they judge any model the settings pick, nobody there to ask
 	if p.provider != "" || p.model != "" {
 		if _, route, err := a.parentRoute(parent, p); err == nil {
 			if err := a.models.Host().Unattended(a.ctx, a.config.In(p.profile), route, ""); err != nil {
@@ -225,14 +225,14 @@ func (a *Agent) resolveRoute(parent *run, cfg *config.Config, route delegation.R
 	}
 	switch tier, speed := strings.TrimSpace(route.ServiceTier), strings.TrimSpace(route.Speed); {
 	case tier != "":
-		fields, err := a.tierFields(parent, p, tier)
+		fields, facts, err := a.tierFields(parent, p, tier)
 		if err != nil {
 			return nil, err
 		}
-		extra, p.tiered = withSpeed(extra, fields), true
+		extra, p.tiered = withSpeed(facts, extra, fields), true
 	case speed != "":
-		if fields, ok := a.askedSpeed(parent, p, speed); ok {
-			extra, p.tiered = withSpeed(extra, fields), true
+		if fields, facts, ok := a.askedSpeed(parent, p, speed); ok {
+			extra, p.tiered = withSpeed(facts, extra, fields), true
 		}
 	}
 	if len(extra) > 0 {
@@ -241,17 +241,18 @@ func (a *Agent) resolveRoute(parent *run, cfg *config.Config, route delegation.R
 	return p, nil
 }
 
-// Request fields of a task's speed tier on its route, refused for a word that names none or a tier the route does not offer
-func (a *Agent) tierFields(parent *run, p *placement, word string) (map[string]any, error) {
+// tierFields returns the request fields for a task's speed tier on its route, with the facts about the route's model. It refuses a word
+// that is not a tier, and a tier the route can't be asked for.
+func (a *Agent) tierFields(parent *run, p *placement, word string) (map[string]any, provider.Facts, error) {
 	tier, err := provider.Tier(word)
 	if err != nil || tier != "" && !provider.StaticTier(tier) {
-		return nil, &delegation.Refusal{Message: fmt.Sprintf("Unknown service_tier '%s'. Use normal, slow, fast, or ultrafast.", word)}
+		return nil, provider.Facts{}, &delegation.Refusal{Message: fmt.Sprintf("Unknown service_tier '%s'. Use normal, slow, fast, or ultrafast.", word)}
 	}
 	p.tier = tier
 	if tier == "" {
-		return nil, nil
+		return nil, provider.Facts{}, nil
 	}
-	fields, model, kind := a.placedTier(parent, p, tier)
+	fields, facts, model, kind := a.placedTier(parent, p, tier)
 	if len(fields) == 0 {
 		where := ""
 		if model != "" {
@@ -260,29 +261,29 @@ func (a *Agent) tierFields(parent *run, p *placement, word string) (map[string]a
 		if on := cmp.Or(p.provider, kind); on != "" {
 			where += " on provider '" + on + "'"
 		}
-		return nil, &delegation.Refusal{Message: fmt.Sprintf("service_tier '%s' is not available%s. Omit service_tier or choose a model/provider "+
+		return nil, facts, &delegation.Refusal{Message: fmt.Sprintf("service_tier '%s' is not available%s. Omit service_tier or choose a model/provider "+
 			"that offers it.", word, where)}
 	}
-	return fields, nil
+	return fields, facts, nil
 }
 
 // Request fields of the speed the route asks for where it names no service tier, such as Speed of the subagent settings: none at normal
 // speed or where the model on the task's route has no such tier, which then runs at normal speed. Not ok for a word that names no speed,
-// which leaves the subagent the speed of the session that started it
-func (a *Agent) askedSpeed(parent *run, p *placement, word string) (map[string]any, bool) {
+// which leaves the subagent its parent session's speed. The route model's facts come with them
+func (a *Agent) askedSpeed(parent *run, p *placement, word string) (map[string]any, provider.Facts, bool) {
 	tier, err := provider.Tier(word)
 	if err != nil || tier != "" && !provider.StaticTier(tier) {
 		log.Warn().Msgf("Unknown delegation.service_tier '%s', subagents use their parent session's speed", word)
-		return nil, false
+		return nil, provider.Facts{}, false
 	}
 	if tier == "" {
-		return nil, true
+		return nil, provider.Facts{}, true
 	}
-	fields, _, _ := a.placedTier(parent, p, tier)
+	fields, facts, _, _ := a.placedTier(parent, p, tier)
 	if len(fields) > 0 {
 		p.tier = tier
 	}
-	return fields, true
+	return fields, facts, true
 }
 
 // Has the placement take the effort and the speed the call asks for over those of its route: an effort no model takes is left out, a
@@ -292,25 +293,29 @@ func (a *Agent) tune(parent *run, p *placement, how delegating) {
 		p.effort = effort
 	}
 	if speed := strings.TrimSpace(how.speed); speed != "" {
-		if fields, ok := a.askedSpeed(parent, p, speed); ok {
-			p.extra, p.tiered = withSpeed(p.extra, fields), true
+		if fields, facts, ok := a.askedSpeed(parent, p, speed); ok {
+			p.extra, p.tiered = withSpeed(facts, p.extra, fields), true
 		}
 	}
 }
 
-// Request fields of the tier on the task's route, nil where the model there has none. And that model and the kind of its provider
-func (a *Agent) placedTier(parent *run, p *placement, tier string) (map[string]any, string, string) {
-	model, kind, base := p.model, "", ""
+// placedTier returns the request fields for the tier on the task's route, the facts about the route's model, the model and its provider's
+// kind. The fields are nil when the model can't be asked for the tier or the route can't be worked out.
+func (a *Agent) placedTier(parent *run, p *placement, tier string) (map[string]any, provider.Facts, string, string) {
+	var route provider.Route
 	switch {
 	case p.fixed != nil:
-		kind, base = p.fixed.Spec, p.fixed.BaseURL
+		route = *p.fixed
 	default:
-		instance, route, err := a.parentRoute(parent, p)
-		if err == nil {
-			kind, base, model = instance.Spec.Name, route.BaseURL, cmp.Or(model, route.Model)
+		_, routed, err := a.parentRoute(parent, p)
+		if err != nil {
+			return nil, provider.Facts{ID: p.model}, p.model, ""
 		}
+		route = routed
 	}
-	return speedFields(tier, model, kind, base), model, kind
+	route.Model = cmp.Or(p.model, route.Model)
+	facts := a.facts(a.ctx, a.config.In(p.profile), route)
+	return speedFields(tier, facts, route.Mode), facts, route.Model, route.Spec
 }
 
 // Instance and route the placement runs on, read as they are kept: the provider it names, otherwise the one the parent's own settings give,

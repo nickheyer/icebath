@@ -62,7 +62,7 @@ func (p *page) hookView(event, command string) *cards.List {
 			}
 			return []string{p.lineAbout(lines[i])}
 		},
-		Empty: func() string { return "There is no hook " + *at + " on " + shellconfig.PointOf(event).Title + " now." },
+		Empty: func() string { return "Hook not found for " + shellconfig.PointOf(event).Title + ": " + *at },
 		Hints: func(_ *cards.List, i int) []wm.Hint {
 			if i < 0 || i >= len(lines) {
 				return nil
@@ -215,7 +215,7 @@ func (p *page) lineAbout(l line) string {
 	}
 	switch l.field {
 	case shellconfig.Command:
-		return "The command or script that runs. It reads what happened as JSON on its input."
+		return "The command or script receives the event as JSON on standard input."
 	case shellconfig.Matcher:
 		return "The tools it runs for."
 	case shellconfig.Timeout:
@@ -269,7 +269,7 @@ func (p *page) changeField(view *cards.List, event string, at *string, field str
 	switch field {
 	case shellconfig.Command:
 		input := cards.Field{Label: "Command", Value: hook.GetCommand(), Select: true, Path: cards.PathFile,
-			Help: "It reads what happened as JSON on its input."}
+			Help: "The command receives the event as JSON on standard input."}
 		return p.kit.Ask(p.hub, "Command", input, "Save", func(text string) tea.Cmd {
 			if text == hook.GetCommand() {
 				return nil

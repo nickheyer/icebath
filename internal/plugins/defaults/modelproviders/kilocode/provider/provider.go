@@ -16,7 +16,6 @@ func (specs) Specs() []provider.Spec {
 	return []provider.Spec{{
 		Name:               kilocodeconfig.Name,
 		Carriers:           []string{"reasoning_content", "reasoning", "reasoning_details"},
-		Native:             provider.Vendored,
 		DisplayName:        kilocodeconfig.Title,
 		Description:        "Many companies' models behind one API key",
 		BaseURL:            base,
@@ -26,11 +25,7 @@ func (specs) Specs() []provider.Spec {
 		Auth:               provider.AuthAPIKey,
 		KeyEnv:             []string{kilocodeconfig.APIKeyEnv},
 		Aliases:            []string{"kilo-code", "kilo", "kilo-gateway"},
-		DefaultModel:       kilocodeconfig.DefaultModel,
 		VisionToolMessages: true,
 		ModelsDevID:        "kilo",
-		StaticModels:       []string{"anthropic/claude-opus-4.6", "anthropic/claude-sonnet-4.6", "openai/gpt-5.4", "google/gemini-3-pro-preview", "google/gemini-3-flash-preview"},
-		ModelsDevPreferred: true,
-		DefaultAuxModel:    "google/gemini-3.6-flash",
 	}}
 }

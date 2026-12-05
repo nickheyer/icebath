@@ -29,7 +29,7 @@ func Register(cfg *config.Config, services *generation.Generation) {
 		Order: 30,
 		Settings: []config.Setting{
 			{Key: Enabled, Title: "Enabled", About: "Show the pet beside the session window.",
-				Help: "It hides while the window has no room for it.", Default: false, Slash: "pet"},
+				Help: "The pet hides when the window is too small.", Default: false, Slash: "pet"},
 			{Key: Chosen, Title: "Pet", About: "Installed pet to display.", Help: "Leave empty to show the first installed pet.", Empty: true,
 				Default: "", Picks: PickPet, Slash: "pet"},
 			{Key: Drawing, Title: "Rendering", About: "How the terminal draws the pet.",
@@ -50,7 +50,7 @@ func Register(cfg *config.Config, services *generation.Generation) {
 				Help: "Pauses animation and rendering until activity resumes.", Default: DefaultSleep, Unit: time.Minute,
 				Empty: true, Min: config.Bound(time.Minute), Advanced: true},
 			{Key: Look, Title: "Follow activity", About: "Turn toward the pointer and window activity.",
-				Help: "Needs looking poses, which some pets have.", Default: true,
+				Help: "Only pets with looking poses can follow activity.", Default: true,
 				Slash: "pet"},
 			{Key: Index, Title: "Index", About: "Pet catalog URL.",
 				Help: "Downloads are restricted to the catalog's host.", Default: pet.Index, Starts: []string{"https://", "http://"},
@@ -73,11 +73,11 @@ func Register(cfg *config.Config, services *generation.Generation) {
 					return out
 				}},
 			{Key: HatchStyle, Title: "Style", About: "Default style for new pets.", Default: "auto", Options: config.Options(Styles...)},
-			{Key: HatchLooks, Title: "First looks", About: "Looks to choose from before the moves are drawn.",
-				Help: "Each look is one more paid picture.", Default: 1, Counts: "looks",
+			{Key: HatchLooks, Title: "First looks", About: "How many designs to choose from before drawing the pet's movements.",
+				Help: "The image service charges for one image per design.", Default: 1, Counts: "looks",
 				Least: config.Num(1), Most: config.Num(MostLooks)},
 			{Key: HatchLooking, Title: "Looking poses", About: "Draw looking poses so the pet turns toward the pointer.",
-				Help: "One more picture, three at most when drawing fails.", Default: false},
+				Help: "Generates one extra image. Failed attempts can bring the total to three for these poses.", Default: false},
 		},
 	}})
 }

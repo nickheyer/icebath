@@ -31,7 +31,7 @@ func TestAProgramOfThePersonsChoiceIsAProvider(t *testing.T) {
 		t.Fatalf("the kind is %+v, %v", spec, ok)
 	}
 	// A provider of the kind runs nothing until the user says what, then the program and the arguments they gave
-	added, err := providers.Add(settings, acpconfig.Name, "gemini", "Gemini CLI", "")
+	added, err := providers.Add(settings, acpconfig.Name, "agent-a", "Agent A", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -39,18 +39,18 @@ func TestAProgramOfThePersonsChoiceIsAProvider(t *testing.T) {
 	if command, args, err := added.Launch(none); err != nil || command != "" || len(args) != 0 {
 		t.Errorf("a provider nobody gave a program runs %q %q, %v", command, args, err)
 	}
-	if err := added.Settings.Set(providerconfig.Command, " ~/bin/gemini "); err != nil {
+	if err := added.Settings.Set(providerconfig.Command, " ~/bin/agent-a "); err != nil {
 		t.Fatal(err)
 	}
-	if err := added.Settings.Set(providerconfig.Args, []string{"--experimental-acp", "--name", "my agent"}); err != nil {
+	if err := added.Settings.Set(providerconfig.Args, []string{"--acp", "--name", "my agent"}); err != nil {
 		t.Fatal(err)
 	}
-	instance, ok := providers.Instance(settings, "gemini")
-	if !ok || instance.Label() != "Gemini CLI" {
+	instance, ok := providers.Instance(settings, "agent-a")
+	if !ok || instance.Label() != "Agent A" {
 		t.Fatalf("the provider is %+v, %v", instance, ok)
 	}
 	command, args, err := instance.Launch(none)
-	if err != nil || command != filepath.Join(dir, "bin", "gemini") || strings.Join(args, "|") != "--experimental-acp|--name|my agent" {
+	if err != nil || command != filepath.Join(dir, "bin", "agent-a") || strings.Join(args, "|") != "--acp|--name|my agent" {
 		t.Errorf("the provider runs %q %q, %v", command, args, err)
 	}
 }

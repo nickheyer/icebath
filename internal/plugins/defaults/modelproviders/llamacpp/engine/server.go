@@ -1,7 +1,6 @@
 package engine
 
 import (
-	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/base64"
@@ -13,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -320,20 +320,20 @@ func (e *Engine) freePort() (int, error) {
 	return l.Addr().(*net.TCPAddr).Port, nil
 }
 
-var loadModes struct {
+var helps struct {
 	mu   sync.Mutex
-	held map[string][]string
+	held map[string]string
 }
 
-// Flags that have the engine read models straight from the disk where its build takes them, read from its help once for each program
-func directIO(binary string) []string {
-	loadModes.mu.Lock()
-	defer loadModes.mu.Unlock()
-	if loadModes.held == nil {
-		loadModes.held = map[string][]string{}
+// helpOf returns what an engine's --help says, read once for each program in its own folder with its libraries first.
+func helpOf(binary string) string {
+	helps.mu.Lock()
+	defer helps.mu.Unlock()
+	if helps.held == nil {
+		helps.held = map[string]string{}
 	}
-	if flags, ok := loadModes.held[binary]; ok {
-		return flags
+	if text, ok := helps.held[binary]; ok {
+		return text
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
@@ -342,15 +342,51 @@ func directIO(binary string) []string {
 	cmd.Env = proc.Environ(llamacpppackages.Environment(filepath.Dir(binary), proc.Machine()))
 	proc.HideWindow(cmd)
 	out, _ := cmd.CombinedOutput()
-	var flags []string
-	switch {
-	case bytes.Contains(out, []byte("--load-mode")):
-		flags = []string{"--load-mode", "dio"}
-	case bytes.Contains(out, []byte("--direct-io")):
-		flags = []string{"-dio"}
+	helps.held[binary] = string(out)
+	return string(out)
+}
+
+// directIO returns the flags that make the engine read models straight from the disk where its build accepts them.
+func directIO(binary string) []string {
+	switch help := helpOf(binary); {
+	case strings.Contains(help, "--load-mode"):
+		return []string{"--load-mode", "dio"}
+	case strings.Contains(help, "--direct-io"):
+		return []string{"-dio"}
 	}
-	loadModes.held[binary] = flags
-	return flags
+	return nil
+}
+
+// specType matches a speculative decoding type in the help of --spec-type.
+var specType = regexp.MustCompile(`(?:^|[^-\w])(draft-[a-z0-9]+)`)
+
+// specs returns the speculative decoding types the engine in use lists for --spec-type, such as draft-mtp. It is empty when no engine is
+// installed or its build lists none.
+func (e *Engine) specs() map[string]bool {
+	_, binary := e.serving()
+	if binary == "" {
+		return nil
+	}
+	help := helpOf(binary)
+	at := strings.Index(help, "--spec-type")
+	if at < 0 {
+		return nil
+	}
+	section := help[at+len("--spec-type"):]
+	if end := strings.Index(section, "\n-"); end >= 0 {
+		section = section[:end]
+	}
+	out := map[string]bool{}
+	for _, m := range specType.FindAllStringSubmatch(section, -1) {
+		out[m[1]] = true
+	}
+	return out
+}
+
+// lazyReads reports whether the engine in use reads tensors on demand, as its help lists --lazy-mode.
+func (e *Engine) lazyReads() bool {
+	_, binary := e.serving()
+	return binary != "" && strings.Contains(helpOf(binary), "--lazy-mode")
 }
 
 // Starts the server on the engine, detached from icebath so it outlives this process for the other icebaths, its output in its log, its

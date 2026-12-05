@@ -33,7 +33,7 @@ func (r registrant) Tools() []tools.Def {
 		Name:    roster.Tool,
 		Toolset: toolset,
 		Title:   "Message a bot",
-		About:   "Send a message to another bot, which answers it in a while",
+		About:   "Message another bot and receive its reply here later",
 		Group:   "Bots",
 		Icon:    tools.IconAgent,
 		Subject: "target",

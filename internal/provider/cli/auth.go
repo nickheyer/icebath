@@ -33,7 +33,7 @@ import (
 )
 
 // Names auth commands take for a kind besides those its spec lists
-var aliases = map[string]string{"or": "openrouter", "open-router": "openrouter", "grok-oauth": "xai-oauth", "x-ai-oauth": "xai-oauth", "xai-grok-oauth": "xai-oauth"}
+var aliases = map[string]string{"or": "openrouter", "open-router": "openrouter", "x-ai-oauth": "xai-oauth"}
 
 // Kinds that sign in with OAuth through a sibling kind, which stores the account
 var siblings = map[string]string{"xai": "xai-oauth", "minimax": "minimax-oauth", "minimax-cn": "minimax-oauth", "openai-api": "openai-codex"}

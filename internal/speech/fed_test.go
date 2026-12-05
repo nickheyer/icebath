@@ -41,7 +41,7 @@ func TestFedHearsPartialAndFinalWords(t *testing.T) {
 		return Hearing{Words: []Words{{Text: "hello world.", Final: true}, {Text: "and"}}, Ended: true}, nil
 	}}
 	partials := make(chan string, 16)
-	fed := Feeding(context.Background(), "scribe", func(text string) { partials <- text }, own.feed, nil)
+	fed := Feeding(context.Background(), "listener", func(text string) { partials <- text }, own.feed, nil)
 	var live Live = fed
 	endpointed, ok := live.(Endpointed)
 	if !ok {
@@ -64,7 +64,7 @@ func TestFedHearsPartialAndFinalWords(t *testing.T) {
 		t.Fatal("the recognizer heard the speaker stop and nothing says so")
 	}
 	final := fed.Finish(2)
-	if !final.Success || final.Text != "hello world. and" || final.Provider != "scribe" || final.NoSpeech {
+	if !final.Success || final.Text != "hello world. and" || final.Provider != "listener" || final.NoSpeech {
 		t.Fatalf("final %+v", final)
 	}
 	if how, _ := fed.How(); how != ListenHeard {
@@ -88,7 +88,7 @@ func TestFedHearsSilence(t *testing.T) {
 		}
 		return Hearing{}, nil
 	}}
-	fed := Feeding(context.Background(), "scribe", nil, own.feed, nil)
+	fed := Feeding(context.Background(), "listener", nil, own.feed, nil)
 	fed.Push(make([]byte, 3200))
 	final := fed.Finish(2)
 	if !final.Success || !final.NoSpeech || final.Text != "" {
@@ -101,7 +101,7 @@ func TestFedCancelLetsGo(t *testing.T) {
 	var abandoned sync.WaitGroup
 	abandoned.Add(1)
 	partials := make(chan string, 4)
-	fed := Feeding(context.Background(), "scribe", func(text string) { partials <- text }, func(ctx context.Context, _ []byte, _ bool) (Hearing, error) {
+	fed := Feeding(context.Background(), "listener", func(text string) { partials <- text }, func(ctx context.Context, _ []byte, _ bool) (Hearing, error) {
 		close(held)
 		<-ctx.Done()
 		// An answer that comes after the user stopped is heard by nobody
@@ -126,8 +126,8 @@ func TestFedCancelLetsGo(t *testing.T) {
 }
 
 func TestFedFailsAndTimesOut(t *testing.T) {
-	broke := errors.New("The extension scribe stopped while its recognizer Scribe listened, so the recording is transcribed whole.")
-	fails := Feeding(context.Background(), "scribe", nil, func(context.Context, []byte, bool) (Hearing, error) { return Hearing{}, broke }, nil)
+	broke := errors.New("The extension listener stopped while its recognizer Listener listened, so the recording is transcribed whole.")
+	fails := Feeding(context.Background(), "listener", nil, func(context.Context, []byte, bool) (Hearing, error) { return Hearing{}, broke }, nil)
 	fails.Push([]byte{1})
 	if final := fails.Finish(2); final.Success || final.Error != broke.Error() {
 		t.Fatalf("a failed recognizer finished as %+v", final)
@@ -136,7 +136,7 @@ func TestFedFailsAndTimesOut(t *testing.T) {
 		t.Fatalf("ended as %s", how)
 	}
 	abandoned := make(chan struct{})
-	slow := Feeding(context.Background(), "scribe", nil, func(context.Context, []byte, bool) (Hearing, error) { return Hearing{}, nil },
+	slow := Feeding(context.Background(), "listener", nil, func(context.Context, []byte, bool) (Hearing, error) { return Hearing{}, nil },
 		func() { close(abandoned) })
 	if final := slow.Finish(0.2); final.Success || final.Error != "live transcription timed out" {
 		t.Fatalf("a recognizer that never finished came back as %+v", final)

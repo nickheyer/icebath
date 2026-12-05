@@ -17,7 +17,7 @@ func (specs) Specs() []provider.Spec {
 		Name:               aigatewayconfig.Name,
 		Shape:              shape,
 		Carriers:           []string{"reasoning_content", "reasoning", "reasoning_details"},
-		Native:             provider.Vendored,
+		DefaultReasoning:   defaultReasoning,
 		DisplayName:        aigatewayconfig.Title,
 		Description:        "Many companies' models behind one API key",
 		BaseURL:            base,
@@ -27,17 +27,9 @@ func (specs) Specs() []provider.Spec {
 		Auth:               provider.AuthAPIKey,
 		KeyEnv:             []string{aigatewayconfig.APIKeyEnv},
 		Aliases:            []string{"vercel", "vercel-ai-gateway", "ai_gateway", "aigateway"},
-		DefaultModel:       aigatewayconfig.DefaultModel,
 		Headers:            map[string]string{"HTTP-Referer": "https://github.com/nickheyer/icebath", "X-Title": "Icebath Agent"},
 		Aggregator:         true,
 		VisionToolMessages: true,
 		ModelsDevID:        "vercel",
-		DefaultAuxModel:    "google/gemini-3-flash",
-		StaticModels: []string{
-			"moonshotai/kimi-k2.6", "alibaba/qwen3.6-plus", "zai/glm-5.1", "minimax/minimax-m2.7", "anthropic/claude-sonnet-4.6",
-			"anthropic/claude-opus-4.7", "anthropic/claude-opus-4.6", "anthropic/claude-haiku-4.5",
-			"openai/gpt-5.4", "openai/gpt-5.4-mini", "openai/gpt-5.3-codex", "google/gemini-3.1-pro-preview",
-			"google/gemini-3-flash", "google/gemini-3.1-flash-lite-preview", "xai/grok-4.20-reasoning",
-		},
 	}}
 }

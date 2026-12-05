@@ -317,7 +317,7 @@ func (p *page) detail(r row) []string {
 	case r.source != nil:
 		return p.storeAbout(r.source)
 	case r.order:
-		return []string{"The order the stores are asked in. The first store to give a variable wins it."}
+		return []string{"Choose which store to check first when several stores supply the same variable."}
 	case r.setting != nil:
 		return p.options.Detail(r.setting)
 	}

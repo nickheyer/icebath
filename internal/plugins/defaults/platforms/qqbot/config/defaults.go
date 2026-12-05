@@ -14,7 +14,7 @@ var Shape = access.Shape{Env: "QQ", Groups: true, Mentions: true, ID: "a QQ open
 func Register(cfg *config.Config) {
 	settings := []config.Setting{
 		{Key: AppID, Title: "App ID", About: "QQ bot app ID.",
-			Help: "Leave the ID and secret empty to create a bot. icebath provides a page with a code to scan in QQ.", Default: "",
+			Help: "To create a bot, leave the ID and secret empty, then scan the code with QQ.", Default: "",
 			Empty: true, Env: []string{"QQ_APP_ID"}},
 		{Key: ClientSecret, Title: "Client secret", About: "Bot app secret.", Default: "", Secret: true, Empty: true,
 			Env: []string{"QQ_CLIENT_SECRET"}},

@@ -14,10 +14,13 @@ import (
 	"github.com/rs/zerolog/log"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/models"
 	"github.com/nickheyer/icebath/v2/internal/packages"
 	filesconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/files/config"
 	"github.com/nickheyer/icebath/v2/internal/profile"
+	"github.com/nickheyer/icebath/v2/internal/provider"
 	"github.com/nickheyer/icebath/v2/internal/skills"
+	"github.com/nickheyer/icebath/v2/internal/speech/listing"
 	"github.com/nickheyer/icebath/v2/internal/terminal"
 	"github.com/nickheyer/icebath/v2/internal/tools"
 	toolsconfig "github.com/nickheyer/icebath/v2/internal/tools/config"
@@ -46,36 +49,39 @@ type registrant struct {
 	documents *document.Reader
 	memory    *memory
 	walks     *walks
-	// What each environment told of its commands, by the key it is kept under
+	// commands has each environment's command facts, by the environment's key
 	mu       sync.Mutex
 	commands map[string]*commands
-	// Registry the tools are in, whose checkers, the language servers among them, check the writes
+	// checkers is the tools' registry. Its checkers, including the language servers, check the writes
 	checkers *tools.Registry
-	// Package manager, whose ripgrep search_files prefers and whose Node the JavaScript and TypeScript checks run on
+	// packages is the package manager. search_files prefers its ripgrep, and the JavaScript and TypeScript checks run on its Node
 	packages *packages.Packages
+	// models reaches the session's main model facts, which the patch tool's description follows
+	models *models.Registry
 }
 
+// Register registers the file tools. models reaches the facts that the patch tool's description reads for the session's main model.
 func Register(registry *tools.Registry, profiles *profile.Registry, host *terminal.Terminal, backends *web.Registry, sources *skills.Registry,
-	pm *packages.Packages) {
+	pm *packages.Packages, models *models.Registry) {
 	r := &registrant{terminal: host, web: backends, skills: sources, documents: document.New(), memory: newMemory(), walks: newWalks(),
-		commands: map[string]*commands{}, packages: pm, checkers: registry}
+		commands: map[string]*commands{}, packages: pm, checkers: registry, models: models}
 	registry.Register(r)
 	profiles.Register(r)
 }
 
-// Forgets the sessions of a deleted profile
+// Delete forgets a deleted profile's sessions.
 func (r *registrant) Delete(named string) error {
 	r.memory.drop(named)
 	return nil
 }
 
-// Forgets what the sessions of a profile read before its folder moves to a new name, the paths under it read no longer where they were
+// Stop forgets a profile's session reads before its folder is renamed, because the paths it read are no longer valid.
 func (r *registrant) Stop(named string) error {
 	r.memory.drop(named)
 	return nil
 }
 
-// Paths the session read through the file tools, its own writes counted as reads of what they wrote
+// KnownReads returns the paths that the session read through the file tools, with its own writes counted as reads.
 func (r *registrant) KnownReads(cfg *config.Config, session string) []string {
 	return r.memory.knownReads(cfg, session)
 }
@@ -98,8 +104,8 @@ func (r *registrant) Dispatched(call *tools.Call) {
 	}
 }
 
-// The session's context was compacted: reads it made before are no longer in the model's context, so none of them is answered with the
-// unchanged stub again. What the compaction of a session calls
+// Compacted is called when the session's context was compacted. Its earlier reads are no longer in the model's context, so the unchanged
+// stub does not answer them again.
 func (r *registrant) Compacted(cfg *config.Config, session string) {
 	r.memory.mu.Lock()
 	t := r.memory.sessions[sessionKey(cfg, session)]
@@ -109,7 +115,8 @@ func (r *registrant) Compacted(cfg *config.Config, session string) {
 	}
 }
 
-// Files changed under the session from outside it, such as a checkpoint put back: what it read of them is no longer what they hold
+// Outdated is called when files changed under the session from outside it, such as a restored checkpoint. The session's earlier reads
+// for those files are stale.
 func (r *registrant) Outdated(cfg *config.Config, session, folder string, paths []string) {
 	r.memory.mu.Lock()
 	t := r.memory.sessions[sessionKey(cfg, session)]
@@ -119,10 +126,10 @@ func (r *registrant) Outdated(cfg *config.Config, session, folder string, paths 
 	}
 }
 
-// Whether a file tool can run: the profile's terminal backend can
+// available reports whether a file tool can run, which needs a working terminal backend for the profile.
 func (r *registrant) available(env *tools.Env) bool { return r.terminal.CheckFor(env) == nil }
 
-// What a file tool lacks to run: the reason the profile's terminal backend can't run
+// lacks returns the reason that the profile's terminal backend can't run a file tool.
 func (r *registrant) lacks(env *tools.Env) string {
 	if err := r.terminal.CheckFor(env); err != nil {
 		return err.Error()
@@ -136,7 +143,7 @@ func (r *registrant) Tools() []tools.Def {
 			Handler: r.read, Check: r.available, Lacks: r.lacks, MaxResultChars: 100_000, Effect: tools.ReadOnly, Paths: paths(false), Search: tools.Listed},
 		{Name: WriteFile, Toolset: toolset, Title: "Write", About: "Create a file, or replace everything in one", Group: group, Icon: tools.IconWrite, Subject: "path", Risks: []string{sshConfigRisk}, Schema: writeSchema,
 			Handler: r.write, Check: r.available, Lacks: r.lacks, MaxResultChars: 100_000, Effect: tools.Mutates, Paths: paths(true), Search: tools.Listed},
-		{Name: Patch, Toolset: toolset, Title: "Edit", About: "Change part of one or more files", Group: group, Icon: tools.IconEdit, Subject: "path", Risks: []string{sshConfigRisk}, Schema: patchSchema(false),
+		{Name: Patch, Toolset: toolset, Title: "Edit", About: "Change part of one or more files", Group: group, Icon: tools.IconEdit, Subject: "path", Risks: []string{sshConfigRisk}, Schema: patchSchema(""),
 			Dynamic: r.patchSchema, Handler: r.patch, Check: r.available, Lacks: r.lacks, MaxResultChars: 100_000, Effect: tools.Mutates, Paths: paths(true),
 			Search: tools.Listed},
 		{Name: SearchFiles, Toolset: toolset, Title: "Search", About: "Search inside files, or find files by their name", Group: group, Icon: tools.IconSearch, Subject: "pattern", Schema: searchSchema, Handler: r.search,
@@ -144,8 +151,8 @@ func (r *registrant) Tools() []tools.Def {
 	}
 }
 
-// Paths a call reads or writes, which calls of the same reply touching them wait on: the path asked for, the folder a search starts in,
-// every file a V4A patch names. None for a call that names none, which then runs alone
+// paths returns the paths that a call reads or writes, so calls in the same reply that touch them wait: the requested path, a search's
+// starting folder, every file in a V4A patch. A call without paths gets nil and runs alone.
 func paths(writes bool) func(env *tools.Env, args map[string]any) ([]string, bool) {
 	return func(_ *tools.Env, args map[string]any) ([]string, bool) {
 		if mode, _ := args["mode"].(string); mode == "patch" {
@@ -166,7 +173,7 @@ func paths(writes bool) func(env *tools.Env, args map[string]any) ([]string, boo
 	}
 }
 
-// read_file as the session's settings describe it, scanned PDFs said to be read when hosted or local OCR can read them
+// readSchema returns read_file's schema from the session's settings. It lists scanned PDFs when hosted or local OCR can read them.
 func (r *registrant) readSchema(env *tools.Env) map[string]any {
 	budget, lines, pdfs := filesconfig.ReadChars, readLimit, "PDF (text layer)"
 	if env != nil {
@@ -200,37 +207,80 @@ var writeSchema = tools.Schema("Write content to a file, completely replacing ex
 	"content": tools.Property("string", "Complete content to write to the file"),
 })
 
-// Families of the OpenAI models trained on the V4A patch format, by provider and by model name
-var (
-	openAIProviders = strs.Set("openai", "openai-chat", "openai-codex", "azure-openai", "codex")
-	openAIModels    = []string{"gpt-", "gpt.", "chatgpt", "codex", "o1", "o3", "o4", "o5"}
+// patchSchema returns the patch tool's schema for the session, with the guidance from its main model's facts.
+func (r *registrant) patchSchema(env *tools.Env) map[string]any {
+	if env == nil {
+		return patchSchema("")
+	}
+	if env.Keep != nil {
+		return patchSchema(env.Keep("patch.guidance", func() string { return r.patchGuidance(env) }))
+	}
+	return patchSchema(r.patchGuidance(env))
+}
+
+// patchGuidance returns the patch tool's added sentence for the session's main model. It is empty when no fact gives a sentence. When
+// the model's V4A patches failed to parse more often than they applied on this profile, the sentence prefers replace mode. When the
+// provider's listing states an apply-patch tool type for the model, the sentence says that patch mode is its trained edit format.
+func (r *registrant) patchGuidance(env *tools.Env) string {
+	main := env.Main()
+	if main.Model == "" {
+		return ""
+	}
+	if record := patchRecords.Get(env.Config, patchKey(main)); record.Failed >= patchFailures && record.Failed > record.Applied {
+		return fmt.Sprintf("Patch mode failed to parse for this model %s, so prefer replace mode.", strs.Count(record.Failed, "time"))
+	}
+	host := r.models.Host()
+	if host == nil {
+		return ""
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), factsWait)
+	defer cancel()
+	if kind, _ := host.Facts(ctx, env.Config, main).Extra[applyPatchKind].(string); strings.TrimSpace(kind) != "" {
+		return "Patch mode is this model's trained edit format, so prefer it for changes in several places or files."
+	}
+	return ""
+}
+
+const (
+	// applyPatchKind is the listing field that states a model's trained apply-patch tool type.
+	applyPatchKind = "apply_patch_tool_type"
+	// patchFailures is how many failed V4A parses a model needs before the patch tool steers it to replace mode.
+	patchFailures = 3
+	// factsWait is how long the patch tool's description waits for the main model's facts.
+	factsWait = 3 * time.Second
 )
 
-// Whether the session's main model is of the OpenAI family that handles V4A patches best
-func openAIFamily(env *tools.Env) bool {
+// patchRecord counts a model's V4A patches on a profile: those that applied, and those that failed to parse.
+type patchRecord struct {
+	Applied int `json:"applied,omitempty"`
+	Failed  int `json:"failed,omitempty"`
+}
+
+// patchRecords saves each model's V4A patch outcomes in the profile's cache folder.
+var patchRecords = listing.Learned[patchRecord]{File: "patch_outcomes.json"}
+
+// patchKey returns the storage key for a route model's patch outcomes.
+func patchKey(route provider.Route) string {
+	return listing.Key(route.Provider, route.Model, route.BaseURL)
+}
+
+// recordPatch saves the session's main model's V4A patch outcome: applied, or failed to parse.
+func recordPatch(env *tools.Env, applied bool) {
 	main := env.Main()
-	if openAIProviders[strings.ToLower(strings.TrimSpace(main.Provider))] || openAIProviders[strings.ToLower(strings.TrimSpace(main.Spec))] {
-		return true
+	if main.Model == "" {
+		return
 	}
-	model := strings.ToLower(strings.TrimSpace(main.Model))
-	slug := model
-	if _, rest, ok := strings.Cut(model, "/"); ok {
-		slug = rest
-	}
-	for _, prefix := range openAIModels {
-		if strings.HasPrefix(slug, prefix) {
-			return true
+	patchRecords.Update(env.Config, patchKey(main), func(record *patchRecord) {
+		if applied {
+			record.Applied++
+		} else {
+			record.Failed++
 		}
-	}
-	return strings.Contains(model, "openai/")
+	})
 }
 
-// patch with the V4A mode for an OpenAI family main model, replace alone otherwise
-func (r *registrant) patchSchema(env *tools.Env) map[string]any {
-	return patchSchema(openAIFamily(env))
-}
-
-func patchSchema(v4a bool) map[string]any {
+// patchSchema returns the patch tool's schema with both modes, and the guidance sentence when there is one.
+func patchSchema(guidance string) map[string]any {
 	properties := map[string]any{
 		"path":       tools.Property("string", "File path to edit."),
 		"old_string": tools.Property("string", "Exact text to find and replace. Must be unique in the file unless replace_all=true. Include surrounding context lines to ensure uniqueness."),
@@ -240,20 +290,20 @@ func patchSchema(v4a bool) map[string]any {
 	}
 	lead := "Targeted find-and-replace edits in files. Use this instead of sed/awk in terminal. Uses fuzzy matching (9 strategies) so minor " +
 		"whitespace/indentation differences won't break it. Returns a unified diff. Auto-runs syntax checks after editing."
-	if !v4a {
-		return tools.Schema(lead+" Finds a unique string and replaces it.", []string{"path", "old_string", "new_string"}, properties)
-	}
 	all := maps.Clone(properties)
 	all["mode"] = map[string]any{"type": "string", "enum": []string{"replace", "patch"}, "default": "replace",
 		"description": "Edit mode. 'replace' (default): requires path + old_string + new_string. 'patch': requires patch content only."}
 	all["patch"] = tools.Property("string", "REQUIRED when mode='patch'. V4A format patch content. Format:\n*** Begin Patch\n*** Update File: "+
 		"path/to/file\n@@ context hint @@\n context line\n-removed line\n+added line\n*** End Patch")
-	return tools.Schema(lead+"\n\nREPLACE MODE (mode='replace', default): find a unique string and replace it. REQUIRED PARAMETERS: mode, path, "+
-		"old_string, new_string.\nPATCH MODE (mode='patch'): apply V4A multi-file patches for bulk changes. REQUIRED PARAMETERS: mode, patch.",
-		[]string{"mode"}, all)
+	description := lead + "\n\nREPLACE MODE (mode='replace', default): find a unique string and replace it. REQUIRED PARAMETERS: mode, path, " +
+		"old_string, new_string.\nPATCH MODE (mode='patch'): apply V4A multi-file patches for bulk changes. REQUIRED PARAMETERS: mode, patch."
+	if guidance != "" {
+		description += "\n" + guidance
+	}
+	return tools.Schema(description, []string{"mode"}, all)
 }
 
-// Note of the search description on a macOS machine, whose broad searches skip the folders guarded by privacy prompts
+// macNote returns the search description's macOS note. On macOS, broad searches skip the folders that privacy prompts guard.
 func macNote() string {
 	if runtime.GOOS != "darwin" {
 		return ""
@@ -283,7 +333,7 @@ var searchSchema = tools.Schema("Search file contents or find files by name. Use
 	"context": map[string]any{"type": "integer", "default": 0, "description": "Number of context lines before and after each match (grep mode only)"},
 })
 
-// What each environment told of its commands, made again when the environment under the key is a new one
+// cacheFor returns the environment's command facts, recreated when the key has a new environment.
 func (r *registrant) cacheFor(lease *terminal.Lease) *commands {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -295,8 +345,8 @@ func (r *registrant) cacheFor(lease *terminal.Lease) *commands {
 	return c
 }
 
-// Runs the operations of one call in the session's terminal environment, made when there is none and held until they end. What the
-// file tools remember of sessions whose environment is gone is forgotten first, as it goes when an environment is cleaned up
+// with runs one call's operations in the session's terminal environment, created when missing and held until they end. First, the file
+// tools forget their records for sessions with a removed environment, the same way an environment cleanup does.
 func (r *registrant) with(ctx context.Context, call *tools.Call, work func(o *ops) string) string {
 	cfg := call.Env.Config
 	r.memory.sweep(r.terminal.Kept)
@@ -440,7 +490,7 @@ func (r *registrant) search(ctx context.Context, call *tools.Call) string {
 	return r.with(ctx, call, func(o *ops) string { return o.searchTool(c) })
 }
 
-// Whether a language server takes files of the extension
+// serverHandles reports whether a language server accepts files with the extension.
 func (o *ops) serverHandles(extension string) bool {
 	return extension != "" && o.host && o.r.checkers.Handles(o.cfg, extension)
 }
@@ -462,7 +512,7 @@ func (o *ops) diagnostics(path string, before, after *string, started time.Time)
 	return o.r.checkers.Check(o.ctx, o.cfg, o.full(path), before, after, owner, started)
 }
 
-// The group of the file tools, whose options are the files section
+// Groups returns the file tools' group, with the files section as its options.
 func (r *registrant) Groups() []tools.Group {
 	return []tools.Group{{Title: group, Sections: []string{filesconfig.Key}, Order: 10}}
 }

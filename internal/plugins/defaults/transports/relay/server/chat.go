@@ -132,7 +132,7 @@ func (c chat) read(raw []byte) (*provider.Request, string, bool, error) {
 		return nil, "", false, invalid("The request has no messages. Send them as a list under messages.")
 	}
 	request := &provider.Request{MaxTokens: cmp.Or(body.MaxCompletion, body.MaxTokens), Temperature: body.Temperature,
-		Reasoning: provider.Reasoning{Effort: strings.ToLower(strings.TrimSpace(body.Effort))}}
+		Reasoning: provider.ReasoningRequest{Effort: strings.ToLower(strings.TrimSpace(body.Effort))}}
 	for _, tool := range body.Tools {
 		if kind, _ := tool["type"].(string); kind == "function" {
 			request.Tools = append(request.Tools, tool)

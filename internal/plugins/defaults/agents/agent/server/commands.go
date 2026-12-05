@@ -355,7 +355,7 @@ func (a *Agent) ModelNow(ctx context.Context, id string) (string, error) {
 	default:
 		fmt.Fprintf(&out, "This session uses `%s` · %s.", a.shownRoute(r, instance, route), a.providerTitle(a.settings(r), route.Provider))
 	}
-	out.WriteString(a.modelInfo(a.settings(r), route))
+	out.WriteString(a.modelInfo(ctx, a.settings(r), route))
 	if ids := a.models.Host().Catalog(ctx, a.settings(r), route, false).IDs; len(ids) > 0 {
 		out.WriteString("\n\n**Models you can pick**\n\n")
 		for _, id := range ids {

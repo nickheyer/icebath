@@ -6,7 +6,8 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/provider"
 )
 
-// The cases of alpha's reasoning_config_test.go, on the rule of the per-model efforts, and the loose match beyond them
+// The rule of the per-model efforts, and how an override's key names a model: its id, the id in another case, and the name after the
+// last slash on either side
 func TestPerModelEfforts(t *testing.T) {
 	for _, value := range []any{"", "   ", "\t", "\n", "bogus", "very-high", "0", "off", "true", "default", nil, true, "thinking",
 		map[string]any{"enabled": true}, map[string]any{"effort": 0}} {
@@ -33,28 +34,24 @@ func TestPerModelEfforts(t *testing.T) {
 		order     []string
 		want      string
 	}{
-		{"claude-opus-4.5", map[string]any{"claude-opus-4.5": "xhigh"}, nil, "xhigh"},
-		{"", map[string]any{"gpt-5": "low"}, nil, ""},
-		{"claude-opus-4.5", map[string]any{"claude-opus-4.5": "high", "claude-opus-4-5": "xhigh"}, nil, "high"},
-		{"qwen3.6:27b-q4_k_m", map[string]any{"ollama-local/qwen3.6:27b-q4_k_m": "low"}, nil, "low"},
-		{"llama3.2:3b", map[string]any{"ollama-local/qwen3.6:27b-q4_k_m": "low"}, nil, ""},
-		{"qwen3.6:27b", map[string]any{"qwen3.6:27b": "medium", "ollama-local/qwen3.6:27b": "low"}, nil, "medium"},
-		{"x-4.5", map[string]any{"x.4.5": "low"}, nil, "low"},
-		{"openrouter/anthropic/x-4", map[string]any{"anthropic/x-4": "max"}, nil, "max"},
-		{"qwen3", map[string]any{"b-relay/qwen3": "low", "a-relay/qwen3": "high"}, []string{"b-relay/qwen3", "a-relay/qwen3"}, "low"},
-		{"qwen3", map[string]any{"b-relay/qwen3": "bogus", "a-relay/qwen3": "high"}, []string{"b-relay/qwen3", "a-relay/qwen3"}, "high"},
-		{"gpt-5", map[string]any{"gpt-5": "turbo-max"}, nil, ""},
-		{"my-relay/lumo-max", map[string]any{"lumo-max": map[string]any{"enabled": true, "effort": "fast"}}, nil, "fast"},
-		{"claude-opus-4-5", map[string]any{"anthropic/claude-opus-4.5": "xhigh"}, nil, "xhigh"},
-		{"openai/gpt-5", map[string]any{"gpt-5": "low"}, nil, "low"},
-		{"claude-opus-4.5", map[string]any{"claude-opus-4.5": "xhigh", "gemini-flash": "medium"}, nil, "xhigh"},
-		{"gemini-flash", map[string]any{"claude-opus-4.5": "xhigh", "gemini-flash": "medium"}, nil, "medium"},
-		{"gpt-5", map[string]any{"claude-opus-4.5": "xhigh"}, nil, ""},
-		// Beyond alpha: case, and a date stamp after the id
-		{"Claude-Opus-4.5", map[string]any{"claude-opus-4-5": "low"}, nil, "low"},
-		{"claude-opus-4-5-20251101", map[string]any{"anthropic/claude-opus-4.5": "max"}, nil, "max"},
-		{"gpt-5", map[string]any{"GPT-5@2025-08-07": "minimal"}, nil, "minimal"},
-		{"claude-opus-4.5", map[string]any{"CLAUDE-OPUS-4.5": "high", "claude-opus-4-5": "xhigh"}, nil, "xhigh"},
+		{"model-a", map[string]any{"model-a": "xhigh"}, nil, "xhigh"},
+		{"", map[string]any{"model-a": "low"}, nil, ""},
+		{"model-a", map[string]any{"model-a": "high", "MODEL-A": "xhigh"}, nil, "high"},
+		{"Model-A", map[string]any{"model-a": "low"}, nil, "low"},
+		{"vendor/model-b", map[string]any{"model-b": "max"}, nil, "max"},
+		{"model-b", map[string]any{"router/vendor/model-b": "max"}, nil, "max"},
+		{"model-a:large", map[string]any{"local/model-a:large": "low"}, nil, "low"},
+		{"model-a:small", map[string]any{"local/model-a:large": "low"}, nil, ""},
+		{"model-b", map[string]any{"b-relay/model-b": "low", "a-relay/model-b": "high"}, []string{"b-relay/model-b", "a-relay/model-b"}, "low"},
+		{"model-b", map[string]any{"b-relay/model-b": "bogus", "a-relay/model-b": "high"}, []string{"b-relay/model-b", "a-relay/model-b"}, "high"},
+		{"model-a", map[string]any{"model-a": "turbo-max"}, nil, ""},
+		{"relay/model-c", map[string]any{"model-c": map[string]any{"enabled": true, "effort": "fast"}}, nil, "fast"},
+		{"model-a", map[string]any{"model-c": "xhigh"}, nil, ""},
+		{"model-a", map[string]any{"model-a": "xhigh", "model-c": "medium"}, nil, "xhigh"},
+		{"model-c", map[string]any{"model-a": "xhigh", "model-c": "medium"}, nil, "medium"},
+		// An id is matched as it is written: a date after it or a dot for a dash makes another id
+		{"model-a-20250101", map[string]any{"model-a": "low"}, nil, ""},
+		{"model-1.5", map[string]any{"model-1-5": "low"}, nil, ""},
 	}
 	for _, c := range cases {
 		effort, ok := provider.Overridden(c.model, c.overrides, c.order)

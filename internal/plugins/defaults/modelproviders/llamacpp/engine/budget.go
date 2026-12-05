@@ -118,7 +118,7 @@ func (e *Engine) Budget(planning bool) Budget {
 			if gpu := e.firstGPU(); gpu.Shared || runtime.GOOS == "darwin" {
 				return e.sharedBudget(memory.Total, memory.Available, planning, d.Description)
 			}
-			return Budget{Usable: max(0, usable-e.margin(d.Memory)), Device: d.Memory, RAM: ram, GPU: d.Description, Lazy: true}
+			return Budget{Usable: max(0, usable-e.margin(d.Memory)), Device: d.Memory, RAM: ram, GPU: d.Description, Lazy: e.lazyReads()}
 		}
 	}
 	gpu := e.firstGPU()
@@ -132,7 +132,7 @@ func (e *Engine) Budget(planning bool) Budget {
 	if planning {
 		usable, ram = gpu.Memory, memory.Total
 	}
-	return Budget{Usable: max(0, usable-e.margin(gpu.Memory)), Device: gpu.Memory, RAM: ram, GPU: gpu.Title(), Lazy: true}
+	return Budget{Usable: max(0, usable-e.margin(gpu.Memory)), Device: gpu.Memory, RAM: ram, GPU: gpu.Title(), Lazy: e.lazyReads()}
 }
 
 // Budget of models held in the computer's own memory, as on Apple silicon, integrated graphics or no graphics at all: what it may use less
@@ -146,7 +146,7 @@ func (e *Engine) sharedBudget(total, available int64, planning bool, gpu string)
 	if reserve := int64(e.config.GetInt(llamacppconfig.Reserve)); reserve > 0 {
 		usable = max(0, base-reserve)
 	}
-	b := Budget{Usable: usable, Device: total, Shared: true, GPU: gpu, Lazy: gpu != ""}
+	b := Budget{Usable: usable, Device: total, Shared: true, GPU: gpu, Lazy: gpu != "" && e.lazyReads()}
 	if room, ok := commitRoom(); ok && !planning {
 		b.Commit = &room
 		b.Usable = min(b.Usable, int64(float64(room)*(1-sharedHeadroom)))

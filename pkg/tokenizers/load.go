@@ -19,13 +19,13 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/tokenizers/tiktoken"
 )
 
-// Reads the files of one tokenizer snapshot
+// Source reads one tokenizer snapshot's files.
 type Source interface {
 	Has(name string) bool
 	Read(name string) ([]byte, error)
 }
 
-// A snapshot folder on disk
+// Dir is a snapshot folder on disk.
 type Dir string
 
 func (d Dir) Has(name string) bool {
@@ -37,33 +37,52 @@ func (d Dir) Read(name string) ([]byte, error) {
 	return os.ReadFile(filepath.Join(string(d), filepath.FromSlash(name)))
 }
 
-// The tokenizer files Load reads, in the order it looks for them
+// Formats lists the tokenizer files Load reads, in the order it looks for them.
 const Formats = "tokenizer.json, tekken.json, tiktoken.model, a SentencePiece model (tokenizer.model, spiece.model, sentencepiece.bpe.model, " +
 	"spm.model or sentencepiece.model), vocab.json with merges.txt, or vocab.txt"
 
-// Files a snapshot's tokenizer is read from, any of which may be absent: what Load reads, and what a download of a snapshot fetches
+// Files lists the snapshot files that Load reads, any of which may be absent. A snapshot download fetches them and the Python tokenizer
+// module that Wanted accepts.
 var Files = []string{"tokenizer.json", "tekken.json", "tiktoken.model", "tokenizer.model", "spiece.model", "sentencepiece.bpe.model",
 	"spm.model", "sentencepiece.model", "vocab.json", "merges.txt", "vocab.txt", "tokenizer_config.json", "special_tokens_map.json",
-	"added_tokens.json", "config.json", "chat_template.jinja", "chat_template.json"}
+	"added_tokens.json", "chat_template.jinja", "chat_template.json"}
 
 var sentencePieceFiles = []string{"tokenizer.model", "spiece.model", "sentencepiece.bpe.model", "spm.model", "sentencepiece.model"}
 
+// Wanted reports whether a repository's file belongs to its tokenizer snapshot: one of Files, or a Python tokenizer module at the
+// repository's top level, which states how text is cut before a tiktoken rank file's merges.
+func Wanted(name string) bool {
+	if slices.Contains(Files, name) {
+		return true
+	}
+	return !strings.ContainsAny(name, `/\`) && strings.HasPrefix(name, "tokenization") && strings.HasSuffix(name, ".py")
+}
+
+// Readable reports whether a set of file names has a tokenizer file that Load reads.
+func Readable(names []string) bool {
+	has := func(name string) bool { return slices.Contains(names, name) }
+	for _, name := range append([]string{"tokenizer.json", "tekken.json", "tiktoken.model", "vocab.txt"}, sentencePieceFiles...) {
+		if has(name) {
+			return true
+		}
+	}
+	return has("vocab.json") && has("merges.txt")
+}
+
 var roles = []string{"bos", "eos", "unk", "sep", "pad", "cls", "mask"}
 
-// A snapshot's tokenizer with what its settings say beside it
+// Snapshot is a snapshot's tokenizer with its settings' chat templates and framing switches.
 type Snapshot struct {
 	Tokenizer Tokenizer
-	// Chat templates by name, "default" the one a conversation is rendered with when none is named
+	// Templates maps a chat template's name to its source. The one under default renders a conversation when none is named.
 	Templates map[string]string
-	// The tokenizer class the settings name, without its Fast
-	Class string
-	// The settings ask for a start token before a sequence, and an end token after it
+	// AddBOS and AddEOS report that the settings ask for a start token before a sequence, and an end token after it.
 	AddBOS, AddEOS bool
 }
 
-// The facts of tokenizer_config.json, special_tokens_map.json, added_tokens.json and config.json the loaders read
+// The loaders' facts from tokenizer_config.json, special_tokens_map.json and added_tokens.json. Every switch is the settings' stated
+// value, and a pointer is nil when the settings do not state it.
 type settings struct {
-	class        string
 	role         map[string]string
 	unset        map[string]bool
 	extra        []string
@@ -72,13 +91,15 @@ type settings struct {
 	addEOS       *bool
 	prefixSpace  bool
 	extraIDs     int
-	offset       int
 	lowerCase    *bool
-	keepAccents  bool
-	removeSpace  bool
+	keepAccents  *bool
+	removeSpace  *bool
 	chineseChars bool
 	stripAccents *bool
 	templates    map[string]string
+	// module is the Python tokenizer module file from the settings' auto_map. It is empty when auto_map does not point to a file in the
+	// snapshot.
+	module string
 }
 
 // The text of a special token entry: a plain string or an object with its content
@@ -115,11 +136,44 @@ func templatesOf(raw json.RawMessage, into map[string]string) {
 	}
 }
 
+// The Python module file in tokenizer_config.json's auto_map entry for the tokenizer, such as module.Class. An entry with a module in
+// another repository, written repository--module.Class, gives an empty name
+func moduleOf(raw json.RawMessage) string {
+	if isNull(raw) {
+		return ""
+	}
+	var entries map[string]json.RawMessage
+	if json.Unmarshal(raw, &entries) != nil {
+		return ""
+	}
+	var refs []string
+	var pair []*string
+	var one string
+	switch tokenizer := entries["AutoTokenizer"]; {
+	case json.Unmarshal(tokenizer, &pair) == nil:
+		for _, ref := range pair {
+			if ref != nil {
+				refs = append(refs, *ref)
+			}
+		}
+	case json.Unmarshal(tokenizer, &one) == nil:
+		refs = append(refs, one)
+	}
+	for _, ref := range refs {
+		if strings.Contains(ref, "--") {
+			continue
+		}
+		if module, _, ok := strings.Cut(ref, "."); ok && module != "" {
+			return module + ".py"
+		}
+	}
+	return ""
+}
+
 func readSettings(src Source) (*settings, error) {
-	cfg := &settings{role: map[string]string{}, unset: map[string]bool{}, added: map[int]AddedToken{}, chineseChars: true, removeSpace: true,
-		offset: 103, templates: map[string]string{}}
+	cfg := &settings{role: map[string]string{}, unset: map[string]bool{}, added: map[int]AddedToken{}, chineseChars: true,
+		templates: map[string]string{}}
 	seen := map[string]bool{}
-	offsets := map[string]json.RawMessage{}
 	extra := func(raw json.RawMessage) {
 		var list []json.RawMessage
 		var named map[string]json.RawMessage
@@ -159,14 +213,14 @@ func readSettings(src Source) (*settings, error) {
 		}
 		extra(f["additional_special_tokens"])
 		extra(f["extra_special_tokens"])
-		if !isNull(f["offset"]) {
-			offsets["offset"] = f["offset"]
-		}
 		templatesOf(f["chat_template"], cfg.templates)
+		if module := moduleOf(f["auto_map"]); module != "" && src.Has(module) {
+			cfg.module = module
+		}
 		var added map[string]AddedToken
-		if err := firstErr(field(f, "tokenizer_class", &cfg.class), field(f, "added_tokens_decoder", &added), field(f, "add_bos_token", &cfg.addBOS),
-			field(f, "add_eos_token", &cfg.addEOS), field(f, "add_prefix_space", &cfg.prefixSpace), field(f, "do_lower_case", &cfg.lowerCase),
-			field(f, "extra_ids", &cfg.extraIDs), field(f, "tokenize_chinese_chars", &cfg.chineseChars), field(f, "strip_accents", &cfg.stripAccents),
+		if err := firstErr(field(f, "added_tokens_decoder", &added), field(f, "add_bos_token", &cfg.addBOS), field(f, "add_eos_token", &cfg.addEOS),
+			field(f, "add_prefix_space", &cfg.prefixSpace), field(f, "do_lower_case", &cfg.lowerCase), field(f, "extra_ids", &cfg.extraIDs),
+			field(f, "tokenize_chinese_chars", &cfg.chineseChars), field(f, "strip_accents", &cfg.stripAccents),
 			field(f, "keep_accents", &cfg.keepAccents), field(f, "remove_space", &cfg.removeSpace)); err != nil {
 			return nil, fmt.Errorf("%w in %s", err, name)
 		}
@@ -197,29 +251,6 @@ func readSettings(src Source) (*settings, error) {
 		}
 		cfg.templates["default"] = string(data)
 	}
-	if cfg.class == "" && src.Has("config.json") {
-		data, err := src.Read("config.json")
-		if err != nil {
-			return nil, err
-		}
-		var model struct {
-			Class string `json:"tokenizer_class"`
-			Type  string `json:"model_type"`
-		}
-		if err := json.Unmarshal(data, &model); err != nil {
-			return nil, fmt.Errorf("tokenizers: config.json: %w", err)
-		}
-		if cfg.class = model.Class; cfg.class == "" {
-			cfg.class = modelClasses[model.Type]
-		}
-	}
-	cfg.class = strings.TrimSuffix(cfg.class, "Fast")
-	if family, ok := families[cfg.class]; ok {
-		cfg.class = family
-	}
-	if err := field(offsets, "offset", &cfg.offset); err != nil {
-		return nil, err
-	}
 	if src.Has("added_tokens.json") {
 		data, err := src.Read("added_tokens.json")
 		if err != nil {
@@ -238,17 +269,7 @@ func readSettings(src Source) (*settings, error) {
 	return cfg, nil
 }
 
-// Names the special tokens of the tokenizer class for every role the settings neither name nor clear
-func (cfg *settings) classDefaults() {
-	for _, pair := range strings.Fields(classTokens[cfg.class]) {
-		role, content, _ := strings.Cut(pair, "=")
-		if cfg.role[role] == "" && !cfg.unset[role] {
-			cfg.role[role] = content
-		}
-	}
-}
-
-// Whether the settings ask for lowercase text, the class's default when they do not say
+// Whether the settings ask for lowercase text, the component's default when they do not say
 func (cfg *settings) lower(byDefault bool) bool {
 	if cfg.lowerCase != nil {
 		return *cfg.lowerCase
@@ -273,9 +294,9 @@ func (cfg *settings) declared() []AddedToken {
 	return out
 }
 
-// The snapshot of a tokenizer with the settings' templates, class and start and end switches
+// The snapshot of a tokenizer with the settings' templates and start and end switches
 func (cfg *settings) snapshot(t Tokenizer) *Snapshot {
-	s := &Snapshot{Tokenizer: t, Templates: cfg.templates, Class: cfg.class}
+	s := &Snapshot{Tokenizer: t, Templates: cfg.templates}
 	if cfg.addBOS != nil {
 		s.AddBOS = *cfg.addBOS
 	}
@@ -310,110 +331,23 @@ func (t *Pipeline) declare(tokens []AddedToken) error {
 	return t.added.add(fresh, t.normalizer)
 }
 
-// The tokenizer class of each model type whose snapshot names none
-var modelClasses = map[string]string{
-	"bert": "BertTokenizer", "distilbert": "BertTokenizer", "electra": "BertTokenizer", "mobilebert": "BertTokenizer", "roberta": "RobertaTokenizer",
-	"bart": "RobertaTokenizer", "longformer": "RobertaTokenizer", "led": "RobertaTokenizer", "mvp": "RobertaTokenizer", "xlm-roberta": "XLMRobertaTokenizer",
-	"camembert": "CamembertTokenizer", "albert": "AlbertTokenizer", "deberta": "DebertaTokenizer", "deberta-v2": "DebertaV2Tokenizer",
-	"big_bird": "DebertaV2Tokenizer", "clip": "CLIPTokenizer", "whisper": "WhisperTokenizer", "t5": "T5Tokenizer", "mt5": "T5Tokenizer",
-	"umt5": "T5Tokenizer", "pegasus": "PegasusTokenizer", "xlnet": "XLNetTokenizer", "llama": "LlamaTokenizer", "mistral": "LlamaTokenizer",
-	"gemma": "GemmaTokenizer", "gemma2": "GemmaTokenizer", "gpt2": "GPT2Tokenizer", "openai-gpt": "OpenAIGPTTokenizer", "qwen2": "Qwen2Tokenizer",
-}
-
-// Tokenizer classes that behave as another class does
-var families = map[string]string{
-	"DistilBertTokenizer": "BertTokenizer", "ElectraTokenizer": "BertTokenizer", "MobileBertTokenizer": "BertTokenizer", "BartTokenizer": "RobertaTokenizer",
-	"LongformerTokenizer": "RobertaTokenizer", "LEDTokenizer": "RobertaTokenizer", "MvpTokenizer": "RobertaTokenizer", "BigBirdTokenizer": "DebertaV2Tokenizer",
-	"MT5Tokenizer": "T5Tokenizer", "CodeLlamaTokenizer": "LlamaTokenizer",
-}
-
-// The special tokens of each tokenizer class, used for every role the settings leave unnamed
-var classTokens = map[string]string{
-	"BertTokenizer":       "unk=[UNK] sep=[SEP] pad=[PAD] cls=[CLS] mask=[MASK]",
-	"RobertaTokenizer":    "bos=<s> eos=</s> unk=<unk> sep=</s> pad=<pad> cls=<s> mask=<mask>",
-	"XLMRobertaTokenizer": "bos=<s> eos=</s> unk=<unk> sep=</s> pad=<pad> cls=<s> mask=<mask>",
-	"CamembertTokenizer":  "bos=<s> eos=</s> unk=<unk> sep=</s> pad=<pad> cls=<s> mask=<mask>",
-	"AlbertTokenizer":     "bos=[CLS] eos=[SEP] unk=<unk> sep=[SEP] pad=<pad> cls=[CLS] mask=[MASK]",
-	"DebertaTokenizer":    "bos=[CLS] eos=[SEP] unk=[UNK] sep=[SEP] pad=[PAD] cls=[CLS] mask=[MASK]",
-	"DebertaV2Tokenizer":  "bos=[CLS] eos=[SEP] unk=[UNK] sep=[SEP] pad=[PAD] cls=[CLS] mask=[MASK]",
-	"XLNetTokenizer":      "bos=<s> eos=</s> unk=<unk> sep=<sep> pad=<pad> cls=<cls> mask=<mask>",
-	"T5Tokenizer":         "eos=</s> unk=<unk> pad=<pad>",
-	"PegasusTokenizer":    "eos=</s> unk=<unk> pad=<pad> mask=<mask_2>",
-	"LlamaTokenizer":      "bos=<s> eos=</s> unk=<unk>",
-	"GemmaTokenizer":      "bos=<bos> eos=<eos> unk=<unk> pad=<pad>",
-	"GPT2Tokenizer":       "bos=<|endoftext|> eos=<|endoftext|> unk=<|endoftext|>",
-	"WhisperTokenizer":    "bos=<|endoftext|> eos=<|endoftext|> unk=<|endoftext|>",
-	"CLIPTokenizer":       "bos=<|startoftext|> eos=<|endoftext|> unk=<|endoftext|> pad=<|endoftext|>",
-	"OpenAIGPTTokenizer":  "unk=<unk>",
-}
-
-// The special tokens a tokenizer class puts before and after a sequence, each a role with its usual text
-type framing struct {
-	before, after [][2]string
-	switched      bool
-}
-
-var (
-	frameCLS  = framing{before: [][2]string{{"cls", "[CLS]"}}, after: [][2]string{{"sep", "[SEP]"}}}
-	frameBOS  = framing{before: [][2]string{{"cls", "<s>"}}, after: [][2]string{{"sep", "</s>"}}}
-	frameEOS  = framing{after: [][2]string{{"eos", "</s>"}}}
-	frameHead = framing{before: [][2]string{{"bos", "<s>"}}, switched: true}
-	frames    = map[string]framing{
-		"BertTokenizer": frameCLS, "AlbertTokenizer": frameCLS, "DebertaV2Tokenizer": frameCLS, "DebertaTokenizer": frameCLS,
-		"RobertaTokenizer": frameBOS, "XLMRobertaTokenizer": frameBOS, "CamembertTokenizer": frameBOS,
-		"CLIPTokenizer":    {before: [][2]string{{"bos", "<|startoftext|>"}}, after: [][2]string{{"eos", "<|endoftext|>"}}},
-		"WhisperTokenizer": {before: [][2]string{{"", "<|startoftranscript|>"}, {"", "<|notimestamps|>"}}, after: [][2]string{{"eos", "<|endoftext|>"}}},
-		"T5Tokenizer":      frameEOS, "BlenderbotTokenizer": frameEOS, "PegasusTokenizer": frameEOS,
-		"XLNetTokenizer": {after: [][2]string{{"sep", "<sep>"}, {"cls", "<cls>"}}},
-		"LlamaTokenizer": frameHead, "GemmaTokenizer": {before: [][2]string{{"bos", "<bos>"}}, switched: true},
-	}
-)
-
-// Special ids before and after a sequence by tokenizer class, the start and end switches deciding where the class reads them
-func (cfg *settings) frame(fallback framing, id func(string) (int, bool)) ([]int, []int, error) {
-	f, ok := frames[cfg.class]
-	if !ok {
-		f = fallback
-		f.switched = true
-	}
-	if f.switched {
-		if cfg.addBOS != nil {
-			f.before = nil
-			if *cfg.addBOS {
-				f.before = [][2]string{{"bos", "<s>"}}
-			}
+// Special ids before and after a sequence: the start token when the settings ask for it and the vocabulary has their stated start token,
+// and the end token likewise. A snapshot without either switch in its settings frames nothing
+func (cfg *settings) frame(id func(string) (int, bool)) ([]int, []int, error) {
+	resolve := func(asked *bool, role string) []int {
+		content := cfg.role[role]
+		if asked == nil || !*asked || content == "" {
+			return nil
 		}
-		if cfg.addEOS != nil {
-			f.after = nil
-			if *cfg.addEOS {
-				f.after = [][2]string{{"eos", "</s>"}}
-			}
+		if got, ok := id(content); ok {
+			return []int{got}
 		}
+		return nil
 	}
-	resolve := func(parts [][2]string) ([]int, error) {
-		var ids []int
-		for _, part := range parts {
-			content := cfg.role[part[0]]
-			if content == "" {
-				content = part[1]
-			}
-			got, ok := id(content)
-			if !ok {
-				return nil, fmt.Errorf("tokenizers: the special token %q has no id in the vocabulary", content)
-			}
-			ids = append(ids, got)
-		}
-		return ids, nil
-	}
-	before, err := resolve(f.before)
-	if err != nil {
-		return nil, nil, err
-	}
-	after, err := resolve(f.after)
-	return before, after, err
+	return resolve(cfg.addBOS, "bos"), resolve(cfg.addEOS, "eos"), nil
 }
 
-// The roles of the settings with the ones the class gives
+// The roles the settings name
 func (cfg *settings) roles() map[string]string {
 	out := map[string]string{}
 	for role, content := range cfg.role {
@@ -424,7 +358,7 @@ func (cfg *settings) roles() map[string]string {
 	return out
 }
 
-// Reads the tokenizer of a snapshot from whichever tokenizer file it ships
+// Load reads a snapshot's tokenizer from the tokenizer file it ships.
 func Load(src Source) (*Snapshot, error) {
 	cfg, err := readSettings(src)
 	if err != nil {
@@ -437,7 +371,6 @@ func Load(src Source) (*Snapshot, error) {
 		}
 		return cfg.snapshot(t), nil
 	}
-	cfg.classDefaults()
 	var t Tokenizer
 	switch {
 	case src.Has("tekken.json"):
@@ -483,8 +416,8 @@ func loadJSON(src Source, cfg *settings) (*Pipeline, error) {
 	return t, t.declare(cfg.declared())
 }
 
-// A pipeline assembled from components written the way tokenizer.json writes them, framed by the class
-func assemble(cfg *settings, fallback framing, vocab map[string]int, parts map[string]any) (*Pipeline, error) {
+// A pipeline assembled from components in tokenizer.json's layout, framed by the settings' switches
+func assemble(cfg *settings, vocab map[string]int, parts map[string]any) (*Pipeline, error) {
 	data, err := json.Marshal(parts)
 	if err != nil {
 		return nil, err
@@ -502,7 +435,7 @@ func assemble(cfg *settings, fallback framing, vocab map[string]int, parts map[s
 	if err := t.declare(present); err != nil {
 		return nil, err
 	}
-	before, after, err := cfg.frame(fallback, t.ID)
+	before, after, err := cfg.frame(t.ID)
 	if err != nil {
 		return nil, err
 	}
@@ -515,7 +448,7 @@ func assemble(cfg *settings, fallback framing, vocab map[string]int, parts map[s
 
 type part = map[string]any
 
-// The WordPiece tokenizer of a vocab.txt, one token a line, with the BERT text cleaning the settings select
+// A vocab.txt file's WordPiece tokenizer, one token a line, with the BertNormalizer component's text cleaning set by the settings
 func loadWordPiece(src Source, cfg *settings) (*Pipeline, error) {
 	data, err := src.Read("vocab.txt")
 	if err != nil {
@@ -525,25 +458,22 @@ func loadWordPiece(src Source, cfg *settings) (*Pipeline, error) {
 	for i, line := range strings.Split(strings.TrimSuffix(string(data), "\n"), "\n") {
 		vocab[strings.TrimSuffix(line, "\r")] = i
 	}
-	for _, role := range [][2]string{{"unk", "[UNK]"}, {"sep", "[SEP]"}, {"pad", "[PAD]"}, {"cls", "[CLS]"}, {"mask", "[MASK]"}} {
-		if cfg.role[role[0]] == "" {
-			cfg.role[role[0]] = role[1]
-		}
+	// The WordPiece component's default unknown token is used when the settings do not state an unknown token
+	unk := cfg.role["unk"]
+	if unk == "" {
+		unk = "[UNK]"
 	}
-	return assemble(cfg, frameCLS, vocab, part{
+	return assemble(cfg, vocab, part{
 		"normalizer": part{"type": "BertNormalizer", "clean_text": true, "handle_chinese_chars": cfg.chineseChars, "strip_accents": cfg.stripAccents,
 			"lowercase": cfg.lower(true)},
 		"pre_tokenizer": part{"type": "BertPreTokenizer"},
-		"model":         part{"type": "WordPiece", "vocab": vocab, "unk_token": cfg.role["unk"], "continuing_subword_prefix": "##", "max_input_chars_per_word": 100},
+		"model":         part{"type": "WordPiece", "vocab": vocab, "unk_token": unk, "continuing_subword_prefix": "##", "max_input_chars_per_word": 100},
 		"decoder":       part{"type": "WordPiece", "prefix": "##", "cleanup": true},
 	})
 }
 
-const clipSplit = `<\|startoftext\|>|<\|endoftext\|>|'s|'t|'re|'ve|'m|'ll|'d|[\p{L}]+|[\p{N}]|[^\s\p{L}\p{N}]+`
-
-const qwenSplit = `(?i:'s|'t|'re|'ve|'m|'ll|'d)|[^\r\n\p{L}\p{N}]?\p{L}+|\p{N}| ?[^\s\p{L}\p{N}]+[\r\n]*|\s*[\r\n]+|\s+(?!\S)|\s+`
-
-// The byte pair tokenizer of a vocab.json and merges.txt: byte level unless the vocabulary marks word ends
+// A byte pair tokenizer from vocab.json and merges.txt, with the tokenizers library's layout for these files: byte level, unless the
+// merges mark word ends with </w>, which makes it the library's character level layout
 func loadMerges(src Source, cfg *settings) (*Pipeline, error) {
 	data, err := src.Read("vocab.json")
 	if err != nil {
@@ -571,39 +501,21 @@ func loadMerges(src Source, cfg *settings) (*Pipeline, error) {
 		merges = append(merges, [2]string{left, strings.TrimSpace(right)})
 	}
 	model := part{"type": "BPE", "vocab": vocab, "merges": merges}
-	byteLevel := part{"type": "ByteLevel", "add_prefix_space": cfg.prefixSpace, "use_regex": true}
-	switch {
-	case cfg.class == "CLIPTokenizer":
-		if cfg.role["unk"] == "" {
-			cfg.role["unk"] = "<|endoftext|>"
+	if wordEnds {
+		unk := cfg.role["unk"]
+		if unk == "" {
+			unk = "<unk>"
 		}
-		model["unk_token"], model["end_of_word_suffix"] = cfg.role["unk"], "</w>"
-		return assemble(cfg, framing{}, vocab, part{
-			"normalizer": part{"type": "Sequence", "normalizers": []part{{"type": "NFC"}, {"type": "Replace", "pattern": part{"Regex": `\s+`},
-				"content": " "}, {"type": "Lowercase"}}},
-			"pre_tokenizer": part{"type": "Sequence", "pretokenizers": []part{{"type": "Split", "pattern": part{"Regex": clipSplit},
-				"behavior": "Removed", "invert": true}, {"type": "ByteLevel", "add_prefix_space": false, "use_regex": true}}},
-			"model": model, "decoder": part{"type": "ByteLevel"},
-		})
-	case cfg.class == "Qwen2Tokenizer":
-		return assemble(cfg, framing{}, vocab, part{
-			"normalizer": part{"type": "NFC"},
-			"pre_tokenizer": part{"type": "Sequence", "pretokenizers": []part{{"type": "Split", "pattern": part{"Regex": qwenSplit},
-				"behavior": "Isolated", "invert": false}, {"type": "ByteLevel", "add_prefix_space": cfg.prefixSpace, "use_regex": false}}},
-			"model": model, "decoder": part{"type": "ByteLevel"},
-		})
-	case wordEnds:
-		if cfg.role["unk"] == "" {
-			cfg.role["unk"] = "<unk>"
-		}
-		model["unk_token"], model["end_of_word_suffix"] = cfg.role["unk"], "</w>"
-		return assemble(cfg, framing{}, vocab, part{
-			"normalizer":    part{"type": "BertNormalizer", "clean_text": true, "handle_chinese_chars": true, "lowercase": true},
+		model["unk_token"], model["end_of_word_suffix"] = unk, "</w>"
+		return assemble(cfg, vocab, part{
+			"normalizer": part{"type": "BertNormalizer", "clean_text": true, "handle_chinese_chars": cfg.chineseChars, "strip_accents": cfg.stripAccents,
+				"lowercase": cfg.lower(false)},
 			"pre_tokenizer": part{"type": "BertPreTokenizer"},
 			"model":         model, "decoder": part{"type": "BPEDecoder", "suffix": "</w>"},
 		})
 	}
-	return assemble(cfg, framing{}, vocab, part{"pre_tokenizer": byteLevel, "model": model, "decoder": part{"type": "ByteLevel"}})
+	return assemble(cfg, vocab, part{"pre_tokenizer": part{"type": "ByteLevel", "add_prefix_space": cfg.prefixSpace, "use_regex": true},
+		"model": model, "decoder": part{"type": "ByteLevel"}})
 }
 
 // Encodes with a SentencePiece model between the special tokens it cuts out of the text
@@ -612,22 +524,31 @@ type pieceTokenizer struct {
 	special *matcher
 	before  []int
 	after   []int
-	offset  int
-	unk     int
 	clean   func(string) string
 	fixed   map[string]int
 	byID    map[int]string
 	role    map[string]string
 }
 
-// The text cleaning ALBERT and XLNet apply before the model: spaces collapsed, quote pairs joined, accents dropped, case folded
-func pieceCleaner(cfg *settings, lower bool) func(string) string {
+// The text cleaning that the settings' remove_space, keep_accents and do_lower_case switches turn on before the model: spaces collapsed
+// and quote pairs joined where remove_space is on, accents dropped where keep_accents is off, case folded where do_lower_case is on. A
+// snapshot without any of the switches in its settings is not cleaned
+func pieceCleaner(cfg *settings) func(string) string {
+	if cfg.removeSpace == nil && cfg.keepAccents == nil && cfg.lowerCase == nil {
+		return nil
+	}
+	collapse := cfg.removeSpace != nil && *cfg.removeSpace
+	strip := cfg.keepAccents != nil && !*cfg.keepAccents
+	lower := cfg.lower(false)
+	if !collapse && !strip && !lower {
+		return nil
+	}
 	return func(s string) string {
-		if cfg.removeSpace {
+		if collapse {
 			s = strings.Join(strings.Fields(s), " ")
+			s = strings.ReplaceAll(strings.ReplaceAll(s, "``", `"`), "''", `"`)
 		}
-		s = strings.ReplaceAll(strings.ReplaceAll(s, "``", `"`), "''", `"`)
-		if !cfg.keepAccents {
+		if strip {
 			s = strings.Map(func(r rune) rune {
 				if norm.NFD.PropertiesString(string(r)).CCC() != 0 {
 					return -1
@@ -640,14 +561,6 @@ func pieceCleaner(cfg *settings, lower bool) func(string) string {
 		}
 		return s
 	}
-}
-
-// Id of a model piece moved by the class offset, the unknown piece taking its reserved id
-func (t *pieceTokenizer) shifted(id int) int {
-	if id == 0 && t.unk >= 0 {
-		return t.unk
-	}
-	return id + t.offset
 }
 
 func (t *pieceTokenizer) Encode(s string, opts Options) (*Encoding, error) {
@@ -681,7 +594,7 @@ func (t *pieceTokenizer) Encode(s string, opts Options) (*Encoding, error) {
 			if !cleaned {
 				where = [2]int{at.a + sp.Start, at.a + sp.End}
 			}
-			add(t.shifted(sp.ID), where, false)
+			add(sp.ID, where, false)
 		}
 	}
 	if opts.Frame {
@@ -716,11 +629,7 @@ func (t *pieceTokenizer) Decode(ids []int, skip bool) (string, error) {
 			}
 			continue
 		}
-		if id == t.unk && t.unk >= 0 {
-			run = append(run, 0)
-			continue
-		}
-		run = append(run, id-t.offset)
+		run = append(run, id)
 	}
 	flush()
 	return out.String(), nil
@@ -730,27 +639,19 @@ func (t *pieceTokenizer) ID(token string) (int, bool) {
 	if id, ok := t.fixed[token]; ok {
 		return id, true
 	}
-	if id, ok := t.model.PieceID(token); ok {
-		return t.shifted(id), true
-	}
-	return 0, false
+	return t.model.PieceID(token)
 }
 
 func (t *pieceTokenizer) Token(id int) (string, bool) {
 	if content, ok := t.byID[id]; ok {
 		return content, true
 	}
-	if id == t.unk && t.unk >= 0 {
-		id = 0
-	} else {
-		id -= t.offset
-	}
 	p, ok := t.model.Piece(id)
 	return p.Text, ok
 }
 
 func (t *pieceTokenizer) Size() int {
-	size := t.model.Size() + t.offset
+	size := t.model.Size()
 	for id := range t.byID {
 		size = max(size, id+1)
 	}
@@ -759,7 +660,8 @@ func (t *pieceTokenizer) Size() int {
 
 func (t *pieceTokenizer) Roles() map[string]string { return t.role }
 
-// The SentencePiece model of a snapshot. A file under that name in the tiktoken rank layout read as ranks
+// A snapshot's SentencePiece model, with the sentinel tokens from its settings' extra_ids after the model's pieces. A file under that
+// name in the tiktoken rank layout is read as ranks
 func loadSentencePiece(src Source, name string, cfg *settings) (Tokenizer, error) {
 	data, err := src.Read(name)
 	if err != nil {
@@ -772,34 +674,8 @@ func loadSentencePiece(src Source, name string, cfg *settings) (Tokenizer, error
 		}
 		return nil, fmt.Errorf("tokenizers: %s: %w", name, err)
 	}
-	t := &pieceTokenizer{model: model, special: newMatcher(), unk: -1, byID: map[int]string{}, role: cfg.roles()}
+	t := &pieceTokenizer{model: model, special: newMatcher(), byID: map[int]string{}, role: cfg.roles(), clean: pieceCleaner(cfg)}
 	fixed := map[string]int{}
-	switch cfg.class {
-	case "AlbertTokenizer":
-		t.clean = pieceCleaner(cfg, cfg.lower(true))
-	case "XLNetTokenizer":
-		t.clean = pieceCleaner(cfg, cfg.lower(false))
-	case "DebertaV2Tokenizer":
-		if cfg.lower(false) {
-			t.clean = cases.Lower(language.Und).String
-		}
-	case "XLMRobertaTokenizer":
-		t.offset, t.unk = 1, 3
-		fixed = map[string]int{"<s>": 0, "<pad>": 1, "</s>": 2, "<unk>": 3, "<mask>": model.Size() + 1}
-	case "CamembertTokenizer":
-		t.offset, t.unk = 4, 3
-		fixed = map[string]int{"<s>NOTUSED": 0, "<pad>": 1, "</s>NOTUSED": 2, "<unk>": 3, "<unk>NOTUSED": 4, "<mask>": model.Size() + 4}
-		cfg.extra = append(cfg.extra, "<s>NOTUSED", "</s>NOTUSED", "<unk>NOTUSED")
-	case "PegasusTokenizer":
-		t.offset = cfg.offset
-		fixed = map[string]int{"<pad>": 0, "</s>": 1, "<mask_1>": 2, "<mask_2>": 3}
-		cfg.extra = append(cfg.extra, "<mask_1>")
-		for i := 2; i < cfg.offset; i++ {
-			content := fmt.Sprintf("<unk_%d>", i)
-			fixed[content] = i + 2
-			cfg.extra = append(cfg.extra, content)
-		}
-	}
 	for i := 0; i < cfg.extraIDs; i++ {
 		content := fmt.Sprintf("<extra_id_%d>", i)
 		fixed[content] = model.Size() + cfg.extraIDs - 1 - i
@@ -811,7 +687,7 @@ func loadSentencePiece(src Source, name string, cfg *settings) (Tokenizer, error
 			return id, true
 		}
 		if id, ok := model.PieceID(content); ok {
-			return t.shifted(id), true
+			return id, true
 		}
 		for _, token := range cfg.added {
 			if token.Content == content {
@@ -832,37 +708,22 @@ func loadSentencePiece(src Source, name string, cfg *settings) (Tokenizer, error
 	for content, got := range fixed {
 		t.byID[got] = content
 	}
-	t.before, t.after, err = cfg.frame(framing{}, id)
+	t.before, t.after, err = cfg.frame(id)
 	return t, err
 }
 
-const (
-	// The split pattern of Moonshot's tiktoken tokenizer, Han runs first
-	moonshotSplit = `[\p{Han}]+` +
-		`|[^\r\n\p{L}\p{N}]?[\p{Lu}\p{Lt}\p{Lm}\p{Lo}\p{M}&&[^\p{Han}]]*[\p{Ll}\p{Lm}\p{Lo}\p{M}&&[^\p{Han}]]+(?i:'s|'t|'re|'ve|'m|'ll|'d)?` +
-		`|[^\r\n\p{L}\p{N}]?[\p{Lu}\p{Lt}\p{Lm}\p{Lo}\p{M}&&[^\p{Han}]]+[\p{Ll}\p{Lm}\p{Lo}\p{M}&&[^\p{Han}]]*(?i:'s|'t|'re|'ve|'m|'ll|'d)?` +
-		`|\p{N}{1,3}` +
-		`| ?[^\s\p{L}\p{N}]+[\r\n]*` +
-		`|\s*[\r\n]+` +
-		`|\s+(?!\S)` +
-		`|\s+`
-	// The split pattern of every other tiktoken rank file a snapshot ships
-	rankSplit = `(?i:'s|'t|'re|'ve|'m|'ll|'d)|[^\r\n\p{L}\p{N}]?\p{L}+|\p{N}{1,3}| ?[^\s\p{L}\p{N}]+[\r\n]*|\s*[\r\n]+|\s+(?!\S)|\s+`
-
-	moonshotReserved = 256
-	moonshotChunk    = 400_000
-	moonshotRun      = 25_000
-)
-
-// Encodes with a tiktoken rank file a snapshot ships, cutting the text first when its class bounds chunk and run lengths
+// Encodes with a snapshot's tiktoken rank file, cutting the text first where its Python definition bounds the characters in one encode
+// call, or the whitespace runs and other character runs
 type rankTokenizer struct {
-	enc     *tiktoken.Encoding
-	bounded bool
-	before  []int
-	after   []int
-	role    map[string]string
+	enc    *tiktoken.Encoding
+	chunk  int
+	run    int
+	before []int
+	after  []int
+	role   map[string]string
 }
 
+// Whether a rune is whitespace as Python's str.isspace reads it
 func rankSpace(r rune) bool { return unicode.IsSpace(r) || r >= 0x1C && r <= 0x1F }
 
 // Byte ranges of s holding no run of whitespace or of anything else longer than limit runes
@@ -902,13 +763,13 @@ func (t *rankTokenizer) Encode(s string, opts Options) (*Encoding, error) {
 	if opts.Frame {
 		add(t.before, make([][2]int, len(t.before)), 0)
 	}
-	if !t.bounded {
+	if t.chunk <= 0 && t.run <= 0 {
 		ids, spans := t.enc.Spans(s, opts.Specials)
 		add(ids, spans, 0)
 	} else {
 		runes, chunkStart := 0, 0
 		for i := range s {
-			if runes == moonshotChunk {
+			if t.chunk > 0 && runes == t.chunk {
 				t.encodeRuns(s[chunkStart:i], chunkStart, opts, add)
 				chunkStart, runes = i, 0
 			}
@@ -927,16 +788,21 @@ func (t *rankTokenizer) Encode(s string, opts Options) (*Encoding, error) {
 	return out, nil
 }
 
-// Encodes one chunk run by run, as Moonshot's tokenizer does past its bounds
+// Encodes one chunk run by run, where the definition bounds runs
 func (t *rankTokenizer) encodeRuns(chunk string, shift int, opts Options, add func([]int, [][2]int, int)) {
-	for _, run := range boundRuns(chunk, moonshotRun) {
+	if t.run <= 0 {
+		ids, spans := t.enc.Spans(chunk, opts.Specials)
+		add(ids, spans, shift)
+		return
+	}
+	for _, run := range boundRuns(chunk, t.run) {
 		ids, spans := t.enc.Spans(chunk[run[0]:run[1]], opts.Specials)
 		add(ids, spans, shift+run[0])
 	}
 }
 
 func (t *rankTokenizer) Count(s string, opts Options) (int, error) {
-	if !t.bounded && !opts.Frame {
+	if t.chunk <= 0 && t.run <= 0 && !opts.Frame {
 		return t.enc.Count(s, opts.Specials), nil
 	}
 	e, err := t.Encode(s, opts)
@@ -953,7 +819,7 @@ func (t *rankTokenizer) Decode(ids []int, skip bool) (string, error) {
 	return t.enc.Decode(ids), nil
 }
 
-// A tokenizer of a tiktoken encoding as OpenAI's models read text: nothing put around a sequence
+// FromEncoding returns a tiktoken encoding's tokenizer, which puts nothing around a sequence.
 func FromEncoding(enc *tiktoken.Encoding) Tokenizer {
 	return &rankTokenizer{enc: enc, role: map[string]string{"eos": tiktoken.EndOfText}}
 }
@@ -963,7 +829,9 @@ func (t *rankTokenizer) Token(id int) (string, bool) { return t.enc.Token(id) }
 func (t *rankTokenizer) Size() int                   { return t.enc.Size() }
 func (t *rankTokenizer) Roles() map[string]string    { return t.role }
 
-// The tiktoken rank file of a snapshot with the special tokens the settings place after its ranks
+// A snapshot's tiktoken rank file, cut by the split pattern in the snapshot's Python tokenizer module, with special tokens for the ids
+// that the module reserves after the ranks and for the settings' added ids. A snapshot without a pattern in its module is not read,
+// since the rank file does not state a pattern
 func loadRanks(src Source, name string, cfg *settings) (Tokenizer, error) {
 	data, err := src.Read(name)
 	if err != nil {
@@ -973,15 +841,16 @@ func loadRanks(src Source, name string, cfg *settings) (Tokenizer, error) {
 	if err != nil {
 		return nil, fmt.Errorf("%w in %s", err, name)
 	}
-	moonshot := cfg.class == "TikTokenTokenizer"
+	def, err := cfg.definition(src, name)
+	if err != nil {
+		return nil, err
+	}
 	last := len(ranks) - 1
-	split := rankSplit
-	if moonshot {
-		last, split = len(ranks)+moonshotReserved-1, moonshotSplit
-	} else {
-		for id := range cfg.added {
-			last = max(last, id)
-		}
+	if def.reserved > 0 {
+		last = len(ranks) + def.reserved - 1
+	}
+	for id := range cfg.added {
+		last = max(last, id)
 	}
 	special := map[string]int{}
 	for id := len(ranks); id <= last; id++ {
@@ -992,17 +861,17 @@ func loadRanks(src Source, name string, cfg *settings) (Tokenizer, error) {
 		special[content] = id
 	}
 	for _, token := range cfg.declared() {
-		if _, ok := special[token.Content]; ok || token.ID >= 0 || moonshot {
+		if _, ok := special[token.Content]; ok || token.ID >= 0 || def.reserved > 0 {
 			continue
 		}
 		last++
 		special[token.Content] = last
 	}
-	enc, err := tiktoken.New(name, split, ranks, special)
+	enc, err := tiktoken.New(name, def.pattern, ranks, special)
 	if err != nil {
 		return nil, err
 	}
-	t := &rankTokenizer{enc: enc, bounded: moonshot, role: cfg.roles()}
-	t.before, t.after, err = cfg.frame(framing{}, enc.ID)
+	t := &rankTokenizer{enc: enc, chunk: def.chunk, run: def.run, role: cfg.roles()}
+	t.before, t.after, err = cfg.frame(enc.ID)
 	return t, err
 }

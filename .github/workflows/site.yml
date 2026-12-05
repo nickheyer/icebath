@@ -103,7 +103,7 @@ jobs:
             && cmp seven.ps1 dist/site/install.ps1 || fail "PowerShell 7 is not given install.ps1 at $base/"
           curl -fsS -A 'Mozilla/5.0 (Windows NT; Windows NT 10.0; en-US) WindowsPowerShell/5.1.22621.4391' -o five.ps1 "$base/" \
             && cmp five.ps1 dist/site/install.ps1 || fail "Windows PowerShell is not given install.ps1 at $base/"
-          for name in install.sh install.ps1 install.cmd api/model-catalog.json api/extension-catalog.json api/local-runtime-catalog.json \
+          for name in install.sh install.ps1 install.cmd api/extension-catalog.json \
             api/optional-skills.tar.zst oauth/client-metadata.json keys/icebath.asc keys/icebath.gpg keys/icebath.rsa.pub rpm/icebath.repo; do
             curl -fsS -o live "$base/$name" && cmp live "dist/site/$name" || fail "$base/$name is not what was built"
           done

@@ -15,10 +15,7 @@ func (specs) Specs() []provider.Spec {
 	base := xiaomiconfig.BaseURL
 	return []provider.Spec{{
 		Name:              xiaomiconfig.Name,
-		DottedModels:      true,
-		VisionHelper:      "mimo-v2.5",
 		EchoesReasoning:   true,
-		Native:            native,
 		DisplayName:       xiaomiconfig.Title,
 		BaseURL:           base,
 		BaseURLEnv:        xiaomiconfig.BaseURLEnv,
@@ -26,11 +23,8 @@ func (specs) Specs() []provider.Spec {
 		Mode:              provider.ModeChatCompletions,
 		Auth:              provider.AuthAPIKey,
 		KeyEnv:            []string{xiaomiconfig.APIKeyEnv},
-		Aliases:           []string{"mimo", "xiaomi-mimo"},
-		DefaultModel:      xiaomiconfig.DefaultModel,
 		Vision:            true,
 		ModelsDevID:       xiaomiconfig.Name,
-		StaticModels:      []string{"mimo-v2.6-pro", "mimo-v2.6-flash", "mimo-v2.6-pro-ultraspeed", "mimo-v2.5-pro", "mimo-v2.5", "mimo-v2-pro", "mimo-v2-omni", "mimo-v2-flash"},
 		MetadataHostnames: []string{"xiaomimimo.com"},
 		ListPrices:        "xiaomimimo.com",
 	}}

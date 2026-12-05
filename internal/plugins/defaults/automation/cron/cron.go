@@ -31,7 +31,7 @@ func Register(registries *plugins.Registries) {
 	tools.Register(registries.Tools, scheduler)
 	api.Register(registries.API, scheduler)
 	app.Register(registries.App, registries.Views)
-	doctor.Register(registries.Doctor, scheduler, registries.Runner.Host(), registries.Provider)
+	doctor.Register(registries.Doctor, scheduler, registries.Runner.Host(), registries.Provider, registries.Models)
 	status.Register(registries.Status, scheduler)
 	backup.Register(registries.Backup)
 	migrate.Register(registries.Migrate, scheduler)

@@ -16,8 +16,8 @@ import (
 // Id editors know the option by that says when the agent asks before it changes a file
 const editsOption = "edit_approval_policy"
 
-// The file tools ask before they change a file as the user says in their editor: the way a session works there, which the session
-// keeps among its own settings
+// Register registers the editor option for file edit approval: the user's editor choice of the session's mode, which the session saves
+// with its own settings.
 func Register(registry *acp.Registry) {
 	registry.Register(edits{host: registry.Host()})
 }
@@ -27,7 +27,7 @@ type edits struct {
 }
 
 func (e edits) Options(cfg *config.Config, session *sessionsv1.Session) []acp.Option {
-	// What the session is at and starts at are told the editor as the settings write them
+	// The editor receives the session's current and starting values in their written form
 	asking := acp.Option{ID: editsOption, Title: "Edits", Kind: acp.Mode,
 		Value: cast.ToString(sessions.Settings(cfg, session).Written(toolsconfig.EditApproval)),
 		Set: func(ctx context.Context, value string) (string, error) {
@@ -36,7 +36,7 @@ func (e edits) Options(cfg *config.Config, session *sessionsv1.Session) []acp.Op
 	for _, way := range toolsconfig.Edits() {
 		asking.Choices = append(asking.Choices, acp.Choice{Value: way.Value, Title: way.Title, About: way.About})
 	}
-	// A session an editor makes asks as the profile says such sessions start, unless it keeps a way of its own
+	// An editor's session asks with the profile's starting mode, unless the session saved its own mode
 	if own := sessions.OverridesOf(session); own == nil || own.Values[toolsconfig.EditApproval] == nil {
 		asking.Starts = cast.ToString(cfg.Written(acpconfig.Edits))
 	}

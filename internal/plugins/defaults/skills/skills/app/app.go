@@ -308,7 +308,7 @@ func (s *screen) slash(argument string) tea.Cmd {
 	case strings.HasPrefix(word, skillOf):
 		name := strings.TrimPrefix(argument, skillOf)
 		if s.skill(name) == nil {
-			return s.hub.Fail("There is no skill " + name + " now.")
+			return s.hub.Fail("Skill not found: " + name)
 		}
 		return s.skillPage(name)
 	case strings.HasPrefix(word, bundleOf):
@@ -717,13 +717,13 @@ func (s *screen) removeRow(l *cards.List, r row) tea.Cmd {
 // What a reload changed, in a sentence or two
 func reloaded(response *skillsv1.ReloadResponse) string {
 	if len(response.GetAdded())+len(response.GetRemoved()) == 0 {
-		return "Read the skills again. No slash command came or went."
+		return "Reloaded skills. The list of slash commands is unchanged."
 	}
 	var parts []string
 	for _, group := range []struct {
 		label    string
 		commands []*skillsv1.Command
-	}{{"New", response.GetAdded()}, {"Gone", response.GetRemoved()}} {
+	}{{"Added", response.GetAdded()}, {"Removed", response.GetRemoved()}} {
 		if len(group.commands) == 0 {
 			continue
 		}
@@ -733,7 +733,7 @@ func reloaded(response *skillsv1.ReloadResponse) string {
 		}
 		parts = append(parts, group.label+": "+strings.Join(names, ", ")+".")
 	}
-	return "Read the skills again. " + strings.Join(parts, " ")
+	return "Reloaded skills. " + strings.Join(parts, " ")
 }
 
 // The verb of /skills and the rest of its line

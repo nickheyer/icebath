@@ -1,4 +1,4 @@
-// How a window shows x_search: what it looked for and on whose posts beside its title, and the answer under the posts it cites
+// Package app shows x_search calls in a window: the query, the handles and the dates beside the call's title, and the answer with its cited posts
 package app
 
 import (
@@ -15,7 +15,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
 )
 
-// Most rows a result shows open before it folds
+// openRows is the row limit for a result that shows open before it folds.
 const openRows = 12
 
 func Register(registry *toolsapp.Registry) {
@@ -28,7 +28,7 @@ func (views) Views() []toolsapp.View {
 	return []toolsapp.View{{Tool: xsearchtools.Name, Line: line, Result: answer}}
 }
 
-// Handles as the model gave them, a list or one on its own, each with its @
+// handles returns the handles from a list or a single handle in the arguments, each with its @.
 func handles(value any) []string {
 	var named []string
 	switch v := value.(type) {
@@ -50,7 +50,7 @@ func handles(value any) []string {
 	return out
 }
 
-// What is looked for, on whose posts and over which days
+// line returns the call line: the query, the included or excluded handles, and the date range.
 func line(call toolsapp.Call) string {
 	var args struct {
 		Query    string `json:"query"`
@@ -87,7 +87,7 @@ type source struct {
 	Title string `json:"title"`
 }
 
-// The answer Grok gave and the posts it cites, each once
+// The answer xAI gave and the posts it cites, each once
 func answer(call toolsapp.Call, width int, look theme.Theme) *toolsapp.Shown {
 	var r struct {
 		Answer    string   `json:"answer"`

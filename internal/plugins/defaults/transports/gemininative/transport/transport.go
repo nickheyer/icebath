@@ -27,7 +27,7 @@ const tokenSends = 3
 
 // Guidance a refusal of Google's API is given, by what went wrong
 const (
-	freeTier = "\n\nYour Google API key is on the free tier, which allows only a few hundred requests a day for Gemini Flash models. The " +
+	freeTier = "\n\nYour Google API key is on the free tier, which allows only a few hundred requests a day. The " +
 		"agent makes several requests for each message, so the free tier runs out within a few messages.\nTurn on billing for your Google " +
 		"Cloud project and make a new key there: https://aistudio.google.com/apikey"
 	standardKey = "\n\nGoogle refused this kind of API key, and you don't need to sign in instead. Since June 19, 2026, Google refuses older " +
@@ -82,16 +82,19 @@ type prepared struct {
 	header  http.Header
 }
 
-func (c *client) prepare(ctx context.Context, request *provider.Request) (*prepared, error) {
-	built, err := c.r.builder.Build(ctx, c.route, request)
+// prepare translates the chat completions body built from what is known of the model into a generateContent request: known when it is
+// built again after a refusal taught something, otherwise what the models host knows now.
+func (c *client) prepare(ctx context.Context, request *provider.Request, known *transport.Model) (*prepared, error) {
+	built, err := c.r.builder.Build(ctx, c.route, request, known)
 	if err != nil {
 		return nil, err
 	}
 	body := built.Body()
 	model, _ := body["model"].(string)
-	model = cmp.Or(model, request.Model)
+	model = provider.StripOwn(cmp.Or(model, request.Model), built.Refused().Spec.Names()...)
 	jsonSchema := strings.HasSuffix(strings.ToLower(c.base), "/v1beta")
-	p := &prepared{built: built, model: bareModel(model), request: generateBody(body, model, jsonSchema)}
+	generate := built.Known().Facts.ApplyRefused(generateBody(body, built.Known().Facts, jsonSchema))
+	p := &prepared{built: built, model: model, request: generate}
 	h := http.Header{}
 	h.Set("Content-Type", "application/json")
 	h.Set("Accept", "application/json")
@@ -162,15 +165,18 @@ func (c *client) refusal(p *prepared, status int, header http.Header, data []byt
 // refusal asks or goes at the usual tier, its answer saying so in Refused
 func (c *client) Stream(ctx context.Context, request *provider.Request, fn provider.StreamFunc) (*provider.Response, error) {
 	var slower transport.Slower
+	known := c.r.builder.Know(ctx, c.route, request)
 	for asked := request; ; {
-		response, err := c.attempt(ctx, asked, fn)
+		response, err := transport.Resend(ctx, known, fn, func(fn provider.StreamFunc) (*provider.Response, map[string]any, error) {
+			return c.attempt(ctx, asked, known, fn)
+		}, jsonWithTools)
 		if err == nil && response != nil && slower.Refused() {
 			response.Refused = "flex"
 		}
 		if err == nil || ctx.Err() != nil {
 			return response, err
 		}
-		again, stopped := slower.Again(ctx, err, asked, "Google's Gemini API", bareModel(asked.Model), fn)
+		again, stopped := slower.Again(ctx, err, asked, "Google's Gemini API", known, fn)
 		if stopped != nil {
 			return nil, stopped
 		}
@@ -188,18 +194,41 @@ func servedTier(asked string, header http.Header) string {
 	return cmp.Or(strings.ToLower(strings.TrimSpace(header.Get("x-gemini-service-tier"))), asked)
 }
 
-// One request of the stream
-func (c *client) attempt(ctx context.Context, request *provider.Request, fn provider.StreamFunc) (*provider.Response, error) {
-	p, err := c.prepare(ctx, request)
-	if err != nil {
-		return nil, err
+// jsonWithTools reads a refusal of a JSON response format beside tools, which the request then leaves out while it carries tools.
+func jsonWithTools(failure *provider.APIError, sent map[string]any, _ provider.Facts) []transport.Lesson {
+	generation, _ := sent["generationConfig"].(map[string]any)
+	if _, tools := sent["tools"]; !tools || generation["responseMimeType"] == nil {
+		return nil
 	}
+	text := strings.ToLower(failure.Message)
+	if raw, err := json.Marshal(failure.Body); err == nil {
+		text += " " + strings.ToLower(string(raw))
+	}
+	if !strings.Contains(text, "mime") || !strings.Contains(text, "function") && !strings.Contains(text, "tool") {
+		return nil
+	}
+	return []transport.Lesson{{Field: fieldJSONWithTools, Remedy: provider.RemedyDrop}}
+}
+
+// One request of the stream, with the body it sent
+func (c *client) attempt(ctx context.Context, request *provider.Request, known *transport.Model, fn provider.StreamFunc) (*provider.Response,
+	map[string]any, error) {
+	p, err := c.prepare(ctx, request, known)
+	if err != nil {
+		return nil, nil, err
+	}
+	response, err := c.streamed(ctx, p, fn)
+	return response, p.request, err
+}
+
+// streamed streams the prepared request.
+func (c *client) streamed(ctx context.Context, p *prepared, fn provider.StreamFunc) (*provider.Response, error) {
 	timeouts := p.built.Limits().Stream(ctx)
 	asked, _ := p.request["service_tier"].(string)
 	if asked == "flex" {
 		timeouts = timeouts.Flex()
 	}
-	watch := &transport.Watch{Timeouts: timeouts, Model: p.model, Tokens: p.built.Tokens(), Emit: fn}
+	watch := &transport.Watch{Timeouts: timeouts, Model: p.model, Tokens: p.built.Tokens(), Emit: fn, Known: p.built.Known()}
 	attempt, cancel := context.WithCancel(ctx)
 	defer cancel()
 	src := &source{c: c, p: p, ctx: attempt, connect: timeouts.Connect, slots: newSlots(), hops: maxHops(p.request), body: p.request}

@@ -1,71 +1,74 @@
 package models
 
 import (
-	"cmp"
 	"context"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/rs/zerolog/log"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/models"
 	anthropicconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/anthropic/config"
 	"github.com/nickheyer/icebath/v2/internal/provider"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
+// Limit on the Models API pages one listing reads
 const maxPages = 20
 
+// catalog lists an Anthropic account's models from the Models API.
 type catalog struct{}
 
 func Register(registry *models.Registry) {
 	registry.Register(catalog{})
 }
 
-func (catalog) Models(ctx context.Context, cfg *config.Config, route provider.Route) ([]string, bool) {
-	if route.Spec != anthropicconfig.Name || route.APIKey == "" {
+// List reads every Models API page with the route's credential, an API key or a sign-in token, and returns each model with every
+// fact the reply states: its name, the moment it was made, its window and output limit, and the abilities its capabilities object lists.
+func (catalog) List(ctx context.Context, env *models.Env) ([]provider.Facts, bool) {
+	route := env.Route
+	if route.Spec != anthropicconfig.Name || strings.TrimSpace(route.APIKey) == "" {
 		return nil, false
 	}
-	headers := map[string]string{"anthropic-version": "2023-06-01", "Accept": "application/json"}
+	headers := map[string]string{"anthropic-version": "2023-06-01", "Accept": "application/json", "User-Agent": provider.UserAgent("icebath-cli")}
 	if route.Auth == provider.AuthOAuth {
 		headers["Authorization"] = "Bearer " + route.APIKey
 		headers["anthropic-beta"] = "interleaved-thinking-2025-05-14,fine-grained-tool-streaming-2025-05-14,claude-code-20250219,oauth-2025-04-20"
 	} else {
 		headers["x-api-key"] = route.APIKey
 	}
-	ids, seen, cursor := []string{}, map[string]bool{}, ""
+	var rows []provider.Facts
+	seen, cursor := map[string]bool{}, ""
 	for range maxPages {
-		data, err := models.GetJSON(ctx, cfg, target(route.BaseURL, cursor), 8*time.Second, headers)
+		data, err := models.GetJSON(ctx, env.Config, target(route.BaseURL, cursor), 8*time.Second, headers)
 		if err != nil {
 			return nil, false
 		}
-		document, ok := data.(map[string]any)
+		page, ok := data.(map[string]any)
 		if !ok {
+			log.Debug().Msg("Anthropic's Models API answered with something other than an object, so no model was read")
 			return nil, false
 		}
-		items, present := document["data"]
-		list, ok := items.([]any)
-		if present && !ok {
+		items, ok := page["data"].([]any)
+		if !ok {
+			log.Debug().Msg("Anthropic's Models API answered without a data list, so no model was read")
 			return nil, false
 		}
-		for _, item := range list {
-			if row, ok := item.(map[string]any); ok {
-				if id, ok := row["id"].(string); ok {
-					ids = append(ids, id)
-				}
-			}
-		}
-		if cursor = next(document, seen); cursor == "" {
+		rows = append(rows, Read(items)...)
+		if cursor = next(page, seen); cursor == "" {
 			break
 		}
 	}
-	return strs.Unique(ids), true
+	return rows, true
 }
 
+// target returns the base URL's address for one Models API page, starting after the given model id when one is given.
 func target(base, after string) string {
 	endpoint := strings.TrimRight(strings.TrimSpace(base), "/")
+	if endpoint == "" {
+		endpoint = anthropicconfig.BaseURL
+	}
 	address := endpoint + "/v1/models"
 	if strings.HasSuffix(endpoint, "/v1") {
 		address = endpoint + "/models"
@@ -77,6 +80,7 @@ func target(base, after string) string {
 	return address + "?" + query.Encode()
 }
 
+// next returns the id the next page starts after, empty when the page is the last or its cursor was seen before.
 func next(page map[string]any, seen map[string]bool) string {
 	last, _ := page["last_id"].(string)
 	if page["has_more"] != true || last == "" || seen[last] {
@@ -86,46 +90,94 @@ func next(page map[string]any, seen map[string]bool) string {
 	return last
 }
 
-// Window the models listing gives the route's model, for a Console API key. An OAuth token can't read it
-func (catalog) ContextLength(ctx context.Context, env *models.Env) (int, bool) {
-	route := env.Route
-	if route.Spec != anthropicconfig.Name && provider.BaseHost(route.BaseURL) != "api.anthropic.com" || route.APIKey == "" ||
-		strings.HasPrefix(route.APIKey, "sk-ant-oat") || route.Auth == provider.AuthOAuth {
-		return 0, false
+// Read returns what each item on one Models API page states, in the page's order. An item without an id is left out.
+func Read(items []any) []provider.Facts {
+	rows := make([]provider.Facts, 0, len(items))
+	for _, raw := range items {
+		item, ok := raw.(map[string]any)
+		if !ok {
+			log.Debug().Msg("Anthropic's Models API listed an item that is not an object, so it was not read")
+			continue
+		}
+		facts, ok := models.Listed(item)
+		if !ok {
+			continue
+		}
+		// Every model the Models API lists answers the Messages API
+		facts.Kind = "chat"
+		if limit, ok := item["max_input_tokens"].(float64); ok && limit > 0 {
+			facts.Window, facts.MaxInput = int(limit), int(limit)
+		}
+		if limit, ok := item["max_tokens"].(float64); ok && limit > 0 {
+			facts.MaxOutput = int(limit)
+		}
+		if raw, stated := item["capabilities"]; stated && raw != nil {
+			capabilities, ok := raw.(map[string]any)
+			if !ok {
+				log.Debug().Str("model", facts.ID).Msg("Anthropic listed a model's capabilities in an unknown shape, so they were not read")
+			} else {
+				abilities(capabilities, &facts)
+			}
+		}
+		rows = append(rows, facts)
 	}
-	base := strings.TrimSuffix(strings.TrimRight(cmp.Or(route.BaseURL, anthropicconfig.BaseURL), "/"), "/v1")
-	data, err := models.Request(ctx, env.Config, "GET", base+"/v1/models?limit=1000", map[string]string{"x-api-key": route.APIKey, "anthropic-version": "2023-06-01"},
-		nil, 10*time.Second)
-	if err != nil {
-		log.Debug().Err(err).Msg("Anthropic /v1/models query failed")
-		return 0, false
+	return rows
+}
+
+// supported returns what the capability's supported flag states: yes, no, or unknown when the capability or its flag is missing.
+func supported(capability any) provider.Tri {
+	object, _ := capability.(map[string]any)
+	if on, ok := object["supported"].(bool); ok {
+		return provider.TriOf(on)
 	}
-	items, _ := data["data"].([]any)
-	for _, item := range items {
-		row, _ := item.(map[string]any)
-		if row["id"] == route.Model {
-			if n, ok := row["max_input_tokens"].(float64); ok && n > 0 {
-				return int(n), true
+	return provider.Unknown
+}
+
+// abilities takes what a listed model's capabilities object states: image and PDF input, structured outputs, thinking with the
+// kinds of it the model takes, and the efforts it takes. A capability the object does not state stays unknown.
+func abilities(capabilities map[string]any, facts *provider.Facts) {
+	inputs := []string{"text"}
+	if supported(capabilities["image_input"]) == provider.Yes {
+		inputs = append(inputs, "image")
+	}
+	if supported(capabilities["pdf_input"]) == provider.Yes {
+		inputs = append(inputs, "pdf")
+	}
+	if len(inputs) > 1 || len(facts.Inputs) == 0 {
+		for _, input := range inputs {
+			if !slices.Contains(facts.Inputs, input) {
+				facts.Inputs = append(facts.Inputs, input)
 			}
 		}
 	}
-	return 0, false
-}
-
-// Curated models first, then those the API lists. Only what it lists on an address of one's own, the curated ones standing in when it
-// lists none
-func (c catalog) Catalog(ctx context.Context, env *models.Env) (models.Catalog, bool) {
-	route := env.Route
-	if route.Spec != anthropicconfig.Name {
-		return models.Catalog{}, false
+	if stated := supported(capabilities["structured_outputs"]); stated != provider.Unknown {
+		facts.Structured = stated
 	}
-	curated := env.Host.Spec(route).StaticModels
-	listed, ok := c.Models(ctx, env.Config, route)
-	switch {
-	case !ok || len(listed) == 0:
-		return models.Catalog{IDs: curated, Fallback: true}, true
-	case strings.TrimRight(route.BaseURL, "/") != strings.TrimRight(anthropicconfig.BaseURL, "/"):
-		return models.Catalog{IDs: listed}, true
+	if thinking, ok := capabilities["thinking"].(map[string]any); ok {
+		if stated := supported(thinking); stated != provider.Unknown {
+			facts.Reasoning.Known, facts.Reasoning.Takes = true, stated == provider.Yes
+		}
+		types, _ := thinking["types"].(map[string]any)
+		if supported(types["enabled"]) == provider.Yes {
+			facts.Reasoning.Budget = true
+		}
+		switch supported(types["disabled"]) {
+		case provider.Yes:
+			facts.Reasoning.Toggle = true
+		case provider.No:
+			facts.Reasoning.Mandatory = facts.Reasoning.Takes
+		}
 	}
-	return models.Catalog{IDs: models.Merge(curated, listed)}, true
+	if effort, ok := capabilities["effort"].(map[string]any); ok && supported(effort) == provider.Yes {
+		var efforts []string
+		for _, level := range provider.Ladder {
+			if supported(effort[level]) == provider.Yes {
+				efforts = append(efforts, level)
+			}
+		}
+		if len(efforts) > 0 {
+			facts.Reasoning.Known, facts.Reasoning.Takes = true, true
+			facts.Reasoning.Efforts = efforts
+		}
+	}
 }

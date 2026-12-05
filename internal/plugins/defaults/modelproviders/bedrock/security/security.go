@@ -30,7 +30,7 @@ func (c checks) Checks(*config.Config) []security.Check {
 	}
 }
 
-// Bedrock providers whose FIPS hosts are asked for, each with the provider's label
+// fips returns the Bedrock providers that ask for FIPS hosts.
 func (c checks) fips(cfg *config.Config) []provider.Instance {
 	var out []provider.Instance
 	for _, instance := range c.providers.Instances(cfg) {
@@ -44,8 +44,8 @@ func (c checks) fips(cfg *config.Config) []provider.Instance {
 	return out
 }
 
-// Each call of a provider that asks for FIPS hosts which goes to an address a user configured instead, and Claude on Bedrock sent to an
-// address of its own
+// overridden reports each call that a provider asking for FIPS hosts sends to an address a user configured instead. That includes the
+// requests that the Anthropic Messages API's Bedrock URL sends away from the runtime.
 func (c checks) overridden(_ context.Context, cfg *config.Config) ([]security.Finding, error) {
 	var out []security.Finding
 	for _, instance := range c.fips(cfg) {
@@ -56,16 +56,16 @@ func (c checks) overridden(_ context.Context, cfg *config.Config) ([]security.Fi
 			out = append(out, security.Finding{Key: instance.ID + ":" + call.Title, Severity: security.Medium,
 				Title: instance.Label() + " asks for FIPS hosts, but its " + call.Title + " goes to " + call.Endpoint.URL,
 				About: call.Endpoint.Configured + " sets that address, and icebath sends to it whatever AWS publishes. Unless it is a FIPS host " +
-					"itself, such as a VPC endpoint of one, its TLS is not validated against FIPS 140 and the requests leave the FIPS boundary.",
+					"itself, such as a VPC endpoint for a FIPS host, its TLS is not validated against FIPS 140 and the requests leave the FIPS boundary.",
 				Fix: "Make sure the address is a FIPS host, or remove " + call.Endpoint.Configured + " so icebath calls the FIPS host AWS publishes."})
 		}
-		if base := cfg.Variable(bedrockconfig.ClaudeBaseURLEnv); base != "" {
-			out = append(out, security.Finding{Key: instance.ID + ":claude", Severity: security.Medium,
-				Title: instance.Label() + " asks for FIPS hosts, but Claude on Bedrock goes to " + base,
-				About: "Claude on Bedrock address of the Anthropic messages API sends Claude's requests there over the provider's FIPS host. " +
-					"Unless it is a FIPS host itself, its TLS is not validated against FIPS 140.",
-				Fix: "Make sure the address is a FIPS host, or clear Claude on Bedrock address in /settings and unset " +
-					bedrockconfig.ClaudeBaseURLEnv + "."})
+		if base := cfg.Variable(bedrockconfig.MessagesBaseURLEnv); base != "" {
+			out = append(out, security.Finding{Key: instance.ID + ":messages", Severity: security.Medium,
+				Title: instance.Label() + " asks for FIPS hosts, but its Anthropic Messages requests go to " + base,
+				About: "The Anthropic Messages API's Bedrock URL sends that API's Bedrock requests to this address instead of the provider's " +
+					"FIPS host. Unless the address is a FIPS host itself, its TLS is not validated against FIPS 140.",
+				Fix: "Make sure the address is a FIPS host, or clear the Anthropic Messages API's Bedrock URL in /settings and unset " +
+					bedrockconfig.MessagesBaseURLEnv + "."})
 		}
 	}
 	return out, nil

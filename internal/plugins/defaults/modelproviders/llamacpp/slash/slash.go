@@ -17,8 +17,8 @@ import (
 
 const usage = "[status|models|catalog|servers|jobs|use|download|load|unload|delete|start|stop|install|check|pause|add ...]"
 
-// Longest the licences of the catalog are waited for
-const licenceBudget = 5 * time.Second
+// catalogWait is the time limit for a first read of the catalog from Hugging Face.
+const catalogWait = 90 * time.Second
 
 // Verbs that only read, which a person a chat app limits to some of its commands may run
 var reading = []string{"status", "models", "catalog", "servers", "jobs"}
@@ -90,7 +90,7 @@ func (c commands) act(ctx context.Context, cfg *config.Config, verb, rest string
 	case "use":
 		return started(c.engine.Use(cfg, rest))
 	case "download":
-		return started(c.engine.Download(cfg, engine.Wanted{Entry: rest}))
+		return started(c.engine.Download(cfg, engine.Wanted{Repo: rest}))
 	case "load":
 		return started(c.engine.Warm(cfg, rest))
 	case "check":
@@ -212,17 +212,18 @@ func (c commands) models() string {
 	return strings.Join(lines, "\n")
 }
 
-// Models of the catalog with how each fits this computer and the licence each comes under, as far as Hugging Face answers within a few
-// seconds
+// catalog lists the most downloaded GGUF chat models on Hugging Face with how each fits this computer and its licence.
 func (c commands) catalog(ctx context.Context, cfg *config.Config) string {
-	ctx, cancel := context.WithTimeout(ctx, licenceBudget)
+	ctx, cancel := context.WithTimeout(ctx, catalogWait)
 	defer cancel()
 	var lines []string
-	for _, f := range c.engine.Fits() {
-		line := fmt.Sprintf("%s (%s, %s, %s): %s", f.Entry.ID, f.Entry.Name, f.Variant.Quant, engine.Size(f.Entry.DownloadSize(f.Variant)),
-			strs.Full(f.Why))
-		if license := c.engine.License(ctx, cfg, f.Entry.Repo); license != "" {
-			line += " Licence: " + license + "."
+	for _, f := range c.engine.Fits(ctx, cfg, true) {
+		line := fmt.Sprintf("%s (%s, %s, %s): %s", f.Offer.Repo.ID, f.Offer.Title(), f.Build.Head.Quant, engine.Size(f.Size), strs.Full(f.Why))
+		if f.Offer.License != "" {
+			line += " Licence: " + f.Offer.License + "."
+		}
+		if f.Needs != "" {
+			line += fmt.Sprintf(" It needs llama.cpp %s or newer: update the engine in /programs.", f.Needs)
 		}
 		if f.Recommended {
 			line += " The pick for this computer."
@@ -233,9 +234,9 @@ func (c commands) catalog(ctx context.Context, cfg *config.Config) string {
 		lines = append(lines, line)
 	}
 	if len(lines) == 0 {
-		return "The catalog of local models is empty."
+		return "Hugging Face's GGUF models could not be read. Check the connection, then run /local catalog again."
 	}
-	return strings.Join(lines, "\n") + "\n/local use <id> downloads one and makes it the model of new sessions."
+	return strings.Join(lines, "\n") + "\n/local use <repository> downloads the build that fits and makes it the model of new sessions."
 }
 
 // Other servers of models on this computer, and the Ollama OLLAMA_HOST names on another
@@ -296,11 +297,11 @@ func jobLine(j engine.Job) string {
 const guide = `/local runs models on this computer with llama.cpp.
 /local status: show the engine, server, loaded models and active jobs.
 /local models: list downloaded models and their context windows.
-/local catalog: browse models and see how well they fit this computer.
+/local catalog: browse the most downloaded models on Hugging Face and see how well they fit this computer.
 /local servers: find other local model servers, such as LM Studio or Ollama.
 /local jobs: show download and installation progress.
-/local use <id>: download a model if needed and make it the default for new sessions.
-/local download <id>, load <model>, unload <model>, delete <model>, check <model>: manage a model.
+/local use <model or repository>: download a model if needed and make it the default for new sessions.
+/local download <repository>, load <model>, unload <model>, delete <model>, check <model>: manage a model.
 /local install, start, stop: manage the engine and server.
 /local pause <job>: pause a download without losing progress.
 /local add <port>: add a local model server as a provider for this profile.`

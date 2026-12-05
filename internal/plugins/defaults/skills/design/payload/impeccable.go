@@ -14,7 +14,7 @@ import (
 	"github.com/dlclark/regexp2/v2"
 )
 
-// Folder of Paul Bakaus's Impeccable among the projects: its skill as the upstream build reads it, and the build for Claude whose manifest
+// Folder of Paul Bakaus's Impeccable among the projects: its skill as the upstream build reads it, and the build for Claude Code whose manifest
 // gives its version
 const (
 	ImpeccableSkill    = "impeccable/skill"
@@ -344,7 +344,7 @@ func yamlEntries(lines []string, pairs []pair, indent int) []string {
 	return lines
 }
 
-// The version, licence and home of Impeccable, as the manifest of its build for Claude gives the version and home and its skill the
+// The version, licence and home of Impeccable, as the manifest of its build for Claude Code gives the version and home and its skill the
 // licence
 func Impeccable() (Manifest, error) {
 	m, err := manifest(impeccableManifest)

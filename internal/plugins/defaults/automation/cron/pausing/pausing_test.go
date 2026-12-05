@@ -86,25 +86,25 @@ func TestTheStatesOfAJob(t *testing.T) {
 
 func TestAPinnedModelSurvivesAChangeOfTheMainOne(t *testing.T) {
 	// Pinned with no model of its own: the main model and its provider, the provider as the settings name it in lower case
-	provider, model, err := Pin(true, false, "", "", "OpenAI", "gpt-5")
-	if err != nil || provider != "openai" || model != "gpt-5" || !Pinned(provider, model) {
+	provider, model, err := Pin(true, false, "", "", "OpenAI", "model-a")
+	if err != nil || provider != "openai" || model != "model-a" || !Pinned(provider, model) {
 		t.Fatalf("pinned: %q %q %v", provider, model, err)
 	}
 	// The main model changes: the pinned job keeps its own, one that follows the main model takes the new one
-	if p, m := Effective(provider, model, "anthropic", "claude-opus"); p != "openai" || m != "gpt-5" {
+	if p, m := Effective(provider, model, "anthropic", "model-b"); p != "openai" || m != "model-a" {
 		t.Fatalf("the pinned job runs on %q %q after the main model changed", p, m)
 	}
-	if p, m := Effective("", "", "anthropic", "claude-opus"); p != "anthropic" || m != "claude-opus" {
+	if p, m := Effective("", "", "anthropic", "model-b"); p != "anthropic" || m != "model-b" {
 		t.Fatalf("a job following the main model runs on %q %q", p, m)
 	}
 	// Pinned again keeps its own. A model named with the pin wins. Unpinned follows the main model
-	if p, m, _ := Pin(true, false, provider, model, "anthropic", "claude-opus"); p != "openai" || m != "gpt-5" {
+	if p, m, _ := Pin(true, false, provider, model, "anthropic", "model-b"); p != "openai" || m != "model-a" {
 		t.Fatalf("pinned again: %q %q", p, m)
 	}
-	if p, m, _ := Pin(true, true, "groq", "llama", "anthropic", "claude-opus"); p != "groq" || m != "llama" {
+	if p, m, _ := Pin(true, true, "groq", "model-c", "anthropic", "model-b"); p != "groq" || m != "model-c" {
 		t.Fatalf("a model named with the pin: %q %q", p, m)
 	}
-	if p, m, _ := Pin(false, false, provider, model, "anthropic", "claude-opus"); p != "" || m != "" || Pinned(p, m) {
+	if p, m, _ := Pin(false, false, provider, model, "anthropic", "model-b"); p != "" || m != "" || Pinned(p, m) {
 		t.Fatalf("unpinned: %q %q", p, m)
 	}
 	if _, _, err := Pin(true, false, "", "", "", ""); err == nil {

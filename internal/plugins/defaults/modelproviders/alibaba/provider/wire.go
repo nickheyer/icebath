@@ -1,22 +1,29 @@
 package provider
 
-import (
-	"strings"
+import "github.com/nickheyer/icebath/v2/internal/provider"
 
-	"github.com/nickheyer/icebath/v2/internal/provider"
+// DashScope compatible mode fields that ask the model to keep the reasoning in replayed turns: the field DashScope's own models read, and
+// the inverse switch that models from some other makers read
+const (
+	preserveThinking = "preserve_thinking"
+	clearThinking    = "clear_thinking"
 )
 
-// Asks DashScope's compatible mode to keep the reasoning of the turns replayed to the model
-func shape(call *provider.Call) (map[string]any, map[string]any) {
-	return provider.DashScopeThinking(call.Model), nil
-}
-
-// Prompt caching of Qwen models on the message shape, which DashScope keeps for five minutes at most
-func caching(model string, _ provider.APIMode) (bool, bool, bool) {
-	if strings.Contains(strings.ToLower(model), "qwen") {
-		return true, false, true
+// Shape asks DashScope to keep the reasoning in replayed turns, for a model that reasons or that no source describes. A field the
+// provider refused for the model is left out, as the refusal taught.
+func Shape(call *provider.Call) (map[string]any, map[string]any) {
+	if reasoning := call.Facts.Reasoning; reasoning.Known && !reasoning.Takes {
+		return nil, nil
 	}
-	return false, false, false
+	extra := map[string]any{}
+	if call.Facts.Sends(preserveThinking) {
+		extra[preserveThinking] = true
+	}
+	if call.Facts.Sends(clearThinking) {
+		extra[clearThinking] = false
+	}
+	if len(extra) == 0 {
+		return nil, nil
+	}
+	return extra, nil
 }
-
-func cacheTTL(string) string { return "5m" }

@@ -21,9 +21,9 @@ import (
 const (
 	keyLink = "https://www.perplexity.ai/account/api"
 	timeout = 60 * time.Second
-	// Most results Perplexity gives for one search
+	// maxResults is Perplexity's result limit for one search
 	maxResults = 20
-	// Most tokens of snippets for all pages of one read, and for each page
+	// Snippet token limits for all pages in one read, and for each page
 	maxTokens        = 16384
 	maxTokensPerPage = 4096
 	// Length limit for the search key that picks a read's snippets. The key is made of the URLs' words and is never shown
@@ -62,8 +62,8 @@ func key(cfg *config.Config) string {
 	return strings.TrimSpace(cfg.GetString(perplexityconfig.APIKey))
 }
 
-// Posts to Perplexity and reads the JSON answer into v. A missing key, or what Perplexity said with a failing status, is the failure,
-// given to the model as it is. The error is anything else that went wrong
+// post posts to Perplexity and reads the JSON answer into v. A missing key, or Perplexity's message with a failing status, is the failure,
+// which the model receives directly. The error is any other problem.
 func post(ctx context.Context, cfg *config.Config, endpoint string, payload, v any) (string, error) {
 	key := key(cfg)
 	if key == "" {
@@ -125,8 +125,8 @@ type snippet struct {
 	Error web.Text `json:"error"`
 }
 
-// The parts of each page relevant to the words of the URLs, one page for each URL in the order asked. A page Perplexity left out or
-// flagged carries the error
+// extract returns each page's parts that are relevant to the URLs' words, one page for each URL in the requested order. A page that
+// Perplexity left out or flagged has the error.
 func extract(ctx context.Context, cfg *config.Config, urls []string, _ string) ([]*web.Page, error) {
 	var answer struct {
 		Results []json.RawMessage `json:"results"`
@@ -161,13 +161,13 @@ func extract(ctx context.Context, cfg *config.Config, urls []string, _ string) (
 	return pages, nil
 }
 
-// Authority and path of a reference, cut as RFC 3986 appendix B reads it
+// reference splits a reference into its authority and path, using the RFC 3986 appendix B pattern.
 var reference = regexp.MustCompile(`^(?:[A-Za-z][A-Za-z0-9+.\-]*:)?(?://([^/?#]*))?([^?#]*)`)
 
 var separators = strings.NewReplacer("-", " ", "_", " ", "/", " ")
 
-// Query the snippets are picked by: the lower cased words of the URLs' paths, without ;parameters and numbers, and the host of a URL
-// without a path. The URLs themselves when that leaves nothing
+// relevance returns the snippet query: the lower case words in the URLs' paths, without ;parameters and numbers, and the host for a URL
+// without a path. When that leaves an empty query, the query is the URLs themselves.
 func relevance(urls []string) string {
 	var words []string
 	seen := map[string]bool{}
@@ -188,7 +188,7 @@ func relevance(urls []string) string {
 	return strs.Head(cmp.Or(strings.Join(words, " "), strings.Join(urls, " ")), maxQuery)
 }
 
-// Path without the ;parameters of its segments, leaving the names that describe the page
+// unparameterized returns the path without its segments' ;parameters, so the descriptive names remain.
 func unparameterized(path string) string {
 	segments := strings.Split(path, "/")
 	for i, segment := range segments {

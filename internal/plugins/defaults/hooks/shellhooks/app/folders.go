@@ -226,7 +226,7 @@ func (p *page) folderView(name string) *cards.List {
 			}
 			return []string{facts[i].about}
 		},
-		Empty: func() string { return "There is no hook folder " + name + " now." },
+		Empty: func() string { return "Hook folder not found: " + name },
 		Hints: func(_ *cards.List, i int) []wm.Hint {
 			if i < 0 || i >= len(facts) || facts[i].act == nil {
 				return nil

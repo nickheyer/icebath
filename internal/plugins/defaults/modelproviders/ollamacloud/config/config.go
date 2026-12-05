@@ -1,10 +1,9 @@
 package config
 
 const (
-	Name         = "ollama-cloud"
-	Title        = "Ollama Cloud"
-	BaseURL      = "https://ollama.com/v1"
-	DefaultModel = "nemotron-3-nano:30b"
+	Name    = "ollama-cloud"
+	Title   = "Ollama Cloud"
+	BaseURL = "https://ollama.com/v1"
 )
 
 const (

@@ -251,7 +251,7 @@ func TestProviderSubsets(t *testing.T) {
 	if got, _ := json.Marshal(plain); !changed || string(got) != `{"properties":{"q":{"type":"string"},"tz":{"type":"string"}},"type":"object"}` {
 		t.Errorf("llama.cpp's grammar: %s", got)
 	}
-	slashless, changed := Slashless(read(t, `{"type":"object","properties":{"model":{"type":"string","enum":["Qwen/Qwen3.5-0.8B","b"]},`+
+	slashless, changed := Slashless(read(t, `{"type":"object","properties":{"model":{"type":"string","enum":["vendor/model-a","b"]},`+
 		`"ok":{"type":"string","enum":["x","y"]}}}`))
 	if got, _ := json.Marshal(slashless); !changed || string(got) != `{"properties":{"model":{"type":"string"},"ok":{"enum":["x","y"],`+
 		`"type":"string"}},"type":"object"}` {

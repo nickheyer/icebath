@@ -47,7 +47,7 @@ const (
 
 // What keeps a part of voice from working: what is wrong in a user's words, and the kind of thing that fixes it
 type Hindrance struct {
-	// A clause, such as Local Whisper is not installed
+	// A clause, such as faster-whisper is not installed
 	Cause string
 	Lack  Lack
 	// Service it is about, empty for none in particular

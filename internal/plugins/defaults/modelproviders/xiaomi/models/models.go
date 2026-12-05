@@ -6,5 +6,5 @@ import (
 )
 
 func Register(registry *models.Registry) {
-	registry.Register(models.Listed{Provider: xiaomiconfig.Name})
+	registry.Register(models.Listing{Provider: xiaomiconfig.Name})
 }

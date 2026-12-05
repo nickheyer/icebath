@@ -21,9 +21,9 @@ const (
 )
 
 const (
-	unconfigured = "Firecrawl is not set up. Ask the user to set its API key on the Firecrawl page of /web, or its Address there for a " +
-		"Firecrawl of their own."
-	timedOut = "Scrape timed out after 60s, as the page may be too large or unresponsive. Try browser_exec instead."
+	unconfigured = "Firecrawl is not set up. Ask the user to set its API key on the /web Firecrawl page, or its Address there for their own " +
+		"Firecrawl server."
+	timedOut = "Scrape timed out after 60s because the page may be too large or unresponsive. Try browser_exec instead."
 )
 
 type backends struct{}
@@ -52,7 +52,7 @@ func (backends) Backends(*config.Config) []web.Backend {
 				Badge:  "free · self-hosted",
 				About:  "A Firecrawl server that you run, such as in Docker",
 				Key:    firecrawlconfig.APIURL,
-				Prompt: "Address of your Firecrawl server, such as http://localhost:3002",
+				Prompt: "Your Firecrawl server address, such as http://localhost:3002",
 			},
 		},
 		Search:  search,
@@ -84,8 +84,9 @@ func keyless(cfg *config.Config) bool {
 	return key(cfg) == "" && address(cfg) == "" && web.Keyless(cfg, name, "")
 }
 
-// Firecrawl the calls for the capability go to: the key or address set, otherwise the keyless cloud when Firecrawl is chosen by name. When
-// neither applies, the error says what to set, naming the backend chosen for the capability when there is one
+// resolve returns the Firecrawl client for the capability's calls. It uses the set key or address. When the user picked Firecrawl
+// by name, it uses the keyless cloud. When neither applies, resolve returns an error that explains the missing setting and mentions
+// the capability's chosen backend.
 func resolve(cfg *config.Config, pin string) (client, error) {
 	if key, address := key(cfg), address(cfg); key != "" || address != "" {
 		base, shown := web.Address(cfg, firecrawlconfig.APIURL, cloud)
@@ -177,7 +178,7 @@ func freeSearch(ctx context.Context, cfg *config.Config, query string, limit int
 	return web.Found(hits), nil
 }
 
-// Anonymous scrape of each page as markdown on the cloud, reported at the URL it ended at after redirects
+// freeExtract scrapes each page anonymously as Markdown on the cloud, and reports it at its final URL after redirects.
 func freeExtract(ctx context.Context, cfg *config.Config, urls []string) ([]*web.Page, error) {
 	c := client{cfg: cfg, base: cloud}
 	pages := make([]*web.Page, len(urls))

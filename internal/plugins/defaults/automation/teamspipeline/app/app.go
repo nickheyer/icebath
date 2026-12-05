@@ -295,7 +295,7 @@ func (p *page) retry() tea.Cmd {
 			return tea.Batch(p.hub.Done(ran.GetSaid()), p.load())
 		})
 	}
-	return p.hub.Fail("No meeting failed or waits to be tried again.")
+	return p.hub.Fail("No failed meetings or pending retries.")
 }
 
 // Shows the newest summary
@@ -314,7 +314,7 @@ func (p *page) summary() tea.Cmd {
 			return p.hub.Push(p.text(read.GetJob().GetTitle(), lines))
 		})
 	}
-	return p.hub.Fail("No meeting was summarized yet.")
+	return p.hub.Fail("No meeting summaries yet.")
 }
 
 // Opens the settings of the meetings for the profile of the page

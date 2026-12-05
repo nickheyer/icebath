@@ -15,6 +15,7 @@ func (specs) Specs() []provider.Spec {
 	return []provider.Spec{{
 		Name:               upstageconfig.Name,
 		Shape:              shape,
+		DefaultReasoning:   defaultReasoning,
 		Carriers:           []string{"reasoning_content", "reasoning"},
 		DisplayName:        upstageconfig.Title,
 		SignupURL:          "https://console.upstage.ai/api-keys",
@@ -24,9 +25,7 @@ func (specs) Specs() []provider.Spec {
 		Mode:               provider.ModeChatCompletions,
 		Auth:               provider.AuthAPIKey,
 		KeyEnv:             []string{upstageconfig.APIKeyEnv},
-		Aliases:            []string{"solar"},
-		DefaultModel:       upstageconfig.DefaultModel,
-		FallbackModels:     []string{"solar-pro3"},
 		VisionToolMessages: true,
+		ModelsDevID:        "upstage",
 	}}
 }

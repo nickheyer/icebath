@@ -381,6 +381,23 @@ func (s *service) Shut(ctx context.Context, request *agentv1.ShutRequest) (*agen
 	return &agentv1.ShutResponse{}, nil
 }
 
+func (s *service) End(ctx context.Context, request *agentv1.EndRequest) (*agentv1.EndResponse, error) {
+	if err := s.agent.scoped(ctx, request.GetProfile(), request.GetSessionId()); err != nil {
+		return nil, err
+	}
+	// Only a window that may write the session ends it
+	if s.agent.here(request.GetSessionId()) != nil {
+		if _, err := s.agent.gate(ctx, request.GetProfile(), request.GetSessionId()); err != nil {
+			return nil, err
+		}
+	}
+	messages, err := s.agent.End(ctx, request.GetSessionId())
+	if err != nil {
+		return nil, err
+	}
+	return &agentv1.EndResponse{Messages: messages}, nil
+}
+
 func (s *service) Edit(ctx context.Context, request *agentv1.EditRequest) (*agentv1.EditResponse, error) {
 	if _, err := s.agent.gate(ctx, request.GetProfile(), request.GetSessionId()); err != nil {
 		return nil, err

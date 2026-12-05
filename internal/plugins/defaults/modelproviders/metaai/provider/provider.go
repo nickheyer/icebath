@@ -17,7 +17,7 @@ func (specs) Specs() []provider.Spec {
 		Name:             metaaiconfig.Name,
 		Shape:            shape,
 		DisplayName:      metaaiconfig.Title,
-		Description:      "Meta's Muse Spark models",
+		Description:      "Meta's own models",
 		SignupURL:        "https://developer.meta.com/ai/",
 		BaseURL:          base,
 		BaseURLEnv:       metaaiconfig.BaseURLEnv,
@@ -25,13 +25,9 @@ func (specs) Specs() []provider.Spec {
 		Mode:             provider.ModeCodexResponses,
 		Auth:             provider.AuthAPIKey,
 		KeyEnv:           []string{metaaiconfig.APIKeyEnv, metaaiconfig.MetaAPIKeyEnv, metaaiconfig.MetaModelAPIKeyEnv},
-		Aliases:          []string{"meta", "muse", "muse-spark", "model-api", "msl"},
-		DefaultModel:     metaaiconfig.DefaultModel,
-		FallbackModels:   []string{"muse-spark-1.2"},
+		Aliases:          []string{"meta", "model-api", "msl"},
 		Vision:           true,
 		DefaultMaxTokens: 16384,
 		ModelsDevID:      "meta",
-		LiveFirst:        true,
-		DefaultAuxModel:  "muse-spark-1.2-contributor",
 	}}
 }

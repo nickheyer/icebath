@@ -23,8 +23,6 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/extensions"
 	"github.com/nickheyer/icebath/v2/internal/install"
 	"github.com/nickheyer/icebath/v2/internal/mcp"
-	"github.com/nickheyer/icebath/v2/internal/models"
-	localcatalog "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/llamacpp/catalog"
 	optional "github.com/nickheyer/icebath/v2/internal/plugins/defaults/skills/optional/skills"
 	hub "github.com/nickheyer/icebath/v2/internal/plugins/defaults/skills/skills/skills"
 	"github.com/nickheyer/icebath/v2/internal/skills"
@@ -65,20 +63,11 @@ func write(ctx context.Context, out string) error {
 	return nil
 }
 
-// The catalogs of models, local models and extensions and the archive of the official optional skills, as icebath ships them
+// catalogs publishes the extension catalog and the official optional skills archive that icebath ships.
 func catalogs(_ context.Context, out string) error {
-	model := models.Shipped()
-	if err := models.CheckCatalog(model); err != nil {
-		return fmt.Errorf("The catalog of models, internal/models/model-catalog.json, can't be published. %w", err)
-	}
 	extension := extensions.ShippedCatalog()
 	if err := extensions.CheckCatalog(extension); err != nil {
 		return fmt.Errorf("The catalog of extensions, internal/extensions/extension-catalog.json, can't be published. %w", err)
-	}
-	local := localcatalog.Shipped()
-	if err := localcatalog.Check(local); err != nil {
-		return fmt.Errorf("The catalog of local models, internal/plugins/defaults/modelproviders/llamacpp/catalog/local-runtime-catalog.json, "+
-			"can't be published. %w", err)
 	}
 	packed := optional.Packed()
 	if n, err := skillsIn(packed); err != nil {
@@ -89,8 +78,7 @@ func catalogs(_ context.Context, out string) error {
 	for _, document := range []struct {
 		name string
 		data []byte
-	}{{"api/model-catalog.json", model}, {"api/extension-catalog.json", extension}, {"api/local-runtime-catalog.json", local},
-		{"api/optional-skills.tar.zst", packed}} {
+	}{{"api/extension-catalog.json", extension}, {"api/optional-skills.tar.zst", packed}} {
 		if err := put(out, document.name, document.data); err != nil {
 			return err
 		}

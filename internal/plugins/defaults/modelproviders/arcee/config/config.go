@@ -1,10 +1,9 @@
 package config
 
 const (
-	Name         = "arcee"
-	Title        = "Arcee AI"
-	BaseURL      = "https://api.arcee.ai/api/v1"
-	DefaultModel = ""
+	Name    = "arcee"
+	Title   = "Arcee AI"
+	BaseURL = "https://api.arcee.ai/api/v1"
 )
 
 const (

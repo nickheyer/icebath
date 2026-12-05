@@ -99,14 +99,14 @@ func isChinese(r rune) bool {
 		r >= 0x2B740 && r <= 0x2B81F || r >= 0x2B920 && r <= 0x2CEAF || r >= 0xF900 && r <= 0xFAFF || r >= 0x2F800 && r <= 0x2FA1F
 }
 
-// Whitespace as BERT reads it: tab, line feed and carriage return among it
-func bertSpace(r rune) bool {
+// Whitespace for the BertNormalizer component: tab, line feed and carriage return included
+func cleanedSpace(r rune) bool {
 	return r == '\t' || r == '\n' || r == '\r' || unicode.IsSpace(r)
 }
 
-// What BERT's cleaning removes: NUL, the replacement character, and every rune of the Other categories but tab, line feed and carriage
-// return
-func bertRemoves(r rune) bool {
+// Runes that the BertNormalizer component's cleaning removes: NUL, the replacement character, and every rune in the Other categories
+// except tab, line feed and carriage return
+func cleanedAway(r rune) bool {
 	if r == 0 || r == 0xFFFD {
 		return true
 	}
@@ -117,14 +117,14 @@ func bertRemoves(r rune) bool {
 		unicode.S, unicode.Z, unicode.C)
 }
 
-func bertNormalizer(clean, chinese, strip, lowercase bool) normalizer {
+func cleaningNormalizer(clean, chinese, strip, lowercase bool) normalizer {
 	return func(t text) (text, error) {
 		if clean || chinese {
 			t = t.mapRunes(func(r rune) string {
 				switch {
-				case clean && bertRemoves(r):
+				case clean && cleanedAway(r):
 					return ""
-				case clean && bertSpace(r):
+				case clean && cleanedSpace(r):
 					r = ' '
 				}
 				if chinese && isChinese(r) {
@@ -372,7 +372,7 @@ func (p parser) normalizer(raw json.RawMessage) (normalizer, error) {
 		if strip == nil {
 			strip = &lowercase
 		}
-		return bertNormalizer(clean, chinese, *strip, lowercase), nil
+		return cleaningNormalizer(clean, chinese, *strip, lowercase), nil
 	case "Strip":
 		left, right := true, true
 		if err := firstErr(field(f, "strip_left", &left), field(f, "strip_right", &right)); err != nil {

@@ -13,7 +13,8 @@ type Counter interface {
 	Messages(messages []*sessionsv1.Message) (int, bool)
 	// Tokens of a whole request: the system prompt, the messages and the tool definitions
 	Request(system string, messages []*sessionsv1.Message, definitions []map[string]any) (int, bool)
-	// What counts the model, such as Qwen/Qwen3-8B or o200k_base. Empty while its counts are estimated
+	// By returns the tokenizer that counts for the model, such as a Hugging Face repository (owner/name) or a tiktoken encoding. It is
+	// empty while its counts are estimated.
 	By() string
 }
 

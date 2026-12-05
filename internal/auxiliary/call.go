@@ -74,14 +74,15 @@ func (c *Client) attempt(ctx context.Context, task Task, s settings, next candid
 	}
 	spec, _ := c.Providers.RouteSpec(next.route)
 	model := next.route.Model
-	bare := strings.ToLower(model[strings.LastIndex(model, "/")+1:])
-	seen := c.Config.Profile() + "/" + next.key() + "/" + bare + "/"
+	// Everything known about the model, including what earlier calls learned from its provider's refusals
+	facts := c.facts(ctx, next.route)
+	fields := provider.ReasoningFieldsOf(next.route.Mode)
 	call := &provider.Request{
 		Model:       model,
 		Messages:    request.Messages,
-		Temperature: spec.Temperature(model, request.Temperature),
+		Temperature: spec.Temperature(facts, request.Temperature),
 		Format:      request.Format,
-		Reasoning:   provider.Reasoning{Effort: s.effort},
+		Reasoning:   provider.ReasoningRequest{Effort: s.effort},
 		Extra:       maps.Clone(s.extra),
 		Config:      c.Config,
 		CacheScope:  c.Scope,
@@ -96,7 +97,7 @@ func (c *Client) attempt(ctx context.Context, task Task, s settings, next candid
 	// The tier the task's Speed asks for, where the model on the route has it and no field of the call names one itself
 	if !provider.NamesTier(call.Extra) {
 		if tier, err := provider.Tier(s.speed); err == nil && provider.StaticTier(tier) {
-			maps.Copy(call.Extra, provider.TierFields(model, next.route.Spec, next.route.BaseURL, tier))
+			maps.Copy(call.Extra, provider.TierFields(facts, next.route.Mode, tier))
 		}
 	}
 	// A task with no effort of its own thinks as the profile has its model think: the effort of that model by name, otherwise the profile's
@@ -108,17 +109,21 @@ func (c *Client) attempt(ctx context.Context, task Task, s settings, next candid
 	if forwards(task, next.route) {
 		call.MaxTokens = request.MaxTokens
 	}
-	if c.learned().refuses(seen + "temperature") {
-		call.Temperature = nil
-	}
-	if call.Format != nil && (slices.Contains(spec.UnsupportedResponseFormats, "json_schema") || c.learned().refuses(seen+"format")) {
+	if call.Format != nil && (slices.Contains(spec.UnsupportedResponseFormats, "json_schema") || facts.Structured == provider.No) {
 		call.Format = nil
+	}
+	// Reasoning the provider refused for the model is left out
+	if !facts.Sends(fields.Switch) {
+		call.Reasoning.Effort = ""
+		for _, field := range reasoningFields {
+			delete(call.Extra, field)
+		}
 	}
 	// A shape the route takes no format of its own for is asked for in words
 	if request.Format != nil && call.Format == nil {
 		call.Messages = instructed(request.Messages, request.Format)
 	}
-	if call.Reasoning.Effort == "none" && c.learned().refuses(seen+"floor") {
+	if call.Reasoning.Effort == "none" && !facts.TurnsOff(fields) {
 		call.Reasoning.Effort = "low"
 	}
 	window := request.Timeout
@@ -163,7 +168,7 @@ func (c *Client) attempt(ctx context.Context, task Task, s settings, next candid
 		// limit is waited out once and briefly
 		var retry provider.Retry
 		if failure != nil {
-			retry = spec.Retry(next.route, model, failure, scheduled+1, min(cmp.Or(failure.RetryAfter, brief()), 4*time.Second), 1)
+			retry = spec.Retry(next.route, facts, failure, scheduled+1, min(cmp.Or(failure.RetryAfter, brief()), 4*time.Second), 1)
 		}
 		switch {
 		case retry.Own && scheduled < retry.Retries:
@@ -193,23 +198,27 @@ func (c *Client) attempt(ctx context.Context, task Task, s settings, next candid
 			}
 		case call.Temperature != nil && rejected(failure, text, "temperature") && once("temperature"):
 			call.Temperature = nil
-			c.learned().refuse(seen + "temperature")
+			c.learn(next.route, func(learned *provider.Facts) { learned.Refuse(provider.FieldTemperature, provider.RemedyDrop) })
 		case call.Format != nil && formatRefused(failure, text) && once("format"):
 			call.Format = nil
 			call.Messages = instructed(request.Messages, request.Format)
 			if capability(text) {
-				c.learned().refuse(seen + "format")
+				c.learn(next.route, func(learned *provider.Facts) { learned.Structured = provider.No })
 			}
 		case reasoningRequired(failure, text) && once("floor"):
 			call.Reasoning.Effort = "low"
 			for _, field := range reasoningFields {
 				delete(call.Extra, field)
 			}
-			c.learned().refuse(seen + "floor")
+			c.learn(next.route, func(learned *provider.Facts) { learned.Refuse(fields.Switch, provider.RemedyOn) })
 		case (call.Reasoning.Effort != "" || hasReasoning(call.Extra)) && reasoningRefused(failure, text) && once("reasoning"):
 			call.Reasoning.Effort = ""
 			for _, field := range reasoningFields {
 				delete(call.Extra, field)
+			}
+			// A refused reasoning field applies to every later call, and a refused value only to this call
+			if !valueRefused(text) {
+				c.learn(next.route, func(learned *provider.Facts) { learned.Refuse(fields.Switch, provider.RemedyDrop) })
 			}
 		case call.MaxTokens > 0 && (strings.Contains(text, "max_tokens") || strings.Contains(text, "max_completion_tokens") || strings.Contains(text, "unsupported_parameter") ||
 			strings.Contains(text, "1210") && strings.Contains(next.route.BaseURL, "bigmodel")) && once("max"):
@@ -443,6 +452,11 @@ func reasoningRefused(failure *provider.APIError, text string) bool {
 		}
 	}
 	return reasoningToken.MatchString(text) && contains(refusals, text)
+}
+
+// valueRefused reports whether a refusal concerns the value sent rather than the field that contained it.
+func valueRefused(text string) bool {
+	return contains([]string{"invalid_reasoning_effort", "unsupported value", "invalid value", "must be one of"}, text)
 }
 
 func hasReasoning(extra map[string]any) bool {

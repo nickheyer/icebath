@@ -1,6 +1,7 @@
 package transport
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"net/http"
@@ -27,9 +28,16 @@ type Built struct {
 	p *prepared
 }
 
-func (b *Builder) Build(ctx context.Context, route provider.Route, request *provider.Request) (*Built, error) {
+// Know returns what the models host knows now of the request's model on the route.
+func (b *Builder) Know(ctx context.Context, route provider.Route, request *provider.Request) *transport.Model {
+	return transport.Know(ctx, b.r.models, cmp.Or(request.Config, b.r.config), route, request.Model)
+}
+
+// Build shapes the request for the route from what is known of its model: known when it is built again after a refusal taught something,
+// otherwise what the models host knows now.
+func (b *Builder) Build(ctx context.Context, route provider.Route, request *provider.Request, known *transport.Model) (*Built, error) {
 	c := &client{r: b.r, route: route}
-	p, err := c.prepare(ctx, request)
+	p, err := c.prepare(ctx, request, known)
 	if err != nil {
 		return nil, err
 	}
@@ -44,6 +52,12 @@ func (b *Built) Limits() transport.Limits { return b.p.limits }
 func (b *Built) Refused() transport.Refused { return b.p.refused }
 
 func (b *Built) Tokens() int { return b.p.tokens }
+
+// Known returns what is known of the request's model, which its refusals and replies teach.
+func (b *Built) Known() *transport.Model { return b.p.known }
+
+// Facts returns what is known of the request's model as the request was built.
+func (b *Built) Facts() provider.Facts { return b.p.call.Facts }
 
 // Settings of the request's provider
 func (b *Built) Settings() config.View { return b.p.settings }

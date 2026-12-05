@@ -49,15 +49,14 @@ func sourceOf(name string) (Source, error) {
 		}
 		return Source{Path: abs}, nil
 	}
-	if _, ok := tiktoken.Lookup(name); ok {
-		return Source{Encoding: name, Chat: OpenAI}, nil
+	if s, ok := encodingSource(name); ok {
+		return s, nil
 	}
-	if repoName.MatchString(name) {
-		repo, revision, _ := strings.Cut(name, "@")
+	if repo, revision, ok := hubRepo(name); ok {
 		return Source{Repo: repo, Revision: revision}, nil
 	}
 	return Source{}, fmt.Errorf("%s is not a local file, a tiktoken encoding or a model hub repository. A repository is written "+
-		"as its owner and name, such as Qwen/Qwen3-8B.", name)
+		"as owner/name, with @revision after it for a revision other than main.", name)
 }
 
 // The folder in icebath's folder the tokenizers it fetched are kept in, shared by every profile
@@ -246,7 +245,7 @@ func (t *Tokenizers) path(ctx context.Context, cfg *config.Config, s Source, off
 
 // A model of a loaded snapshot: its chat template parsed as transformers renders it, its special tokens by the names templates read
 func modelOf(name string, snapshot *tokenize.Snapshot, framing Chat) *Model {
-	m := &Model{name: name, tok: snapshot.Tokenizer, chat: framing, tokens: map[string]string{}, tools: toolConstants(name), memo: newMemo()}
+	m := &Model{name: name, tok: snapshot.Tokenizer, chat: framing, tokens: map[string]string{}, memo: newMemo()}
 	for role, content := range snapshot.Tokenizer.Roles() {
 		m.tokens[role+"_token"] = content
 	}
@@ -258,14 +257,6 @@ func modelOf(name string, snapshot *tokenize.Snapshot, framing Chat) *Model {
 		}
 	}
 	return m
-}
-
-// The cookbook's constants for tool definitions by encoding: those of gpt-4o and newer for o200k, of gpt-4 and gpt-3.5 otherwise
-func toolConstants(encoding string) [6]int {
-	if strings.HasPrefix(encoding, "o200k") {
-		return [6]int{7, 3, 3, -3, 3, 12}
-	}
-	return [6]int{10, 3, 3, -3, 3, 12}
 }
 
 // The environment of downloads for the profile of the settings
@@ -329,7 +320,17 @@ func (t *Tokenizers) encoding(ctx context.Context, cfg *config.Config, s Source,
 	if err != nil {
 		return nil, err
 	}
-	return &Model{name: spec.Name, tok: tokenize.FromEncoding(enc), chat: cmp.Or(s.Chat, OpenAI), tools: toolConstants(spec.Name), memo: newMemo()}, nil
+	// An encoding has no chat template, so a source that does not state a framing gets the encoding's own framing.
+	framing := s.Chat
+	if framing == Template {
+		own, _ := encodingSource(spec.Name)
+		framing = own.Chat
+	}
+	m := &Model{name: spec.Name, tok: tokenize.FromEncoding(enc), chat: framing, memo: newMemo()}
+	if spec.Cookbook != nil {
+		m.tools = *spec.Cookbook
+	}
+	return m, nil
 }
 
 func digest(data []byte) string {
@@ -372,8 +373,7 @@ var commitName = regexp.MustCompile(`^[0-9a-f]{40}$`)
 // the branch's newest commit once they are a week old, and kept as they are when the hub can't be reached
 func (t *Tokenizers) hub(ctx context.Context, cfg *config.Config, repo, revision string, offline bool) (string, error) {
 	revision = cmp.Or(revision, "main")
-	// The hub reads the names of repositories in any case, so one repository is kept once however a provider writes it
-	folder := filepath.Join(t.Folder(), "hub", filepath.FromSlash(strings.ToLower(repo)), sanitize(revision))
+	folder := t.hubFolder(repo, revision)
 	kept, err := readRecord(folder)
 	whole := err == nil && kept.whole(folder)
 	if whole && (offline || commitName.MatchString(revision) || time.Since(kept.Fetched) < refreshAfter || !fetchAllowed(ctx, cfg)) {
@@ -395,11 +395,7 @@ func (t *Tokenizers) hub(ctx context.Context, cfg *config.Config, repo, revision
 
 // Fetches a repository's tokenizer files at a revision into the folder, those of a commit already kept left as they are
 func (t *Tokenizers) fetchHub(ctx context.Context, cfg *config.Config, repo, revision, folder string, kept record, whole bool) (string, error) {
-	base := strings.TrimRight(cmp.Or(cfg.GetString(tokenizersconfig.Hub), tokenizersconfig.HubURL), "/")
-	headers := map[string]string{}
-	if token := cmp.Or(cfg.Getenv("HF_TOKEN"), cfg.Getenv("HUGGING_FACE_HUB_TOKEN")); token != "" {
-		headers["Authorization"] = "Bearer " + token
-	}
+	base, headers := hubBase(cfg), hubHeaders(cfg)
 	answer, err := models.GetJSON(ctx, cfg, base+"/api/models/"+repo+"/revision/"+url.PathEscape(revision)+"?blobs=true", 30*time.Second, headers)
 	if err != nil {
 		return "", fmt.Errorf("The model hub did not list the files in %s: %w", repo, err)
@@ -414,17 +410,15 @@ func (t *Tokenizers) fetchHub(ctx context.Context, cfg *config.Config, repo, rev
 		kept.Fetched = time.Now()
 		return folder, writeRecord(folder, kept)
 	}
-	wanted := map[string]bool{}
-	for _, file := range tokenize.Files {
-		wanted[file] = true
-	}
 	var sources []packages.Source
 	blobs := map[string]string{}
 	present := map[string]bool{}
+	var names []string
 	for _, f := range info.Siblings {
-		if !wanted[f.Name] {
+		if !tokenize.Wanted(f.Name) {
 			continue
 		}
+		names = append(names, f.Name)
 		present[f.Name] = true
 		s := packages.Source{URL: base + "/" + name + "/resolve/" + info.SHA + "/" + f.Name, Dest: filepath.Join(folder, filepath.FromSlash(f.Name)),
 			Headers: headers}
@@ -435,15 +429,15 @@ func (t *Tokenizers) fetchHub(ctx context.Context, cfg *config.Config, repo, rev
 		}
 		sources = append(sources, s)
 	}
-	if len(sources) == 0 {
+	if !tokenize.Readable(names) {
 		return "", fmt.Errorf("%s has no supported tokenizer file. Supported files are %s.", name, tokenize.Formats)
 	}
 	if _, err := t.packages.Download(netEnv(cfg), sources).Run(ctx, nil); err != nil {
 		return "", fmt.Errorf("The tokenizer for %s could not be downloaded: %w", name, err)
 	}
 	// Files an older commit had and this one has not would be read with the new ones
-	for _, file := range tokenize.Files {
-		if !present[file] {
+	for _, file := range append(slices.Collect(maps.Keys(kept.Files)), tokenize.Files...) {
+		if !present[file] && tokenize.Wanted(file) {
 			_ = os.Remove(filepath.Join(folder, filepath.FromSlash(file)))
 		}
 	}

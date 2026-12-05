@@ -1,10 +1,9 @@
 package config
 
 const (
-	Name         = "openai-codex"
-	Title        = "ChatGPT or Codex Subscription"
-	BaseURL      = "https://chatgpt.com/backend-api/codex"
-	DefaultModel = ""
+	Name    = "openai-codex"
+	Title   = "ChatGPT or Codex Subscription"
+	BaseURL = "https://chatgpt.com/backend-api/codex"
 )
 
 const BaseURLEnv = "ICEBATH_CODEX_BASE_URL"
@@ -25,6 +24,9 @@ const (
 	RefreshTimeout = "refresh_timeout"
 	// Whether the user's own sessions ask Codex for its security research access
 	Daybreak = "daybreak"
+	// LargerWindow is the setting that uses the larger context window the backend accepts on the models whose listing states one
+	// (Facts.Largest), in place of the window it lists first.
+	LargerWindow = "larger_window"
 )
 
 // Ways of signing in

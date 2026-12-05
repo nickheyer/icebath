@@ -34,7 +34,7 @@ var restarts = []time.Duration{time.Second, 5 * time.Second, 15 * time.Second, t
 // Keeps the server of the settings folder well while this icebath supervises it, which one icebath of the folder does at a time, the others
 // waiting their turn: a server that died started again after a wait growing with each death, on the next backend of the ladder when its
 // own does not start. Models nothing asked for past their idle time unloaded. The server stopped once nothing was loaded past its time, or
-// on battery when the models pause. The windows planned again as the free memory moves. The catalog read again from icebath.app every
+// on battery when the models pause. The windows planned again as the free memory moves. The catalog read again from Hugging Face every
 // few hours. As it ends it leaves the server to the other icebaths of the folder, and stops it when none is left
 func (e *Engine) Supervise(ctx context.Context, cfg *config.Config) error {
 	lock := filepath.Join(e.Dir(), "supervise.lock")
@@ -101,14 +101,10 @@ func (e *Engine) Supervise(ctx context.Context, cfg *config.Config) error {
 			empty = time.Time{}
 			continue
 		}
-		// The catalog is read again only while local models are in use
+		// The catalog is read again from Hugging Face only while local models are in use, once it is older than its freshness
 		if time.Since(refreshed) > time.Hour {
 			refreshed = time.Now()
-			go func() {
-				if _, err := e.Catalog().Refresh(ctx, cfg.Getenv, false); err != nil {
-					log.Debug().Err(err).Msg("The catalog of local models was not read again")
-				}
-			}()
+			go e.offers(ctx, cfg, true)
 		}
 		if !r.Live() {
 			if !lastDeath.IsZero() && time.Since(lastDeath) > settled {

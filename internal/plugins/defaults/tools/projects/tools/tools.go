@@ -68,7 +68,7 @@ func (r registrant) Tools() []tools.Def {
 		Handler: tools.Bind(r.handle),
 		Check:   r.check,
 		Lacks: func(*tools.Env) string {
-			return "It moves a session a user works in, so subagents, runs nobody types into and code editor sessions do without it."
+			return "This tool changes a user's session. It isn't available in subagents, unattended runs or code editor sessions."
 		},
 		Effect: tools.Mutates,
 		Search: tools.Rare,
@@ -172,7 +172,7 @@ func (r registrant) enter(ctx context.Context, call *tools.Call, in input) (stri
 		return "", errors.New("name is required for switch: the project's name, slug or id.")
 	}
 	if call.SessionID == "" {
-		return "", errors.New("switch moves the session it is called from, and this call comes from none.")
+		return "", errors.New("switch requires an active session.")
 	}
 	project, err := r.projects.Get(in.Name)
 	if err != nil {

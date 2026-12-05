@@ -431,6 +431,32 @@ func (c Chats) Drop(_ context.Context, session string) error {
 	return nil
 }
 
+// End ends a session now because its window starts a new session, and returns the messages that its hooks have for the user. The session
+// that takes its place names it with its first message, and on_session_reset hears of both then.
+func (a *Agent) End(ctx context.Context, id string) ([]string, error) {
+	return a.end(ctx, id, "", sessions.EndNewSession, hooks.StopNewSession)
+}
+
+// end ends a session for the boundary reason given and returns the messages that its hooks have for the user. In this process, when it
+// runs the session, the reply is stopped and the session is no longer run. Otherwise the store marks the session ended, unless another
+// process runs it, which then ends it itself. next is the session that takes its place, empty when none exists yet. Ending a session
+// that ended before changes nothing: its hooks hear of the end one time, and the store keeps the first end.
+func (a *Agent) end(ctx context.Context, id, next, reason, stop string) ([]string, error) {
+	messages := a.endSession(ctx, id, reason, next)
+	if old := a.here(id); old != nil {
+		old.mu.Lock()
+		old.halts(stop)
+		old.mu.Unlock()
+		a.close(old, reason)
+	} else if store, err := a.store(); err != nil {
+		return messages, err
+	} else if err := store.End(context.WithoutCancel(ctx), id, reason); err != nil && !errors.As(err, new(*sessions.Elsewhere)) &&
+		!errors.Is(err, sessions.ErrNotFound) {
+		return messages, err
+	}
+	return messages, nil
+}
+
 // Ends the session left for the next for the boundary reason given: in this process when it runs the session, its reply stopped and the
 // session let go of, otherwise in the store when no other process runs it. One another process runs is that process's to end. Its hooks
 // hear it end, what they have to say is told in the next, and on_session_reset hears of both
@@ -439,19 +465,12 @@ func (a *Agent) leaveFor(ctx context.Context, left, next, reason, stop string) e
 	if err != nil {
 		return err
 	}
-	for _, message := range a.endSession(ctx, left, reason, next) {
-		a.tell(r, message)
+	messages, err := a.end(ctx, left, next, reason, stop)
+	if err != nil {
+		return err
 	}
-	if old := a.here(left); old != nil {
-		old.mu.Lock()
-		old.halts(stop)
-		old.mu.Unlock()
-		a.close(old, reason)
-	} else if store, err := a.store(); err != nil {
-		return err
-	} else if err := store.End(context.WithoutCancel(ctx), left, reason); err != nil && !errors.As(err, new(*sessions.Elsewhere)) &&
-		!errors.Is(err, sessions.ErrNotFound) {
-		return err
+	for _, message := range messages {
+		a.tell(r, message)
 	}
 	session, settings, err := a.stored(ctx, next)
 	if err != nil {

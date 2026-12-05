@@ -36,7 +36,7 @@ service SpeechService {
 
 // What keeps a part of voice from working, and the kind of thing that fixes it
 message Hindrance {
-  // What is wrong, a clause in a user's words, such as Local Whisper is not installed
+  // What is wrong, a clause in a user's words, such as the local speech engine is not installed
   string cause = 1;
   Lack lack = 2;
   // Service it is about, empty for none in particular

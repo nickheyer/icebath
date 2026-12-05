@@ -6,7 +6,7 @@ const (
 	Fetch = Key + ".fetch"
 	// The Hugging Face hub, or a mirror of it, tokenizers of open models are downloaded from
 	Hub = Key + ".hub"
-	// The provider counts a request when no tokenizer of its model is here and a decision needs the number
+	// The provider counts a request before a local tokenizer does, when a decision needs the exact number
 	AskProvider = Key + ".ask_provider"
 )
 

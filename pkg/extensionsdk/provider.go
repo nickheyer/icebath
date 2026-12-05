@@ -32,6 +32,16 @@ type (
 	ProviderUsage     = protocolv1.ProviderUsage
 	ProviderPrepared  = protocolv1.ProviderPrepared
 	ProviderCall      = protocolv1.ProviderCall
+	// Support says whether a model accepts a part of a request, in ProviderModel's Tools, Temperature and StructuredOutput
+	Support = protocolv1.Support
+)
+
+// Whether a model accepts a part of a request: SupportUnstated when the provider does not state it, which leaves icebath to send the plain
+// request and learn from a refusal
+const (
+	SupportUnstated = protocolv1.Support_SUPPORT_UNSPECIFIED
+	SupportYes      = protocolv1.Support_SUPPORT_YES
+	SupportNo       = protocolv1.Support_SUPPORT_NO
 )
 
 // Wires a provider's requests go out over, as icebath names them. WireExtension for requests the extension carries itself with Stream
@@ -91,14 +101,17 @@ func (e *ProviderError) Error() string {
 //	  kinds: [provider]
 //	  net: [api.mymodels.example]
 //
-// A whole extension of a provider icebath reaches over the chat completions wire, its key read from MYMODELS_API_KEY or kept in an account:
+// A complete extension for a provider that icebath reaches over the chat completions wire. Its key comes from MYMODELS_API_KEY or an account,
+// and a listModels function that the extension defines reads its models from the provider:
 //
 //	func init() {
 //		extensionsdk.Register(func(host extensionsdk.Host) error {
 //			_, err := host.Register(extensionsdk.ModelProvider{
 //				Name: "mymodels", Title: "My Models", Wire: extensionsdk.WireChatCompletions,
-//				BaseURL: "https://api.mymodels.example/v1", KeyEnv: []string{"MYMODELS_API_KEY"}, DefaultModel: "my-large",
-//				Models: []*extensionsdk.ProviderModel{{Id: "my-large", Context: 200000, Efforts: []string{"low", "medium", "high"}}},
+//				BaseURL: "https://api.mymodels.example/v1", KeyEnv: []string{"MYMODELS_API_KEY"},
+//				List: func(ctx context.Context, route *extensionsdk.ProviderRoute) ([]*extensionsdk.ProviderModel, error) {
+//					return listModels(ctx, route.GetBaseUrl(), route.GetApiKey())
+//				},
 //			})
 //			return err
 //		})
@@ -136,10 +149,8 @@ type ModelProvider struct {
 	Auth   string
 	// Headers every request carries
 	Headers map[string]string
-	// Model a provider of the kind starts with, and those tried after it
-	DefaultModel   string
-	FallbackModels []string
-	// Models it offers, with what is known of each
+	// Models is the provider's listing when List is nil or its listing fails: every model it serves, with the facts the provider states
+	// for each. A provider of the kind starts with the model marked Default until the user picks a model.
 	Models []*ProviderModel
 	// It runs on this computer, routes to the models of several makers, or its models see images unless one says otherwise
 	Local      bool
@@ -148,8 +159,6 @@ type ModelProvider struct {
 	// Requests are sent with no temperature, and with this many output tokens at most when they ask none
 	OmitTemperature  bool
 	DefaultMaxTokens int
-	// Model ids it takes under other names, by the name a user writes
-	ModelAliases map[string]string
 	// Tool names it keeps for its own tools, and whether it takes only nine character ids of tool calls
 	ReservedTools []string
 	ShortToolIDs  bool
@@ -158,7 +167,9 @@ type ModelProvider struct {
 	// Carries one request itself: each part of the reply handed to emit as it comes, then the whole reply; a *ProviderError says why the
 	// provider refused it. The context ends once icebath stops waiting for the reply
 	Stream func(ctx context.Context, request *ProviderRequest, emit func(*ProviderEvent)) (*ProviderResponse, error)
-	// The models a route serves now. nil for the Models alone
+	// List returns the models a route serves now, read from the provider, with the facts the provider states for each: its window and
+	// output limit, price, reasoning efforts, abilities, place in the provider's order and the model it marks as its default. Models is
+	// used when List is nil
 	List func(ctx context.Context, route *ProviderRoute) ([]*ProviderModel, error)
 	// Tokens of a request as the provider counts them. nil for none
 	Count func(ctx context.Context, request *ProviderRequest) (int, error)
@@ -273,9 +284,9 @@ func (m ModelProvider) bind() (*binding, error) {
 	}
 	spec := &protocolv1.ModelProvider{Name: name, Title: m.Title, About: m.About, Site: m.Site, Aliases: m.Aliases, Wire: wireName,
 		BaseUrl: m.BaseURL, BaseUrlEnv: m.BaseURLEnv, ModelsUrl: m.ModelsURL, KeyEnv: variables(m.KeyEnv), Auth: auth, Headers: m.Headers,
-		DefaultModel: m.DefaultModel, FallbackModels: m.FallbackModels, Models: m.Models, Lists: m.List != nil, Local: m.Local,
+		Models: m.Models, Lists: m.List != nil, Local: m.Local,
 		Aggregator: m.Aggregator, Vision: m.Vision, OmitTemperature: m.OmitTemperature, DefaultMaxTokens: count(m.DefaultMaxTokens),
-		ModelAliases: m.ModelAliases, ReservedTools: m.ReservedTools, ShortToolIds: m.ShortToolIDs, Tokenizers: m.Tokenizers,
+		ReservedTools: m.ReservedTools, ShortToolIds: m.ShortToolIDs, Tokenizers: m.Tokenizers,
 		Counts: m.Count != nil, Prepares: m.Prepare != nil, AsksHeaders: m.RequestHeaders != nil, AsksBody: m.RequestBody != nil,
 		Rewrites: m.Rewrite != nil}
 	var mu sync.Mutex

@@ -219,7 +219,7 @@ func (m *Mode) listen(ctx context.Context) {
 			return
 		}
 		text := strings.TrimSpace(t.Text)
-		if text == "" || speech.Hallucination(text) && !m.StopPhrase(text) {
+		if text == "" || t.Filtered {
 			return
 		}
 		m.mu.Lock()

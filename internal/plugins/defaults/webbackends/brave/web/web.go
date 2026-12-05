@@ -44,7 +44,7 @@ func key(cfg *config.Config) string {
 	return strings.TrimSpace(cfg.GetString(braveconfig.APIKey))
 }
 
-// Searches the free tier, asking for between 1 and 20 results as Brave allows
+// search searches Brave's free tier, and asks for 1 to 20 results, the range that Brave allows.
 func search(ctx context.Context, cfg *config.Config, query string, limit int) (*web.Results, error) {
 	token := key(cfg)
 	if token == "" {

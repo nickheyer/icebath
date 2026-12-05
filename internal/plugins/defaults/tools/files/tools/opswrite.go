@@ -17,7 +17,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Line ending of the first 4096 characters: CRLF when any is there, LF when a line ends, none for one line
+// lineEnding returns the line ending in the first 4096 characters: CRLF when present, LF when a line ends. A single line returns "".
 func lineEnding(sample string) string {
 	head := strs.Head(sample, 4096)
 	switch {
@@ -38,7 +38,7 @@ func normalizeEndings(text, ending string) string {
 	return lf
 }
 
-// Text of a failed operating system call as strerror then the file, the fallback file when the error names none
+// osErrorText returns a failed system call's text as strerror then the file. When the error does not include a file, it uses fallback.
 func osErrorText(err error, fallback string) string {
 	message, name := err.Error(), fallback
 	var errno syscall.Errno
@@ -69,8 +69,8 @@ func osErrorText(err error, fallback string) string {
 	return message + ": " + name
 }
 
-// Replaces a file through a temp file in its folder and a rename, following a link to its target and keeping the target's mode; the
-// error text when it fails
+// nativeWrite replaces a file through a temp file in its folder and a rename. It follows a link to its target and keeps the target's
+// mode. It returns the error text when it fails.
 func nativeWrite(target string, data []byte) string {
 	if st, err := os.Lstat(target); err == nil && st.Mode()&os.ModeSymlink != 0 {
 		target = fsx.Resolved(target)
@@ -153,8 +153,8 @@ func (o *ops) hasBOM(path string) bool {
 	return ok && strings.HasPrefix(string(head), utf8BOM)
 }
 
-// What a write needs of its target in one look: whether it starts with a byte order mark, the content it holds when the write's check
-// wants it and the caller has none, and the line ending of that content or of its first 4 KB
+// probeTarget returns a write's target facts in one look: whether it starts with a byte order mark, its content when the write's check
+// needs it and the caller does not have it, and the line ending in that content or in its first 4 KB.
 func (o *ops) probeTarget(path string, before *string, wantBefore bool) (bool, *string, string) {
 	body := ""
 	switch {
@@ -505,7 +505,7 @@ func (o *ops) move(from, to string) string {
 		}
 	}
 	if o.trial != nil {
-		// What moves is the file as the call left it so far, one that holds no text with its bytes as they are
+		// The move uses the file in the call's current state, and a file without text keeps its exact bytes
 		moved, reached := o.trial.read(from)
 		if !reached {
 			moved = o.found(from)

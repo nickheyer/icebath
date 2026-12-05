@@ -1,17 +1,15 @@
 package config
 
 const (
-	CopilotName         = "copilot"
-	CopilotTitle        = "GitHub Copilot"
-	CopilotBaseURL      = "https://api.githubcopilot.com"
-	CopilotDefaultModel = ""
+	CopilotName    = "copilot"
+	CopilotTitle   = "GitHub Copilot"
+	CopilotBaseURL = "https://api.githubcopilot.com"
 )
 
 const (
-	ACPName         = "copilot-acp"
-	ACPTitle        = "GitHub Copilot ACP"
-	ACPBaseURL      = ACPMarkerURL
-	ACPDefaultModel = ""
+	ACPName    = "copilot-acp"
+	ACPTitle   = "GitHub Copilot ACP"
+	ACPBaseURL = ACPMarkerURL
 )
 
 const (

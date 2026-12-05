@@ -3,10 +3,9 @@ package config
 import "github.com/nickheyer/icebath/v2/internal/config"
 
 const (
-	Name         = "vertex"
-	Title        = "Google Vertex AI"
-	BaseURL      = "https://aiplatform.googleapis.com"
-	DefaultModel = "google/gemini-3.6-flash"
+	Name    = "vertex"
+	Title   = "Google Vertex AI"
+	BaseURL = "https://aiplatform.googleapis.com"
 )
 
 // Fields of an account, below its name

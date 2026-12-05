@@ -9,7 +9,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/tools/fuzzy"
 )
 
-// One patch call: a replace of old with new in one file, or a V4A patch of several
+// patchCall is one patch call: a replacement of old with new in one file, or a V4A patch for several files.
 type patchCall struct {
 	mode         string
 	path         string
@@ -75,6 +75,14 @@ func (o *ops) patch(c patchCall) string {
 	unlock := o.r.memory.lockAll(locked)
 	out, early := o.patchLocked(c, paths, resolved, entry, values)
 	unlock()
+	if c.mode == "patch" {
+		switch {
+		case out.Error == "":
+			recordPatch(o.call.Env, true)
+		case strings.HasPrefix(out.Error, parseFailure):
+			recordPatch(o.call.Env, false)
+		}
+	}
 	if early {
 		return result(out)
 	}

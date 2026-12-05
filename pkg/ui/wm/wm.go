@@ -1749,8 +1749,10 @@ func (m *Model) send(e *entry, msg tea.Msg) tea.Cmd {
 	if g, grouped := e.card.(*Tabs); grouped {
 		shown = g.active
 	}
-	c, cmd := e.card.Update(msg)
-	if c != nil {
+	// A card that put another card in its place while it handled the message, as Replace does, stays replaced
+	was := e.card
+	c, cmd := was.Update(msg)
+	if c != nil && e.card == was {
 		e.card = c
 	}
 	if g, grouped := e.card.(*Tabs); grouped && g.active != shown {

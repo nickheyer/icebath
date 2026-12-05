@@ -1,7 +1,6 @@
 package speech
 
 import (
-	"regexp"
 	"strings"
 	"unicode"
 
@@ -9,22 +8,6 @@ import (
 	speechconfig "github.com/nickheyer/icebath/v2/internal/speech/config"
 	"github.com/nickheyer/icebath/v2/internal/tools/diff"
 )
-
-// What Whisper writes for silence or noise, which counts as nothing said
-var hallucinations = map[string]bool{
-	"thank you": true, "thanks for watching": true, "subscribe to my channel": true, "like and subscribe": true, "please subscribe": true,
-	"thank you for watching": true, "bye": true, "you": true, "the end": true, "продолжение следует": true, "sous-titres": true,
-	"sous-titres réalisés par la communauté d'amara.org": true, "sottotitoli creati dalla comunità amara.org": true,
-	"untertitel von stephanie geiges": true, "amara.org": true, "www.mooji.org": true, "ご視聴ありがとうございました": true,
-}
-
-var hallucinationRepeat = regexp.MustCompile(`(?i)^(?:thank you|thanks|bye|you|ok|okay|the end|\.|[\s\x{0b}\x{1c}-\x{1f}\x{85}\p{Z}]|,|!)+$`)
-
-// Whether a transcript is empty or what Whisper is known to hear in silence
-func Hallucination(transcript string) bool {
-	cleaned := strings.ToLower(strings.TrimSpace(transcript))
-	return cleaned == "" || hallucinations[strings.TrimRight(cleaned, ".!")] || hallucinationRepeat.MatchString(cleaned)
-}
 
 // Stop phrases of a profile, lower case with blanks dropped
 func StopPhrases(cfg *config.Config) []string {
@@ -79,4 +62,39 @@ func Echo(transcript, spoken string) bool {
 		}
 	}
 	return false
+}
+
+// Thresholds that a reply's own segment scores are read against: a segment whose no-speech chance is above silentChance and whose mean log
+// probability is below doubtfulLogprob is silence the model wrote words for.
+const (
+	silentChance    = 0.6
+	doubtfulLogprob = -1.0
+)
+
+// Scored returns the transcript of a reply that states its segments with their own scores, the segments the scores mark as silence left
+// out. filtered is true when every segment was silence. scored is false when the reply states no segment scores, and then the reply's
+// text is used as it is.
+func Scored(reply any) (text string, filtered, scored bool) {
+	object, _ := reply.(map[string]any)
+	segments, _ := object["segments"].([]any)
+	var kept []string
+	for _, raw := range segments {
+		segment, _ := raw.(map[string]any)
+		chance, hasChance := segment["no_speech_prob"].(float64)
+		logprob, hasLogprob := segment["avg_logprob"].(float64)
+		if !hasChance || !hasLogprob {
+			continue
+		}
+		scored = true
+		if chance > silentChance && logprob < doubtfulLogprob {
+			continue
+		}
+		if said, _ := segment["text"].(string); strings.TrimSpace(said) != "" {
+			kept = append(kept, strings.TrimSpace(said))
+		}
+	}
+	if !scored {
+		return "", false, false
+	}
+	return strings.Join(kept, " "), len(kept) == 0, true
 }

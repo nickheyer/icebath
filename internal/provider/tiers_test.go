@@ -1,7 +1,6 @@
 package provider_test
 
 import (
-	"maps"
 	"reflect"
 	"testing"
 	"time"
@@ -9,88 +8,97 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/provider"
 )
 
-// The slow tier's word and its value on each vendor's wire, from the vendors' pages fetched on Dec 1, 2026: OpenAI's own API takes
-// service_tier flex for its GPT and o models but GPT-6.2 Astra and GPT-6.2 Sol. No other route the tree knows the value of is sent one
-func TestSlowTierPerVendor(t *testing.T) {
+// The words of the tiers, and the tiers a request asks for with every request
+func TestTierWords(t *testing.T) {
 	if tier, err := provider.Tier("slow"); err != nil || tier != "flex" || !provider.StaticTier(tier) || provider.TierWord(tier) != "slow" {
 		t.Fatalf("slow is the tier %q (%v), asked with every request %v, said as %q", tier, err, provider.StaticTier(tier),
 			provider.TierWord(tier))
 	}
-	flex := map[string]any{"service_tier": "flex"}
-	cases := []struct {
-		name, model, kind, base string
-		want                    map[string]any
-	}{
-		{"OpenAI's own API", "gpt-5.5", "openai-api", "https://api.openai.com/v1", flex},
-		{"an o model with no address said", "o3", "openai", "", flex},
-		{"GPT-6.2 Sol, which OpenAI names as having none", "gpt-6.2-sol", "openai-api", "https://api.openai.com/v1", nil},
-		{"GPT-6.2 Astra", "openai/gpt-6.2-astra", "openai-api", "", nil},
-		{"a Codex model", "gpt-5.3-codex", "openai-api", "https://api.openai.com/v1", nil},
-		{"an OpenAI model through a router", "openai/gpt-5.5", "openrouter", "https://openrouter.ai/api/v1", nil},
-		{"the ChatGPT backend", "gpt-5.5", "openai-codex", "https://chatgpt.com/backend-api/codex", nil},
-		{"a Claude model", "claude-opus-4-8", "anthropic", "https://api.anthropic.com", nil},
+	if tier, err := provider.Tier("fast"); err != nil || tier != "priority" || provider.TierWord(tier) != "fast" {
+		t.Fatalf("fast is the tier %q (%v)", tier, err)
 	}
-	for _, c := range cases {
-		if got := provider.TierFields(c.model, c.kind, c.base, "flex"); !maps.Equal(got, c.want) {
-			t.Errorf("%s: %v, want %v", c.name, got, c.want)
-		}
+	if _, err := provider.Tier("warp"); err == nil {
+		t.Fatal("a word that names no tier was taken")
 	}
-	// The faster tiers go as they did, on the models Anthropic's fast mode page names, and no other
-	if got := provider.TierFields("claude-opus-5-5", "anthropic", "", "priority"); got["speed"] != "fast" {
-		t.Fatalf("fast on Claude asks %v", got)
-	}
-	if got := provider.TierFields("claude-fable-5-2", "anthropic", "https://api.anthropic.com", "priority"); got["speed"] != "fast" {
-		t.Fatalf("fast on Claude Fable 5.2 asks %v", got)
-	}
-	if got := provider.TierFields("claude-opus-4-8", "anthropic", "", "priority"); got != nil {
-		t.Fatalf("Claude Opus 4.8, which has no fast mode, asks %v", got)
-	}
-}
-
-// The rows of the platforms that sell a model's tiers themselves, from their pages fetched on Dec 1, 2026: Google's Gemini API (flex and
-// priority, its native API alone), Amazon Bedrock (serviceTier of Converse, Claude left out), Microsoft Foundry (the OpenAI models of its
-// two lists, Claude's fast deployments), Vertex AI (Claude fast where Google's platform serves it)
-func TestTheTiersOfEachPlatform(t *testing.T) {
-	native, compatible := "https://generativelanguage.googleapis.com/v1beta", "https://generativelanguage.googleapis.com/v1beta/openai"
-	foundry, vertex := "https://acme.services.ai.azure.com/openai/v1", "https://us-east5-aiplatform.googleapis.com/v1"
-	cases := []struct {
-		name, model, kind, base, tier string
-		want                          map[string]any
-	}{
-		{"Gemini 4 Hydrogen at flex", "gemini-4-hydrogen", "gemini", "", "flex", map[string]any{"service_tier": "flex"}},
-		{"Gemini 3.8 Flash at priority on the native API", "models/gemini-3.8-flash", "gemini", native, "priority",
-			map[string]any{"service_tier": "priority"}},
-		{"Gemini 2.5 Flash-Lite told by its host", "gemini-2.5-flash-lite", "", native, "flex", map[string]any{"service_tier": "flex"}},
-		{"a Gemini model the guides do not list", "gemini-2.0-flash", "gemini", native, "flex", nil},
-		{"Gemini through its OpenAI compatible surface", "gemini-4-hydrogen", "gemini", compatible, "flex", nil},
-		{"Gemini has no ultrafast", "gemini-4-carbon", "gemini", "", "ultrafast", nil},
-		{"gpt-oss on Bedrock at flex", "openai.gpt-oss-120b-1:0", "bedrock", "", "flex", map[string]any{"serviceTier": map[string]any{"type": "flex"}}},
-		{"Nova Pro on Bedrock at priority", "us.amazon.nova-pro-v1:0", "", "https://bedrock-runtime.us-east-1.amazonaws.com", "priority",
-			map[string]any{"serviceTier": map[string]any{"type": "priority"}}},
-		{"Claude on Bedrock", "us.anthropic.claude-opus-5-5", "bedrock", "", "flex", nil},
-		{"Bedrock has no ultrafast", "openai.gpt-oss-20b-1:0", "bedrock", "", "ultrafast", nil},
-		{"GPT-5.6 Sol on Foundry at flex", "gpt-5.6-sol", "azure-foundry", foundry, "flex", map[string]any{"service_tier": "flex"}},
-		{"GPT-5.5 on Foundry, not on the flex list", "gpt-5.5", "azure-foundry", foundry, "flex", nil},
-		{"GPT-5.5 on Foundry at priority", "gpt-5.5", "", foundry, "priority", map[string]any{"service_tier": "priority"}},
-		{"GPT-6 Luna on Foundry, not on the priority list", "gpt-6-luna", "azure-foundry", foundry, "priority", nil},
-		{"Claude Opus 5.5 fast on Foundry", "claude-opus-5-5", "azure-foundry", foundry, "priority", map[string]any{"model": "claude-opus-5-5-fast"}},
-		{"Claude Opus 5, no fast deployment on Foundry", "claude-opus-5", "azure-foundry", foundry, "priority", nil},
-		{"Claude Fable 5.2 fast on Vertex AI", "claude-fable-5-2", "vertex", vertex, "priority", map[string]any{"speed": "fast"}},
-		{"Claude Opus 5.5 on Vertex AI, fast on Anthropic's platform alone", "claude-opus-5-5", "vertex", vertex, "priority", nil},
-		{"Gemini on Vertex AI", "gemini-4-hydrogen", "vertex", vertex, "flex", nil},
-	}
-	for _, c := range cases {
-		if got := provider.TierFields(c.model, c.kind, c.base, c.tier); !reflect.DeepEqual(got, c.want) {
-			t.Errorf("%s: %v, want %v", c.name, got, c.want)
+	for name, want := range map[string]string{"fast": "priority", "priority": "priority", "ultrafast": "ultrafast", "flex": "flex", "slow": "flex",
+		"pro": "", "auto": ""} {
+		if got := provider.TierOfMode(name); got != want {
+			t.Errorf("the mode %q stands for the tier %q, want %q", name, got, want)
 		}
 	}
 }
 
-// Every shape of a tier the table writes is read back as the tier it asks, and taken out whole, a model of the user's own kept
+// A tier a source lists is asked with the fields and headers the source gives. One no source lists is asked with the API's plain field,
+// so the provider's answer or refusal says whether the model has it
+func TestTierFieldsFromFacts(t *testing.T) {
+	listed := provider.Facts{ID: "model-a", Modes: map[string]provider.Mode{
+		"fast": {Body: map[string]any{"speed": "fast"}, Headers: map[string]string{"x-mode": "fast-preview"}},
+		"flex": {Body: map[string]any{"service_tier": "flex"}},
+	}}
+	unknown := provider.Facts{ID: "model-b"}
+	cases := []struct {
+		name  string
+		facts provider.Facts
+		mode  provider.APIMode
+		tier  string
+		want  map[string]any
+	}{
+		{"a listed fast mode with its header", listed, provider.ModeAnthropicMessages, "priority",
+			map[string]any{"speed": "fast", "extra_headers": map[string]any{"x-mode": "fast-preview"}}},
+		{"a listed flex mode", listed, provider.ModeChatCompletions, "flex", map[string]any{"service_tier": "flex"}},
+		{"a tier the listing lacks, asked plainly", listed, provider.ModeChatCompletions, "ultrafast", map[string]any{"service_tier": "ultrafast"}},
+		{"an unknown model on chat completions", unknown, provider.ModeChatCompletions, "flex", map[string]any{"service_tier": "flex"}},
+		{"an unknown model on Responses", unknown, provider.ModeCodexResponses, "priority", map[string]any{"service_tier": "priority"}},
+		{"an unknown model on Bedrock Converse", unknown, provider.ModeBedrockConverse, "flex",
+			map[string]any{"serviceTier": map[string]any{"type": "flex"}}},
+		{"an unknown model's fast mode on Anthropic Messages", unknown, provider.ModeAnthropicMessages, "priority", map[string]any{"speed": "fast"}},
+		{"a program that runs its own turns", unknown, provider.ModeACP, "priority", nil},
+		{"a tier no single request asks for", unknown, provider.ModeChatCompletions, "auto", nil},
+	}
+	for _, c := range cases {
+		if got := provider.TierFields(c.facts, c.mode, c.tier); !reflect.DeepEqual(got, c.want) {
+			t.Errorf("%s: %v, want %v", c.name, got, c.want)
+		}
+	}
+	if got := listed.Tiers(); !reflect.DeepEqual(got, []string{"priority", "flex"}) {
+		t.Errorf("the listed tiers are %v", got)
+	}
+}
+
+// A tier the provider refused for the model is asked no more: a refusal kept for the tier, one of the field it is asked with, and one with
+// room for it later that lasts until its time
+func TestRefusedTiers(t *testing.T) {
+	cases := []struct {
+		name    string
+		refused map[string]string
+		want    bool
+	}{
+		{"the tier refused", map[string]string{provider.TierRefusal("flex"): provider.RemedyDrop}, true},
+		{"its field dropped", map[string]string{"service_tier": provider.RemedyDrop}, true},
+		{"its field taking other values", map[string]string{"service_tier": provider.OneOf("auto", "default")}, true},
+		{"its field taking it", map[string]string{"service_tier": provider.OneOf("auto", "flex")}, false},
+		{"no room until later", map[string]string{provider.TierRefusal("flex"): provider.Until(time.Now().Add(time.Hour))}, true},
+		{"no room until a time that passed", map[string]string{provider.TierRefusal("flex"): provider.Until(time.Now().Add(-time.Hour))}, false},
+		{"another tier refused", map[string]string{provider.TierRefusal("priority"): provider.RemedyDrop}, false},
+	}
+	for _, c := range cases {
+		facts := provider.Facts{ID: "model-a", Refused: c.refused}
+		if got := facts.TierRefused(provider.ModeChatCompletions, "flex"); got != c.want {
+			t.Errorf("%s: refused %v, want %v", c.name, got, c.want)
+		}
+		if asked := provider.TierFields(facts, provider.ModeChatCompletions, "flex") != nil; asked == c.want {
+			t.Errorf("%s: the tier is asked %v", c.name, asked)
+		}
+	}
+}
+
+// Every shape of a tier is read back as the tier it asks, and taken out whole, other fields kept: the plain fields, and the fields and
+// headers a source lists for a mode
 func TestTheShapesOfATier(t *testing.T) {
 	shapes := map[string]map[string]any{
-		"flex":     {"serviceTier": map[string]any{"type": "flex"}, "top_k": 3},
-		"priority": {"model": "claude-mythos-5-2-fast"},
+		"flex":      {"serviceTier": map[string]any{"type": "flex"}, "top_k": 3},
+		"priority":  {"speed": "fast"},
+		"ultrafast": {"service_tier": "ultrafast"},
 	}
 	for want, extra := range shapes {
 		if got := provider.AskedTier(extra); got != want || !provider.NamesTier(extra) {
@@ -100,78 +108,40 @@ func TestTheShapesOfATier(t *testing.T) {
 			t.Errorf("%v keeps a tier: %v", extra, left)
 		}
 	}
-	if left := provider.WithoutTier(map[string]any{"model": "my-deployment", "service_tier": "flex"}); left["model"] != "my-deployment" ||
-		provider.NamesTier(left) {
-		t.Errorf("a model of the user's own is let go of, or the tier kept: %v", left)
-	}
 	if provider.NamesTier(map[string]any{"top_k": 3}) {
 		t.Error("fields that name no tier are said to")
 	}
-}
-
-// Microsoft Foundry's priority processing, priced model by model as the meters of the Azure Retail Prices API list it on Dec 1, 2026 ("PP"
-// and "pp" in their names, Global standard), each beside its standard price, never one multiple of it: the models a request asks it of by
-// the Learn page's list, and those a deployment set to priority serves it to; GPT-5.5 with no long context price. The Data Zone shares
-func TestTheFoundryPriorityTierIsPriced(t *testing.T) {
-	cases := []struct {
-		model                           string
-		input, output, cached, standard string
-		// On the Learn page's list, so a request asks it
-		asked bool
-	}{
-		{"gpt-6-sol", "4.00", "20.00", "0.40", "2.00", true},
-		{"gpt-5.6-sol", "8.00", "40.00", "0.80", "4.00", true},
-		{"gpt-5.6-terra", "4.00", "24.00", "0.40", "2.00", true},
-		{"gpt-5.6-luna", "0.40", "2.40", "0.04", "0.20", false},
-		{"gpt-5.5", "12.50", "75.00", "1.25", "5.00", true},
-		{"gpt-5.4", "5.00", "30.00", "0.50", "2.50", true},
-		{"gpt-5.4-mini", "1.50", "9.00", "0.15", "0.75", true},
-		{"gpt-5.3-codex", "3.50", "28.00", "0.35", "1.75", false},
-		{"gpt-5.2", "3.50", "28.00", "0.35", "1.75", true},
-		{"gpt-5.1", "2.50", "20.00", "0.25", "1.25", true},
-		{"gpt-5", "2.50", "20.00", "0.25", "1.25", false},
-		{"gpt-5-mini", "0.45", "3.60", "0.045", "0.25", false},
-		{"gpt-4.1", "3.50", "14.00", "0.875", "2.00", true},
-		{"gpt-4.1-mini", "0.70", "2.80", "0.175", "0.40", false},
+	facts := provider.Facts{ID: "model-a", Modes: map[string]provider.Mode{"fast": {Body: map[string]any{"routing": "quick"},
+		Headers: map[string]string{"x-mode": "quick"}}}}
+	extra := provider.TierFields(facts, provider.ModeChatCompletions, "priority")
+	extra["model"] = "model-a"
+	if got := facts.AskedTier(extra); got != "priority" {
+		t.Fatalf("the listed fields ask %q", got)
 	}
-	foundry := "https://acme.services.ai.azure.com/openai/v1"
-	for _, c := range cases {
-		priority, standard := provider.AzureTierPrices["priority"][c.model], provider.AzurePrices[c.model]
-		if priority.Input != c.input || priority.Output != c.output || priority.CacheRead != c.cached || standard.Input != c.standard {
-			t.Errorf("%s: priority %s, %s, %s and standard %s, want %s, %s, %s and %s", c.model, priority.Input, priority.Output,
-				priority.CacheRead, standard.Input, c.input, c.output, c.cached, c.standard)
-		}
-		if asked := len(provider.TierFields(c.model, "azure-foundry", foundry, "priority")) > 0; asked != c.asked {
-			t.Errorf("%s: priority asked %v, want %v", c.model, asked, c.asked)
-		}
-	}
-	if long := provider.AzureTierPrices["priority"]["gpt-6-sol"]; long.Threshold != 272000 || long.Above == nil || long.Above.Input != "8.00" ||
-		long.Above.Output != "30.00" || long.Above.CacheWrite != "10.00" {
-		t.Errorf("GPT-6 Sol at priority past 272K tokens: %+v", long.Above)
-	}
-	if long := provider.AzureTierPrices["priority"]["gpt-5.5"]; long.Threshold != 272000 || long.Above == nil || long.Above.Input != "" {
-		t.Errorf("GPT-5.5 at priority past 272K tokens, which no meter prices, is priced %+v", long.Above)
-	}
-	for _, c := range []struct{ deployment, model, want string }{
-		{provider.AzureGlobal, "gpt-6-sol", ""}, {provider.AzureZoneUS, "gpt-6-sol", "1.1"}, {provider.AzureZoneUS, "gpt-4.1", "1.1"},
-		{provider.AzureZoneEU, "gpt-6-sol", "1.2"}, {provider.AzureZoneEU, "gpt-6.1-sol", "1.2"}, {provider.AzureZoneEU, "gpt-5.4", "1.1"},
-	} {
-		if got := provider.AzureShare(c.deployment, c.model); got != c.want {
-			t.Errorf("%s in %q bills at %q, want %q", c.model, c.deployment, got, c.want)
-		}
+	left := facts.WithoutTier(extra)
+	headers, _ := left["extra_headers"].(map[string]any)
+	if _, kept := left["routing"]; kept || len(headers) != 0 || left["model"] != "model-a" {
+		t.Fatalf("the listed tier is not taken out whole, or more is: %v", left)
 	}
 }
 
-// Gemini Flash's prices change on January 1, 2027, as its pricing page says: those of the day the price is asked hold
-func TestAPriceAtItsMoment(t *testing.T) {
-	price := provider.GeminiPrices["gemini-3.8-flash"]
-	if got := price.At(time.Date(2026, 12, 31, 12, 0, 0, 0, time.UTC)).Input; got != "0.75" {
-		t.Errorf("Dec 31, 2026: %s, want 0.75", got)
+// A tier's price is the one a source lists with it, otherwise the model's price at the share the kind gives the tier
+func TestTierPrice(t *testing.T) {
+	standard := provider.Price{Input: "2.00", Output: "10", CacheRead: "0.20", Threshold: 1000, Above: &provider.Price{Input: "4", Output: "20"}}
+	facts := provider.Facts{ID: "model-a", Price: &standard, Modes: map[string]provider.Mode{
+		"priority": {Body: map[string]any{"service_tier": "priority"}, Price: &provider.Price{Input: "5", Output: "25"}},
+	}}
+	if price, ok := facts.TierPrice("priority", nil); !ok || price.Input != "5" || price.Output != "25" {
+		t.Fatalf("the listed tier costs %+v (%v)", price, ok)
 	}
-	if got := price.At(time.Date(2027, 1, 1, 12, 0, 0, 0, time.UTC)); got.Input != "1.50" || got.Output != "7.50" || got.Then != nil {
-		t.Errorf("Jan 1, 2027: %+v, want 1.50 and 7.50 with nothing after", got)
+	price, ok := facts.TierPrice("flex", map[string]string{"flex": "0.5"})
+	if !ok || price.Input != "1" || price.Output != "5" || price.CacheRead != "0.1" || price.Above == nil || price.Above.Input != "2" {
+		t.Fatalf("flex at half the price costs %+v (%v)", price, ok)
 	}
-	if got := provider.GeminiTierPrices["flex"]["gemini-3.6-flash"].At(time.Date(2027, 2, 1, 0, 0, 0, 0, time.UTC)).Input; got != "0.75" {
-		t.Errorf("flex of Gemini 3.6 Flash in 2027: %s, want 0.75", got)
+	if _, ok := facts.TierPrice("ultrafast", map[string]string{"flex": "0.5"}); ok {
+		t.Fatal("a tier with no listed price and no share has a price")
+	}
+	if _, ok := (provider.Facts{ID: "model-b"}).TierPrice("flex", map[string]string{"flex": "0.5"}); ok {
+		t.Fatal("a model with no price has a price at a share")
 	}
 }

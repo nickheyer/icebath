@@ -181,7 +181,7 @@ func (d *desk) atWork(ctx context.Context, own bool) []string {
 		case own && s.phase == phaseWaiting:
 			lines = append(lines, nest+name+" was waiting for your answer. It stops now. Send it a message to continue.")
 		case own && within > 0:
-			lines = append(lines, nest+name+" was still replying. The reply stops now and goes on if you open it within "+strs.Span(within)+".")
+			lines = append(lines, nest+name+" was still replying. Reopen the session within "+strs.Span(within)+" to resume the interrupted reply.")
 		case own:
 			lines = append(lines, nest+name+" was still replying. The reply stops now. Send it a message to continue.")
 		case s.phase == phaseWaiting:

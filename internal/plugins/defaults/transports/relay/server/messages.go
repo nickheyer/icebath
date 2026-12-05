@@ -12,7 +12,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Anthropic's messages, which programs made for Claude speak
+// Anthropic's messages, which programs made for Anthropic's API speak
 type messages struct{}
 
 // One block of the content of a message, of any kind the relay reads

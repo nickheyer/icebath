@@ -28,7 +28,7 @@ func (c checks) Checks(*config.Config) []doctor.Check {
 	return []doctor.Check{
 		{Name: "update.check", Title: "Newer versions", Area: doctor.AreaInstall, Order: 20, Run: c.check},
 		{Name: "update.interrupted", Title: "Updates cut short", Area: doctor.AreaInstall, Order: 21, Run: c.interrupted},
-		{Name: "update.owed", Title: "Owed update steps", Area: doctor.AreaInstall, Order: 22, Run: c.owed},
+		{Name: "update.owed", Title: "Unfinished update steps", Area: doctor.AreaInstall, Order: 22, Run: c.owed},
 		{Name: "update.channels", Title: "Install channels", Area: doctor.AreaInstall, Order: 23, Run: c.channels},
 		{Name: "update.folder", Title: "Program folder", Area: doctor.AreaInstall, Order: 24, Run: c.folder},
 	}
@@ -46,7 +46,7 @@ func (c checks) check(context.Context, *config.Config) ([]doctor.Finding, error)
 		return nil, nil
 	case o.Failure != "" && time.Since(o.Checked) >= failingFor:
 		return []doctor.Finding{{Status: doctor.Warn, Text: "Looking for a newer version has failed for days", Detail: o.Failure,
-			Fix: "Check that this computer can reach GitHub, through its proxy if it uses a proxy, then check again with /update check.",
+			Fix: "Check the connection to GitHub, including any proxy settings, then retry with /update check.",
 			Key: "failing"}}, nil
 	case o.Newer():
 		return []doctor.Finding{{Status: doctor.Note, Text: "icebath " + o.Version + " is out", Detail: "this is " + st.Build.Shown(),
@@ -62,7 +62,7 @@ func (c checks) interrupted(context.Context, *config.Config) ([]doctor.Finding, 
 		return nil, nil
 	}
 	return []doctor.Finding{{Status: doctor.Fail, Text: "An icebath update stopped partway", Detail: what,
-		Fix: "Repair finishes it or puts the program back, or /update settle does.", Key: "interrupted",
+		Fix: "Choose Repair or use /update settle to finish the update or restore the previous version.", Key: "interrupted",
 		Repair: func(context.Context) (string, error) { return c.updater.Recover() }}}, nil
 }
 
@@ -73,19 +73,19 @@ func (c checks) owed(context.Context, *config.Config) ([]doctor.Finding, error) 
 	for _, step := range steps {
 		why := failures[step]
 		if why == "" {
-			why = "Not done yet: the new program does it at its first start."
+			why = "This step runs the first time the new version starts."
 		}
-		findings = append(findings, doctor.Finding{Status: doctor.Warn, Text: "An update still owes a step: " + step, Detail: why,
-			Fix: "Repair tries it now, or /update settle does.", Key: "step-" + step,
+		findings = append(findings, doctor.Finding{Status: doctor.Warn, Text: "Unfinished update step: " + step, Detail: why,
+			Fix: "Choose Repair or use /update settle to try this step now.", Key: "step-" + step,
 			Repair: func(ctx context.Context) (string, error) {
 				left, err := c.updater.Settle(ctx)
 				if err != nil {
 					return "", err
 				}
 				if len(left) > 0 {
-					return "", fmt.Errorf("%s is still owed. Start the new version of icebath first.", strings.Join(left, ", "))
+					return "", fmt.Errorf("Still unfinished: %s. Start the new version of icebath first.", strings.Join(left, ", "))
 				}
-				return "Settled what the update owed.", nil
+				return "Finished the remaining update steps.", nil
 			}})
 	}
 	if last := c.updater.Standing().Last; last != nil {

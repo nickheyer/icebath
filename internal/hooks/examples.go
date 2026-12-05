@@ -35,38 +35,38 @@ var declared = map[string]declaration{
 	TransformTerminalOutput: {example: TerminalOutput{Command: "ls", Output: "notes.md\nreport.txt\n", ReturnCode: sampleInt(0), Task: exampleTask,
 		Backend: "local", ID: exampleCall}, answers: replaces},
 	TransformToolResult: {example: ToolResult{Outcome: exampleOutcome()}, answers: replaces},
-	TransformLLMOutput: {example: Reply{Text: "The report is in notes/report.txt.", Session: exampleSession, Model: "claude-sonnet-4-6", Platform: "cli",
+	TransformLLMOutput: {example: Reply{Text: "The report is in notes/report.txt.", Session: exampleSession, Model: "model-a", Platform: "cli",
 		Turn: exampleTurn}, answers: replaces},
 	PreLLMCall: {example: Prompt{Session: exampleSession, Task: exampleTask, Turn: exampleTurn, Message: "What is the weather?",
-		History: []map[string]any{{"role": "user", "content": "What is the weather?"}}, First: true, Model: "claude-sonnet-4-6", Platform: "cli"},
+		History: []map[string]any{{"role": "user", "content": "What is the weather?"}}, First: true, Model: "model-a", Platform: "cli"},
 		answers: []string{`{"action": "block", "message": "why"} refuses the message, and the reply does not start.`,
 			`{"context": "more to go on"} gives the agent the text with the message.`}},
 	PostLLMCall: {example: Answered{Session: exampleSession, Task: exampleTask, Turn: exampleTurn, Message: "What is the weather?",
-		Response: "It is sunny and 21 °C.", History: []map[string]any{}, Model: "claude-sonnet-4-6", Provider: "anthropic", Platform: "cli"}},
+		Response: "It is sunny and 21 °C.", History: []map[string]any{}, Model: "model-a", Provider: "anthropic", Platform: "cli"}},
 	StreamStart:    {example: Started{Stream: exampleStream()}},
 	StreamDelta:    {example: Delta{Stream: exampleStream(), Text: "It is sunny", Kind: "text"}},
 	StreamEnd:      {example: Ended{Stream: exampleStream(), Text: "It is sunny and 21 °C.", Finished: true}},
 	InterimMessage: {example: Interim{Stream: exampleStream(), Text: "Let me look at the forecast first.", Streamed: true}},
-	PreVerify: {example: Verify{Session: exampleSession, Platform: "cli", Model: "claude-sonnet-4-6", Coding: true, Final: "All done. The change is applied.",
+	PreVerify: {example: Verify{Session: exampleSession, Platform: "cli", Model: "model-a", Coding: true, Final: "All done. The change is applied.",
 		Changed: []string{"src/app.tsx"}}, answers: []string{
 		`{"action": "continue", "message": "what to check"} sends the agent back to check its work with the message.`}},
 	PreAPIRequest: {example: APIRequest{Request: exampleRequestOf(), Message: "What is the weather?", History: []map[string]any{},
 		Messages: []map[string]any{}, MessageCount: 4, ToolCount: 12, Tokens: 2048, Chars: 8192, MaxTokens: sampleInt(4096), Trace: []any{},
 		Parameters: map[string]any{"max_tokens": 4096}}},
 	PostAPIRequest: {example: APIResponse{Request: exampleRequestOf(), Duration: 1.234, Finished: exampleAt + 1.234, FirstAt: sampleFloat(exampleAt + 0.512),
-		Finish: Optional("stop"), Messages: 4, Answering: "claude-sonnet-4-6", Usage: &Usage{Input: 2048, Output: 512, Requests: 1, Prompt: 2048,
+		Finish: Optional("stop"), Messages: 4, Answering: "model-a", Usage: &Usage{Input: 2048, Output: 512, Requests: 1, Prompt: 2048,
 			Total: 2560}, Window: sampleInt(200000), Chars: 1200}},
 	APIRequestError: {example: APIError{Request: exampleRequestOf(), Duration: 0.8, Finished: exampleAt + 0.8, Status: sampleInt(429), Retries: 1,
 		MaxRetries: 3, Retryable: true, Reason: Optional("rate_limit"), Error: Failure{Type: "rate_limit_error", Message: "Too many requests"}}},
 	PreAuxiliaryCall: {example: AuxRequest{Auxiliary: exampleAuxiliary(), Sent: []map[string]any{}, Tokens: 256, Chars: 1024, MaxTokens: sampleInt(64)}},
 	PostAuxiliaryCall: {example: AuxResponse{Auxiliary: exampleAuxiliary(), Finished: exampleAt + 0.42, Duration: 0.42, Finish: Optional("stop"),
-		Answering: Optional("claude-haiku-4-5"), Usage: &Usage{Input: 256, Output: 12, Requests: 1, Prompt: 256, Total: 268}, Chars: 40}},
-	TransformAPIErrorClassification: {example: Classify{Provider: "anthropic", Model: "claude-sonnet-4-6", Status: sampleInt(529),
+		Answering: Optional("model-b"), Usage: &Usage{Input: 256, Output: 12, Requests: 1, Prompt: 256, Total: 268}, Chars: 40}},
+	TransformAPIErrorClassification: {example: Classify{Provider: "anthropic", Model: "model-a", Status: sampleInt(529),
 		Type: "overloaded_error", Message: "Overloaded", Error: "529 Overloaded", Tokens: 2048, Window: 200000, Count: 4}, answers: []string{
 		"A plugin answers with how the failed request is to be treated: why it failed, and whether to retry, compress, rotate or fall back."}},
-	SessionStart: {example: SessionStarted{Session: exampleSession, Model: "claude-sonnet-4-6", Platform: "cli"}},
+	SessionStart: {example: SessionStarted{Session: exampleSession, Model: "model-a", Platform: "cli"}},
 	SessionEnd: {example: TurnEnded{Session: exampleSession, Task: exampleTask, Turn: exampleTurn, Completed: true, Reason: "text_response(stop)",
-		Model: "claude-sonnet-4-6", Platform: "cli"}},
+		Model: "model-a", Platform: "cli"}},
 	SessionFinalize: {example: Finalized{Session: exampleSession, Platform: "cli", Reason: "shutdown"}, answers: []string{
 		`{"message": "what to tell"} is told to you as the session closes.`}},
 	SessionReset: {example: Reset{Session: Optional(exampleSession), Reason: "new_session", Platform: "cli", Old: Optional("20260601_093000_d4e5f6"),
@@ -99,9 +99,9 @@ var declared = map[string]declaration{
 	HumanInputResolved:   {example: HumanAnswered{HumanInput: exampleHumanInput(), Outcome: "once"}},
 	RoomMemberActivity: {example: RoomActivity{Room: "room-1", Thread: "thread-1", Member: "member-2", Turn: exampleTurn, Task: exampleTask, Generation: 1,
 		Kind: "tool.started", Seq: 3, Text: `{"path": "notes/report.txt"}`, Tool: "read_file"}},
-	PreTranscription: {example: Transcription{File: "/home/user/.icebath/cache/audio/voice-01.ogg", Provider: "openai", Model: Optional("whisper-1"),
+	PreTranscription: {example: Transcription{File: "/home/user/.icebath/cache/audio/voice-01.ogg", Provider: "openai", Model: Optional("model-c"),
 		Source: Optional("gateway")}, answers: []string{
-		`{"model": "whisper-1", "language": "de", "prompt": "names to expect"} sets the transcription model, language and prompt.`}},
+		`{"model": "model-c", "language": "de", "prompt": "names to expect"} sets the transcription model, language and prompt.`}},
 	KanbanTaskClaimed:   {example: BoardTaskClaimed{Board: exampleBoard(), Assignee: "researcher", Run: 12}},
 	KanbanTaskCompleted: {example: BoardTaskCompleted{Board: exampleBoard(), Assignee: "researcher", Run: 12, Summary: "Wrote the notes to docs/2.4.md."}},
 	KanbanTaskBlocked:   {example: BoardTaskBlocked{Board: exampleBoard(), Assignee: "researcher", Run: 12, Reason: "The release branch is not pushed yet."}},
@@ -139,17 +139,17 @@ func exampleOutcome() Outcome {
 }
 
 func exampleStream() Stream {
-	return Stream{Turn: exampleTurn, Iteration: 1, Session: exampleSession, Model: "claude-sonnet-4-6", Provider: "anthropic", Surface: "cli"}
+	return Stream{Turn: exampleTurn, Iteration: 1, Session: exampleSession, Model: "model-a", Provider: "anthropic", Surface: "cli"}
 }
 
 func exampleRequestOf() Request {
-	return Request{Task: exampleTask, Turn: exampleTurn, ID: exampleRequest, Session: exampleSession, Platform: "cli", Model: "claude-sonnet-4-6",
+	return Request{Task: exampleTask, Turn: exampleTurn, ID: exampleRequest, Session: exampleSession, Platform: "cli", Model: "model-a",
 		Provider: "anthropic", BaseURL: "https://api.anthropic.com", Mode: "anthropic_messages", Count: 2, Started: exampleAt}
 }
 
 func exampleAuxiliary() Auxiliary {
 	return Auxiliary{Session: exampleSession, Task: exampleTask, Turn: exampleTurn, Platform: "cli", Job: "title_generation", ID: "aux-0123abcd",
-		Count: 1, Model: "claude-haiku-4-5", Provider: "anthropic", BaseURL: "https://api.anthropic.com", Mode: "anthropic_messages", Started: exampleAt,
+		Count: 1, Model: "model-b", Provider: "anthropic", BaseURL: "https://api.anthropic.com", Mode: "anthropic_messages", Started: exampleAt,
 		Messages: 2}
 }
 

@@ -30,6 +30,8 @@ type Call struct {
 	Route   Route
 	// Model id the request sends
 	Model string
+	// Facts holds everything known about the model on the route. A hook reads the model's abilities here and never from the id's text.
+	Facts Facts
 	// Settings of the provider in the profile, and of the session the request is for
 	Settings config.View
 	Config   *config.Config
@@ -41,16 +43,12 @@ type Call struct {
 	Affinity string
 	// Reasoning the request asks for, the kind's default when it asks none
 	Ask Ask
-	// What the provider's listings say of the model's reasoning
-	Thinking Thinking
 	// The request carries pictures
 	Images bool
 	// First request of a turn the user started
 	UserTurn bool
 	// Where the session comes from, such as cli, tui, cron or subagent. Empty when not known
 	Source string
-	// Whether an Ollama server at the route's address reports thinking for the model. false when it reports none or is no Ollama
-	OllamaThinks func() bool
 	// Context window to ask an Ollama server for, 0 for the server's own
 	Window func() int
 	// Kind of provider registered under the name
@@ -83,109 +81,48 @@ func Attribution() map[string]string {
 	return map[string]string{"HTTP-Referer": "https://github.com/nickheyer/icebath", "X-Title": "Icebath Agent"}
 }
 
-// Model id as the kind names it, a short name the kind declares taken for the model it names
-func (s Spec) NativeModel(model string) string {
-	model = strings.TrimSpace(model)
-	if named, ok := s.ModelAliases[model]; ok && strings.TrimSpace(named) != "" {
-		model = strings.TrimSpace(named)
-	}
-	if model == "" || s.Native == nil {
+// Unprefixed returns the model id without the kind's own name or one of its aliases typed before it, as <kind>/id or <kind>:id. An id the
+// provider lists whole, which listed names, is returned as it is, since the provider's own ids may start with its name.
+func Unprefixed(s Spec, model string, listed ...string) string {
+	if slices.Contains(listed, model) {
 		return model
 	}
-	return s.Native(s, model)
-}
-
-// Model id without a prefix naming the kind or one of its aliases
-func Unprefixed(s Spec, model string) string {
 	return StripOwn(model, s.Names()...)
 }
 
-// Model id with the vendor an aggregator names it under in front
-func Vendored(_ Spec, model string) string {
-	return WithVendor(model)
-}
-
-// Temperature a request to the kind's model is sent with: none for models that take only their own or refuse one, the kind's fixed one,
-// otherwise the one asked for
-func (s Spec) Temperature(model string, wanted *float64) *float64 {
-	bare := BareModel(model)
+// Temperature returns the temperature a request for the model is sent with: none for a kind that sends none, the kind's fixed one, none
+// for a model that a source says takes none, what the provider's refusal of a temperature taught, otherwise the one asked for.
+func (s Spec) Temperature(facts Facts, wanted *float64) *float64 {
 	switch {
-	case s.OmitTemperature, bare == "kimi" || strings.HasPrefix(bare, "kimi-"), GeminiSamplingDeprecated(bare), ClaudeSamplingForbidden(bare),
-		HasPrefix(bare, "gpt-5", "o1", "o3", "o4") && !strings.HasPrefix(bare, "gpt-5-chat"):
+	case s.OmitTemperature:
 		return nil
 	case s.FixedTemperature != nil:
 		return s.FixedTemperature
-	case bare == "trinity-large-thinking":
-		fixed := 0.5
-		return &fixed
+	case facts.Temperature == No:
+		return nil
+	}
+	if remedy, ok := facts.Remedy(FieldTemperature); ok && wanted != nil {
+		switch remedy.Kind {
+		case RemedyDrop, RemedyOff, RemedyUntil:
+			return nil
+		case RemedyValue:
+			if fixed, ok := remedy.Value.(float64); ok {
+				return &fixed
+			}
+			return nil
+		case RemedyOneOf:
+			if moved, ok := onto(*wanted, remedy.Values); ok {
+				if fixed, ok := moved.(float64); ok {
+					return &fixed
+				}
+			}
+			return nil
+		}
 	}
 	return wanted
 }
 
-// StartShare is the context window share at which a model's sessions are summarized in place of the profile's Start at.
-type StartShare struct {
-	Share float64
-	// Floor keeps a Start at that is later than the share.
-	Floor bool
-}
-
-// Over returns the share for a session, given the profile's Start at setting.
-func (s StartShare) Over(setting float64) float64 {
-	if s.Share <= 0 || s.Share > 1 || s.Floor && s.Share <= setting {
-		return setting
-	}
-	return s.Share
-}
-
-// FamilyStartShare returns the start share for a model that needs the same share on every provider. It returns false when the model has no such share.
-func FamilyStartShare(model string) (StartShare, bool) {
-	if BareModel(model) == "trinity-large-thinking" {
-		return StartShare{Share: 0.75}, true
-	}
-	return StartShare{}, false
-}
-
-// Vendor slugs aggregators prefix model ids with, by the first part of a bare id
-var vendors = []struct{ prefix, vendor string }{
-	{"claude", "anthropic"}, {"gpt", "openai"}, {"o1", "openai"}, {"o3", "openai"}, {"o4", "openai"},
-	{"gemini", "google"}, {"gemma", "google"}, {"deepseek", "deepseek"}, {"glm", "z-ai"}, {"kimi", "moonshotai"},
-	{"minimax", "minimax"}, {"grok", "x-ai"}, {"qwen", "qwen"}, {"mimo", "xiaomi"}, {"trinity", "arcee-ai"},
-	{"nemotron", "nvidia"}, {"llama", "meta-llama"}, {"step", "stepfun"},
-}
-
-// Vendor a model id names or implies, empty when none can be told
-func Vendor(model string) string {
-	name := strings.TrimSpace(model)
-	if vendor, _, ok := strings.Cut(name, "/"); ok {
-		return strings.ToLower(vendor)
-	}
-	lower := strings.ToLower(name)
-	first, _, _ := strings.Cut(lower, "-")
-	for _, v := range vendors {
-		if v.prefix == first {
-			return v.vendor
-		}
-	}
-	for _, v := range vendors {
-		if strings.HasPrefix(lower, v.prefix) {
-			return v.vendor
-		}
-	}
-	return ""
-}
-
-// Model id with the vendor an aggregator names it under in front, as it is when it names one or none can be told
-func WithVendor(model string) string {
-	if strings.Contains(model, "/") {
-		return model
-	}
-	if vendor := Vendor(model); vendor != "" {
-		return vendor + "/" + model
-	}
-	return model
-}
-
-// Model id without a provider prefix, slashed or coloned, that names one of the names given
+// StripOwn returns the model id without a provider prefix, slashed or coloned, that names one of the names given.
 func StripOwn(model string, names ...string) string {
 	cut := strings.IndexAny(model, "/:")
 	if cut < 0 {
@@ -198,46 +135,7 @@ func StripOwn(model string, names ...string) string {
 	return rest
 }
 
-// Names a provider prefix of the kind's model ids may use: its own and its aliases
+// Names returns the names a provider prefix of the kind's model ids may use: its own and its aliases.
 func (s Spec) Names() []string {
 	return append([]string{s.Name}, s.Aliases...)
-}
-
-// Model id with the vendor prefix it dropped put back, when exactly one id of the catalogue ends in it
-func RepairPrefix(model string, catalogue []string) string {
-	if strings.Contains(model, "/") {
-		return model
-	}
-	needle := strings.ToLower(strings.TrimSpace(model))
-	found := ""
-	for _, entry := range catalogue {
-		_, bare, ok := strings.Cut(entry, "/")
-		if !ok || strings.ToLower(strings.TrimSpace(bare)) != needle || entry == found {
-			continue
-		}
-		if found != "" {
-			return model
-		}
-		found = entry
-	}
-	if found == "" {
-		return model
-	}
-	return found
-}
-
-// Models DashScope's compatible mode keeps replayed reasoning of when asked
-var preserving = []string{"qwen3.6", "qwen3.7", "qwen3.8", "kimi-k2.6", "kimi-k2.7"}
-
-// Field asking DashScope's compatible mode to keep the reasoning of the turns replayed to the model: preserve_thinking for the Qwen and
-// Kimi models that take it, clear_thinking off for GLM 5
-func DashScopeThinking(model string) map[string]any {
-	m := strings.ToLower(strings.TrimSpace(model))
-	switch {
-	case Contains(m, preserving...):
-		return map[string]any{"preserve_thinking": true}
-	case strings.HasPrefix(m, "glm-5"):
-		return map[string]any{"clear_thinking": false}
-	}
-	return nil
 }

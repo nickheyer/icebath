@@ -1,7 +1,7 @@
 // Kinds of model provider the code of the extensions of the profiles registers, each one a profile adds as it adds one of icebath's own:
 // its requests sent over one of icebath's wires at the address the extension names with the quirks it declares, or carried by the
-// extension itself as a stream of icebath's own events. Its models, their windows, prices and efforts, its credentials and the tokenizers
-// its models count with. A request whose extension stopped starts it again. One that fails as the extension stops fails as a provider's
+// extension itself as a stream of icebath's own events. Its models with the facts the extension states for each, its credentials and the
+// tokenizers its models count with. A request whose extension stopped starts it again. One that fails as the extension stops fails as a provider's
 // failure of its own, which the retries and the fallbacks of the session take as they take any provider's
 package providers
 
@@ -13,9 +13,9 @@ import (
 	"net/http"
 	"slices"
 	"strings"
-	"sync"
 	"time"
 
+	"github.com/rs/zerolog/log"
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/structpb"
@@ -52,8 +52,6 @@ const (
 	// Longest a question of the spec may take: readying a request, its headers and body, its messages, a count or a models listing
 	quick   = 10 * time.Second
 	prepare = 2 * time.Minute
-	// How long a models listing is kept before it is asked again
-	listed = 10 * time.Minute
 )
 
 // Events of each request a provider of an extension carried
@@ -63,22 +61,13 @@ type providers struct {
 	host     *extensions.Extensions
 	kinds    *provider.Registry
 	measures *monitoring.Registry
-	mu       sync.Mutex
-	// Models listings asked of the extensions, by profile, kind and address
-	lists map[string]listing
-}
-
-// A models listing as an extension answered it, and when
-type listing struct {
-	models []*protocolv1.ProviderModel
-	at     time.Time
 }
 
 func Register(registry *provider.Registry, wires *transport.Registry, catalog *models.Registry, accounts *credentials.Registry,
 	counted *tokenizers.Registry, kinds *extensions.Registry, checks *doctor.Registry, measures *monitoring.Registry) {
 	kinds.Register(extensions.Parts{Take: []extensions.Kind{{Noun: "model provider", Spec: &protocolv1.ModelProvider{}, Grant: "provider",
 		Trust: "Is a model provider: sees every request sent to it, with the session's messages, the tools offered and the key of its accounts."}}})
-	p := &providers{host: kinds.Host(), kinds: registry, measures: measures, lists: map[string]listing{}}
+	p := &providers{host: kinds.Host(), kinds: registry, measures: measures}
 	registry.Register(p)
 	wires.Register(p)
 	catalog.Register(p)
@@ -234,37 +223,14 @@ func (p *providers) spec(o offer) provider.Spec {
 	spec, title := o.spec, o.extension.Title()
 	out := provider.Spec{Name: o.name, DisplayName: cmp.Or(spec.GetTitle(), o.name), Description: cmp.Or(spec.GetAbout(), "From the extension "+title),
 		SignupURL: spec.GetSite(), Aliases: spec.GetAliases(), BaseURL: spec.GetBaseUrl(), BaseURLEnv: spec.GetBaseUrlEnv(),
-		ModelsURL: spec.GetModelsUrl(), Mode: format(spec), Auth: provider.AuthAPIKey, KeyEnv: spec.GetKeyEnv(),
-		DefaultModel: spec.GetDefaultModel(), FallbackModels: spec.GetFallbackModels(), Headers: spec.GetHeaders(), Local: spec.GetLocal(),
-		Aggregator: spec.GetAggregator(), Vision: spec.GetVision(), OmitTemperature: spec.GetOmitTemperature(),
-		DefaultMaxTokens: int(spec.GetDefaultMaxTokens()), ListsContext: spec.GetLists(),
-		ModelAliases: spec.GetModelAliases(), ReservedTools: spec.GetReservedTools(), ShortToolIDs: spec.GetShortToolIds()}
+		ModelsURL: spec.GetModelsUrl(), Mode: format(spec), Auth: provider.AuthAPIKey, KeyEnv: spec.GetKeyEnv(), Headers: spec.GetHeaders(),
+		Local: spec.GetLocal(), Aggregator: spec.GetAggregator(), Vision: spec.GetVision(), OmitTemperature: spec.GetOmitTemperature(),
+		DefaultMaxTokens: int(spec.GetDefaultMaxTokens()), ReservedTools: spec.GetReservedTools(), ShortToolIDs: spec.GetShortToolIds()}
 	switch strings.TrimSpace(spec.GetAuth()) {
 	case keyless:
 		out.Auth = provider.AuthNone
 	case signed:
 		out.Auth, out.SignIn = provider.AuthOAuth, true
-	}
-	curated := map[string]*protocolv1.ProviderModel{}
-	for _, model := range spec.GetModels() {
-		if model.GetId() == "" {
-			continue
-		}
-		curated[model.GetId()] = model
-		out.StaticModels = append(out.StaticModels, model.GetId())
-		if price := priced(model.GetPrice()); price != nil {
-			if out.Prices == nil {
-				out.Prices = map[string]provider.Price{}
-			}
-			out.Prices[model.GetId()] = *price
-		}
-	}
-	if len(curated) > 0 {
-		out.ContextLength = func(model, _ string) int { return int(curated[model].GetContext()) }
-		out.Efforts = func(_ context.Context, model string) ([]string, bool) {
-			found, ok := curated[model]
-			return found.GetEfforts(), ok
-		}
 	}
 	if spec.GetPrepares() {
 		out.Prepare = func(ctx context.Context, cfg *config.Config, route provider.Route, request *provider.Request,
@@ -536,31 +502,6 @@ func (c *client) Count(ctx context.Context, request *provider.Request) (int, err
 	return int(counted.GetTokens()), nil
 }
 
-// Models a route of a kind serves as its extension lists them, kept a while. The curated ones of its spec when it lists none
-func (p *providers) models(ctx context.Context, cfg *config.Config, route provider.Route, o offer, refresh bool) []*protocolv1.ProviderModel {
-	if !o.spec.GetLists() {
-		return o.spec.GetModels()
-	}
-	key := cfg.Profile() + "|" + o.name + "|" + route.BaseURL
-	p.mu.Lock()
-	kept, ok := p.lists[key]
-	p.mu.Unlock()
-	if ok && !refresh && time.Since(kept.at) < listed {
-		return kept.models
-	}
-	var list protocolv1.ProviderModelList
-	if err := p.call(ctx, cfg, o, &protocolv1.ProviderModels{Route: carriedRoute(route)}, &list, quick); err != nil {
-		if ok {
-			return kept.models
-		}
-		return o.spec.GetModels()
-	}
-	p.mu.Lock()
-	p.lists[key] = listing{models: list.GetModels(), at: time.Now()}
-	p.mu.Unlock()
-	return list.GetModels()
-}
-
 // The kind of a route of the profile from an extension, false for a route of another kind
 func (p *providers) of(cfg *config.Config, route provider.Route) (offer, bool) {
 	if cfg == nil {
@@ -569,77 +510,57 @@ func (p *providers) of(cfg *config.Config, route provider.Route) (offer, bool) {
 	return p.find(cfg.Profile(), route.Spec)
 }
 
-func (p *providers) Models(ctx context.Context, cfg *config.Config, route provider.Route) ([]string, bool) {
-	o, ok := p.of(cfg, route)
-	if !ok {
-		return nil, false
-	}
-	var ids []string
-	for _, model := range p.models(ctx, cfg, route, o, false) {
-		if model.GetId() != "" {
-			ids = append(ids, model.GetId())
-		}
-	}
-	return ids, len(ids) > 0
-}
-
-// What the extension says of the route's model, false when it says nothing of it
-func (p *providers) model(ctx context.Context, env *models.Env) (*protocolv1.ProviderModel, offer, bool) {
-	o, ok := p.of(env.Config, env.Route)
-	if !ok {
-		return nil, offer{}, false
-	}
-	for _, model := range p.models(ctx, env.Config, env.Route, o, env.Refresh) {
-		if model.GetId() == env.Route.Model {
-			return model, o, true
-		}
-	}
-	return nil, o, false
-}
-
-func (p *providers) ContextLength(ctx context.Context, env *models.Env) (int, bool) {
-	model, _, ok := p.model(ctx, env)
-	return int(model.GetContext()), ok && model.GetContext() > 0
-}
-
-func (p *providers) StartShare(ctx context.Context, env *models.Env) (provider.StartShare, bool) {
-	model, _, ok := p.model(ctx, env)
-	return provider.StartShare{Share: model.GetStartShare(), Floor: model.GetStartFloor()}, ok && model.GetStartShare() > 0
-}
-
-func (p *providers) Prices(ctx context.Context, env *models.Env) (map[string]provider.Price, bool) {
+// List returns every model the route's provider serves, with the facts its extension states for each: the models its listing answers
+// with now when the extension lists them, otherwise the models its spec declares. The models host keeps the rows and reads them again when
+// they are old. ok is false for a route of a kind that no extension provides, or when the extension states an empty list.
+func (p *providers) List(ctx context.Context, env *models.Env) ([]provider.Facts, bool) {
 	o, ok := p.of(env.Config, env.Route)
 	if !ok {
 		return nil, false
 	}
-	out := map[string]provider.Price{}
-	for _, model := range p.models(ctx, env.Config, env.Route, o, env.Refresh) {
-		if price := priced(model.GetPrice()); price != nil {
-			out[model.GetId()] = *price
+	stated := o.spec.GetModels()
+	if o.spec.GetLists() {
+		var list protocolv1.ProviderModelList
+		if err := p.call(ctx, env.Config, o, &protocolv1.ProviderModels{Route: carriedRoute(env.Route)}, &list, quick); err == nil {
+			stated = list.GetModels()
+		} else {
+			log.Debug().Str("provider", o.name).Err(err).Msg("An extension's model listing failed, so its declared models were used")
 		}
 	}
-	return out, len(out) > 0
-}
-
-func (p *providers) Thinking(ctx context.Context, env *models.Env) (provider.Thinking, bool) {
-	model, _, ok := p.model(ctx, env)
-	if !ok {
-		return provider.Thinking{}, false
-	}
-	return provider.Thinking{Takes: len(model.GetEfforts()) > 0, Efforts: model.GetEfforts(), Known: true}, true
-}
-
-func (p *providers) VisionModel(ctx context.Context, env *models.Env) (string, bool) {
-	o, ok := p.of(env.Config, env.Route)
-	if !ok {
-		return "", false
-	}
-	for _, model := range p.models(ctx, env.Config, env.Route, o, env.Refresh) {
-		if model.GetVision() {
-			return model.GetId(), true
+	rows := make([]provider.Facts, 0, len(stated))
+	for _, model := range stated {
+		if strings.TrimSpace(model.GetId()) != "" {
+			rows = append(rows, factsOf(model))
 		}
 	}
-	return "", false
+	return rows, len(rows) > 0
+}
+
+// factsOf returns the facts an extension states for a model, each one the extension leaves at its zero value unknown.
+func factsOf(model *protocolv1.ProviderModel) provider.Facts {
+	efforts := slices.Clone(model.GetEfforts())
+	facts := provider.Facts{ID: strings.TrimSpace(model.GetId()), Title: model.GetTitle(), Kind: strings.ToLower(strings.TrimSpace(model.GetKind())),
+		Vendor: model.GetVendor(), Window: int(model.GetContext()), MaxInput: int(model.GetMaxInput()), MaxOutput: int(model.GetOutput()),
+		CompactAt: int(model.GetCompactAt()), Tools: support(model.GetTools()), Temperature: support(model.GetTemperature()),
+		Structured: support(model.GetStructuredOutput()), Price: priced(model.GetPrice()), Rank: int(model.GetRank()), Hidden: model.GetHidden(),
+		Deprecated: model.GetDeprecated(), Default: model.GetDefault(),
+		Reasoning: provider.Reasoning{Known: true, Takes: len(efforts) > 0 || model.GetReasoningMandatory(), Mandatory: model.GetReasoningMandatory(),
+			Efforts: efforts, Default: strings.ToLower(strings.TrimSpace(model.GetDefaultEffort()))}}
+	if model.GetVision() {
+		facts.Inputs = []string{"text", "image"}
+	}
+	return facts
+}
+
+// support converts a model's stated ability into the provider host's form. It is unknown when the extension does not state it.
+func support(stated protocolv1.Support) provider.Tri {
+	switch stated {
+	case protocolv1.Support_SUPPORT_YES:
+		return provider.Yes
+	case protocolv1.Support_SUPPORT_NO:
+		return provider.No
+	}
+	return provider.Unknown
 }
 
 // Credential of an account of a kind of an extension: none needed for a kind that takes none, otherwise the key the account keeps, one a

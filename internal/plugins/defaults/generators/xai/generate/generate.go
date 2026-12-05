@@ -10,6 +10,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/credentials"
 	"github.com/nickheyer/icebath/v2/internal/generation"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/generators/openai/shaping"
 	xaiconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/generators/xai/config"
 	xaiprovider "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/xai/config"
 	"github.com/nickheyer/icebath/v2/internal/provider"
@@ -18,17 +19,25 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// xAI's images and videos, with the live list of its picture models kept per address and key
+// Services makes xAI's images and videos, with the models xAI's own image and video listings give.
 type Services struct {
 	providers *provider.Registry
 	creds     *credentials.Registry
-	live      generation.Catalogs[catalog]
 }
 
+// Register adds the service and returns it, for the settings that offer what its listings state and for the video tools.
 func Register(registry *generation.Registry, providers *provider.Registry, creds *credentials.Registry) *Services {
-	s := &Services{providers: providers, creds: creds, live: generation.Catalogs[catalog]{Retry: generation.Retry}}
+	s := &Services{providers: providers, creds: creds}
 	registry.Register(s)
 	return s
+}
+
+// pickerLimit bounds how long a picker, a setting or a tool schema waits for a model list that is read again.
+const pickerLimit = 10 * time.Second
+
+// waiting returns a context that a picker, a setting or a tool schema reads a list under.
+func waiting() (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.Background(), pickerLimit)
 }
 
 func (s *Services) Services(*config.Config) []generation.Service {
@@ -38,54 +47,66 @@ func (s *Services) Services(*config.Config) []generation.Service {
 		Ready: s.Ready,
 		Setup: generation.Setup{Badge: "paid", Providers: []string{xaiprovider.OAuthName, xaiprovider.XAIName}, Link: "https://console.x.ai/"},
 		Images: &generation.Images{
-			About:   "Grok images and edits, needs an xAI API key or a Grok sign-in",
+			About:   "Images and edits from xAI, needs an xAI API key or a Grok sign-in",
 			Section: xaiconfig.ImageKey,
 			Model:   xaiconfig.ImageModel,
-			Models:  s.imageModels,
-			Default: func(context.Context, *config.Config) string { return xaiconfig.DefaultImageModel },
+			Models: func(ctx context.Context, cfg *config.Config) []generation.Model {
+				rows, _ := generation.Listed(ctx, cfg, s.imageList(cfg, s.viewed(cfg)), false)
+				return shaping.Offered(cfg, xaiconfig.Name, rows, generation.Image)
+			},
+			Default: func(ctx context.Context, cfg *config.Config) string {
+				return generation.Default(ctx, cfg, s.imageList(cfg, s.viewed(cfg)), shaping.Fits(cfg, xaiconfig.Name, generation.Image))
+			},
 			Takes: func(cfg *config.Config) generation.ImageTakes {
-				return generation.ImageTakes{Edits: true, References: maxSources, Notes: notes(storageOf(cfg, xaiconfig.ImageKey).notice("image_gen"))}
+				ctx, cancel := waiting()
+				defer cancel()
+				row := s.imageRow(ctx, cfg, s.viewed(cfg), "")
+				return generation.ImageTakes{Edits: true, References: shaping.References(row), Notes: notes(storageOf(cfg, xaiconfig.ImageKey).notice("image_gen"))}
 			},
 			Generate: s.draw,
 		},
 		Videos: &generation.Videos{
-			About:   "Grok videos you can edit and extend, needs an xAI key or sign-in",
+			About:   "Videos from xAI that you can edit and extend, needs an xAI key or sign-in",
 			Section: xaiconfig.VideoKey,
 			Model:   xaiconfig.VideoModel,
-			Models:  func(context.Context, *config.Config) []generation.Model { return videoModels },
-			Default: func(context.Context, *config.Config) string { return textVideoModel },
-			Takes: func(cfg *config.Config) generation.VideoTakes {
-				lines := []string{"chaining: for edit/extend pass the public HTTPS MP4 in `video` or `public_url` from the prior Imagine result (files-cdn). For " +
-					"image-to-video / reference-to-video pass public image URLs the same way"}
-				if notice := storageOf(cfg, xaiconfig.VideoKey).notice("video_gen"); notice != "" {
-					lines = append(lines, "storage: "+notice)
-				}
-				return generation.VideoTakes{Modalities: []string{"text", "image"}, Aspects: videoAspects, Resolutions: videoResolutions, MinDuration: 1,
-					MaxDuration: 15, Seed: true, References: maxVideoReferences, Notes: lines}
+			Models: func(ctx context.Context, cfg *config.Config) []generation.Model {
+				rows, _ := generation.Listed(ctx, cfg, s.videoList(cfg, s.viewed(cfg)), false)
+				return shaping.Offered(cfg, xaiconfig.Name, rows, generation.Video)
 			},
+			Default: func(ctx context.Context, cfg *config.Config) string {
+				fits := shaping.Fits(cfg, xaiconfig.Name, generation.Video)
+				return generation.Default(ctx, cfg, s.videoList(cfg, s.viewed(cfg)), func(row generation.Model) bool { return fits(row) && inputs("text")(row) })
+			},
+			Takes:    s.videoTakes,
 			Generate: s.Generate,
 		},
 	}}
 }
 
-// Bearer of direct calls to xAI under the context given, the Grok sign-in first
+// viewed returns the stored xAI bearer for the pickers, with nothing renewed.
+func (s *Services) viewed(cfg *config.Config) web.XAI {
+	bearer, _ := web.ViewXAIBearer(s.providers, s.creds, cfg, false)
+	return bearer
+}
+
+// bearer returns the bearer for direct xAI calls under the context, the Grok sign-in first.
 func (s *Services) bearer(ctx context.Context, cfg *config.Config) (web.XAI, bool) {
 	return web.XAIBearer(ctx, s.providers, s.creds, cfg, false)
 }
 
-// Whether the profile has xAI's key or Grok sign-in, for the pages and the checks of tools that show whether xAI can be used: the bearer
-// read as it is kept, nothing renewed while they wait
+// Ready reports whether the profile has an xAI key or a Grok sign-in, for the pages and tool checks that show xAI's availability. The
+// stored bearer is read, and nothing is renewed while they wait.
 func (s *Services) Ready(cfg *config.Config) bool {
 	_, ok := web.ViewXAIBearer(s.providers, s.creds, cfg, false)
 	return ok
 }
 
-// Headers of a call to xAI
+// headers returns an xAI call's headers.
 func headers(key string) map[string]string {
 	return map[string]string{"Authorization": "Bearer " + key, "Content-Type": "application/json", "User-Agent": generation.Agent}
 }
 
-// How xAI keeps what it makes of a kind
+// storage is xAI's storage setting for one kind of media.
 type storage struct {
 	enabled, public bool
 	// Whole seconds it keeps them, zero for until they are deleted
@@ -111,7 +132,7 @@ func (st storage) options(prefix, extension string) map[string]any {
 	return options
 }
 
-// Notice of what storage means, empty when it is off
+// notice returns the storage notice. It is empty when storage is off.
 func (st storage) notice(section string) string {
 	if !st.enabled {
 		return ""
@@ -124,11 +145,11 @@ func (st storage) notice(section string) string {
 	if st.public {
 		kept, billed = "a reusable public URL", "stored files and public URL hosting"
 	}
-	return fmt.Sprintf("xAI Imagine storage is enabled so generated media gets %s %s. xAI may bill for %s. "+
+	return fmt.Sprintf("xAI storage is enabled so generated media gets %s %s. xAI may bill for %s. "+
 		"Disable this with `%s.xai.storage.enabled: false` or set `expires_after` to change the retention.", kept, retention, billed, section)
 }
 
-// The notice the first time the profile stores media of the section, empty after that
+// once returns the notice on the profile's first stored media in the section, and is empty after that.
 func (st storage) once(cfg *config.Config, section string) string {
 	notice := st.notice(section)
 	if notice == "" {
@@ -154,5 +175,5 @@ func notes(notice string) []string {
 	return []string{notice}
 }
 
-// Keys of file_output an answer's extras carry over
+// fileOutput lists the file_output keys that a result's extras copy.
 var fileOutput = []string{"filename", "expires_at", "public_url_expires_at", "public_url_error", "storage_error"}

@@ -12,7 +12,8 @@ import (
 func Register(registries *plugins.Registries) {
 	config.Register(registries.Config)
 	packages.Register(registries.Packages)
-	tools.Register(registries.Tools, registries.Profile, registries.Terminal.Host(), registries.Web, registries.Skills, registries.Packages.Host())
+	tools.Register(registries.Tools, registries.Profile, registries.Terminal.Host(), registries.Web, registries.Skills, registries.Packages.Host(),
+		registries.Models)
 	acp.Register(registries.ACP)
 	app.Register(registries.Views)
 }

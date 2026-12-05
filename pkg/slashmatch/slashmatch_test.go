@@ -169,7 +169,7 @@ func TestTheUsageSaysWhatComesNext(t *testing.T) {
 		{"[all]", nil, "all"},
 		{"[model|reset] [--provider name] [--global|--session|--once]", nil, "<model>,reset,--provider,--global,--session,--once"},
 		{"[model|reset] [--provider name] [--global|--session|--once]", []string{"--provider"}, "<name>"},
-		{"[model|reset] [--provider name] [--global|--session|--once]", []string{"gpt-5", "--provider", "openai"},
+		{"[model|reset] [--provider name] [--global|--session|--once]", []string{"model-a", "--provider", "openai"},
 			"--global,--session,--once"},
 		{"[session|always] [all]", nil, "session,always,all"},
 		{"[lines] | pending | delete <address>\u2026 [@profile]", []string{"delete", "a", "b"}, "<address>,<@profile>"},

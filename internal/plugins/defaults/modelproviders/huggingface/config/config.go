@@ -1,10 +1,9 @@
 package config
 
 const (
-	Name         = "huggingface"
-	Title        = "Hugging Face"
-	BaseURL      = "https://router.huggingface.co/v1"
-	DefaultModel = ""
+	Name    = "huggingface"
+	Title   = "Hugging Face"
+	BaseURL = "https://router.huggingface.co/v1"
 )
 
 const (

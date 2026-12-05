@@ -190,6 +190,15 @@ func (e *Engine) Load(ctx context.Context, r Record, model string, tell func(Pro
 			return fmt.Errorf("The local model server does not list the model %s. It may not fit this computer: see /local.", model)
 		}
 	}
+	since := e.logSize()
+	found, _ := e.Model(model)
+	build := buildOf(r.Version)
+	failed := func(text string) error {
+		if refused := e.learnLoad(found, build, since, false); len(refused) > 0 {
+			return errors.New(refusedText(refused, r.Version))
+		}
+		return errors.New(text)
+	}
 	follow, stop := context.WithCancel(ctx)
 	defer stop()
 	go e.follow(follow, r, model, tell)
@@ -207,7 +216,7 @@ func (e *Engine) Load(ctx context.Context, r Record, model string, tell func(Pro
 	}
 	for {
 		if !r.Live() {
-			return fmt.Errorf("The local model server ended while it loaded %s%s", model, e.tail())
+			return failed(fmt.Sprintf("The local model server ended while it loaded %s%s", model, e.tail()))
 		}
 		listed, err := e.Listed(ctx, r)
 		if err != nil && ctx.Err() != nil {
@@ -217,9 +226,11 @@ func (e *Engine) Load(ctx context.Context, r Record, model string, tell func(Pro
 		// without loading, failed or stopped
 		switch got := status(listed, model); {
 		case resident[got]:
+			alone := !slices.ContainsFunc(listed, func(l Listed) bool { return l.ID != model && l.Status == "loading" })
+			e.learnLoad(found, build, since, alone)
 			return nil
 		case got == "unloaded":
-			return fmt.Errorf("The local model server could not load %s%s", model, e.tail())
+			return failed(fmt.Sprintf("The local model server could not load %s%s", model, e.tail()))
 		}
 		select {
 		case <-ctx.Done():

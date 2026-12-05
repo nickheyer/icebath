@@ -34,6 +34,8 @@ var origins = map[credentials.Origin]providerv1.Origin{
 }
 
 type service struct {
+	// The model lists kept for single kinds of provider are gone, so their calls answer as not implemented until the protocol drops them
+	providerv1connect.UnimplementedProviderServiceHandler
 	config      *config.Config
 	providers   *provider.Provider
 	transports  *transport.Transport
@@ -322,55 +324,39 @@ func (s *service) Models(ctx context.Context, request *providerv1.ModelsRequest)
 	if err != nil {
 		return nil, connect.NewError(connect.CodeFailedPrecondition, err.Error())
 	}
-	if request.GetRefresh() {
-		s.models.RefreshCatalogs(cfg)
-	}
-	// The list of models and their prices are asked side by side, each of which may ask the provider
-	var catalog models.Catalog
-	var asking sync.WaitGroup
-	asking.Go(func() { catalog = s.models.Catalog(ctx, cfg, route, request.GetRefresh()) })
-	prices := s.models.Prices(ctx, cfg, route, request.GetRefresh())
-	asking.Wait()
+	catalog := s.models.Catalog(ctx, cfg, route, request.GetRefresh())
 	// What is known of each model is read in one reading of the profile
 	cfg = cfg.Reading()
-	response := &providerv1.ModelsResponse{Models: catalog.IDs, Fallback: catalog.Fallback}
+	response := &providerv1.ModelsResponse{Models: catalog.IDs, Fallback: catalog.StandIn}
 	switch {
 	case catalog.Unlisted != nil:
 		response.Unlisted = catalog.Unlisted.Reason(instance.Label())
 	case len(catalog.IDs) == 0:
 		response.Unlisted = instance.Label() + " has no readable model list."
 	}
-	for _, id := range catalog.IDs {
-		model := route
-		model.Model = id
-		detail := &providerv1.Model{Id: id, Note: catalog.Notes[id]}
-		if caps, ok := s.models.Capabilities(cfg, model, false); ok {
-			detail.Context, detail.MaxOutput, detail.Reasoning = int64(caps.Context), int64(caps.MaxOutput), caps.Reasoning
-		}
-		// Efforts the model takes: those its kind declares, otherwise those the provider's listing names
-		if instance.Spec.Efforts != nil {
-			if efforts, ok := instance.Spec.Efforts(ctx, id); ok {
-				detail.Efforts = efforts
-			}
-		}
-		if thinking, ok := s.models.Thinking(ctx, cfg, model); ok && thinking.Known {
-			if len(detail.Efforts) == 0 {
-				detail.Efforts = thinking.Efforts
-			}
-			detail.MandatoryReasoning = thinking.Mandatory
-			if detail.Reasoning == nil {
-				detail.Reasoning = new(thinking.Takes)
-			}
-		}
-		if info, ok := s.models.Info(cfg, model); ok {
-			detail.Abilities = info.Abilities()
-		}
-		if price, ok := s.models.ShownPrice(cfg, model, prices); ok {
-			detail.InputPrice, detail.OutputPrice, detail.CacheReadPrice = price.Input, price.Output, price.CacheRead
-		}
-		response.Details = append(response.Details, detail)
+	for _, row := range catalog.Rows {
+		response.Details = append(response.Details, s.detail(cfg, route, row))
 	}
 	return response, nil
+}
+
+// detail returns what is known of one model of the provider's list: its window and output cap, its reasoning, what it can do and its
+// price, each read from the facts the catalog holds for it.
+func (s *service) detail(cfg *config.Config, route provider.Route, row models.CatalogRow) *providerv1.Model {
+	facts := row.Facts
+	detail := &providerv1.Model{Id: facts.ID, Note: row.Note, Context: int64(facts.Window), MaxOutput: int64(facts.MaxOutput),
+		Abilities: models.Abilities(facts)}
+	if reasoning := facts.Reasoning; reasoning.Known {
+		detail.Reasoning = new(reasoning.Takes)
+		detail.Efforts = facts.EffortsFor(provider.ReasoningFieldsOf(route.Mode).Effort)
+		detail.MandatoryReasoning = !facts.TurnsOff(provider.ReasoningFieldsOf(route.Mode))
+	}
+	model := route
+	model.Model = facts.ID
+	if price, ok := s.models.ShownPrice(cfg, model); ok {
+		detail.InputPrice, detail.OutputPrice, detail.CacheReadPrice = price.Input, price.Output, price.CacheRead
+	}
+	return detail
 }
 
 // What the provider says the account in use may still spend, the reading remembered for its route

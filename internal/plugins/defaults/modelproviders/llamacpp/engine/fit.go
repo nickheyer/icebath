@@ -2,13 +2,23 @@ package engine
 
 import (
 	"cmp"
+	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"math"
-	"runtime"
+	"net/url"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
+	"time"
 
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/llamacpp/catalog"
+	"github.com/rs/zerolog/log"
+
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
 // Memory bandwidth in GB a second of discrete graphics, of shared memory, and of the computer's memory a spilled model reads from
@@ -18,88 +28,206 @@ const (
 	hostBandwidth     = 80.0
 )
 
-// Tokens a second below which a model stops being pleasant to work with, which the pick for a computer stays above
+// pleasant is the tokens a second below which a model stops being pleasant to work with, which the pick for a computer stays above.
 const pleasant = 20.0
 
-// Speeds measured on known hardware, by system, engine, graphics, model, build and draft depth, which stand in for the estimate there
-var measured = map[[6]string]float64{
-	{"windows", "cuda", "NVIDIA RTX Spark N1X", "qwen3.8-27b", "UD-Q4_K_M", "2"}: 21.9,
+const (
+	// offersWanted is how many repositories of the hub's GGUF listing the catalog offers.
+	offersWanted = 16
+	// offersFresh is how long the offers are used before the hub is read again.
+	offersFresh = 6 * time.Hour
+	// offerReaders is how many repositories are read at a time.
+	offerReaders = 4
+)
+
+// Offer is one repository of Hugging Face's GGUF listing as the catalog offers it: its place in the hub's own order, its builds, its
+// projector of images, and what a header of its network says.
+type Offer struct {
+	Repo      Repo         `json:"repo"`
+	Rank      int          `json:"rank"`
+	License   string       `json:"license,omitempty"`
+	Builds    []remoteFile `json:"builds"`
+	Projector *remoteFile  `json:"projector,omitempty"`
+	Sketch    *Sketch      `json:"sketch,omitempty"`
 }
 
-// The model known hardware ships to run, by system, engine and graphics
-var shippedWith = map[[3]string]string{
-	{"windows", "cuda", "NVIDIA RTX Spark N1X"}: "qwen3.8-27b",
+// Title returns the name the offer's header gives its model, otherwise its repository.
+func (o Offer) Title() string {
+	if o.Sketch != nil && o.Sketch.Facts.Name != "" {
+		return o.Sketch.Facts.Name
+	}
+	return o.Repo.ID
 }
 
-// What one model of the catalog is on this computer
+// keptOffers is the offers as the profile's cache file has them.
+type keptOffers struct {
+	At     time.Time `json:"at"`
+	Offers []Offer   `json:"offers"`
+}
+
+func offersPath(cfg *config.Config) string {
+	return cacheFile(cfg, "local_models_offers.json")
+}
+
+func readOffers(cfg *config.Config) keptOffers {
+	var kept keptOffers
+	if data, err := os.ReadFile(offersPath(cfg)); err == nil {
+		_ = json.Unmarshal(data, &kept)
+	}
+	return kept
+}
+
+// chatTask reports whether a repository's task on Hugging Face is one a chat model has. An unstated task counts as one.
+func chatTask(task string) bool {
+	task = strings.ToLower(task)
+	return task == "" || strings.Contains(task, "text-generation") || strings.Contains(task, "image-text-to-text") ||
+		strings.Contains(task, "conversational") || strings.Contains(task, "any-to-any")
+}
+
+// RefreshOffers reads the catalog from Hugging Face now: the GGUF repositories of chat models in the hub's own order, most downloaded
+// first, each with its builds told apart by their headers and the header of its network read for its memory. They are kept in the
+// profile's cache folder.
+func (e *Engine) RefreshOffers(ctx context.Context, cfg *config.Config) error {
+	listing, err := ggufListing(ctx, cfg, url.Values{}, 4)
+	if err != nil {
+		return err
+	}
+	var repos []Repo
+	for _, l := range listing {
+		if chatTask(l.Pipeline) && len(repos) < offersWanted*2 {
+			repos = append(repos, l.repo())
+		}
+	}
+	b := e.Budget(true)
+	found := make([]*Offer, len(repos))
+	var wg sync.WaitGroup
+	slots := make(chan struct{}, offerReaders)
+	for i, repo := range repos {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			slots <- struct{}{}
+			defer func() { <-slots }()
+			s, err := e.study(ctx, cfg, repo.ID)
+			if err != nil || len(s.Builds) == 0 {
+				return
+			}
+			o := &Offer{Repo: repo, Builds: s.Builds, Projector: s.Projector(), License: e.License(ctx, cfg, repo.ID)}
+			if sk, ok := e.networkSketch(ctx, cfg, s, b); ok {
+				o.Sketch = &sk
+			}
+			found[i] = o
+		}()
+	}
+	wg.Wait()
+	kept := keptOffers{At: time.Now()}
+	for _, o := range found {
+		if o != nil && len(kept.Offers) < offersWanted {
+			o.Rank = len(kept.Offers) + 1
+			kept.Offers = append(kept.Offers, *o)
+		}
+	}
+	if len(kept.Offers) == 0 {
+		return errors.New("Hugging Face did not list any GGUF chat model that icebath could read.")
+	}
+	data, err := json.MarshalIndent(kept, "", "  ")
+	if err != nil {
+		return err
+	}
+	return fsx.Write(offersPath(cfg), data, 0o644)
+}
+
+// offers returns the catalog kept in the profile's cache folder. With network allowed, a catalog older than its freshness is read again
+// in the background, and a profile with no catalog yet waits for its first read.
+func (e *Engine) offers(ctx context.Context, cfg *config.Config, network bool) []Offer {
+	kept := readOffers(cfg)
+	if !network || time.Since(kept.At) < offersFresh {
+		return kept.Offers
+	}
+	path := offersPath(cfg)
+	e.mu.Lock()
+	reading := e.reading[path]
+	if !reading {
+		e.reading[path] = true
+	}
+	e.mu.Unlock()
+	if reading {
+		return kept.Offers
+	}
+	read := func(ctx context.Context) {
+		defer func() {
+			e.mu.Lock()
+			delete(e.reading, path)
+			e.mu.Unlock()
+		}()
+		if err := e.RefreshOffers(ctx, cfg); err != nil {
+			log.Debug().Err(err).Msg("The local models catalog could not be read from Hugging Face")
+		}
+	}
+	if len(kept.Offers) > 0 {
+		go read(context.WithoutCancel(ctx))
+		return kept.Offers
+	}
+	read(ctx)
+	return readOffers(cfg).Offers
+}
+
+// Fit is what one offer of the catalog is on this computer.
 type Fit struct {
-	Entry catalog.Entry
-	// The build that fits, otherwise the smallest
-	Variant catalog.Variant
-	Fits    bool
-	// Its weights spill to the computer's memory, the window it starts at, and the tokens a second it is expected to write
+	Offer Offer
+	// Build is the build that fits, otherwise the smallest, and Size the bytes its download brings with its projector.
+	Build remoteFile
+	Size  int64
+	Fits  bool
+	// Spilled, Window and Speed are whether its weights spill to the computer's memory, the window it starts at, and the tokens a second
+	// it is expected to write.
 	Spilled bool
 	Window  int
 	Speed   float64
-	// What it is here, a sentence: the window it gets and how it runs, or why it does not fit
+	// Why says in a sentence the window it gets and how it runs, or why it does not fit.
 	Why string
-	// It is the pick for this computer, and why
+	// Recommended marks the pick for this computer, and Reason says why.
 	Recommended bool
 	Reason      string
-	// The model id of the build on disk, empty while none is downloaded
+	// Downloaded is the model id of its build on disk. It is empty while no build is downloaded.
 	Downloaded string
-	// The engine build it needs, when the one in use is older. Empty when it runs
+	// Needs is the engine build it needs, when the one in use refused its architecture. It is empty when the build in use runs it.
 	Needs string
+	// Sees reports that the repository ships a projector of images for it.
+	Sees bool
 }
 
-// Profile of a catalog build from the layer facts the catalog gives, as it prices a model before a download
-func profileOf(entry catalog.Entry, v catalog.Variant) Profile {
-	var layers []Layer
-	for range entry.FullLayers {
-		layers = append(layers, Layer{Kind: Full, PerToken: entry.PerLayer})
+// Speeds returns the tokens a second each model of the folder wrote as the server measured them, by model id.
+func (e *Engine) Speeds() map[string]float64 {
+	out := map[string]float64{}
+	if data, err := os.ReadFile(filepath.Join(e.Dir(), "speeds.json")); err == nil {
+		_ = json.Unmarshal(data, &out)
 	}
-	for range entry.SlidingLayers {
-		layers = append(layers, Layer{Kind: Sliding, PerToken: entry.PerLayer})
-	}
-	for range entry.RecurrentLayers {
-		layers = append(layers, Layer{Kind: Recurrent})
-	}
-	p := Profile{Name: v.Model(), Weights: v.Size() - v.Lazy, Lazy: v.Lazy, Trained: entry.Trained, Layers: layers,
-		SlidingWindow: entry.SlidingWindow, MoE: entry.MoE, Architecture: entry.Architecture, Vocab: entry.Vocab, Scale: 1.0, FFN: map[int]int64{}}
-	if entry.Drafts() {
-		p.Scale = 1.2
-	}
-	return p
+	return out
 }
 
-// Plan of a catalog build on the budget, its companions priced as overhead
-func launchOf(entry catalog.Entry, v catalog.Variant, b Budget) Plan {
-	return PlanLaunch(Loaded(profileOf(entry, v), b), b, entry.Drafts(), Overhead+entry.CompanionBytes(), 0)
-}
-
-// The build of the entry this computer takes, its last, and whether physics lets it run here
-func choose(entry catalog.Entry, b Budget) (catalog.Variant, Plan, bool) {
-	v := entry.Variants[len(entry.Variants)-1]
-	plan := launchOf(entry, v, b)
-	return v, plan, plan.Decision != nil
-}
-
-// The graphics the tables of measured hardware name, empty for others
-func known(b Budget) string {
-	if strings.Contains(b.GPU, "N1X") {
-		return "NVIDIA RTX Spark N1X"
+// noteSpeed keeps the tokens a second a model wrote as the server measured them.
+func (e *Engine) noteSpeed(model string, speed float64) {
+	if speed <= 0 || math.IsNaN(speed) || math.IsInf(speed, 0) {
+		return
 	}
-	return ""
-}
-
-// Tokens a second a build is expected to write here: measured on known hardware, otherwise the memory's bandwidth over the bytes each token
-// reads
-func speed(entry catalog.Entry, v catalog.Variant, b Budget, spilled bool, backend string) float64 {
-	if b.Shared && entry.MTP && !spilled {
-		if s, ok := measured[[6]string{runtime.GOOS, backend, known(b), entry.ID, v.Quant, fmt.Sprint(entry.Depth())}]; ok {
-			return s
+	err := fsx.UpdateJSON(filepath.Join(e.Dir(), "speeds.json"), 0o644, func(all *map[string]float64) error {
+		if *all == nil {
+			*all = map[string]float64{}
 		}
+		if math.Abs((*all)[model]-speed) < 0.05 {
+			return nil
+		}
+		(*all)[model] = speed
+		return nil
+	})
+	if err != nil {
+		log.Debug().Err(err).Str("model", model).Msg("A local model's measured speed could not be saved")
 	}
+}
+
+// estimated returns the tokens a second a build is expected to write here: the memory's bandwidth over the bytes each token reads.
+func estimated(p Profile, size int64, b Budget, spilled bool) float64 {
 	bandwidth := discreteBandwidth
 	switch {
 	case spilled:
@@ -107,103 +235,156 @@ func speed(entry catalog.Entry, v catalog.Variant, b Budget, spilled bool, backe
 	case b.Shared:
 		bandwidth = sharedBandwidth
 	}
-	return bandwidth * 1e9 / math.Max(1, float64(v.Size())*entry.Decode())
+	decode := p.Decode
+	if decode <= 0 {
+		decode = 1
+	}
+	return bandwidth * 1e9 / math.Max(1, float64(size)*decode)
 }
 
-// Every model of the catalog priced for this computer, the pick for it marked: the one known hardware ships with, otherwise the best that
-// runs wholly on its graphics at a pleasant speed
-func (e *Engine) Fits() []Fit {
-	b := e.Budget(true)
-	backend, _ := e.serving()
-	if backend == "" {
-		backend = "cpu"
-		if steps := e.Ladder(); len(steps) > 0 {
-			backend = steps[0].Backend.Name
+// choice is one build of an offer priced on this computer.
+type choice struct {
+	build   remoteFile
+	profile Profile
+	plan    Plan
+	rough   bool
+}
+
+// choose returns the build of an offer this computer takes: the largest that runs wholly on the graphics, otherwise the largest that fits
+// with the computer's memory, otherwise the smallest, which does not fit.
+func (e *Engine) choose(o Offer, read map[string]Sketch, b Budget, archs map[string]Arch, mtp bool) (choice, bool) {
+	network, known := Sketch{}, o.Sketch != nil
+	if known {
+		network = *o.Sketch
+	}
+	extra := Overhead
+	if o.Projector != nil {
+		extra += o.Projector.Size
+	}
+	drafts := mtp && known && network.NextN > 0
+	var prices []choice
+	for _, f := range o.Builds {
+		c := choice{build: f}
+		if p, ok := priced(f, read, network, known); ok {
+			c.profile = Loaded(withArch(p, archs), b)
+			c.plan = PlanLaunch(c.profile, b, drafts, extra, 0)
+		} else {
+			c.rough = true
+			c.profile = Profile{Name: f.Model(), Weights: f.Size, Scale: 1.0}
+			need := f.Size + roughExtra
+			if need <= b.Usable+b.RAM {
+				c.plan = Plan{Decision: &Decision{Window: Floor, Spill: max(0, need-b.Usable)}, Profile: c.profile}
+			}
+		}
+		prices = append(prices, c)
+	}
+	if len(prices) == 0 {
+		return choice{}, false
+	}
+	for _, c := range prices {
+		if c.plan.Decision != nil && !c.plan.Decision.Spilled() {
+			return c, true
 		}
 	}
+	for _, c := range prices {
+		if c.plan.Decision != nil {
+			return c, true
+		}
+	}
+	return slices.MinFunc(prices, func(x, y choice) int { return cmp.Compare(x.build.Size, y.build.Size) }), true
+}
+
+// Fits returns every offer of the catalog priced for this computer, in the hub's order, the pick for it marked: the most downloaded that
+// runs wholly on its graphics at a pleasant speed with the engine in use. network lets a catalog that is old or missing be read from
+// Hugging Face.
+func (e *Engine) Fits(ctx context.Context, cfg *config.Config, network bool) []Fit {
+	offers := e.offers(ctx, cfg, network)
+	b := e.Budget(true)
 	build := e.build()
+	archs := e.Architectures()
+	read := readHeaders(cfg).Sketches
+	mtp := e.specs()["draft-mtp"]
+	speeds := e.Speeds()
 	downloaded := map[string]string{}
 	for _, m := range e.Models() {
-		if m.Entry != "" && m.Problem == "" {
-			downloaded[m.Entry] = m.ID
+		if m.Repo != "" && m.Problem == "" {
+			downloaded[m.Repo] = m.ID
 		}
 	}
 	var out []Fit
-	for _, entry := range e.Catalog().Entries() {
-		f := Fit{Entry: entry, Downloaded: downloaded[entry.ID]}
-		if build > 0 && !runs(build, entry.MinEngine) {
-			f.Needs = entry.MinEngine
+	for _, o := range offers {
+		c, ok := e.choose(o, read, b, archs, mtp)
+		if !ok {
+			continue
 		}
-		v, plan, fits := choose(entry, b)
-		f.Variant, f.Fits = v, fits
-		if !fits {
-			smallest := slices.MinFunc(entry.Variants, func(x, y catalog.Variant) int { return cmp.Compare(x.Size(), y.Size()) })
-			f.Variant = smallest
-			f.Why = fmt.Sprintf("Needs more memory than this computer has: even its smallest build, %s, holds more than the graphics and the "+
-				"computer's memory together.", smallest.Quant)
+		f := Fit{Offer: o, Build: c.build, Size: c.build.Size, Downloaded: downloaded[o.Repo.ID], Sees: o.Projector != nil}
+		if o.Projector != nil {
+			f.Size += o.Projector.Size
+		}
+		if o.Sketch != nil {
+			f.Needs = archs[o.Sketch.Head.Architecture].Needs(build)
+		}
+		if c.plan.Decision == nil {
+			f.Why = fmt.Sprintf("Needs more memory than this computer has: even its smallest build, %s, needs more than the graphics and the "+
+				"computer's memory together.", c.build.Head.Quant)
 			out = append(out, f)
 			continue
 		}
-		f.Window, f.Spilled = plan.Decision.Window, plan.Decision.Spilled()
-		f.Speed = speed(entry, v, b, f.Spilled, backend)
+		f.Fits, f.Window, f.Spilled = true, c.plan.Decision.Window, c.plan.Decision.Spilled()
+		f.Speed = estimated(c.profile, c.build.Size, b, f.Spilled)
+		if measured, ok := speeds[f.Downloaded]; ok && f.Downloaded != "" {
+			f.Speed = measured
+		}
+		trained := c.profile.Trained
 		switch {
-		case f.Window >= entry.Trained:
-			f.Why = fmt.Sprintf("Runs at the whole window it was trained for, %dK", entry.Trained/1024)
+		case c.rough:
+			f.Why = fmt.Sprintf("Fits by its size, %s, until its header is read", Size(c.build.Size))
+		case trained > 0 && f.Window >= trained:
+			f.Why = fmt.Sprintf("Runs at its full trained window, %dK", trained/1024)
+		case trained > 0:
+			f.Why = fmt.Sprintf("Starts at a window of %dK and grows toward %dK as a session needs", f.Window/1024, trained/1024)
 		default:
-			f.Why = fmt.Sprintf("Starts at a window of %dK and grows toward %dK as a session needs", f.Window/1024, entry.Trained/1024)
+			f.Why = fmt.Sprintf("Starts at a window of %dK", f.Window/1024)
 		}
 		if f.Spilled {
 			f.Why += ", larger than the graphics' memory, so it runs slower."
 		} else {
-			f.Why += ", wholly on the graphics."
+			f.Why += ", entirely on the graphics."
+		}
+		if !c.rough && !c.profile.ComputeMeasured {
+			f.Why += " The estimate leaves out its compute buffers until a first load measures them."
 		}
 		out = append(out, f)
 	}
-	pick, reason := recommend(out, b, backend)
-	for i := range out {
-		if out[i].Entry.ID == pick {
-			out[i].Recommended, out[i].Reason = true, reason
-		}
-	}
+	recommend(out)
 	return out
 }
 
-// The pick of the fits for the computer and why, empty when no model runs wholly on its graphics at a pleasant speed
-func recommend(fits []Fit, b Budget, backend string) (string, string) {
-	var resident []Fit
-	for _, f := range fits {
-		if f.Entry.Recommended() && f.Fits && !f.Spilled && f.Needs == "" {
-			resident = append(resident, f)
-		}
-	}
-	if own, ok := shippedWith[[3]string{runtime.GOOS, backend, known(b)}]; ok {
-		if slices.ContainsFunc(resident, func(f Fit) bool { return f.Entry.ID == own }) {
-			return own, "It is the model this computer was made to run."
-		}
-	}
-	var best *Fit
-	for i := range resident {
-		f := &resident[i]
-		if f.Speed < pleasant {
+// recommend marks the pick of the fits: the first in the hub's order that runs entirely on the graphics at a pleasant speed with the
+// engine in use.
+func recommend(fits []Fit) {
+	skipped := false
+	for i := range fits {
+		f := &fits[i]
+		if !f.Fits || f.Spilled || f.Needs != "" {
 			continue
 		}
-		if best == nil || f.Entry.Quality > best.Entry.Quality || f.Entry.Quality == best.Entry.Quality && f.Variant.Size() < best.Variant.Size() {
-			best = f
+		if f.Speed < pleasant {
+			skipped = true
+			continue
 		}
-	}
-	if best == nil {
-		return "", ""
-	}
-	for _, f := range resident {
-		if f.Entry.Quality > best.Entry.Quality {
-			return best.Entry.ID, fmt.Sprintf("The best model fast enough here. Better ones write fewer than %.0f tokens a second.", pleasant)
+		f.Recommended = true
+		f.Reason = "It is the most downloaded model on Hugging Face that runs entirely on this computer's graphics."
+		if skipped {
+			f.Reason = fmt.Sprintf("It is the most downloaded model on Hugging Face that runs fast enough here. More downloaded models write "+
+				"fewer than %.0f tokens a second.", pleasant)
 		}
+		return
 	}
-	return best.Entry.ID, "The best model that runs wholly on the graphics of this computer."
 }
 
-// Build number of the engine in use, otherwise of the one a start would take, otherwise of the first of the ladder as it is pinned; 0 for
-// none
+// build returns the build number of the engine in use, otherwise of the one a start would take, otherwise of the first of the ladder as
+// it is pinned. It is 0 when there is no engine.
 func (e *Engine) build() int {
 	if r, ok := e.Running(); ok {
 		return buildOf(r.Version)

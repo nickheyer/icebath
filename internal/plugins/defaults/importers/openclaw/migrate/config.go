@@ -9,7 +9,6 @@ import (
 	"time"
 
 	approvalsconfig "github.com/nickheyer/icebath/v2/internal/approvals/config"
-	auxiliaryconfig "github.com/nickheyer/icebath/v2/internal/auxiliary/config"
 	browserconfig "github.com/nickheyer/icebath/v2/internal/browser/config"
 	"github.com/nickheyer/icebath/v2/internal/config"
 	contextsconfig "github.com/nickheyer/icebath/v2/internal/contexts/config"
@@ -147,36 +146,21 @@ func (r *reading) hooks() {
 var progress = map[string]string{"off": gatewayconfig.ProgressOff, "false": gatewayconfig.ProgressOff, "on": gatewayconfig.ProgressAll,
 	"true": gatewayconfig.ProgressAll, "full": gatewayconfig.ProgressVerbose}
 
-// Settings of the helper model that summarizes long sessions
-var (
-	compactorProvider = auxiliaryconfig.Key + ".compression." + auxiliaryconfig.Provider
-	compactorModel    = auxiliaryconfig.Key + ".compression." + auxiliaryconfig.Model
-)
+// compression is the helper task that summarizes long sessions.
+const compression = "compression"
 
-// The model it summarized long sessions with as the helper model of compression: on the main provider when it is the provider of the
-// agent's model, otherwise on the provider it names
+// compactor reads the model OpenClaw summarized long sessions with as the helper model of compression, on the provider its name gives,
+// otherwise on the agent's provider. The name is resolved against that provider's own listing when the model lands.
 func (r *reading) compactor(model string) {
 	if model == "" {
 		return
 	}
-	from := r.from("agents", "defaults", "compaction", "model")
 	provider, name, ok := strings.Cut(model, "/")
 	if !ok {
 		provider, name = "", model
 	}
-	answering := migrate.Text(dig(r.settings, "agents", "defaults", "model"))
-	if primary := migrate.Text(dig(r.settings, "agents", "defaults", "model", "primary")); primary != "" {
-		answering = primary
-	}
-	if provider != "" {
-		if own, _, _ := strings.Cut(answering, "/"); own == provider {
-			provider = auxiliaryconfig.Main
-		}
-		r.add(migrate.Thing{Key: "setting/" + compactorProvider, Title: "Provider of the summaries of long sessions", From: from,
-			Option: "agent-config", Value: migrate.Setting{Key: compactorProvider, Value: provider}})
-	}
-	r.add(migrate.Thing{Key: "setting/" + compactorModel, Title: "Model of the summaries of long sessions", From: from, Option: "agent-config",
-		Value: migrate.Setting{Key: compactorModel, Value: name}})
+	r.add(migrate.Thing{Key: "model/" + compression, Title: "Long session summary model", From: r.from("agents", "defaults", "compaction", "model"),
+		Option: "agent-config", Value: migrate.Model{Provider: provider, Name: name, Task: compression}})
 }
 
 // How hard its agents thought, by the words OpenClaw takes

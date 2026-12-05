@@ -1,10 +1,9 @@
 package config
 
 const (
-	Name         = "qwen-oauth"
-	Title        = "Qwen OAuth"
-	BaseURL      = "https://portal.qwen.ai/v1"
-	DefaultModel = ""
+	Name    = "qwen-oauth"
+	Title   = "Qwen OAuth"
+	BaseURL = "https://portal.qwen.ai/v1"
 )
 
 const (

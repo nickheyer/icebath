@@ -27,9 +27,7 @@ const emptyText = "(empty)"
 var (
 	thinkingTypes  = []string{"thinking", "redacted_thinking"}
 	cacheableTypes = []string{"text", "tool_use"}
-	// Region prefixes of Bedrock inference profiles
-	bedrockPrefixes = []string{"global.", "us.", "eu.", "apac.", "ap.", "au.", "jp.", "ca.", "sa.", "me.", "af."}
-	imageTypes      = []string{"image/jpeg", "image/png", "image/gif", "image/webp"}
+	imageTypes     = []string{"image/jpeg", "image/png", "image/gif", "image/webp"}
 )
 
 func kind(b any) string {
@@ -101,22 +99,6 @@ func carry(out map[string]any, from any) map[string]any {
 		out["cache_control"] = transport.DeepCopy(m)
 	}
 	return out
-}
-
-func isBedrockModel(model string) bool {
-	m := strings.ToLower(model)
-	return provider.HasPrefix(m, append(slices.Clone(bedrockPrefixes), "anthropic.")...)
-}
-
-// Model id as the API takes it: without an anthropic/ prefix, a Claude id's dots as dashes unless kept
-func modelName(model string, dots bool) string {
-	if strings.HasPrefix(strings.ToLower(model), "anthropic/") {
-		model = model[len("anthropic/"):]
-	}
-	if !dots && !isBedrockModel(model) && strings.HasPrefix(strings.ToLower(model), "claude-") {
-		model = strings.ReplaceAll(model, ".", "-")
-	}
-	return model
 }
 
 // Tool schema the API takes: nullable unions collapsed, combinators at its top dropped, an object always with its properties
@@ -375,7 +357,7 @@ func resultBlocks(parts any) []any {
 	return out
 }
 
-// Thinking blocks a replayed assistant message carries in its details, none from a turn a model other than Claude made through Bedrock
+// Thinking blocks a replayed assistant message carries in its details, none from a turn another provider made
 func preservedThinking(message map[string]any) []any {
 	details, _ := message["reasoning_details"].([]any)
 	if foreign, _ := message["foreign_issuer"].(bool); foreign {
@@ -711,7 +693,7 @@ func mergeRoles(result []map[string]any) []map[string]any {
 	return fixed
 }
 
-// Signed thinking kept as it is. Readable thinking without a signature, or whose signature a dropped block voided, kept as text
+// Thinking kept as the provider returned it, signed or not. Readable thinking whose signature a dropped block voided kept as text
 func validThinking(content []any, voided bool) []any {
 	var out []any
 	for _, b := range content {
@@ -727,54 +709,27 @@ func validThinking(content []any, voided bool) []any {
 		}
 		thought := transport.Text(block["thinking"])
 		switch {
-		case signed != "" && !voided:
+		case !voided && (signed != "" || !redacted && thought != ""):
 			out = append(out, b)
-		case (voided || !redacted) && thought != "":
+		case voided && thought != "":
 			out = append(out, textBlock(thought))
 		}
 	}
 	return out
 }
 
-// Index just after the last user message that holds no tool result: where the current tool loop starts
-func loopStart(result []map[string]any) int {
-	for i := len(result) - 1; i >= 0; i-- {
-		content, ok := result[i]["content"].([]any)
-		if result[i]["role"] == "user" && !(ok && hasKind(content, []string{"tool_result"})) {
-			return i + 1
-		}
-	}
-	return 0
-}
-
-// Thinking blocks kept or taken out as the endpoint wants them replayed: Kimi keeps them all, DeepSeek its own unsigned ones, a third party
-// none, and Anthropic's own signed ones of the current tool loop, and of earlier turns for models that keep them in view
-func manageThinking(result []map[string]any, base, model string) {
-	route := thinkingRoute(base, model)
-	start := loopStart(result)
-	for i := len(result) - 1; i >= 0; i-- {
-		if result[i]["role"] == "assistant" {
-			start = min(start, i)
-			break
-		}
-	}
-	prior := replaysPriorThinking(route, model)
-	for i, message := range result {
+// Thinking blocks replayed as the provider returned them, every turn's, since the turns carry only the blocks this provider gave: signed,
+// redacted and unsigned alike. A turn whose blocks a later turn voided keeps their text alone. None once the provider refused the
+// replayed thinking for the model
+func manageThinking(result []map[string]any, facts provider.Facts) {
+	replays := facts.Sends(fieldReplayedThinking)
+	for _, message := range result {
 		content, ok := message["content"].([]any)
 		if message["role"] != "assistant" || !ok {
 			continue
 		}
 		switch {
-		case route == "kimi":
-		case route == "deepseek":
-			content = slices.DeleteFunc(slices.Clone(content), func(b any) bool {
-				block, _ := b.(map[string]any)
-				return slices.Contains(thinkingTypes, kind(b)) && (transport.Text(block["signature"]) != "" || transport.Text(block["data"]) != "")
-			})
-			if len(content) == 0 {
-				content = []any{textBlock(emptyText)}
-			}
-		case route == "third_party" || i < start && !prior:
+		case !replays:
 			content = slices.DeleteFunc(slices.Clone(content), func(b any) bool { return slices.Contains(thinkingTypes, kind(b)) })
 			if len(content) == 0 {
 				content = []any{textBlock("(thinking elided)")}
@@ -1042,7 +997,7 @@ func convertSystem(content any) any {
 }
 
 // OpenAI shaped messages as the system field and the messages of a request to the endpoint
-func convert(messages []map[string]any, base, model string) (any, []map[string]any) {
+func convert(messages []map[string]any, facts provider.Facts) (any, []map[string]any) {
 	var system any
 	var result []map[string]any
 	for _, m := range messages {
@@ -1062,7 +1017,7 @@ func convert(messages []map[string]any, base, model string) (any, []map[string]a
 	if len(result) > 0 && result[0]["role"] != "user" {
 		result = append([]map[string]any{{"role": "user", "content": []any{textBlock(emptyText)}}}, result...)
 	}
-	manageThinking(result, base, model)
+	manageThinking(result, facts)
 	evictScreenshots(result)
 	scrubBlank(result)
 	return system, result

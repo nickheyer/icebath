@@ -10,8 +10,11 @@ import (
 	"slices"
 	"strings"
 
+	auxiliaryconfig "github.com/nickheyer/icebath/v2/internal/auxiliary/config"
 	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/credentials"
 	"github.com/nickheyer/icebath/v2/internal/migrate"
+	"github.com/nickheyer/icebath/v2/internal/models"
 	agentconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/config"
 	"github.com/nickheyer/icebath/v2/internal/provider"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
@@ -20,12 +23,18 @@ import (
 
 type landers struct {
 	providers *provider.Registry
+	resolve   Resolve
 }
 
-// What of another agent's setup the agent itself takes: the model it answers with and how hard it thinks, who it is in the profile's
-// SOUL.md, and the instruction files it reads in the folders it works in
-func Register(registry *migrate.Registry, providers *provider.Registry) {
-	l := landers{providers: providers}
+// Resolve returns the id that a provider's own listing gives for a model name written in another program's setup, and whether the provider
+// could be listed and lists a match. provider is a provider id in the profile.
+type Resolve func(ctx context.Context, cfg *config.Config, provider, written string) (id string, ok bool)
+
+// Register adds the landers for the parts of another agent's setup that the agent itself takes: its model and thinking effort, its helper
+// models, its identity in the profile's SOUL.md, and its instruction files in its working folders. resolve turns a model name written in the
+// setup into the id the provider lists.
+func Register(registry *migrate.Registry, providers *provider.Registry, resolve Resolve) {
+	l := landers{providers: providers, resolve: resolve}
 	registry.Register(migrate.Landers{
 		{Kind: migrate.Model{}.Kind(), Plan: l.planModel, Land: l.landModel, Undo: l.undoModel},
 		{Kind: migrate.Identity{}.Kind(), Plan: l.planIdentity, Land: l.landIdentity, Undo: l.undoFile},
@@ -65,31 +74,107 @@ func (l landers) provider(cfg *config.Config, name string) (string, provider.Spe
 	return "", provider.Spec{}, "The profile has no provider " + name + ", and icebath has no provider kind with that name."
 }
 
-// The model a short name stands for among the models the kind of the provider lists, newest first, such as opus for the newest Claude
-// Opus. The name itself for a full one or one no listed model shares
-func (l landers) resolved(cfg *config.Config, id string, spec provider.Spec, name string) string {
+// Match returns the listed id for a written model name: the row with exactly that id, then the single chat row with an id that contains the
+// name, then the newest by release date among several chat rows with such ids. ok is false when no row contains the name, or when several do
+// and the listing gives none of them a date.
+func Match(rows []provider.Facts, written string) (string, bool) {
+	written = strings.TrimSpace(written)
+	if written == "" {
+		return "", false
+	}
+	if row, ok := models.Find(rows, written); ok {
+		return row.ID, true
+	}
+	lower := strings.ToLower(written)
+	var matched []provider.Facts
+	for _, row := range rows {
+		if row.Chat() && strings.Contains(strings.ToLower(row.ID), lower) {
+			matched = append(matched, row)
+		}
+	}
+	// A model the provider still serves wins over one it marks deprecated
+	if served := slices.DeleteFunc(slices.Clone(matched), func(row provider.Facts) bool { return row.Deprecated }); len(served) > 0 {
+		matched = served
+	}
+	switch len(matched) {
+	case 0:
+		return "", false
+	case 1:
+		return matched[0].ID, true
+	}
+	newest := -1
+	for i, row := range matched {
+		if !row.Released.IsZero() && (newest < 0 || row.Released.After(matched[newest].Released)) {
+			newest = i
+		}
+	}
+	if newest < 0 {
+		return "", false
+	}
+	return matched[newest].ID, true
+}
+
+// Listed returns a Resolve that reads the provider's listing through the profile's credentials and matches the written name against it.
+func Listed(providers *provider.Registry, creds *credentials.Registry, catalog *models.Registry) Resolve {
+	return func(ctx context.Context, cfg *config.Config, id, written string) (string, bool) {
+		instance, ok := providers.Instance(cfg, id)
+		if !ok {
+			return "", false
+		}
+		route, err := creds.Route(ctx, instance, "", nil)
+		if err != nil {
+			return "", false
+		}
+		rows, ok := catalog.Host().Listing(ctx, cfg, route, false)
+		if !ok {
+			return "", false
+		}
+		return Match(rows, written)
+	}
+}
+
+// unlisted returns the note for a model name that did not match a listed model and lands as written.
+func unlisted(name, provider string) string {
+	return provider + " could not be listed, or does not list a model matching " + name + ", so the name is kept as written. Pick the model " +
+		"with /model once the provider is connected."
+}
+
+// listed resolves the written model name against the listing for the profile's provider id. It returns the name to land and, when the name
+// did not match a listed model, a note about it. With no such provider in the profile yet, the name lands as written.
+func (l landers) listed(ctx context.Context, cfg *config.Config, id string, spec provider.Spec, name string) (string, string) {
+	title := strs.Filled(spec.DisplayName, spec.Name)
 	if id != "" {
 		if instance, ok := l.providers.Instance(cfg, id); ok {
-			spec = instance.Spec
+			title = instance.Label()
+		}
+		if l.resolve != nil {
+			if listed, ok := l.resolve(ctx, cfg, id, name); ok {
+				return listed, ""
+			}
 		}
 	}
-	short := strings.ToLower(strings.TrimSpace(name))
-	if short == "" || slices.Contains(spec.StaticModels, name) || strings.ContainsAny(short, "0123456789/.:") {
-		return name
+	return name, unlisted(name, strs.Filled(title, id))
+}
+
+// keys returns the provider and model settings that an imported model lands in: the agent's settings, or the auxiliary settings for the
+// model's helper task.
+func keys(v migrate.Model) (string, string) {
+	if v.Task == "" {
+		return agentconfig.Provider, agentconfig.Model
 	}
-	for _, model := range spec.StaticModels {
-		if lower := strings.ToLower(model); strings.Contains(lower, "-"+short+"-") || strings.HasSuffix(lower, "-"+short) {
-			return model
-		}
-	}
-	return name
+	at := auxiliaryconfig.Key + "." + v.Task + "."
+	return at + auxiliaryconfig.Provider, at + auxiliaryconfig.Model
 }
 
 // Settings a model of another agent sets, with the values it gives them, the provider being the one of the profile it resolved to
 func sets(v migrate.Model, provider string) [][2]any {
 	var out [][2]any
 	if strings.TrimSpace(v.Name) != "" {
-		out = append(out, [2]any{agentconfig.Provider, provider}, [2]any{agentconfig.Model, v.Name})
+		providerKey, modelKey := keys(v)
+		out = append(out, [2]any{providerKey, provider}, [2]any{modelKey, v.Name})
+	}
+	if v.Task != "" {
+		return out
 	}
 	if v.Effort != "" {
 		out = append(out, [2]any{agentconfig.ReasoningEffort, v.Effort})
@@ -101,6 +186,23 @@ func sets(v migrate.Model, provider string) [][2]any {
 		out = append(out, [2]any{agentconfig.RunBudget, v.Seconds})
 	}
 	return out
+}
+
+// landing returns the provider setting's value for a model on the profile's provider id: the id, or for a helper model on the agent's
+// provider, the choice that follows the session's provider.
+func landing(cfg *config.Config, v migrate.Model, id string) string {
+	if v.Task != "" && (v.Provider == "" || id == cfg.GetString(agentconfig.Provider)) {
+		return auxiliaryconfig.Main
+	}
+	return id
+}
+
+// subject returns the start of an imported model's outcome sentence: the agent, or the helper for the model's task.
+func subject(v migrate.Model) string {
+	if v.Task == "" {
+		return "The agent answers"
+	}
+	return "The " + v.Task + " helper answers"
 }
 
 // Digest of what the settings of the keys hold now, which tells a later import or an undo whether they changed since
@@ -144,11 +246,11 @@ func besides(v migrate.Model) []string {
 	return out
 }
 
-func (l landers) planModel(_ context.Context, cfg *config.Config, thing migrate.Thing) migrate.Fit {
+func (l landers) planModel(ctx context.Context, cfg *config.Config, thing migrate.Thing) migrate.Fit {
 	v, _ := thing.Value.(migrate.Model)
 	more := besides(v)
 	if strings.TrimSpace(v.Name) == "" {
-		if len(more) == 0 {
+		if len(more) == 0 || v.Task != "" {
 			return migrate.Fit{State: migrate.Refused, Why: "It has no model and no agent settings."}
 		}
 		changes := sets(v, "")
@@ -172,33 +274,41 @@ func (l landers) planModel(_ context.Context, cfg *config.Config, thing migrate.
 	if why != "" {
 		return migrate.Fit{State: migrate.Refused, Why: why}
 	}
-	v.Name = l.resolved(cfg, id, spec, v.Name)
-	held := named(cfg.GetString(agentconfig.Provider), cfg.GetString(agentconfig.Model))
-	fit := migrate.Fit{To: "Model", Digest: holding(cfg, keysOf(sets(v, id)))}
-	target := named(id, v.Name)
+	name, note := l.listed(ctx, cfg, id, spec, v.Name)
+	v.Name = name
+	_, modelKey := keys(v)
+	held := current(cfg, v)
+	fit := migrate.Fit{To: "Model", Digest: holding(cfg, keysOf(sets(v, landing(cfg, v, id))))}
+	target := named(landing(cfg, v, id), v.Name)
+	var notes []string
 	if id == "" {
 		target = named(strs.Filled(spec.DisplayName, spec.Name), v.Name)
-		fit.Note = "It needs the " + strs.Filled(spec.DisplayName, spec.Name) + " provider, which comes with this setup or is added on the " +
-			"Providers page."
+		notes = append(notes, "It needs the "+strs.Filled(spec.DisplayName, spec.Name)+" provider, which comes with this setup or is added on "+
+			"the Providers page.")
 	}
+	if note != "" {
+		notes = append(notes, note)
+	}
+	fit.Note = strings.Join(notes, " ")
+	lead := subject(v)
 	switch {
 	case id != "" && held == target && (v.Effort == "" || cfg.GetString(agentconfig.ReasoningEffort) == v.Effort):
-		fit.State, fit.Does = migrate.Same, "The agent answers with "+target+" already"
-	case cfg.Holds(agentconfig.Model):
-		fit.State, fit.Held, fit.Settles = migrate.Differs, "the agent answers with "+held, []migrate.Settle{migrate.Replace}
-		fit.Does = "The agent answers with " + target
+		fit.State, fit.Does = migrate.Same, lead+" with "+target+" already"
+	case cfg.Holds(modelKey):
+		fit.State, fit.Held, fit.Settles = migrate.Differs, strings.ToLower(lead[:1])+lead[1:]+" with "+held, []migrate.Settle{migrate.Replace}
+		fit.Does = lead + " with " + target
 	default:
-		fit.State, fit.Does = migrate.Fresh, "The agent answers with "+target
+		fit.State, fit.Does = migrate.Fresh, lead+" with "+target
 	}
-	if len(more) > 0 {
+	if len(more) > 0 && v.Task == "" {
 		fit.Does += ", " + strs.And(more)
 	}
 	return fit
 }
 
-func (l landers) landModel(_ context.Context, cfg *config.Config, thing migrate.Thing, _ migrate.Settle) (migrate.Landed, error) {
+func (l landers) landModel(ctx context.Context, cfg *config.Config, thing migrate.Thing, _ migrate.Settle) (migrate.Landed, error) {
 	v, _ := thing.Value.(migrate.Model)
-	id := ""
+	id, note := "", ""
 	if strings.TrimSpace(v.Name) != "" {
 		found, spec, why := l.provider(cfg, v.Provider)
 		switch {
@@ -208,13 +318,13 @@ func (l landers) landModel(_ context.Context, cfg *config.Config, thing migrate.
 			return migrate.Landed{}, fmt.Errorf("The profile has no %s provider. Add the provider on the Providers page, then import this again.",
 				strs.Filled(spec.DisplayName, spec.Name))
 		}
-		id = found
-		v.Name = l.resolved(cfg, id, spec, v.Name)
+		id = landing(cfg, v, found)
+		v.Name, note = l.listed(ctx, cfg, found, spec, v.Name)
 	}
 	changes := sets(v, id)
-	keys := keysOf(changes)
+	parts := keysOf(changes)
 	before := map[string]any{}
-	for _, key := range keys {
+	for _, key := range parts {
 		if cfg.Holds(key) {
 			before[key] = cfg.Written(key)
 		} else {
@@ -226,17 +336,27 @@ func (l landers) landModel(_ context.Context, cfg *config.Config, thing migrate.
 			return migrate.Landed{}, err
 		}
 	}
-	said := "The agent answers"
+	said := subject(v)
 	if id != "" {
-		said += " with " + named(cfg.GetString(agentconfig.Provider), cfg.GetString(agentconfig.Model))
-		if more := besides(v); len(more) > 0 {
+		said += " with " + current(cfg, v)
+		if more := besides(v); len(more) > 0 && v.Task == "" {
 			said += ", " + strs.And(more)
 		}
 	} else {
 		said += " " + strs.And(besides(v))
 	}
-	return migrate.Landed{Did: migrate.Replaced, Name: agentconfig.Model, Before: before, Parts: keys, Digest: holding(cfg, keys),
-		Said: said + "."}, nil
+	said += "."
+	if note != "" {
+		said += " " + note
+	}
+	_, modelKey := keys(v)
+	return migrate.Landed{Did: migrate.Replaced, Name: modelKey, Before: before, Parts: parts, Digest: holding(cfg, parts), Said: said}, nil
+}
+
+// current returns the provider and model that the profile now sets in an imported model's settings.
+func current(cfg *config.Config, v migrate.Model) string {
+	providerKey, modelKey := keys(v)
+	return named(cfg.GetString(providerKey), cfg.GetString(modelKey))
 }
 
 // Puts the settings of the model back as they were before the import, unless they changed since
@@ -250,7 +370,11 @@ func (l landers) undoModel(_ context.Context, cfg *config.Config, landed migrate
 			return "", err
 		}
 	}
-	return "The agent answers with " + named(cfg.GetString(agentconfig.Provider), cfg.GetString(agentconfig.Model)) + " again, as before the import.", nil
+	v := migrate.Model{}
+	if prefix := auxiliaryconfig.Key + "."; strings.HasPrefix(landed.Name, prefix) {
+		v.Task = strings.TrimSuffix(strings.TrimPrefix(landed.Name, prefix), "."+auxiliaryconfig.Model)
+	}
+	return subject(v) + " with " + current(cfg, v) + " again, as before the import.", nil
 }
 
 // Path of the profile's SOUL.md

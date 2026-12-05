@@ -20,8 +20,7 @@ import (
 const longTool = 30 * time.Second
 
 // The tip of a long tool, said once in the profile
-const progressTip = "Tip: that tool ran for a while, and every tool call gets a line. /verbose goes on to fewer lines: new, then off, then " +
-	"verbose. This tip shows once."
+const progressTip = "To show fewer tool calls, use /verbose new. To hide them, use /verbose off."
 
 // Tells the tip of a long tool once in the profile, as alpha's session window does: as a tool call that ran half a minute or more ends while every
 // tool call gets a line, a line under it says /verbose gives fewer. Kept as told in Tips told before it shows, so no other window or terminal

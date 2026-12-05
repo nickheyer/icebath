@@ -11,6 +11,7 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/doctor"
+	"github.com/nickheyer/icebath/v2/internal/models"
 	cronconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/cron/config"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/cron/pausing"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/cron/server"
@@ -27,10 +28,12 @@ type checks struct {
 	scheduler *server.Scheduler
 	host      *runner.Runner
 	providers *provider.Registry
+	catalog   *models.Registry
 }
 
-func Register(registry *doctor.Registry, scheduler *server.Scheduler, host *runner.Runner, providers *provider.Registry) {
-	registry.Register(checks{scheduler: scheduler, host: host, providers: providers})
+// Register adds the scheduled job checks. catalog gives the facts of each job's model, which tell whether it has the speed a job asks for.
+func Register(registry *doctor.Registry, scheduler *server.Scheduler, host *runner.Runner, providers *provider.Registry, catalog *models.Registry) {
+	registry.Register(checks{scheduler: scheduler, host: host, providers: providers, catalog: catalog})
 }
 
 func (c checks) Checks(*config.Config) []doctor.Check {
@@ -47,7 +50,7 @@ func (c checks) Checks(*config.Config) []doctor.Check {
 
 // Jobs whose speed, their own or Speed of the jobs settings, asks for a tier the model they run on does not have on its provider, whose
 // runs then go at normal speed
-func (c checks) speeds(_ context.Context, cfg *config.Config) ([]doctor.Finding, error) {
+func (c checks) speeds(ctx context.Context, cfg *config.Config) ([]doctor.Finding, error) {
 	jobs, err := c.scheduler.List(cfg)
 	if err != nil {
 		return nil, err
@@ -62,7 +65,7 @@ func (c checks) speeds(_ context.Context, cfg *config.Config) ([]doctor.Finding,
 			name, model = cfg.GetString(cronconfig.Provider), cfg.GetString(cronconfig.Model)
 		}
 		speed := server.Speed(cfg, job)
-		if model, where, untiered := c.providers.Untiered(cfg, name, model, speed); untiered {
+		if model, where, untiered := c.providers.Untiered(ctx, cfg, c.catalog.Host(), name, model, speed); untiered {
 			out = append(out, doctor.Finding{Status: doctor.Note, Text: job.Title() + " asks for " + speed + " speed, which " + model +
 				" does not have on " + where, Detail: "its runs go at normal speed", Key: "untiered:" + job.ID,
 				Fix: "Pick another speed for the job on the Jobs screen, or set Speed to Normal in the jobs settings."})

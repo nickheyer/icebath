@@ -130,7 +130,7 @@ type compressor struct {
 	reserve int
 	// start is the window share that the model's provider declares, which replaces the Start at setting. announced is the Provider start
 	// change that this engine last checked against the profile's notices.
-	start     provider.StartShare
+	start     float64
 	announced startChange
 
 	// Trigger share after the per model table, then after the floor of small windows, and the trigger and budgets in tokens

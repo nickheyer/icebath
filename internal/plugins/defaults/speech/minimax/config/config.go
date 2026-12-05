@@ -17,13 +17,11 @@ const (
 	SampleRate    = Key + ".sample_rate"
 	Bitrate       = Key + ".bitrate"
 	MaxTextLength = Key + "." + speechconfig.MaxTextLength
-	DefaultModel  = "speech-02-hd"
-	DefaultVoice  = "English_expressive_narrator"
 	GlobalBase    = "https://api.minimax.io/v1/t2a_v2"
 	ChinaBase     = "https://api.minimaxi.com/v1/t2a_v2"
 	GlobalKeyEnv  = "MINIMAX_API_KEY"
 	ChinaKeyEnv   = "MINIMAX_CN_API_KEY"
 	GroupEnv      = "MINIMAX_GROUP_ID"
-	// Characters one request takes when its setting is unset
+	// DefaultLimit is MiniMax's character cap per speech request, used while the Text limit setting is unset.
 	DefaultLimit = 10000
 )

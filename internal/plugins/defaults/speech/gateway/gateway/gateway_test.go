@@ -55,7 +55,7 @@ var lark = speech.Voice{Name: "lark", Title: "Lark", Opus: speech.TranscodedOpus
 
 // A recognizer of this computer that hears what the file holds, and one on the network that hears nothing
 var (
-	scribe = speech.Recognizer{Name: "scribe", Title: "Scribe", Local: true, Rank: 1,
+	listener = speech.Recognizer{Name: "listener", Title: "Listener", Local: true, Rank: 1,
 		Transcribe: func(_ context.Context, _ *speech.Job, path string, _ speech.Hints) speech.Transcript {
 			data, err := os.ReadFile(path)
 			switch said := string(data); {
@@ -64,7 +64,7 @@ var (
 			case said == "static":
 				return speech.Transcript{Success: true, NoSpeech: true}
 			default:
-				return speech.Transcript{Success: true, Text: said, Provider: "scribe"}
+				return speech.Transcript{Success: true, Text: said, Provider: "listener"}
 			}
 		}}
 	distant = speech.Recognizer{Name: "distant", Title: "Distant", Cloud: true,
@@ -130,7 +130,7 @@ func speaking(t *testing.T) (*speech.Speech, *config.Config, string) {
 	hk := hooks.New(cfg)
 	sp := speech.New(cfg, packages.New(cfg), terminal.New(cfg, hk), &providers.Registry, &credentials.New().Registry, &transport.New(cfg).Registry,
 		helpers, hk, &tools.New(cfg, nil).Registry)
-	sp.Register(speech.Services{Speakers: []speech.Voice{parrot, lark}, Recognizing: []speech.Recognizer{scribe, distant}})
+	sp.Register(speech.Services{Speakers: []speech.Voice{parrot, lark}, Recognizing: []speech.Recognizer{listener, distant}})
 	if err := cfg.Load(); err != nil {
 		t.Fatal(err)
 	}
@@ -140,7 +140,7 @@ func speaking(t *testing.T) (*speech.Speech, *config.Config, string) {
 	if err := cfg.Use("default"); err != nil {
 		t.Fatal(err)
 	}
-	for key, value := range map[string]any{speechconfig.TTSProvider: "parrot", speechconfig.STTProvider: "scribe", speechconfig.StreamingMinLen: 1} {
+	for key, value := range map[string]any{speechconfig.TTSProvider: "parrot", speechconfig.STTProvider: "listener", speechconfig.StreamingMinLen: 1} {
 		if err := cfg.Set(key, value); err != nil {
 			t.Fatal(err)
 		}

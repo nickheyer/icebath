@@ -3,10 +3,9 @@ package config
 import providerconfig "github.com/nickheyer/icebath/v2/internal/provider/config"
 
 const (
-	Name         = "anthropic"
-	Title        = "Anthropic"
-	BaseURL      = "https://api.anthropic.com"
-	DefaultModel = "claude-haiku-4-5-20251001"
+	Name    = "anthropic"
+	Title   = "Anthropic"
+	BaseURL = "https://api.anthropic.com"
 )
 
 // Fields of an account, below its name

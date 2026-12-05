@@ -198,7 +198,7 @@ func (p *profiles) pageDetail(row *profilev1.Profile, kind string) []string {
 	case rowSwitch:
 		return []string{"Switch this terminal to " + name + ". Other terminals keep their profile."}
 	case rowStartup:
-		return []string{"New terminals open with " + name + " when nothing picks another. Open terminals keep their profile."}
+		return []string{"Use " + name + " by default in new terminals. Terminals already open keep their current profile."}
 	case rowDescribe:
 		lines := []string{"Describe when to use this profile. icebath uses this to match profiles to tasks."}
 		if row.GetDescription() != "" && row.GetDescriptionAuto() {
@@ -226,8 +226,8 @@ func (p *profiles) pageDetail(row *profilev1.Profile, kind string) []string {
 	case rowDist:
 		return []string{"Version, requirements and source."}
 	case rowUpdate:
-		return []string{"Get " + row.GetDistribution() + " again from where it came from. Your sessions, memories and keys stay, and your settings " +
-			"too unless you take its own."}
+		return []string{"Update " + row.GetDistribution() + " from its original source. You keep your sessions, memories and keys. " +
+			"You can keep your settings or replace them with the distribution's settings."}
 	}
 	return []string{"Delete " + name + " with its settings, keys, sessions, skills and files. Sessions running on it in any terminal stop."}
 }

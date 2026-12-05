@@ -42,7 +42,7 @@ import (
 type specs struct{}
 
 func (specs) Specs() []provider.Spec {
-	return []provider.Spec{{Name: "acme", BaseURL: "https://acme.test/v1", DefaultModel: "a1", Mode: provider.ModeChatCompletions, Auth: provider.AuthAPIKey}}
+	return []provider.Spec{{Name: "acme", BaseURL: "https://acme.test/v1", Mode: provider.ModeChatCompletions, Auth: provider.AuthAPIKey}}
 }
 
 // Wire that answers every request once as many are waiting as it expects, so the test only passes when sessions reply at the same time
@@ -132,6 +132,10 @@ func TestSessionsOnProfilesAtOnce(t *testing.T) {
 			t.Fatal(err)
 		}
 		if _, err := providers.Connect(settings, "acme", "", "", "", map[string]any{providerconfig.APIKeyField: key}); err != nil {
+			t.Fatal(err)
+		}
+		// The provider's default model, which new sessions of a profile that names no model take
+		if err := settings.Set(providerconfig.Key+".acme."+providerconfig.DefaultModel, "a1"); err != nil {
 			t.Fatal(err)
 		}
 		// A known window, otherwise each turn probes acme.test over the network for it and the sessions reach the wire apart

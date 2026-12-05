@@ -112,12 +112,12 @@ func TestWhatTheAPITellsOfItself(t *testing.T) {
 	if err := cfg.Set(apiconfig.ModelName, "helper"); err != nil {
 		t.Fatal(err)
 	}
-	if err := cfg.Set(apiconfig.ModelRoutes, map[string]any{"fast": map[string]any{"provider": "openai", "model": "gpt-small"},
+	if err := cfg.Set(apiconfig.ModelRoutes, map[string]any{"fast": map[string]any{"provider": "openai", "model": "model-a"},
 		"deep": map[string]any{"model": ""}}); err != nil {
 		t.Fatal(err)
 	}
 	if got := names(""); len(got) != 3 || got[0] != "helper root helper of " || got[1] != "deep root deep of helper" ||
-		got[2] != "fast root gpt-small of helper" {
+		got[2] != "fast root model-a of helper" {
 		t.Errorf("a profile with names of its own lists %q", got)
 	}
 	status, _, told = call(t, http.MethodGet, web.URL+"/v1/capabilities", nil, nil)

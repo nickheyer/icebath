@@ -51,7 +51,7 @@ const (
 )
 
 // Refusal of background work for a session that is closing
-const closingRefusal = "This session was closed (exit or /new): no new background work."
+const closingRefusal = "This session was closed (exit, /clear or /new): no new background work."
 
 // Refusal of background work while as many units run as the settings allow
 var errPoolFull = errors.New("the background pool is full")

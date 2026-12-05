@@ -1,10 +1,9 @@
 package config
 
 const (
-	Name         = "xiaomi"
-	Title        = "Xiaomi MiMo"
-	BaseURL      = "https://api.xiaomimimo.com/v1"
-	DefaultModel = ""
+	Name    = "xiaomi"
+	Title   = "Xiaomi"
+	BaseURL = "https://api.xiaomimimo.com/v1"
 )
 
 const (

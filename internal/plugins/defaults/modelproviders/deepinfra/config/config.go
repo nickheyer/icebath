@@ -1,10 +1,9 @@
 package config
 
 const (
-	Name         = "deepinfra"
-	Title        = "DeepInfra"
-	BaseURL      = "https://api.deepinfra.com/v1/openai"
-	DefaultModel = ""
+	Name    = "deepinfra"
+	Title   = "DeepInfra"
+	BaseURL = "https://api.deepinfra.com/v1/openai"
 )
 
 const (

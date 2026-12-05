@@ -4,12 +4,12 @@ import (
 	"context"
 	"fmt"
 	"slices"
-	"strings"
 	"sync"
 	"time"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/doctor"
+	"github.com/nickheyer/icebath/v2/internal/models"
 	agentconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/config"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/server"
 	"github.com/nickheyer/icebath/v2/internal/provider"
@@ -20,21 +20,36 @@ import (
 type checks struct {
 	agent     *server.Agent
 	providers *provider.Registry
+	catalog   *models.Registry
 }
 
-func Register(registry *doctor.Registry, agent *server.Agent, providers *provider.Registry, host *terminal.Terminal) {
-	registry.Register(checks{agent: agent, providers: providers})
+// Register adds the checks for the agent's models. They read each provider's own listing through catalog.
+func Register(registry *doctor.Registry, agent *server.Agent, providers *provider.Registry, host *terminal.Terminal, catalog *models.Registry) {
+	registry.Register(checks{agent: agent, providers: providers, catalog: catalog})
 	registry.Register(attaching{terminal: host})
 }
 
-// Finding of a model its provider no longer serves, nil for one it does
-func (c checks) delisted(route provider.Route, what string) *doctor.Finding {
-	spec, ok := c.providers.RouteSpec(route)
-	if !ok || !slices.Contains(spec.Delisted, strings.ToLower(route.Model)) {
+// delisted returns a finding for a model that the provider's own listing marks deprecated or does not list. It is nil when the model is
+// listed and current, and when the provider could not be listed.
+func (c checks) delisted(ctx context.Context, cfg *config.Config, route provider.Route, what string) *doctor.Finding {
+	rows, ok := c.catalog.Host().Listing(ctx, cfg, route, false)
+	if !ok {
 		return nil
 	}
-	return &doctor.Finding{Status: doctor.Warn, Text: what + " " + route.Model + " is no longer served by " + spec.DisplayName,
-		Key: "delisted:" + route.Model, Fix: "Choose another model with /model."}
+	shown := route.Provider
+	if instance, ok := c.providers.Instance(cfg, route.Provider); ok {
+		shown = instance.Label()
+	}
+	row, listed := models.Find(rows, route.Model)
+	switch {
+	case !listed:
+		return &doctor.Finding{Status: doctor.Note, Text: what + " " + route.Model + " is not in the model list " + shown + " gives",
+			Key: "unlisted:" + route.Model, Fix: "Check the model id, or choose a listed model with /model."}
+	case row.Deprecated:
+		return &doctor.Finding{Status: doctor.Warn, Text: what + " " + route.Model + " is marked deprecated by " + shown,
+			Key: "deprecated:" + route.Model, Fix: "Choose another model with /model."}
+	}
+	return nil
 }
 
 func (c checks) Checks(*config.Config) []doctor.Check {
@@ -70,13 +85,13 @@ func recovery(_ context.Context, cfg *config.Config) ([]doctor.Finding, error) {
 }
 
 // Whether the model new sessions answer with can be reached: its provider is known and has a credential
-func (c checks) model(_ context.Context, cfg *config.Config) ([]doctor.Finding, error) {
+func (c checks) model(ctx context.Context, cfg *config.Config) ([]doctor.Finding, error) {
 	route, err := c.agent.MainRoute(cfg)
 	if err != nil {
 		return []doctor.Finding{{Status: doctor.Fail, Text: "New sessions have no model that can answer", Detail: doctor.Said(err),
 			Fix: "Choose a model with /model, or set up its provider in /providers.", Key: "unrouted"}}, nil
 	}
-	if gone := c.delisted(route, "The model in use"); gone != nil {
+	if gone := c.delisted(ctx, cfg, route, "The model in use"); gone != nil {
 		return []doctor.Finding{*gone}, nil
 	}
 	shown := route.Provider
@@ -102,13 +117,13 @@ func (c checks) answer(ctx context.Context, cfg *config.Config) ([]doctor.Findin
 
 // Whether each entry of the fallback chain routes: one written wrong, naming no provider of the profile or one with no credential is left
 // out of the chain, and is taken out of it on repair
-func (c checks) fallbacks(_ context.Context, cfg *config.Config) ([]doctor.Finding, error) {
+func (c checks) fallbacks(ctx context.Context, cfg *config.Config) ([]doctor.Finding, error) {
 	chain := c.agent.Fallbacks(cfg)
 	var out []doctor.Finding
 	routed := 0
 	for i, item := range chain {
 		if item.Err == nil {
-			if gone := c.delisted(item.Route, fmt.Sprintf("Fallback %d,", i+1)); gone != nil {
+			if gone := c.delisted(ctx, cfg, item.Route, fmt.Sprintf("Fallback %d,", i+1)); gone != nil {
 				out = append(out, *gone)
 			}
 			routed++

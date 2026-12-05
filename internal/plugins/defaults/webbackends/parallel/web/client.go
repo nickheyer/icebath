@@ -29,22 +29,22 @@ import (
 )
 
 const (
-	// Beta the search and extract endpoints need
+	// beta is the beta version that the search and extract endpoints require
 	beta = "search-extract-2025-10-10"
-	// Times a failed call is tried again, and the bounds of the wait before each, in seconds
+	// Retry count for a failed call, and the bounds for the wait before each retry, in seconds
 	retries      = 2
 	initialDelay = 0.5
 	maxDelay     = 8.0
-	// Longest a connection may take to open, and the server to answer or to send more of its answer
+	// Time limits for opening a connection, and for the server's answer or the next part of it
 	connectLimit = 5 * time.Second
 	idleLimit    = 600 * time.Second
 )
 
-// Answer whose body stopped arriving for longer than the idle limit
+// errStalled is the error for an answer with a body that stopped arriving for longer than the idle limit.
 var errStalled = errors.New("the answer stopped arriving")
 
-// Client with the limits of Parallel's SDK on the proxy and authorities of the profile of the settings, a redirect to another host losing
-// the key. Its transport is kept for every profile whose own transport is the same, so connections are reused
+// client returns a client with Parallel's SDK limits on the settings' profile proxy and authorities. A redirect to another host drops the
+// key. Its transport is shared by every profile with the same transport, so connections are reused.
 func (b backends) client(cfg *config.Config) *http.Client {
 	base := httpx.Transport(cfg.Getenv)
 	transport, ok := b.transports.Load(base)
@@ -72,8 +72,8 @@ func (b backends) client(cfg *config.Config) *http.Client {
 	}
 }
 
-// JSON answer of the API to a call, tried as the SDK tries it: a connection failure or a status worth retrying is tried twice more,
-// after the wait the server asks for or a growing backoff. Async marks the SDK client the call stands for, the async one for page reads
+// post returns the API's JSON answer to a call, with the SDK's retries: a connection failure or a retryable status is tried twice more,
+// after the server's requested wait or a growing backoff. async marks the call as the SDK's async client, which page reads use.
 func (b backends) post(ctx context.Context, cfg *config.Config, token, path string, payload any, async bool) ([]byte, error) {
 	body, err := json.Marshal(payload)
 	if err != nil {
@@ -106,8 +106,8 @@ func (b backends) post(ctx context.Context, cfg *config.Config, token, path stri
 	}
 }
 
-// One attempt for the profile of the settings, its whole answer read, the idle limit starting again with every part of the body that
-// arrives
+// send makes one attempt for the settings' profile and reads the full answer. The idle limit restarts with every arriving part of the
+// body.
 func (b backends) send(ctx context.Context, cfg *config.Config, target string, body []byte, header http.Header) (*web.Response, error) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -165,7 +165,7 @@ func sleep(ctx context.Context, wait time.Duration) error {
 	}
 }
 
-// Address of an API path under the base, which is read as a folder
+// endpoint returns an API path's address under the base, which is read as a folder.
 func endpoint(base, path string) string {
 	u, err := url.Parse(base)
 	if err != nil {
@@ -174,7 +174,7 @@ func endpoint(base, path string) string {
 	return u.JoinPath(path).String()
 }
 
-// Headers of an attempt: those of the SDK, the key, the extra ones set, then the beta, the count of tries before and the read limit
+// headers returns an attempt's headers: the SDK headers, the key, the extra headers, then the beta, the earlier try count and the read limit.
 func headers(token string, custom http.Header, async bool, retry int) http.Header {
 	h := http.Header{}
 	h.Set("Accept", "application/json")
@@ -200,8 +200,8 @@ func headers(token string, custom http.Header, async bool, retry int) http.Heade
 	return h
 }
 
-// Extra headers set, each Name: value: the items of the setting, or the lines of the text its variable holds. A line that names no header
-// that can be sent is left out
+// extra returns the extra headers, each as Name: value, from the setting's items or the lines in its variable's text. A line without a
+// sendable header is left out.
 func extra(cfg *config.Config) http.Header {
 	lines := cfg.GetStringSlice(parallelconfig.Headers)
 	if text, ok := cfg.Get(parallelconfig.Headers).(string); ok {
@@ -218,7 +218,7 @@ func extra(cfg *config.Config) http.Header {
 	return h
 }
 
-// Operating system as the SDK names it
+// system returns the operating system name in the SDK's format.
 func system() string {
 	switch runtime.GOOS {
 	case "darwin":
@@ -239,7 +239,7 @@ func system() string {
 	return "Other:" + runtime.GOOS
 }
 
-// Processor architecture as the SDK names it
+// architecture returns the processor architecture name in the SDK's format.
 func architecture() string {
 	switch runtime.GOARCH {
 	case "arm64", "arm":
@@ -252,8 +252,8 @@ func architecture() string {
 	return "other:" + runtime.GOARCH
 }
 
-// Wait before the next try: the one the server asks for when it is under a minute, otherwise a backoff doubling from half a second up to
-// eight, less up to a quarter at random
+// delay returns the wait before the next try: the server's requested wait when it is under a minute, otherwise a backoff that doubles
+// from half a second up to eight seconds, less a random amount up to a quarter.
 func delay(retry int, header http.Header) time.Duration {
 	if after, ok := retryAfter(header); ok && after > 0 && after <= 60 {
 		return time.Duration(after * float64(time.Second))
@@ -262,7 +262,7 @@ func delay(retry int, header http.Header) time.Duration {
 	return time.Duration(max(seconds, 0) * float64(time.Second))
 }
 
-// Seconds the server asks to wait, in retry-after-ms, or in retry-after as seconds or an HTTP date
+// retryAfter returns the server's requested wait in seconds, from retry-after-ms, or from retry-after as seconds or an HTTP date.
 func retryAfter(header http.Header) (float64, bool) {
 	if ms, err := strconv.ParseFloat(strings.TrimSpace(header.Get("retry-after-ms")), 64); err == nil {
 		return ms / 1000, true
@@ -276,8 +276,8 @@ func retryable(response *web.Response) bool {
 	return httpx.Retried(response.Status, response.Header)
 }
 
-// Failure of a status the call is not tried again for: the status then a JSON body as sent, a JSON string as its text. Any other body
-// alone. The status alone for an empty body
+// refused returns the failure for a status that is not retried: the status, then a JSON body unchanged, or a JSON string's text. Any
+// other body is returned without the status. An empty body returns only the status.
 func refused(response *web.Response) error {
 	text := strings.TrimSpace(response.Text())
 	var value any
@@ -293,8 +293,8 @@ func refused(response *web.Response) error {
 	return fmt.Errorf("Error code: %d", response.Status)
 }
 
-// Body of a successful answer as the SDK reads it: JSON, told as it is when the answer says JSON and is not, otherwise the text as a JSON
-// string when it is not JSON
+// reply returns a successful answer's body in the SDK's format. A JSON answer is returned unchanged. An answer that claims JSON but is
+// not JSON returns an error with the body. Other text is returned as a JSON string.
 func reply(response *web.Response) ([]byte, error) {
 	contentType := response.Header.Get("Content-Type")
 	body := web.Decoded(contentType, response.Body)

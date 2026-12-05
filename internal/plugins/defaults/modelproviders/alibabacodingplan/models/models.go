@@ -5,7 +5,9 @@ import (
 	alibabacodingplanconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/alibabacodingplan/config"
 )
 
+// Register lists each Coding Plan kind's models from the kind's OpenAI compatible models listing. The host reads every fact an item
+// states.
 func Register(registry *models.Registry) {
-	registry.Register(models.Listed{Provider: alibabacodingplanconfig.IntlName})
-	registry.Register(models.Listed{Provider: alibabacodingplanconfig.CNName})
+	registry.Register(models.Listing{Provider: alibabacodingplanconfig.IntlName})
+	registry.Register(models.Listing{Provider: alibabacodingplanconfig.CNName})
 }

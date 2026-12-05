@@ -2,14 +2,8 @@ package provider
 
 import "github.com/nickheyer/icebath/v2/internal/provider"
 
-// Effort at the top as asked, none when thinking is turned off, nothing when unasked
+// shape returns the request's effort as reasoning_effort at the top of the body, with "none" when thinking is turned off. A request
+// without a reasoning ask sends nothing.
 func shape(call *provider.Call) (map[string]any, map[string]any) {
-	switch ask := call.Ask; {
-	case !ask.Set, !ask.Off && ask.Effort == "":
-		return nil, nil
-	case ask.Off:
-		return nil, map[string]any{"reasoning_effort": "none"}
-	default:
-		return nil, map[string]any{"reasoning_effort": ask.Effort}
-	}
+	return nil, provider.ChatReasoning(call.Facts, call.Ask)
 }

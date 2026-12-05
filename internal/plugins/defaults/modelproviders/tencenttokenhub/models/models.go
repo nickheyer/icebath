@@ -6,6 +6,6 @@ import (
 )
 
 func Register(registry *models.Registry) {
-	registry.Register(models.Listed{Provider: tencenttokenhubconfig.TokenHubName})
-	registry.Register(models.Listed{Provider: tencenttokenhubconfig.TokenPlanName})
+	registry.Register(models.Listing{Provider: tencenttokenhubconfig.TokenHubName})
+	registry.Register(models.Listing{Provider: tencenttokenhubconfig.TokenPlanName})
 }

@@ -1,10 +1,9 @@
 package config
 
 const (
-	Name         = "stepfun"
-	Title        = "StepFun Step Plan"
-	BaseURL      = "https://api.stepfun.ai/step_plan/v1"
-	DefaultModel = "step-3.5-flash"
+	Name    = "stepfun"
+	Title   = "StepFun Step Plan"
+	BaseURL = "https://api.stepfun.ai/step_plan/v1"
 )
 
 const (

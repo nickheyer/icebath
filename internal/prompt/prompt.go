@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/provider"
 )
 
 // Part of the system prompt a section goes in. Parts are joined in this order, what changes least first, so a provider's prompt cache keeps
@@ -121,6 +122,11 @@ type Env struct {
 	Started time.Time
 	// Tokens the model takes in at once, 0 when not known
 	ContextLength int
+	// Facts holds everything known about the session's model on its route, merged by the models host. It is the zero value when nothing
+	// is known
+	Facts provider.Facts
+	// Conduct is what the session's own record shows of how the model has worked with its tools
+	Conduct Conduct
 	// Tools offered on the turn as the model is sent them
 	Definitions []map[string]any
 	// The user asked for no project instructions, SOUL.md, memory or preloaded skills
@@ -142,6 +148,20 @@ type Env struct {
 	// Text the session keeps under the name from the first time it is made, so a prompt built again says it the same way. nil makes it
 	// each time
 	Keep func(name string, make func() string) string
+}
+
+// Conduct is what a session's own record shows of how its model has worked with its tools: how many of the model's replies the session
+// has, and how many of those announced an action without making the tool call. Those are the replies the agent sent back to work because
+// they only promised work, ended on a step they announced or had a plan only in their reasoning.
+type Conduct struct {
+	Replies   int
+	Announced int
+}
+
+// Narrates reports whether the model may answer with an action it announces rather than makes: when the record shows it did, and when the
+// record has no reply from the model yet.
+func (c Conduct) Narrates() bool {
+	return c.Replies == 0 || c.Announced > 0
 }
 
 // Tells the user, when someone is told

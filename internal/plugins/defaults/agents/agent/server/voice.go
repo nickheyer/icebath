@@ -29,7 +29,6 @@ type voiceTurn struct {
 	effort   string
 	bound    bool
 	prior    *failover
-	refused  refusals
 }
 
 // Message queued for a turn, the model told first when the user cut a spoken reply off. The lock held
@@ -90,7 +89,7 @@ func (a *Agent) voiceRoute(ctx context.Context, r *run, settings *config.Config,
 	if err != nil {
 		return instance, route, err
 	}
-	// Model guards judge the voice mode model as they judge any model the settings pick
+	// Model safeguards judge the voice mode model as they judge any model the settings pick
 	return instance, route, a.models.Host().Unattended(ctx, settings, route, live.Model)
 }
 
@@ -136,27 +135,21 @@ func (a *Agent) speakTurn(ctx context.Context, r *run, settings *config.Config, 
 	}
 	r.mu.Lock()
 	if turn.bound {
-		// A failure of the voice mode model walks the chain from where the session stands, and what the session's route turned down of
-		// reasoning is not the voice mode model's
-		turn.prior, turn.refused = r.failover, r.refused
+		// A voice mode model failure walks the chain from the session's current entry
+		turn.prior = r.failover
 		r.failover = r.failover.fresh()
-		r.refused = refusals{}
 	}
 	r.voice = turn
 	r.mu.Unlock()
 }
 
-// Effort a turn asking for no reasoning sends on the route: the weakest effort where its model cannot switch reasoning off, as calls learned
-// or its listing says, or a Responses route's weakest one. Off where it can
+// voiceFloor returns the effort for a turn that asks for reasoning off on the route. It is the model's weakest effort when the model can't
+// switch reasoning off, according to its listing, the models.dev registry or a refusal, and none when it can.
 func (a *Agent) voiceFloor(ctx context.Context, settings *config.Config, route provider.Route) string {
-	thinking, known := a.models.Host().Thinking(ctx, settings, route)
-	host := provider.Hostname(route.BaseURL)
-	switch {
-	case a.auxiliary.Floored(settings.Profile(), route), known && thinking.Mandatory,
-		route.Mode == provider.ModeAnthropicMessages && provider.MandatoryThinking(route.Model):
-		return floorEffort
-	case route.Mode == provider.ModeCodexResponses && host != "api.x.ai":
-		return provider.ClampEffort("none", provider.ResponsesEfforts(route.Model, host == "api.openai.com"), nil)
+	facts := a.facts(ctx, settings, route)
+	fields := provider.ReasoningFieldsOf(route.Mode)
+	if !facts.TurnsOff(fields) {
+		return weakest(facts, fields)
 	}
 	return "none"
 }
@@ -187,22 +180,16 @@ func (a *Agent) warnVoice(r *run, name, model string, live provider.Route, reaso
 		"with /settings voice mode.", model, title, live.Model, strs.Full(reason)))
 }
 
-// Puts the session's own route, fallback state, effort and what its route refused of reasoning back after a turn the user spoke; the
-// voice mode model found unable to switch reasoning off is remembered, so later calls to it send the weakest effort at once
+// Puts the session's own route, fallback state and effort back after a turn the user spoke. The voice mode model's reasoning refusals stay
+// learned for that model
 func (a *Agent) endVoice(r *run) {
-	settings := a.settings(r)
 	r.mu.Lock()
 	v := r.voice
 	r.voice = nil
-	floored := false
 	if v != nil && v.bound {
-		floored = r.refused.floor
-		r.failover, r.refused = v.prior, v.refused
+		r.failover = v.prior
 	}
 	r.mu.Unlock()
-	if floored {
-		a.auxiliary.Floor(settings.Profile(), v.route)
-	}
 	if v != nil {
 		a.changed(r)
 	}

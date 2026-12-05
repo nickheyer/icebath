@@ -2,7 +2,6 @@ package provider
 
 import (
 	"maps"
-	"slices"
 
 	"github.com/nickheyer/icebath/v2/internal/provider"
 )
@@ -32,9 +31,4 @@ func headers(call *provider.Call) map[string]string {
 		return map[string]string{"X-BILLING-INVOKE-ORIGIN": "IcebathAgent"}
 	}
 	return nil
-}
-
-// Model id with the vendor prefix it dropped put back from the curated models, when exactly one of them ends in it
-func native(spec provider.Spec, model string) string {
-	return provider.RepairPrefix(model, append(slices.Clone(spec.StaticModels), spec.FallbackModels...))
 }

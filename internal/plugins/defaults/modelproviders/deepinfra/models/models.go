@@ -2,183 +2,191 @@ package models
 
 import (
 	"context"
-	"regexp"
+	"net/url"
 	"slices"
-	"strconv"
 	"strings"
-	"sync"
 	"time"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/rs/zerolog/log"
+
 	"github.com/nickheyer/icebath/v2/internal/models"
 	deepinfraconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/deepinfra/config"
 	"github.com/nickheyer/icebath/v2/internal/provider"
 )
 
-// DeepInfra's tagged catalog for each address and key, a failed read not tried again for a minute, one read of each at a time
-type catalog struct {
-	mu     sync.Mutex
-	items  map[string][]map[string]any
-	failed map[string]time.Time
-	reads  models.Reads[listing]
-}
-
-// What one read of the catalog gave, and whether it was read
-type listing struct {
-	items []map[string]any
-	ok    bool
-}
-
-const failedTTL = time.Minute
-
-// Tags of the surfaces DeepInfra serves, a model with none of them being chat unless its id says otherwise
-var (
-	surfaces = []string{"chat", "embed", "image-gen", "tts", "stt", "video-gen"}
-	notChat  = regexp.MustCompile(`(?i)(embed|rerank|whisper|stable-diffusion|flux|sdxl|tts|bark|speech|image-gen|clip|vit-|dpt-)`)
-)
+// catalog lists DeepInfra's models from two listings. The OpenAI compatible listing at the provider's base URL states each model's
+// surfaces, window, output limit and prices in its metadata. DeepInfra's own listing states each model's type and deprecation.
+type catalog struct{}
 
 func Register(registry *models.Registry) {
-	registry.Register(&catalog{items: map[string][]map[string]any{}, failed: map[string]time.Time{}})
+	registry.Register(catalog{})
 }
 
-// Answered by the catalog below
-func (c *catalog) Models(context.Context, *config.Config, provider.Route) ([]string, bool) {
-	return nil, false
-}
-
-// Models of the catalog with their metadata, read through the proxy of the profile once for each address and key. false when it can't be
-// read
-func (c *catalog) read(ctx context.Context, cfg *config.Config, route provider.Route, refresh bool) ([]map[string]any, bool) {
+// List reads both listings and merges them by id. A fact in the OpenAI compatible listing wins, and a model that only DeepInfra's own
+// listing has goes after the others. The route's key is sent when the route has a key, though both listings answer without one.
+func (catalog) List(ctx context.Context, env *models.Env) ([]provider.Facts, bool) {
+	route := env.Route
+	if route.Spec != deepinfraconfig.Name {
+		return nil, false
+	}
 	base := strings.TrimRight(route.BaseURL, "/")
-	key := base + "#" + models.Identity(route.APIKey)
-	c.mu.Lock()
-	held, ok := c.items[key]
-	failed, failing := c.failed[key]
-	c.mu.Unlock()
-	if !refresh && ok {
-		return held, true
+	if base == "" {
+		base = deepinfraconfig.BaseURL
 	}
-	if !refresh && failing && time.Since(failed) < failedTTL {
-		return nil, false
-	}
-	got := c.reads.Get(ctx, key+"#"+strconv.FormatBool(refresh), refresh, func(ctx context.Context) (listing, time.Duration) {
-		items, ok := c.fetch(ctx, cfg, route, base, key)
-		return listing{items, ok}, 0
-	})
-	return got.items, got.ok
-}
-
-// Models of the catalog read now, kept for the address and key. false when it can't be read, which is remembered a minute
-func (c *catalog) fetch(ctx context.Context, cfg *config.Config, route provider.Route, base, key string) ([]map[string]any, bool) {
-	headers := map[string]string{"User-Agent": provider.UserAgent("icebath-cli")}
-	if route.APIKey != "" {
-		headers["Authorization"] = "Bearer " + route.APIKey
-	}
-	data, err := models.Request(ctx, cfg, "GET", base+"/models?filter=true&sort_by=icebath", headers, nil, 5*time.Second)
-	listed, isList := data["data"].([]any)
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if err != nil || !isList {
-		c.failed[key] = time.Now()
-		return nil, false
-	}
-	items := make([]map[string]any, 0, len(listed))
-	for _, item := range listed {
-		if row, ok := item.(map[string]any); ok {
-			items = append(items, row)
-		}
-	}
-	c.items[key] = items
-	delete(c.failed, key)
-	return items, true
-}
-
-// Models whose surface tags include the tag, a chat model also being one with no surface tag whose id is not of another surface
-func (c *catalog) tagged(ctx context.Context, cfg *config.Config, route provider.Route, tag string, refresh bool) ([]map[string]any, bool) {
-	items, ok := c.read(ctx, cfg, route, refresh)
+	items, ok := models.Fetch(ctx, env.Config, route, base+"/models?filter=true&sort_by=icebath")
 	if !ok {
 		return nil, false
 	}
-	var out []map[string]any
-	for _, item := range items {
-		id, _ := item["id"].(string)
-		metadata, present := item["metadata"]
-		if id == "" || !present || metadata == nil {
-			continue
-		}
-		fields, _ := metadata.(map[string]any)
-		tags, _ := fields["tags"].([]any)
-		surface := slices.ContainsFunc(tags, func(t any) bool { s, _ := t.(string); return slices.Contains(surfaces, s) })
-		hit := slices.Contains(tags, any(tag))
-		if !surface {
-			hit = tag == "chat" && !notChat.MatchString(id)
-		}
-		if hit {
-			out = append(out, map[string]any{"id": id, "metadata": fields})
-		}
-	}
-	return out, true
+	rows := models.Rows(items, Read)
+	return Merge(rows, native(ctx, env, route, base)), true
 }
 
-// Models of a surface the catalog tags, such as tts, stt, image-gen or video-gen, for the services of DeepInfra beside chat. None when it
-// can't be read
-func (c *catalog) Tagged(ctx context.Context, env *models.Env, tag string) ([]map[string]any, bool) {
-	if env.Route.Spec != deepinfraconfig.Name {
-		return nil, false
+// Read takes the facts that only the OpenAI compatible listing's metadata states for a model: its title, window and output limit, the
+// surface its tags name, and whether it sees images. The host reads the id and the prices. Metadata in an unknown shape is logged and
+// read as stating nothing.
+func Read(item map[string]any, facts *provider.Facts) {
+	raw, stated := item["metadata"]
+	if !stated || raw == nil {
+		return
 	}
-	items, _ := c.tagged(ctx, env.Config, env.Route, tag, env.Refresh)
-	return items, true
-}
-
-// Chat models of the catalog. None when it can't be read, as it has no curated list
-func (c *catalog) Catalog(ctx context.Context, env *models.Env) (models.Catalog, bool) {
-	if env.Route.Spec != deepinfraconfig.Name {
-		return models.Catalog{}, false
+	metadata, ok := raw.(map[string]any)
+	if !ok {
+		log.Debug().Str("model", facts.ID).Msg("DeepInfra listed a model's metadata in an unknown shape, so it was not read")
+		return
 	}
-	items, _ := c.tagged(ctx, env.Config, env.Route, "chat", env.Refresh)
-	ids := []string{}
-	for _, item := range items {
-		ids = append(ids, item["id"].(string))
+	if title, ok := metadata["display_name"].(string); ok && strings.TrimSpace(title) != "" {
+		facts.Title = strings.TrimSpace(title)
 	}
-	return models.Catalog{IDs: ids}, true
-}
-
-// First chat model the catalog tags as seeing images, for side jobs on images. None without a key or when it can't be read, as the model
-// DeepInfra runs side jobs on can't see
-func (c *catalog) VisionModel(ctx context.Context, env *models.Env) (string, bool) {
-	if env.Route.Spec != deepinfraconfig.Name {
-		return "", false
+	if window, ok := metadata["context_length"].(float64); ok && window > 0 {
+		facts.Window = int(window)
 	}
-	if strings.TrimSpace(env.Route.APIKey) == "" {
-		return "", true
+	if limit, ok := metadata["max_tokens"].(float64); ok && limit > 0 {
+		facts.MaxOutput = int(limit)
 	}
-	items, _ := c.tagged(ctx, env.Config, env.Route, "chat", false)
-	for _, item := range items {
-		metadata, _ := item["metadata"].(map[string]any)
-		if tags, _ := metadata["tags"].([]any); slices.Contains(tags, any("vision")) {
-			return item["id"].(string), true
+	tags := words(metadata["tags"])
+	if kind := surface(tags); kind != "" {
+		facts.Kind = kind
+	}
+	if slices.Contains(tags, "vision") {
+		for _, input := range []string{"text", "image"} {
+			if !slices.Contains(facts.Inputs, input) {
+				facts.Inputs = append(facts.Inputs, input)
+			}
 		}
 	}
-	return "", true
+	if slices.Contains(tags, "reasoning") {
+		facts.Reasoning.Known, facts.Reasoning.Takes = true, true
+	}
 }
 
-// Prices the catalog gives its chat models, for a million tokens
-func (c *catalog) Prices(ctx context.Context, env *models.Env) (map[string]provider.Price, bool) {
-	if env.Route.Spec != deepinfraconfig.Name {
-		return nil, false
+// Model kinds that each surface tag in DeepInfra's listing names
+var surfaces = map[string]string{"chat": "chat", "embed": "embedding", "image-gen": "image", "tts": "speech", "stt": "transcription",
+	"video-gen": "video"}
+
+// surface returns the model kind that the first surface tag stands for, empty when no tag stands for a kind.
+func surface(tags []string) string {
+	for _, tag := range tags {
+		if kind, ok := surfaces[tag]; ok {
+			return kind
+		}
 	}
-	items, _ := c.tagged(ctx, env.Config, env.Route, "chat", env.Refresh)
-	prices := map[string]provider.Price{}
-	for _, item := range items {
-		metadata, _ := item["metadata"].(map[string]any)
-		listed, ok := metadata["pricing"].(map[string]any)
+	return ""
+}
+
+// words returns a listed list's words in lower case. A value that is not a list gives an empty list.
+func words(raw any) []string {
+	list, _ := raw.([]any)
+	out := make([]string, 0, len(list))
+	for _, item := range list {
+		if word, ok := item.(string); ok && strings.TrimSpace(word) != "" {
+			out = append(out, strings.ToLower(strings.TrimSpace(word)))
+		}
+	}
+	return out
+}
+
+// native reads DeepInfra's own model listing at the host of the base URL. It returns nil when the listing can't be read or has an
+// unknown shape, which is logged.
+func native(ctx context.Context, env *models.Env, route provider.Route, base string) []provider.Facts {
+	address, err := url.Parse(base)
+	if err != nil || address.Scheme == "" || address.Host == "" {
+		return nil
+	}
+	headers := map[string]string{"Accept": "application/json", "User-Agent": provider.UserAgent("icebath-cli")}
+	if route.APIKey != "" {
+		headers["Authorization"] = "Bearer " + route.APIKey
+	}
+	target := address.Scheme + "://" + address.Host + "/models/list"
+	data, err := models.GetJSON(ctx, env.Config, target, 8*time.Second, headers)
+	if err != nil {
+		log.Debug().Err(err).Str("address", target).Msg("DeepInfra's own model listing could not be read")
+		return nil
+	}
+	items, ok := data.([]any)
+	if object, isObject := data.(map[string]any); !ok && isObject {
+		for _, key := range []string{"data", "models"} {
+			if items, ok = object[key].([]any); ok {
+				break
+			}
+		}
+	}
+	if !ok {
+		log.Debug().Str("address", target).Msg("DeepInfra's own model listing answered in an unknown shape, so it was not read")
+		return nil
+	}
+	return Native(items)
+}
+
+// Native returns what every item in DeepInfra's own model listing states: the id from model_name, the type, title, limits and prices
+// the host reads, and the deprecation the item states.
+func Native(items []any) []provider.Facts {
+	rows := make([]provider.Facts, 0, len(items))
+	for _, raw := range items {
+		item, ok := raw.(map[string]any)
 		if !ok {
 			continue
 		}
-		price := provider.Price{Input: models.Scalar(listed["input_tokens"]), Output: models.Scalar(listed["output_tokens"]), CacheRead: models.Scalar(listed["cache_read_tokens"])}
-		if price.Input != "" || price.Output != "" || price.CacheRead != "" {
-			prices[item["id"].(string)] = price
+		named := make(map[string]any, len(item)+1)
+		for key, value := range item {
+			named[key] = value
+		}
+		if id, ok := item["model_name"].(string); ok && strings.TrimSpace(id) != "" {
+			named["id"] = strings.TrimSpace(id)
+		}
+		if _, ok := named["type"]; !ok {
+			named["type"] = item["reported_type"]
+		}
+		facts, ok := models.Listed(named)
+		if !ok {
+			continue
+		}
+		switch deprecated := item["deprecated"].(type) {
+		case bool:
+			facts.Deprecated = facts.Deprecated || deprecated
+		case float64:
+			facts.Deprecated = facts.Deprecated || deprecated > 0
+		case string:
+			facts.Deprecated = facts.Deprecated || strings.TrimSpace(deprecated) != ""
+		}
+		rows = append(rows, facts)
+	}
+	return rows
+}
+
+// Merge returns the OpenAI compatible listing's rows, each filled from the row in DeepInfra's own listing that has the same id, then
+// every row that only DeepInfra's own listing has.
+func Merge(rows, own []provider.Facts) []provider.Facts {
+	used := map[string]bool{}
+	for i := range rows {
+		if found, ok := models.Find(own, rows[i].ID); ok {
+			rows[i].Fill(found)
+			used[found.ID] = true
 		}
 	}
-	return prices, true
+	for _, row := range own {
+		if !used[row.ID] {
+			rows = append(rows, row)
+		}
+	}
+	return rows
 }

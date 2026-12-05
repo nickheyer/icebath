@@ -57,7 +57,7 @@ func inspect(path string) (string, int, int, error) {
 	}
 	if info.Size() > maxImage {
 		said := lang.Window()
-		return "", 0, 0, lang.Errorf("The image is %s, and the limit is %s.", said.Size(float64(info.Size())), said.Size(maxImage))
+		return "", 0, 0, lang.Errorf("Image size: %s. Maximum: %s.", said.Size(float64(info.Size())), said.Size(maxImage))
 	}
 	f, err := os.Open(path)
 	if err != nil {
@@ -107,7 +107,7 @@ func readFailure(err error) error {
 	case errors.Is(err, fs.ErrPermission):
 		return filedrop.ErrDenied
 	}
-	return lang.Errorf("It could not be read.")
+	return lang.Errorf("Could not read the file.")
 }
 
 // What a drop put in the prompt in place of what the terminal typed, what it attached by name and why what it named was refused
@@ -222,7 +222,7 @@ func (c *Composer) drop(msg tea.PasteMsg) tea.Cmd {
 			if len(found.attached) > 0 {
 				words := lang.T("Attached %s.", lang.Window().List(found.attached...))
 				if undo := c.keys.Display("text.undo"); undo != "" {
-					words += " " + lang.T("%s puts the paths back as text.", undo)
+					words += " " + lang.T("Press %s to restore the paths as text.", undo)
 				}
 				told = append(told, wm.Notify(words, wm.Success))
 			}

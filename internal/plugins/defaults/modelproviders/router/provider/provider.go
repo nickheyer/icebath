@@ -25,10 +25,8 @@ func (specs) Specs() []provider.Spec {
 		Auth:               provider.AuthAPIKey,
 		KeyEnv:             []string{routerconfig.APIKeyEnv, routerconfig.RouterAPIKeyEnv},
 		Aliases:            []string{"ramp-router", "ramp", "router.com"},
-		DefaultModel:       routerconfig.DefaultModel,
 		Headers:            map[string]string{"User-Agent": provider.UserAgent("Icebath-Agent")},
 		Vision:             true,
 		VisionToolMessages: true,
-		DefaultAuxModel:    "gpt-5.4-mini",
 	}}
 }

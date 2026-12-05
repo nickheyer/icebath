@@ -7,6 +7,7 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/doctor"
+	"github.com/nickheyer/icebath/v2/internal/models"
 	batchconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/batch/config"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/batch/server"
 	"github.com/nickheyer/icebath/v2/internal/provider"
@@ -16,10 +17,12 @@ import (
 type checks struct {
 	batches   *server.Batches
 	providers *provider.Registry
+	catalog   *models.Registry
 }
 
-func Register(registry *doctor.Registry, batches *server.Batches, providers *provider.Registry) {
-	registry.Register(checks{batches: batches, providers: providers})
+// Register adds the batch checks. catalog gives the facts of the profile's model, which tell whether it has the batch speed.
+func Register(registry *doctor.Registry, batches *server.Batches, providers *provider.Registry, catalog *models.Registry) {
+	registry.Register(checks{batches: batches, providers: providers, catalog: catalog})
 }
 
 func (c checks) Checks(*config.Config) []doctor.Check {
@@ -32,9 +35,9 @@ func (c checks) Checks(*config.Config) []doctor.Check {
 
 // Whether Speed of the batch settings asks for a tier the profile's model, which a batch that names none runs on, does not have on its
 // provider, so the rows go at normal speed
-func (c checks) speed(_ context.Context, cfg *config.Config) ([]doctor.Finding, error) {
+func (c checks) speed(ctx context.Context, cfg *config.Config) ([]doctor.Finding, error) {
 	speed := cfg.GetString(batchconfig.Speed)
-	if model, where, untiered := c.providers.Untiered(cfg, "", "", speed); untiered {
+	if model, where, untiered := c.providers.Untiered(ctx, cfg, c.catalog.Host(), "", "", speed); untiered {
 		return []doctor.Finding{{Status: doctor.Note, Text: "Batch speed is " + speed + ", which " + model + " does not support on " + where,
 			Detail: "Batches using the default model run at normal speed", Key: "untiered",
 			Fix: "Set batch Speed to Normal, or choose a model that supports this speed."}}, nil

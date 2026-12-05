@@ -164,7 +164,7 @@ func refuseLeader(_ *Map, chord string) string {
 	}
 	switch {
 	case p.mods&^tea.ModShift == 0 && (p.name == "" || p.name == "space"):
-		return "it types text, which every window would lose to the leader"
+		return "that key is needed for typing"
 	case p.mods == 0 && slices.Contains([]string{"enter", "tab", "esc", "backspace"}, p.name):
 		return "every window needs " + Format(chord) + " for itself"
 	}
@@ -181,13 +181,13 @@ func refuseAfter(m *Map, chord string) string {
 
 // Why the leader pressed twice takes no key of its own: it is pressed with the leader's key, whatever that is
 func refuseLiteral(*Map, string) string {
-	return "the leader key pressed twice is what sends it to the window"
+	return "press the leader twice to send it to the window"
 }
 
 // leaders returns the leader key and the window manager's keys after it: the windows, the layout, the spaces, the palette, the
 // notifications and suspending to the shell in their groups, then the menu group with the leader pressed twice and cancel.
 func leaders() []Action {
-	leader := overlay(act(LeaderID, Global, "more keys", "Show the keys for windows, spaces and the prompt, then press one", "ctrl+x"))
+	leader := overlay(act(LeaderID, Global, "more keys", "Show window, space and prompt shortcuts", "ctrl+x"))
 	leader.Refuse = refuseLeader
 	out := []Action{
 		leader,
@@ -205,19 +205,19 @@ func leaders() []Action {
 		Leading("window", "window.move.up", "move up", "Swap this window with the one above", "K", "shift+up"),
 		Leading("window", "window.move.right", "move right", "Swap this window with the one to its right", "L", "shift+right"),
 		Leading("window", "window.close", "close window", "Close this window and keep its session running", "q"),
-		Leading("layout", "window.zoom", "fullscreen", "Fill the space with this window, or go back", "z"),
+		Leading("layout", "window.zoom", "fullscreen", "Toggle fullscreen for this window", "z"),
 		Leading("layout", "window.float", "float", "Float this window, or tile it again", "f"),
 		Leading("layout", "window.master", "make main", "Swap this window with the main one", "enter"),
 		Leading("layout", "window.grow", "grow", "Give the main windows more room", "=", "+"),
 		Leading("layout", "window.shrink", "shrink", "Give the main windows less room", "-"),
 		Leading("layout", "layout.toggle", "layout", "Switch between the spiral and main column layouts", "w"),
-		Leading("layout", "layout.reset", "reset sizes", "Put the window sizes back", "r"),
+		Leading("layout", "layout.reset", "reset sizes", "Reset window sizes", "r"),
 		Leading("layout", "layout.main.more", "more main windows", "Add a window to the main column", ">"),
 		Leading("layout", "layout.main.fewer", "fewer main windows", "Remove a window from the main column", "<"),
 		Leading("layout", "layout.split", "flip split", "Flip this window's split direction", "S"),
 		Leading("layout", "tabs.cycle", "next tab", "Show this window's next tab", "tab"),
 		Leading("layout", "tabs.cycle.back", "previous tab", "Show this window's previous tab", "shift+tab"),
-		Leading("layout", "tabs.join", "tab in", "Put this window into the one beside it as a tab", "I"),
+		Leading("layout", "tabs.join", "tab in", "Move this window into the next window as a tab", "I"),
 		Leading("layout", "tabs.split", "tab out", "Move this tab to its own window", "O"),
 		Leading("space", "workspace.new", "new space", "Open a new space", "c"),
 		Leading("space", "workspace.next", "next space", "Show the next space", "]"),
@@ -234,7 +234,7 @@ func leaders() []Action {
 		Leading("terminal", "terminal.clear", "clear scrollback", "Clear the scrollback", "ctrl+l"),
 		// Restart takes no ctrl chord, since Emacs saves with C-x C-s and quits with C-x C-c.
 		Leading("terminal", "terminal.restart", "restart shell", "Restart the shell in the same folder", "Z"),
-		Leading("terminal", "terminal.lock", "lock keys", "Send every key to the shell, the leader too, or stop", "ctrl+k"),
+		Leading("terminal", "terminal.lock", "lock keys", "Toggle forwarding all keys to the shell, including the leader", "ctrl+k"),
 	}
 	for i := 1; i <= 9; i++ {
 		n := strconv.Itoa(i)
@@ -250,7 +250,7 @@ func leaders() []Action {
 		Leading("", "notify.tray", "notifications", "Show or hide the notifications", "N"),
 		Leading("", "notify.clear", "clear notifications", "Remove every notification", "D"),
 		Leading("", "notify.silence", "silence notifications", "Turn pop-up notifications off or on"),
-		Leading("", SuspendID, "suspend", "Suspend icebath to the shell, where fg brings it back", suspendKeys()...),
+		Leading("", SuspendID, "suspend", "Suspend icebath. Run fg in the shell to resume", suspendKeys()...),
 		literal,
 		cancel,
 	)

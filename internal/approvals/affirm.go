@@ -10,7 +10,7 @@ import (
 type Affirmation struct {
 	// Heading of the prompt, such as Expensive model
 	Title string
-	// What takes effect once affirmed, as the prompt shows it, such as /model gpt-6-astra
+	// What takes effect once affirmed, as the prompt shows it, such as /model vendor/model-a
 	Subject string
 	// What the guard says of it, whole sentences
 	Detail string

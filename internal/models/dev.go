@@ -1,7 +1,6 @@
 package models
 
 import (
-	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -9,7 +8,6 @@ import (
 	"maps"
 	"os"
 	"reflect"
-	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -47,15 +45,12 @@ type registry struct {
 	fetch sync.Mutex
 	// One read of the disk copy at a time, taken without mu, so what needs mu alone never waits for the disk copy to be decoded
 	load sync.Mutex
-	// Values of model overrides already warned of as unusable
+	// warned records the override values and catalog_provider settings already warned of as unusable.
 	warned map[string]bool
-	// What is made of the registry held, made as it is first asked for and dropped as the registry is replaced: the families its models
-	// sort into, and the ids of the models of each of its providers by their case folded spelling, with the count of replacements it was
-	// made after
-	version      uint64
-	families     []string
-	familiesMade bool
-	folded       map[string]foldedIDs
+	// version counts the registries held, and folded maps each registry provider to its model ids by their case-folded spelling, made
+	// for the registry held when first asked for.
+	version uint64
+	folded  map[string]foldedIDs
 }
 
 // Ids of a provider's models in the registry by their case folded spelling, each list in the order of the alphabet, with the models they
@@ -68,7 +63,7 @@ type foldedIDs struct {
 
 // Holds the registry read, dropping what was made of the one before. Called with mu held
 func (r *registry) hold(data map[string]any) {
-	r.data, r.version, r.families, r.familiesMade, r.folded = data, r.version+1, nil, false, nil
+	r.data, r.version, r.folded = data, r.version+1, nil
 }
 
 // Reads the disk copy of the registry into memory while none is held, one read at a time and outside mu: a caller that waited for the read
@@ -151,6 +146,29 @@ func (m *Models) registry(cfg *config.Config, network bool) map[string]any {
 
 // Fetches the registry, asking only for a change when one is held, keeping the answer on disk and in memory. What is held after it
 func (m *Models) refreshDev(cfg *config.Config, where string) map[string]any {
+	data, _ := m.fetchRegistry(cfg, where)
+	return data
+}
+
+// RefreshDev fetches the models.dev registry now, asking only for a change when one is held, and keeps it. It returns the reason the
+// registry can't be read. It is nil when the registry answers, or when Fetch details is off.
+func (m *Models) RefreshDev(cfg *config.Config) error {
+	if !cfg.GetBool(modelsconfig.DevEnabled) {
+		return nil
+	}
+	r := &m.of(cfg).dev
+	r.fetch.Lock()
+	defer r.fetch.Unlock()
+	_, err := m.fetchRegistry(cfg, "asked")
+	if errors.Is(err, errNotModified) {
+		return nil
+	}
+	return err
+}
+
+// fetchRegistry fetches the registry, asking only for a change when one is held, and saves the reply on disk and in memory. It returns
+// the registry held after it, and the reason the fetch failed.
+func (m *Models) fetchRegistry(cfg *config.Config, where string) (map[string]any, error) {
 	s := m.of(cfg)
 	r := &s.dev
 	r.mu.Lock()
@@ -195,7 +213,10 @@ func (m *Models) refreshDev(cfg *config.Config, where string) map[string]any {
 		r.retry = time.Now().Add(devRetry)
 		log.Debug().Msgf("models.dev refresh failed (%s), retry suppressed for %ds: %v", where, int(devRetry.Seconds()), err)
 	}
-	return r.data
+	if errors.Is(err, errNotModified) && len(r.data) > 0 {
+		err = nil
+	}
+	return r.data, err
 }
 
 const (
@@ -369,35 +390,17 @@ func folded(id string) string {
 	return out.String()
 }
 
-// Whether the route goes through OpenRouter, whose routing variants after a colon name no model of their own
-func routed(route provider.Route, spec provider.Spec) bool {
-	return provider.BaseHostMatches(cmp.Or(route.BaseURL, spec.BaseURL), "openrouter.ai")
-}
-
-// Entries of the registry the model may go by in order: exactly, ignoring case, as its cloud variant, then the base of an OpenRouter
-// routing variant. The ids that match ignoring case come in the order of the alphabet
-func devEntries(set devIndex, model string, variants bool, aggregator bool) []devMatch {
-	names := []string{model}
-	if variants {
-		names = append(names, model+":cloud", model+"-cloud")
-	}
-	// A picker only 900k variant is its base model
-	if base, ok := strings.CutSuffix(model, "-900k"); ok {
-		names = append(names, base)
-	}
+// devEntries returns the registry entries the model goes by: the exact id, then the ids that match it regardless of case, in alphabetical
+// order.
+func devEntries(set devIndex, model string) []devMatch {
 	var out []devMatch
-	for _, name := range names {
-		if entry, ok := set.models[name].(map[string]any); ok {
-			out = append(out, devMatch{name, entry})
-		}
-		for _, id := range set.folded[folded(name)] {
-			if entry, ok := set.models[id].(map[string]any); ok {
-				out = append(out, devMatch{id, entry})
-			}
-		}
+	if entry, ok := set.models[model].(map[string]any); ok {
+		out = append(out, devMatch{model, entry})
 	}
-	if base := variantBase(model); aggregator && base != "" {
-		out = append(out, devEntries(set, base, variants, false)...)
+	for _, id := range set.folded[folded(model)] {
+		if entry, ok := set.models[id].(map[string]any); ok && id != model {
+			out = append(out, devMatch{id, entry})
+		}
 	}
 	return out
 }
@@ -407,19 +410,7 @@ type devMatch struct {
 	entry map[string]any
 }
 
-// Routing variants OpenRouter takes after a colon, which name no model of their own
-var routingVariants = []string{"nitro", "floor", "exacto", "online"}
-
-// Model id without an OpenRouter routing variant, empty when it has none
-func variantBase(model string) string {
-	i := strings.LastIndex(model, ":")
-	if i <= 0 || !slices.Contains(routingVariants, strings.ToLower(model[i+1:])) {
-		return ""
-	}
-	return model[:i]
-}
-
-// Positive limit of an entry, such as its context or output, 0 when not known
+// limit returns a positive limit of an entry, such as its context or output. It is 0 when the entry does not state it.
 func limit(entry map[string]any, key string) int {
 	limits, _ := entry["limit"].(map[string]any)
 	if n, ok := limits[key].(float64); ok && n > 0 {
@@ -428,220 +419,26 @@ func limit(entry map[string]any, key string) int {
 	return 0
 }
 
-// What models.dev keeps of a model, the overrides of the profile and the kind's own declarations applied
-type Info struct {
-	ID               string
-	Name             string
-	Family           string
-	Provider         string
-	Reasoning        bool
-	Tools            bool
-	Attachment       bool
-	Temperature      bool
-	StructuredOutput bool
-	OpenWeights      bool
-	Input            []string
-	Output           []string
-	Context          int
-	MaxOutput        int
-	MaxInput         int
-	// USD for a million tokens. nil cache prices are not known
-	CostInput      float64
-	CostOutput     float64
-	CostCacheRead  *float64
-	CostCacheWrite *float64
-	Knowledge      string
-	Released       string
-	Status         string
+// devFacts returns the facts of the model with the id in the registry block of the route's provider, as held. Nothing is fetched. ok is
+// false when the block does not list the model.
+func (m *Models) devFacts(cfg *config.Config, route provider.Route, id string) (provider.Facts, bool) {
+	for _, match := range devEntries(m.devSet(cfg, route, false), id) {
+		facts := Dev(id, match.entry)
+		return facts, true
+	}
+	return provider.Facts{}, false
 }
 
-// Whether either price of a token is known
-func (i Info) Priced() bool {
-	return i.CostInput > 0 || i.CostOutput > 0
-}
-
-// Whether the model takes images
-func (i Info) Vision() bool {
-	return i.Attachment || slices.Contains(i.Input, "image")
-}
-
-// Abilities of the model as a list, basic when it has none of note
-func (i Info) Abilities() string {
-	var out []string
-	for _, flag := range []struct {
-		on    bool
-		label string
-	}{{i.Reasoning, "reasoning"}, {i.Tools, "tools"}, {i.Vision(), "images"}, {slices.Contains(i.Input, "pdf"), "PDFs"},
-		{slices.Contains(i.Input, "audio"), "audio"}, {i.StructuredOutput, "structured output"}, {i.OpenWeights, "open weights"}} {
-		if flag.on {
-			out = append(out, flag.label)
-		}
-	}
-	if len(out) == 0 {
-		return "text only"
-	}
-	return strings.Join(out, ", ")
-}
-
-// Details of the route's model from the registry as already held, the profile's overrides applied. false when nothing knows the model
-func (m *Models) Info(cfg *config.Config, route provider.Route) (Info, bool) {
-	id := m.devID(cfg, route)
-	set := m.devSet(cfg, route, false)
-	model := route.Model
-	var entry map[string]any
-	for _, match := range devEntries(set, route.Model, false, routed(route, m.Spec(route))) {
-		model, entry = match.id, match.entry
-		break
-	}
-	raw := m.patched(cfg, route, entry)
-	if raw == nil {
-		return Info{}, false
-	}
-	cost, _ := raw["cost"].(map[string]any)
-	modalities, _ := raw["modalities"].(map[string]any)
-	optional := func(key string) *float64 {
-		if v, ok := cost[key].(float64); ok {
-			return &v
-		}
-		return nil
-	}
-	name, _ := raw["name"].(string)
-	info := Info{ID: model, Name: cmp.Or(name, model), Family: text(raw["family"]), Provider: id, Reasoning: config.Truthy(raw["reasoning"]),
-		Tools: config.Truthy(raw["tool_call"]), Attachment: config.Truthy(raw["attachment"]), Temperature: config.Truthy(raw["temperature"]),
-		StructuredOutput: config.Truthy(raw["structured_output"]), OpenWeights: config.Truthy(raw["open_weights"]), Input: texts(modalities["input"]),
-		Output: texts(modalities["output"]), Context: limit(raw, "context"), MaxOutput: limit(raw, "output"), MaxInput: limit(raw, "input"),
-		CostCacheRead: optional("cache_read"), CostCacheWrite: optional("cache_write"), Knowledge: text(raw["knowledge"]),
-		Released: text(raw["release_date"]), Status: text(raw["status"])}
-	info.CostInput, _ = cost["input"].(float64)
-	info.CostOutput, _ = cost["output"].(float64)
-	return info, true
-}
-
-// Abilities of a model as the catalog and overrides know them. nil abilities are not known
-type Capabilities struct {
-	Tools     bool
-	Vision    *bool
-	Reasoning *bool
-	Context   int
-	MaxOutput int
-	Family    string
-}
-
-// Abilities of the route's model with overrides applied, the registry fetched when the network is allowed. false when nothing knows it
-func (m *Models) Capabilities(cfg *config.Config, route provider.Route, network bool) (Capabilities, bool) {
-	var entry map[string]any
-	for _, match := range devEntries(m.devSet(cfg, route, network), route.Model, true, routed(route, m.Spec(route))) {
-		entry = match.entry
-		break
-	}
-	unknown := entry == nil && m.builtin(route) == nil
-	raw := m.patched(cfg, route, entry)
-	if raw == nil {
-		return Capabilities{}, false
-	}
-	caps := Capabilities{Tools: config.Truthy(raw["tool_call"]), Context: limit(raw, "context"), MaxOutput: limit(raw, "output"), Family: text(raw["family"])}
-	if caps.Context == 0 {
-		caps.Context = 200_000
-	}
-	_, attachment := raw["attachment"]
-	_, modalities := raw["modalities"]
-	if !unknown || attachment || modalities {
-		caps.Vision = new(sees(raw))
-	}
-	if _, reasoning := raw["reasoning"]; !unknown || reasoning {
-		caps.Reasoning = new(config.Truthy(raw["reasoning"]))
-	}
-	return caps, true
-}
-
-// Whether an entry takes images: its input modalities when it lists them, otherwise its attachment flag
-func sees(entry map[string]any) bool {
-	modalities, _ := entry["modalities"].(map[string]any)
-	if input, ok := modalities["input"].([]any); ok {
-		return slices.Contains(input, any("image"))
-	}
-	return config.Truthy(entry["attachment"])
-}
-
-// Context window of the route's model in the registry as held, the window set by hand first and the _default for every provider filling
-// what it misses
-func (m *Models) devContext(cfg *config.Config, route provider.Route) (int, bool) {
-	if n, ok := m.WindowSet(cfg, route); ok {
-		return n, true
-	}
-	if n, ok := m.overrideInt(cfg, m.Spec(route).ModelCapabilities[route.Model], "context_window"); ok {
-		return n, true
-	}
-	for _, match := range devEntries(m.devSet(cfg, route, false), route.Model, true, routed(route, m.Spec(route))) {
-		if n := limit(match.entry, "context"); n > 0 {
-			return n, true
-		}
-	}
-	return m.overrideInt(cfg, m.fallback(cfg), modelsconfig.OverrideContext)
-}
-
-// Ids not meant for agents: speech, embeddings, dated previews and image only models
-var devNoise = regexp.MustCompile(`(?i)-tts\b|embedding|live-|-(preview|exp)-\d{2,4}[-_]|-image\b|-image-preview\b|-customtools\b`)
-
-// Ids Google's catalog lists that the picker leaves out
-var googleHidden = []string{"gemma-4-31b-it", "gemma-4-26b-it", "gemma-4-26b-a4b-it", "gemma-3-1b", "gemma-3-1b-it", "gemma-3-2b", "gemma-3-2b-it",
-	"gemma-3-4b", "gemma-3-4b-it", "gemma-3-12b", "gemma-3-12b-it", "gemma-3-27b", "gemma-3-27b-it", "gemini-1.5-flash", "gemini-1.5-pro",
-	"gemini-1.5-flash-8b", "gemini-2.0-flash", "gemini-2.0-flash-lite"}
-
-// Ids of the route's provider in the registry, without those the picker leaves out
-func (m *Models) DevIDs(cfg *config.Config, route provider.Route, network bool) []string {
+// Registered returns the facts of every model in the registry block of the route's provider, newest first, then by id. The registry is
+// fetched when network allows it and none is held. It is empty when the route's kind has no models.dev id.
+func (m *Models) Registered(cfg *config.Config, route provider.Route, network bool) []provider.Facts {
 	models := m.devModels(cfg, route, network)
-	out := []string{}
+	rows := make([]provider.Facts, 0, len(models))
 	for _, id := range slices.Sorted(maps.Keys(models)) {
-		if m.devID(cfg, route) != "google" || !slices.Contains(googleHidden, strings.ToLower(id)) {
-			out = append(out, id)
+		if entry, ok := models[id].(map[string]any); ok {
+			rows = append(rows, Dev(id, entry))
 		}
 	}
-	return out
-}
-
-// Ids of the route's provider in the registry that call tools, without the hidden and noise ones
-func (m *Models) Agentic(cfg *config.Config, route provider.Route, network bool) []string {
-	models := m.devModels(cfg, route, network)
-	out := []string{}
-	for _, id := range slices.Sorted(maps.Keys(models)) {
-		entry, ok := models[id].(map[string]any)
-		if !ok || m.devID(cfg, route) == "google" && slices.Contains(googleHidden, strings.ToLower(id)) || !config.Truthy(entry["tool_call"]) || devNoise.MatchString(id) {
-			continue
-		}
-		out = append(out, id)
-	}
-	return out
-}
-
-// Families the models.dev registry held now sorts models into, in order of the alphabet. None when nothing of it is held. Made once for
-// each registry held, a copy of the caller's own each time
-func (m *Models) Families(cfg *config.Config) []string {
-	m.registry(cfg, false)
-	r := &m.of(cfg).dev
-	r.mu.Lock()
-	data, version, families, made := r.data, r.version, r.families, r.familiesMade
-	r.mu.Unlock()
-	if made {
-		return slices.Clone(families)
-	}
-	seen := map[string]bool{}
-	for _, entry := range data {
-		p, _ := entry.(map[string]any)
-		models, _ := p["models"].(map[string]any)
-		for _, model := range models {
-			if row, ok := model.(map[string]any); ok {
-				if family := strings.TrimSpace(text(row["family"])); family != "" {
-					seen[family] = true
-				}
-			}
-		}
-	}
-	families = slices.Sorted(maps.Keys(seen))
-	r.mu.Lock()
-	if r.version == version {
-		r.families, r.familiesMade = families, true
-	}
-	r.mu.Unlock()
-	return slices.Clone(families)
+	slices.SortStableFunc(rows, func(a, b provider.Facts) int { return b.Released.Compare(a.Released) })
+	return rows
 }

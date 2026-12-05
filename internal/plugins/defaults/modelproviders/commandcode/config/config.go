@@ -1,17 +1,15 @@
 package config
 
 const (
-	ChatName         = "commandcode"
-	ChatTitle        = "CommandCode"
-	ChatBaseURL      = Endpoint
-	ChatDefaultModel = ""
+	ChatName    = "commandcode"
+	ChatTitle   = "CommandCode"
+	ChatBaseURL = Endpoint
 )
 
 const (
-	AnthropicName         = "commandcode-anthropic"
-	AnthropicTitle        = "CommandCode (Anthropic)"
-	AnthropicBaseURL      = Endpoint
-	AnthropicDefaultModel = ""
+	AnthropicName    = "commandcode-anthropic"
+	AnthropicTitle   = "CommandCode (Anthropic)"
+	AnthropicBaseURL = Endpoint
 )
 
 const (

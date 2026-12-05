@@ -631,18 +631,18 @@ func (p *page) form(hook *webhooksv1.Hook, kindName string, skills, toolsets []c
 	said := func(value string) string { return p.places.Said(value) }
 	fields := []cards.Field{
 		{ID: "name", Label: "Name", Value: hook.GetName(), Required: true,
-			Help: "Lower case letters, digits, hyphens and underscores. It is the end of the webhook's address."},
+			Help: "This name is the last part of the webhook URL. Use lowercase letters, digits, hyphens or underscores."},
 		{ID: "description", Label: "About", Value: hook.GetDescription()},
 		{ID: "events", Label: "Events", Kind: cards.FieldList, Value: cards.ItemsValue(hook.GetEvents()), Adding: "Add an event type",
 			Help: "Event types to accept, using the sender's names. Leave empty to accept all."},
 	}
 	if !posted {
-		fields[0].Help = "Lower case letters, digits, hyphens and underscores."
+		fields[0].Help = "Use lowercase letters, digits, hyphens or underscores."
 		fields = append(fields,
 			cards.Field{ID: "resources", Label: "Resources", Kind: cards.FieldList, Value: cards.ItemsValue(hook.GetResources()), Required: true,
 				Adding: "Add a resource", Help: "Microsoft Graph resources to subscribe to, using Graph's resource paths."},
 			cards.Field{ID: "changes", Label: "Changes", Kind: cards.FieldList, Value: cards.ItemsValue(hook.GetChanges()), Choices: graphChanges,
-				Help: "Leave empty for every change type."},
+				Help: "Leave empty to receive all change types."},
 			cards.Field{ID: "resource_data", Label: "Content", Kind: cards.FieldBool, Value: strconv.FormatBool(hook.GetResourceData()),
 				More: true, Help: "Include the changed content in each notification, encrypted for this computer, where Graph allows it."})
 	}
@@ -658,17 +658,17 @@ func (p *page) form(hook *webhooksv1.Hook, kindName string, skills, toolsets []c
 			Help: "Deliver the prompt directly, without running the agent."},
 		{ID: "cron_job", Label: "Job", Kind: cards.FieldChoice, Value: hook.GetCronJob(), Choices: p.jobChoices(hook.GetCronJob()), Unset: true,
 			More: true,
-			Help: "Run this scheduled job for each event instead of a separate run. The event is passed to that job run."},
+			Help: "Pass each event to this scheduled job instead of starting a separate run."},
 		{ID: "script", Label: "Script", Value: hook.GetScript(), More: true,
 			Help: "A script from the profile's scripts folder that reads each event and can drop or rewrite it."},
 		{ID: "filters", Label: "Filters", Value: hook.GetFilters(), More: true, Help: "JSON filters that each event must pass."},
 		{ID: "coalesce_key", Label: "Group", Value: hook.GetCoalesceKey(), More: true,
-			Help: "An event field to group by. A burst of events with the same value runs once."},
-		{ID: "coalesce_window", Label: "Quiet", Kind: cards.FieldNumber, Value: number(cmp.Or(hook.GetCoalesceWindow(), webhooksconfig.CoalesceWindow)),
-			Unit: "seconds", More: true, Help: "Quiet time after a group's last event before it runs."},
-		{ID: "coalesce_max_wait", Label: "Longest", Kind: cards.FieldNumber,
+			Help: "Choose an event field. Events that arrive close together with the same value trigger one run."},
+		{ID: "coalesce_window", Label: "Quiet period", Kind: cards.FieldNumber, Value: number(cmp.Or(hook.GetCoalesceWindow(), webhooksconfig.CoalesceWindow)),
+			Unit: "seconds", More: true, Help: "How long to wait after the most recent event in a group before starting the run."},
+		{ID: "coalesce_max_wait", Label: "Maximum wait", Kind: cards.FieldNumber,
 			Value: number(cmp.Or(hook.GetCoalesceMaxWait(), webhooksconfig.CoalesceMaxWait)), Unit: "seconds",
-			More: true, Help: "Maximum wait for a group's first event."},
+			More: true, Help: "How long to wait after the first event, even if more events keep arriving."},
 		{ID: "toolsets", Label: "Toolsets", Kind: cards.FieldList, Value: held, Choices: append([]cards.Choice{noToolsets}, toolsets...),
 			More: true, Adding: "Add a toolset", Help: "The only toolsets runs may use."},
 	}...)
@@ -679,7 +679,7 @@ func (p *page) form(hook *webhooksv1.Hook, kindName string, skills, toolsets []c
 				"For your own sender, use Generic. How to sign shows its headers."},
 			cards.Field{ID: "unsigned", Label: "Unsigned", Kind: cards.FieldBool,
 				Value: strconv.FormatBool(hook.GetUnsigned()), More: true,
-				Help: "Accept events without a signature. Only allowed when the listener only accepts local events."})
+				Help: "Accept unsigned events. This requires a listener that accepts only local connections."})
 	}
 	if creating && posted {
 		fields = append(fields, cards.Field{ID: "secret", Label: "Secret", Kind: cards.FieldSecret, More: true,
@@ -848,7 +848,7 @@ func (p *page) test(hook *webhooksv1.Hook) tea.Cmd {
 		Title: "Test " + hook.GetName(),
 		Fields: []cards.Field{
 			{ID: "payload", Label: "Payload", Help: "The event's JSON."},
-			{ID: "event", Label: "Type", Value: kind, Help: "The webhook takes only the types it names."},
+			{ID: "event", Label: "Type", Value: kind, Help: "If the webhook lists event types, choose one from its list."},
 		},
 		Submit: "Send",
 		Done: func(f *cards.Form, values map[string]string) tea.Cmd {

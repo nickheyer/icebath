@@ -35,7 +35,7 @@ const (
 	searchTimeout = 20 * time.Second
 )
 
-// Schema of the find_voices argument
+// searchSchema returns the find_voices argument's schema.
 func searchSchema() map[string]any {
 	text := func(about string) map[string]any { return map[string]any{"type": "string", "description": about} }
 	return map[string]any{
@@ -60,7 +60,7 @@ func searchSchema() map[string]any {
 	}
 }
 
-// One compact voice, the traits a library voice has at its top level and an account voice under its labels
+// row returns one compact voice with its traits, which a library voice has at its top level and an account voice has under its labels.
 func row(voice map[string]any) map[string]any {
 	labels, _ := voice["labels"].(map[string]any)
 	out := map[string]any{"voice_id": voice["voice_id"], "name": voice["name"]}
@@ -93,7 +93,7 @@ func row(voice map[string]any) map[string]any {
 	return out
 }
 
-// Whole number of a page cursor, 0 for none
+// page returns a page cursor's whole number. It is 0 when there is no cursor.
 func page(text string) int {
 	if text == "" {
 		return 0
@@ -106,7 +106,7 @@ func digits(text string) bool {
 	return text != "" && strings.IndexFunc(text, func(r rune) bool { return r < '0' || r > '9' }) < 0
 }
 
-// Path and query of one page of a source
+// params returns the path and query for one page from a source.
 func params(source, query string, picked [][2]string, useCase, order, cursor string, size int) (string, url.Values, error) {
 	values := url.Values{}
 	values.Set("page_size", strconv.Itoa(size))
@@ -137,7 +137,7 @@ func params(source, query string, picked [][2]string, useCase, order, cursor str
 	return "/v1/shared-voices", values, nil
 }
 
-// Cursor of the next page, nil when the source has no more
+// next returns the next page's cursor. It is nil when the source has no more pages.
 func next(source string, body map[string]any, cursor string) any {
 	if !speech.Held(body["has_more"]) {
 		return nil
@@ -151,7 +151,7 @@ func next(source string, body map[string]any, cursor string) any {
 	return strconv.Itoa(page(cursor) + 1)
 }
 
-// One page of ElevenLabs voices of the library or the account
+// find returns a page of voices from the ElevenLabs library or account.
 func find(ctx context.Context, job *speech.Job, query map[string]any) (map[string]any, error) {
 	apiKey := key(job)
 	if apiKey == "" {
@@ -228,8 +228,8 @@ func find(ctx context.Context, job *speech.Job, query map[string]any) (map[strin
 	return result, nil
 }
 
-// Voices of the account, then the most used of the library, by voice id with the name a user knows each by. The reason when neither could
-// be read
+// listVoices returns the account's voices, then the library's most used voices, by voice id with each voice's name. It returns the reason
+// when neither list could be read.
 func listVoices(ctx context.Context, job *speech.Job) ([]speech.Pick, error) {
 	var picks []speech.Pick
 	seen := map[string]bool{}

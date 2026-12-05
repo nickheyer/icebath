@@ -23,7 +23,7 @@ const (
 	title = "Keenable"
 	api   = "https://api.keenable.ai"
 	site  = "https://keenable.ai"
-	// App names Keenable is told the calls come from, keyed and on the free plan, which requires one
+	// App names sent to Keenable for keyed calls and for free plan calls, which require an app name
 	keyedApp = "icebath-agent"
 	freeApp  = "icebath"
 	timeout  = 30 * time.Second
@@ -75,7 +75,7 @@ func key(cfg *config.Config) string {
 	return strings.TrimSpace(cfg.GetString(keenableconfig.APIKey))
 }
 
-// Headers of a keyed call: the app name, and the key when one is set
+// header returns a keyed call's headers: the app name, and the key when it is set.
 func header(key string) map[string]string {
 	header := map[string]string{"X-Keenable-Title": keyedApp}
 	if key != "" {
@@ -92,7 +92,7 @@ func search(ctx context.Context, cfg *config.Config, query string, limit int) (*
 	return web.Found(hits), nil
 }
 
-// Keyed search for the profile of the settings, a failing status the error carrying what Keenable said
+// find runs a keyed search for the settings' profile. A failing status returns an error with Keenable's message.
 func find(ctx context.Context, cfg *config.Config, key, query string, limit int) ([]web.Hit, error) {
 	response, err := web.Send(ctx, cfg, web.Request{
 		Method:  http.MethodPost,
@@ -128,8 +128,8 @@ func extract(ctx context.Context, cfg *config.Config, urls []string, _ string) (
 	return pages, nil
 }
 
-// Keyed read of one page for the profile of the settings. Keenable saying the page itself answered with a failing status is the page's
-// error, any other failure the error
+// fetch reads one page with the key for the settings' profile. When Keenable reports that the page itself answered with a failing
+// status, that is the page's error. Any other failure is the returned error.
 func fetch(ctx context.Context, cfg *config.Config, key, link string) (*web.Page, error) {
 	response, err := web.Send(ctx, cfg, web.Request{URL: api + "/v1/fetch", Query: url.Values{"url": {link}}, Header: header(key), Timeout: timeout})
 	if err != nil {
@@ -161,7 +161,7 @@ func freeSearch(ctx context.Context, cfg *config.Config, query string, limit int
 	return web.Found(answer.hits()), nil
 }
 
-// Anonymous read of each page on the free plan, the page's own failing answer that Keenable relays kept as its error
+// freeExtract reads each page anonymously on the free plan. A page's own failing answer that Keenable relays is kept as its error.
 func freeExtract(ctx context.Context, cfg *config.Config, urls []string) ([]*web.Page, error) {
 	pages := make([]*web.Page, len(urls))
 	for i, link := range urls {
@@ -179,8 +179,8 @@ func freeExtract(ctx context.Context, cfg *config.Config, urls []string) ([]*web
 	return pages, nil
 }
 
-// Calls a public endpoint of the free plan for the profile of the settings and reads the JSON answer into v. A failing status is a
-// FreeError, naming the page's own answer when Keenable says the page answered so, otherwise the status and the start of what Keenable said
+// public calls a free plan public endpoint for the settings' profile and reads the JSON answer into v. A failing status is a FreeError,
+// with the page's own answer when Keenable reports one, otherwise with the status and the start of Keenable's message.
 func public(ctx context.Context, cfg *config.Config, method, path string, query url.Values, body, v any) error {
 	response, err := web.Send(ctx, cfg, web.Request{
 		Method:  method,
@@ -205,7 +205,7 @@ func public(ctx context.Context, cfg *config.Config, method, path string, query 
 
 var originMessage = regexp.MustCompile(`(?i)^the (?:target server|page does not exist)\b`)
 
-// Error naming the page's own HTTP answer when the message of Keenable's failure says the page answered so, empty otherwise
+// originError returns an error with the page's own HTTP status when Keenable's failure message reports it, otherwise an empty string.
 func originError(status int, body string) string {
 	var failure struct {
 		Message web.Text `json:"message"`
@@ -238,14 +238,14 @@ func (f found) hits() []web.Hit {
 	return hits
 }
 
-// Page Keenable read
+// document is a page that Keenable read.
 type document struct {
 	URL     web.Text `json:"url"`
 	Title   web.Text `json:"title"`
 	Content web.Text `json:"content"`
 }
 
-// The page of the URL asked for, at the URL Keenable says it ended at
+// page returns the requested URL's page, at the final URL that Keenable reports.
 func (d document) page(asked string) *web.Page {
 	return &web.Page{URL: cmp.Or(d.URL.String(), asked), Title: d.Title.String(), Content: d.Content.String(), Source: asked}
 }

@@ -26,8 +26,8 @@ func JobFolders(folders []string) ([]string, error) {
 	return out, nil
 }
 
-// JobSettings returns the session settings for a job's Writable folders, or nil when the job lists none.
-// A folder that is not a full path goes in too, so the file tools fence the run to its session's folder.
+// JobSettings returns the session settings for a job's Writable folders, or nil when the job does not list any. A folder that is not a
+// full path is included too, so the file tools limit the run to its session's folder.
 func JobSettings(folders []string) map[string]any {
 	var written []string
 	for _, folder := range folders {
@@ -43,21 +43,21 @@ func JobSettings(folders []string) map[string]any {
 
 const (
 	Key = toolsconfig.Key + ".files"
-	// Most characters one read_file call returns
+	// ReadMaxChars is the character limit for one read_file call
 	ReadMaxChars = Key + ".read_max_chars"
-	// Ask before edits of files that steer agents, such as AGENTS.md
+	// ProtectInstructions asks before edits to agent instruction files, such as AGENTS.md
 	ProtectInstructions = Key + ".protected_instruction_files"
-	// More file name patterns of files that steer agents
+	// ExtraInstructions adds file name patterns for agent instruction files
 	ExtraInstructions = Key + ".protected_instruction_extra_patterns"
 	// WriteSafeRoot lists the folders written without asking besides the session's folder.
 	WriteSafeRoot = Key + ".write_safe_root"
-	// Files of this machine read, written and searched directly rather than through shell commands
+	// NativeRead reads, writes and searches local files directly instead of through shell commands
 	NativeRead = Key + ".native_read"
 	// Refuses a write to a file the agent has not read in full or that changed since it read it
 	StateGuard = Key + ".state_guard"
-	// Variable that turns the stale write guard off for a run, whatever the setting says
+	// NoStateGuardEnv turns the stale write guard off for a run, regardless of the setting
 	NoStateGuardEnv = "ICEBATH_DISABLE_FILE_STATE_GUARD"
 )
 
-// Characters one read returns where no profile says otherwise: the default of the read limit setting
+// ReadChars is the default character limit for one read: the read limit setting's default.
 const ReadChars = 100_000

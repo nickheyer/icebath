@@ -1244,13 +1244,13 @@ func (a *Agent) Continue(ctx context.Context, id string) (string, error) {
 		err := a.resume(ctx, store, r, admission)
 		switch {
 		case errors.Is(err, errResuming):
-			return "The reply that was cut off goes on already.", nil
+			return "The interrupted reply is already resuming.", nil
 		case err != nil:
-			return "", errors.New("The cut-off reply could not continue: " + strs.Sentence(err.Error()))
+			return "", errors.New("Couldn't resume the interrupted reply: " + strs.Sentence(err.Error()))
 		}
-		return "The cut-off reply continues where it stopped.", nil
+		return "Resuming the interrupted reply.", nil
 	}
-	return "No reply in this session was cut off, so there is nothing to continue.", nil
+	return "This session has no interrupted reply to resume.", nil
 }
 
 // Takes the session for one turn: one turn of it at a time in this process, a place under the limit of sessions working at once, and the
@@ -1586,7 +1586,7 @@ func (a *Agent) shutdown() {
 func (a *Agent) recordRoute(ctx context.Context, r *run, settings *config.Config, instance provider.Instance, route provider.Route) {
 	model, named, account, address := route.Model, route.Provider, route.Account, route.Shown()
 	effort, from, speed := a.effort(r), r.stands(), ""
-	if asked := askedTier(a.requestFields(r, settings, instance, route, nil)); asked != "" {
+	if asked := a.facts(ctx, settings, route).AskedTier(a.requestFields(r, settings, route, nil)); asked != "" {
 		speed = provider.TierWord(asked)
 	}
 	key := recordKey(named, account, model, address, effort, speed, from)

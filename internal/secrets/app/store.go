@@ -285,11 +285,11 @@ func (p *page) storeDetail(name string, r storeRow) []string {
 	case turn:
 		switch {
 		case source.GetEnabled() && source.GetTokenSet():
-			return []string{"Stop filling variables from " + label + ". Its settings and token stay for when you turn it on."}
+			return []string{"Stop loading variables from " + label + " without removing its settings or token."}
 		case source.GetEnabled():
-			return []string{"Stop filling variables from " + label + ". Its settings stay for when you turn it on."}
+			return []string{"Stop loading variables from " + label + " without removing its settings."}
 		}
-		return []string{"Fill variables from " + label + " from now on and each time icebath starts."}
+		return []string{"Load variables from " + label + " now and whenever icebath starts."}
 	case setup:
 		return []string{"Set up how " + label + " signs in, step by step."}
 	case variables:
@@ -297,9 +297,9 @@ func (p *page) storeDetail(name string, r storeRow) []string {
 	case fetch:
 		return p.fetched(source)
 	case preview:
-		return []string{"See what a fetch from " + label + " would set, changing nothing."}
+		return []string{"Preview which variables " + label + " would set without applying changes."}
 	case replace:
-		return []string{"Type a new token, kept in your keys file once " + label + " takes it."}
+		return []string{"Enter a new token. Once " + label + " accepts it, icebath saves it in your keys file."}
 	case forget:
 		return []string{"Remove " + source.GetTokenEnv() + ", the " + label + " token, from your keys file."}
 	case part:

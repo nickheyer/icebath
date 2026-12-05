@@ -278,8 +278,6 @@ type run struct {
 	warnedVoice bool
 	// The user cut a spoken reply off, which the next message queued tells the model
 	cut bool
-	// What its route turned down of the reasoning its requests asked for
-	refused refusals
 	// Reply the last turn ended with, which the goal judge reads. And whether a watch waits for the session's parked goal to go on
 	final     string
 	goalWatch bool
@@ -1459,14 +1457,14 @@ func (a *Agent) changed(r *run) {
 	r.publish(state)
 }
 
-// Effort the session's model calls ask for: the voice mode effort through a turn the user spoke, otherwise the session's own. What the
-// route turned down of reasoning left out
+// effort returns the effort the session's model calls ask for: the voice mode effort through a turn the user spoke, the acting model's
+// effort through a mixture, otherwise the session's own effort. reasoningOf moves it onto the efforts the route's model accepts.
 func (a *Agent) effort(r *run) string {
 	// A subagent's own effort, otherwise what a run asks of the turn, the session's own, the effort of the model the call takes, the
 	// profile's
 	effort, _ := a.effortOf(r, true)
 	r.mu.Lock()
-	v, refused, mix := r.voice, r.refused, r.mix
+	v, mix := r.voice, r.mix
 	r.mu.Unlock()
 	if v != nil && v.effort != "" {
 		effort = v.effort
@@ -1474,7 +1472,7 @@ func (a *Agent) effort(r *run) string {
 	if mix != nil && mix.m.effort != "" {
 		effort = mix.m.effort
 	}
-	return refused.apply(effort)
+	return effort
 }
 
 // Effort the session is set to: a subagent's own, otherwise the session's own setting, the effort of its model by name, the profile's, what

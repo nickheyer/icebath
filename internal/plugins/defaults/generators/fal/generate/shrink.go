@@ -22,14 +22,14 @@ import (
 )
 
 const (
-	// Pixels past which a picture is taken for a decompression bomb and sent as it is
+	// bombPixels is the pixel count above which a picture counts as a decompression bomb and is sent unchanged
 	bombPixels = 2 * (1024 * 1024 * 1024 / 4 / 3)
-	// Shortest long side a shrink goes down to
+	// floor is a shrink's minimum long side, in pixels
 	floor = 256
 )
 
-// Data URL of a picture re-encoded to fit the budget, its long side shrunk by a quarter at a time down to 256 pixels: a JPEG, a PNG when it
-// has transparency. The URL as it was when the picture can't be read
+// shrink returns a picture's data URL re-encoded to fit the budget. Its long side shrinks by a quarter at a time, down to 256 pixels. The
+// result is a JPEG, or a PNG when the picture has transparency. An unreadable picture keeps its original URL.
 func shrink(u string, budget int) string {
 	data, _, err := generation.Inline(u)
 	if err != nil {
@@ -117,7 +117,7 @@ func opaque(img image.Image) bool {
 	return true
 }
 
-// Copy of the picture fitted into a square of the side, its aspect kept. As large as it is when it fits already
+// fit returns a copy fitted into a square with the given side, keeping the aspect. A picture that already fits keeps its size.
 func fit(img image.Image, side int) *image.NRGBA {
 	bounds := img.Bounds()
 	w, h := bounds.Dx(), bounds.Dy()
@@ -170,7 +170,7 @@ func upright(img image.Image, orientation int) image.Image {
 	return out
 }
 
-// EXIF orientation of a JPEG, PNG, WebP or TIFF, one when it says none
+// orientation returns the EXIF orientation for a JPEG, PNG, WebP or TIFF. It is 1 when the file does not state it.
 func orientation(data []byte) int {
 	switch generation.Sniff(data) {
 	case "image/jpeg":
@@ -220,7 +220,7 @@ func orientation(data []byte) int {
 	return 1
 }
 
-// Orientation tag of the first directory of a TIFF stream, one when it has none
+// exif returns the orientation tag in a TIFF stream's first directory. It is 1 when the directory does not state it.
 func exif(t []byte) int {
 	if len(t) < 8 {
 		return 1

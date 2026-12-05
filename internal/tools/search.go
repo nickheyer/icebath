@@ -13,6 +13,7 @@ import (
 	"github.com/spf13/cast"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/models"
 	toolsconfig "github.com/nickheyer/icebath/v2/internal/tools/config"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 	"github.com/nickheyer/icebath/v2/pkg/toolsearch"
@@ -37,9 +38,6 @@ const (
 	// One of the agent's own tools that most sessions never use, found by search
 	Rare
 )
-
-// Tokens a context window is taken to hold when the window of the session's model is not known, the default share of it 10,000
-const unknownWindow = 200000
 
 // Tool search as the settings of a profile have it, every number within its bounds
 type Searching struct {
@@ -119,10 +117,11 @@ func (s Searching) Why(def Def) string {
 	return "Not one of the tools every session needs"
 }
 
-// Tokens the share is of a context window of that many tokens, of a window of 200,000 when it is not known
+// Threshold returns the share's tokens in a context window of the given size, or in the default window (models.DefaultContext) when the
+// window is not known.
 func (s Searching) Threshold(window int) int {
 	if window <= 0 {
-		window = unknownWindow
+		window = models.DefaultContext
 	}
 	return int(float64(window) * s.Share / 100)
 }

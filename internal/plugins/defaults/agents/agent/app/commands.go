@@ -46,8 +46,9 @@ const (
 
 func locals() []command {
 	return []command{
-		{name: "new", aliases: []string{"clear", "reset"}, usage: "[@profile] [title]", help: "Start a new session with this or another profile",
-			run: (*chat).fresh},
+		{name: "new", usage: "[@profile] [title]", help: "Open a new window with a new session", run: (*chat).fresh},
+		{name: "clear", aliases: []string{"reset"}, usage: "[@profile] [title]", help: "End this session and start a new one in this window",
+			run: (*chat).clear},
 		{name: "resume", usage: "[@profile] [title|id]", help: "Open a past session in this window", run: (*chat).resume},
 		{name: "branch", aliases: []string{"fork"}, usage: "[title]", help: "Clone this session and continue there", run: (*chat).branch},
 		{name: "save", usage: saveUsageLine, help: "Save this session to a file", run: (*chat).saveTo},
@@ -179,19 +180,57 @@ func (c *chat) say(command, text string) {
 	c.log.note("`" + command + "`\n\n" + text)
 }
 
-// Puts a window of a new session in this window's place: on the profile named after @, otherwise on this session's, titled with the words
-// after it. A profile named is looked for first, so a name no profile has leaves the window as it is. The session this window showed goes
-// on where it runs
+// fresh opens a new window with a new session beside this one: on the profile named after @, otherwise on this session's, titled with the
+// words after it. This window and its session stay as they are.
 func (c *chat) fresh(argument string) (tea.Cmd, bool) {
+	return c.begin("/new", argument, func(next *chat) tea.Cmd {
+		return c.kit.WM.OpenHere(next)
+	}), true
+}
+
+// clear ends this window's session and puts a new session in this window: on the profile named after @, otherwise on this session's,
+// titled with the words after it. The session's reply is stopped and its hooks hear of the end now. A window that has no session yet,
+// or may not write its session, starts over without ending anything.
+func (c *chat) clear(argument string) (tea.Cmd, bool) {
+	return c.begin("/clear", argument, func(next *chat) tea.Cmd {
+		id, on := c.id, c.on()
+		if id == "" || c.readOnly() {
+			next.left = c.left
+			return c.kit.WM.Replace(c, next)
+		}
+		// The new session names the session it replaces with its first message, so on_session_reset hears of both
+		next.left = id
+		ctx, agents := c.kit.Env.Ctx, c.desk.agents
+		ended := tui.AsyncTo(next, func() func() tea.Cmd {
+			response, err := agents.End(ctx, &agentv1.EndRequest{SessionId: id, Profile: on})
+			return func() tea.Cmd {
+				if err != nil {
+					next.log.note("The previous session was not ended. " + tui.Reason(err))
+					return nil
+				}
+				for _, message := range response.GetMessages() {
+					next.log.note(message)
+				}
+				return nil
+			}
+		})
+		return tea.Batch(c.kit.WM.Replace(c, next), ended)
+	}), true
+}
+
+// begin makes the window of a new session for a command and gives it to place. The session runs on the profile named after @ in the
+// argument, otherwise on this session's, and takes the words after it as its title. A profile named is looked for first, so a name no
+// profile has leaves every window as it is.
+func (c *chat) begin(command, argument string, place func(next *chat) tea.Cmd) tea.Cmd {
 	on, title := profile.Split(argument)
-	echo := strings.TrimSpace("/new " + argument)
+	echo := strings.TrimSpace(command + " " + argument)
 	start := func() tea.Cmd {
 		next := c.desk.start(nil, cmp.Or(on, c.on()))
-		next.named, next.left = strings.TrimSpace(title), cmp.Or(c.id, c.left)
-		return c.kit.WM.Replace(c, next)
+		next.named = strings.TrimSpace(title)
+		return place(next)
 	}
 	if on == "" || on == c.on() {
-		return start(), true
+		return start()
 	}
 	looking := c.await("Looking for the profile " + on + "...")
 	return tui.Async(func() func() tea.Cmd {
@@ -204,7 +243,7 @@ func (c *chat) fresh(argument string) (tea.Cmd, bool) {
 			}
 			return start()
 		}
-	}), true
+	})
 }
 
 // Profile the menu opens on from this window: the one its session runs on, none when that is the terminal's own

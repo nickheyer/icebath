@@ -24,7 +24,7 @@ func (c *client) Count(ctx context.Context, request *provider.Request) (int, err
 	if platform(c.route) != direct || cmp.Or(provider.BaseHost(normalized(c.route.BaseURL)), "api.anthropic.com") != "api.anthropic.com" {
 		return 0, provider.ErrNoCount
 	}
-	p, err := c.prepare(ctx, request)
+	p, err := c.prepare(ctx, request, nil)
 	if err != nil {
 		return 0, err
 	}

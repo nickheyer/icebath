@@ -232,6 +232,9 @@ type Refused struct {
 	// Handed each failure as it is classified, before the wire acts on it, such as the session's plugin hooks that classify failures; nil
 	// for none
 	Classify func(failure *provider.APIError)
+	// Sent is the body of the request as it went out, nil when the wire keeps none. A refusal of a field the body did not carry was put in
+	// by the provider's own server
+	Sent map[string]any
 }
 
 // HTTP returns the error for a request the provider refused, with the status and the whole body.
@@ -292,7 +295,7 @@ func (r Refused) classify(status int, body string, header http.Header, err error
 	if status == 0 {
 		status = bodyStatus(payload)
 	}
-	c := &classing{status: status, body: payload, header: header, err: err, provider: strings.ToLower(cmp.Or(r.Route.Spec, r.Route.Provider)), model: r.Model,
+	c := &classing{status: status, body: payload, header: header, err: err, provider: strings.ToLower(cmp.Or(r.Route.Spec, r.Route.Provider)), sent: r.Sent,
 		message: messageOf(strings.ToLower(raw), payload, body), code: strings.ToLower(errorCode(payload))}
 	kind := c.kind()
 	message := extracted(raw, payload)
@@ -579,13 +582,23 @@ type classing struct {
 	header   http.Header
 	err      error
 	provider string
-	model    string
+	sent     map[string]any
 	message  string
 	code     string
 }
 
 func (c *classing) has(patterns []string) bool {
-	return provider.Contains(c.message, patterns...)
+	return containsAny(c.message, patterns...)
+}
+
+// containsAny reports whether the text holds any of the phrases.
+func containsAny(text string, phrases ...string) bool {
+	for _, phrase := range phrases {
+		if strings.Contains(text, phrase) {
+			return true
+		}
+	}
+	return false
 }
 
 // Kind of the refusal: the provider's special cases, then its status, its error code, its message, and how its connection failed
@@ -614,7 +627,7 @@ func (c *classing) special() (provider.ErrorKind, bool) {
 		return provider.ErrInvalidRequest, true
 	case status == 400 && (c.code == "thinking_signature_invalid" || strings.Contains(msg, "thinking_signature_invalid")):
 		return provider.ErrInvalidRequest, true
-	case status == 400 && strings.Contains(msg, "thinking") && (provider.Contains(msg, "signature", "cannot be modified", "must remain as") ||
+	case status == 400 && strings.Contains(msg, "thinking") && (containsAny(msg, "signature", "cannot be modified", "must remain as") ||
 		strings.Contains(msg, "redacted_thinking") && strings.Contains(msg, "invalid")):
 		return provider.ErrInvalidRequest, true
 	case status == 429 && strings.Contains(msg, "extra usage") && strings.Contains(msg, "long context"):
@@ -623,7 +636,8 @@ func (c *classing) special() (provider.ErrorKind, bool) {
 		return provider.ErrInvalidRequest, true
 	case status == 400 && c.grammar() && !strings.Contains(msg, noUserQuery):
 		return provider.ErrInvalidRequest, true
-	case strings.Contains(msg, "do not have an active grok subscription") || strings.Contains(msg, "out of available resources") && strings.Contains(msg, "grok"):
+	case strings.Contains(msg, "do not have an active") && strings.Contains(msg, "subscription"),
+		strings.Contains(msg, "out of available resources") && containsAny(msg, "subscription", "your plan"):
 		return provider.ErrAuth, true
 	}
 	return "", false
@@ -771,12 +785,14 @@ func (c *classing) encrypted() bool {
 		strings.Contains(msg, "conflicting authenticated continuation identities")
 }
 
-// A parameter the provider's own server put in the request and then refused, which no change of the request fixes
+// A parameter the provider's own server put in the request and then refused, which no change of the request fixes: a refused
+// prompt_cache_retention the request as sent did not carry
 func (c *classing) injected() bool {
 	if !strings.Contains(c.message, "prompt_cache_retention") || !c.has([]string{"not supported", "unsupported", "unknown", "unrecognized"}) {
 		return false
 	}
-	return !provider.Contains(c.provider, "meta", "muse", "msl", "model-api", "bedrock", "mantle")
+	_, carried := c.sent["prompt_cache_retention"]
+	return !carried
 }
 
 // A 402: a usage limit that resets is a rate limit, anything else wants credit

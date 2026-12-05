@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"math"
+	"slices"
 	"strings"
 	"time"
 
@@ -16,8 +17,9 @@ import (
 // Where a Claude subscription's limits are read
 const usageURL = "https://api.anthropic.com/api/oauth/usage"
 
-// Windows of a Claude account signed in with OAuth: its session, its week and the weeks of single model families, then what it may spend
-// past them. None for an API key, whose limits this can't read
+// accountUsage returns the usage windows for a Claude account signed in with OAuth: the session, the week and every narrower week the
+// reply states, then the extra spending the account allows. An API key gets an empty reading, since icebath can't read an API key's
+// limits.
 func accountUsage(ctx context.Context, cfg *config.Config, route provider.Route) (*provider.AccountUsage, error) {
 	token := strings.TrimSpace(route.APIKey)
 	if token == "" {
@@ -35,8 +37,7 @@ func accountUsage(ctx context.Context, cfg *config.Config, route provider.Route)
 		return nil, err
 	}
 	var windows []provider.UsageWindow
-	for _, window := range [][2]string{{"five_hour", "Current session"}, {"seven_day", "Current week"}, {"seven_day_opus", "Opus week"},
-		{"seven_day_sonnet", "Sonnet week"}} {
+	for _, window := range limitWindows(payload) {
 		entry, _ := payload[window[0]].(map[string]any)
 		used, ok := entry["utilization"].(float64)
 		if !ok {
@@ -46,7 +47,7 @@ func accountUsage(ctx context.Context, cfg *config.Config, route provider.Route)
 			used *= 100
 		}
 		w := provider.AccountWindow(window[1], &used, resetTime(entry["resets_at"]), "")
-		w.Model = strings.HasPrefix(window[0], "seven_day_")
+		w.Model = window[0] != "five_hour" && window[0] != "seven_day"
 		windows = append(windows, w)
 	}
 	var details []string
@@ -73,7 +74,7 @@ func oauthToken(key string) bool {
 	return strings.HasPrefix(key, "sk-ant-") || strings.HasPrefix(key, "eyJ") || strings.HasPrefix(key, "cc-")
 }
 
-// Time a window resets, from seconds since the epoch or ISO text. nil when not known
+// resetTime returns when a window resets, from seconds since the epoch or ISO text. It returns nil when the time is not known.
 func resetTime(value any) *time.Time {
 	switch v := value.(type) {
 	case float64:
@@ -87,4 +88,25 @@ func resetTime(value any) *time.Time {
 		}
 	}
 	return nil
+}
+
+// limitWindows returns the usage windows the reply states, each as its key and its title: the session, the week, then every other week the
+// reply names under a seven_day_ key, titled from the rest of the key, in the order of their keys.
+func limitWindows(payload map[string]any) [][2]string {
+	windows := [][2]string{{"five_hour", "Current session"}, {"seven_day", "Current week"}}
+	var narrower []string
+	for key := range payload {
+		if rest, ok := strings.CutPrefix(key, "seven_day_"); ok && rest != "" {
+			narrower = append(narrower, key)
+		}
+	}
+	slices.Sort(narrower)
+	for _, key := range narrower {
+		words := strings.Fields(strings.ReplaceAll(strings.TrimPrefix(key, "seven_day_"), "_", " "))
+		for i, word := range words {
+			words[i] = strings.ToUpper(word[:1]) + word[1:]
+		}
+		windows = append(windows, [2]string{key, strings.Join(words, " ") + " week"})
+	}
+	return windows
 }

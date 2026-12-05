@@ -90,21 +90,22 @@ func (r *reading) provider() string {
 	return "anthropic"
 }
 
-// Reads the model it answered with, a short name such as opus read as the newest of its family, and how hard it thought: the budget of
-// its thinking, otherwise thinking always on
+// windowOption is the suffix that Claude Code adds after a model name to request the model's larger context window. It is a Claude Code
+// option, not part of the name.
+const windowOption = "[1m]"
+
+// model reads Claude Code's model name unchanged from its settings, and its thinking effort: the thinking budget, otherwise thinking enabled
+// for every reply. The name is resolved against the provider's own listing when the model lands. The word default means the account's plan
+// picks the model, so no model is read.
 func (r *reading) model() {
 	env := r.env()
 	name, from := migrate.Text(r.settings["model"]), r.from("model")
 	if name == "" {
 		name, from = strings.TrimSpace(env["ANTHROPIC_MODEL"]), r.from("env", "ANTHROPIC_MODEL")
 	}
-	name = strings.TrimSuffix(strings.TrimSpace(name), "[1m]")
-	switch strings.ToLower(name) {
-	case "default":
-		// The model of the account's plan, which Claude Code picks itself
+	name = strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(name), windowOption))
+	if strings.EqualFold(name, "default") {
 		name = ""
-	case "opusplan":
-		name = "opus"
 	}
 	effort := ""
 	if tokens, ok := migrate.Number(env["MAX_THINKING_TOKENS"]); ok && tokens > 0 {

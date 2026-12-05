@@ -23,9 +23,9 @@ import (
 const (
 	// Wait between two looks at a request in the queue
 	pollEvery = 2 * time.Second
-	// Limit of the submit
+	// submitTimeout is the submit's time limit
 	submitTimeout = 120 * time.Second
-	// Tries after the first a request gets, and the bounds of the wait before one
+	// maxRetries is the retry limit after a request's first try. baseDelay and maxDelay bound the wait before a retry, in seconds
 	maxRetries = 10
 	baseDelay  = 0.1
 	maxDelay   = 30.0
@@ -54,19 +54,20 @@ func queue(cfg *config.Config) string {
 	return "https://queue." + strings.TrimSpace(cfg.GetString(falconfig.RunHost)) + "/"
 }
 
-// Failed status FAL answered, carrying what it said
+// statusError is a failed status from FAL: its message, and the reply's body for reading a refusal.
 type statusError struct {
 	Status  int
 	Message string
+	Body    string
 }
 
 func (e *statusError) Error() string { return e.Message }
 
-// Stop of the call while FAL still works on it
+// errInterrupted is returned when a call stops while FAL is still working on it.
 var errInterrupted = errors.New("interrupted")
 
-// A request in FAL's queue, the environment of the profile that made it, whose proxy its calls go through, and who is told how it stands
-// while it waits, nil for nobody
+// handle is a request in FAL's queue. It has the requesting profile's environment for the proxy, and the status listener for the wait.
+// The listener is nil when nobody is watching.
 type handle struct {
 	env                              httpx.Env
 	key                              string
@@ -143,7 +144,7 @@ func (h *handle) wait(ctx context.Context) (map[string]any, error) {
 	}
 }
 
-// The error of a wait, the interruption once the call was stopped, the job cancelled at FAL so it is not billed for nothing
+// stopped returns a wait's error, or errInterrupted after the call stops. The job is then cancelled at FAL to avoid charges for unused work.
 func (h *handle) stopped(ctx context.Context, err error) error {
 	if ctx.Err() == nil {
 		return err
@@ -154,8 +155,8 @@ func (h *handle) stopped(ctx context.Context, err error) error {
 	return errInterrupted
 }
 
-// Sends one request with the key through the proxy of the environment, tried again on a broken connection, a conflict, a rate limit, or
-// a gateway failure that is no JSON
+// send sends one request with the key through the environment's proxy. It retries after a broken connection, a conflict, a rate limit,
+// or a gateway failure without a JSON body.
 func send(ctx context.Context, env httpx.Env, key, method, address string, body []byte, timeout time.Duration, headers map[string]string) ([]byte, error) {
 	for retry := 0; ; retry++ {
 		status, kind, raw, err := attempt(ctx, env, key, method, address, body, timeout, headers)
@@ -213,7 +214,7 @@ func attempt(ctx context.Context, env httpx.Env, key, method, address string, bo
 	return response.StatusCode, strings.ToLower(response.Header.Get("Content-Type")), raw, nil
 }
 
-// Error of a failed status with what FAL said: the detail of its JSON, otherwise the body
+// failure returns a failed status's error with FAL's message: the JSON detail, otherwise the body.
 func failure(status int, raw []byte) error {
 	message := strings.TrimSpace(strings.ToValidUTF8(string(raw), "�"))
 	var reply map[string]any
@@ -229,5 +230,5 @@ func failure(status int, raw []byte) error {
 	if message == "" {
 		message = fmt.Sprintf("FAL answered %d %s", status, http.StatusText(status))
 	}
-	return &statusError{Status: status, Message: message}
+	return &statusError{Status: status, Message: message, Body: strings.ToValidUTF8(string(raw), "�")}
 }

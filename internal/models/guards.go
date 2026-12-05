@@ -24,11 +24,11 @@ import (
 
 // Kinds of the warnings the host's own guards give, which an answer and the settings name them by
 const (
-	// A model priced past the limits of Model guards
+	// Expensive is a model priced past the limits of Model safeguards.
 	Expensive = "expensive"
-	// A model on a tier whose provider may train on what is sent
-	Training = "training"
-	// A switch of the model of a session that holds many tokens, which the new model reads again uncached
+	// Deprecated is a model its provider's listing or the models.dev registry marks as deprecated.
+	Deprecated = "deprecated"
+	// Switch is a switch of a session's model while the session has many tokens, which the new model reads again uncached.
 	Switch = "switch"
 )
 
@@ -50,7 +50,7 @@ type Warning struct {
 	Title string
 	// What is wrong with the pick, whole sentences, the prices and sizes in them
 	Text string
-	// A user may have it never asked of the model again, which Models not asked about keeps
+	// Lasting is true when the user may stop being asked about the model, which adds it to Approved models.
 	Lasting bool
 	// The settings never allow it: refused whoever answers
 	Never bool
@@ -147,10 +147,10 @@ func (g Guarded) Refusal(warnings []Warning, unattended bool) string {
 	var out strings.Builder
 	switch {
 	case len(Guarded{Warnings: warnings}.Never()) > 0:
-		fmt.Fprintf(&out, "%s is not used: Model guards in /settings never allow it.", g.Picked())
+		fmt.Fprintf(&out, "%s is not used: Model safeguards in /settings never allow it.", g.Picked())
 	case unattended:
 		fmt.Fprintf(&out, "%s is not used: nobody is here to confirm it. Pick it yourself once, and answer that icebath should stop asking "+
-			"about it, or change Model guards in /settings.", g.Picked())
+			"about it, or change Model safeguards in /settings.", g.Picked())
 	default:
 		fmt.Fprintf(&out, "%s is not used.", g.Picked())
 	}
@@ -231,7 +231,8 @@ func token(cfg *config.Config, pick Pick, kinds []string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// Whether a person had the guards stop asking about the route's model: Models not asked about names it with its provider, or alone
+// Accepted reports whether the user had the guards stop asking about the route's model: Approved models lists it with its provider, or
+// without a provider.
 func Accepted(cfg *config.Config, route provider.Route) bool {
 	for _, item := range cfg.GetStringSlice(modelsconfig.GuardAccepted) {
 		named, model := providerconfig.Split(item, func(id string) bool { return id == route.Provider })
@@ -242,7 +243,7 @@ func Accepted(cfg *config.Config, route provider.Route) bool {
 	return false
 }
 
-// Keeps that a person had the guards stop asking about the model of the pick, adding it to Models not asked about with its provider
+// Allow saves that the user had the guards stop asking about the pick's model, by adding it to Approved models with its provider.
 func (m *Models) Allow(cfg *config.Config, g Guarded) error {
 	route := g.Pick.Route
 	if route.Model == "" || Accepted(cfg, route) {
@@ -320,25 +321,21 @@ func (t *tally) read() (map[string]int, map[[2]string]int) {
 	return warnings, answers
 }
 
-// Registers the settings of the guards and the host's own guards, before any a plugin brings
+// registerGuards registers the guards' settings and the host's own guards, before any a plugin brings.
 func (m *Models) registerGuards(cfg *config.Config) {
 	modelsconfig.Guards(cfg, providerconfig.PickModel)
 	m.Register(ownGuards{})
 }
 
-// The host's own guards: an expensive model, a data-training tier, and the switch of a session that holds many tokens
+// ownGuards are the host's own guards: an expensive model, a deprecated model, and the switch of a session that has many tokens.
 type ownGuards struct{}
-
-func (ownGuards) Models(context.Context, *config.Config, provider.Route) ([]string, bool) {
-	return nil, false
-}
 
 func (ownGuards) Guard(ctx context.Context, env *Env, pick Pick) []Warning {
 	var out []Warning
 	if w, ok := env.Host.expensive(ctx, env.Config, pick); ok {
 		out = append(out, w)
 	}
-	if w, ok := trained(env.Config, pick); ok {
+	if w, ok := env.Host.deprecated(ctx, env.Config, pick); ok {
 		out = append(out, w)
 	}
 	if w, ok := env.Host.switched(ctx, env.Config, pick); ok {
@@ -347,21 +344,18 @@ func (ownGuards) Guard(ctx context.Context, env *Env, pick Pick) []Warning {
 	return out
 }
 
-// Warning of a model priced past the limits, from a price icebath can trust: that of a kind that publishes prices or lists them as an
-// aggregator, never a subscription nor what a server of a kind with no prices of its own lists of itself, such as one named by address
+// expensive returns the warning of a model priced past the limits, from a price icebath trusts: one the provider's own listing or the
+// models.dev registry states, never a subscription's, nor one the models listing at an address no plugin lists for states of itself.
 func (m *Models) expensive(ctx context.Context, cfg *config.Config, pick Pick) (Warning, bool) {
 	if !cfg.GetBool(modelsconfig.GuardExpensive) || pick.Route.Model == "" {
 		return Warning{}, false
 	}
 	route := pick.Route
 	spec := m.Spec(route)
-	billing := m.priceSpec(route)
-	// A kind with no prices of its own to trust is not asked for any: what its server lists of itself says nothing
-	listed := len(billing.Prices) > 0 || billing.ListPrices != "" || spec.Aggregator
 	var price provider.Price
 	priced, source := false, ""
-	if listed && !spec.Included {
-		if found, ok := m.pricing(ctx, cfg, route); ok && found.source != FromNowhere {
+	if !spec.Included {
+		if found, ok := m.pricing(ctx, cfg, route, true); ok && (found.source == FromProvider || found.source == FromDev) {
 			price, priced, source = found.price, true, priceSource(found, spec)
 		}
 	}
@@ -369,27 +363,16 @@ func (m *Models) expensive(ctx context.Context, cfg *config.Config, pick Pick) (
 		cast.ToFloat64(cfg.Get(modelsconfig.GuardOutput)))
 }
 
-// Where a price came from as a user reads it
+// priceSource returns a price's source in words a user reads.
 func priceSource(found pricing, spec provider.Spec) string {
-	switch {
-	case found.version == "models.dev":
+	if found.source == FromDev {
 		return "models.dev"
-	case found.source == FromPriceList:
-		return spec.Label() + "'s published prices"
-	case spec.Aggregator:
-		return spec.Label() + "'s model list"
 	}
-	return "the provider's list of models"
+	return spec.Label() + "'s model list"
 }
 
-// The model OpenRouter lists that people pick when they mean a far cheaper one, warned of whatever its price
-const (
-	confusingModel = "openai/gpt-5.5-pro"
-	meantModel     = "openai/gpt-5.5"
-)
-
-// Warning of a model whose known price is past either limit, in dollars a million tokens, strictly past it: a price at the limit is no
-// warning, nor one that is not known. The one model often picked by mistake warns whatever it costs. Alpha's rule
+// Costly returns the warning of a model whose known price is strictly past either limit, in dollars for a million tokens. A price at the
+// limit is not past it, and a price that is not known never warns.
 func Costly(model string, price provider.Price, priced bool, source string, input, output float64) (Warning, bool) {
 	model = strings.TrimSpace(model)
 	if model == "" {
@@ -400,33 +383,24 @@ func Costly(model string, price provider.Price, priced bool, source string, inpu
 		bound, ok := new(big.Rat).SetString(strconv.FormatFloat(limit, 'f', -1, 64))
 		return cost != nil && ok && cost.Cmp(bound) > 0
 	}
-	confusing := strings.EqualFold(model, confusingModel)
-	if !over(in, input) && !over(out, output) && !confusing {
+	if !over(in, input) && !over(out, output) {
 		return Warning{}, false
 	}
 	var text strings.Builder
-	switch {
-	case in != nil || out != nil:
-		fmt.Fprintf(&text, "%s costs %s a million tokens read and %s a million written, over the %s and %s limits set in Model "+
-			"guards.", model, dollars(in), dollars(out), dollars(ratOf(input)), dollars(ratOf(output)))
-		if price.Threshold > 0 && price.Above != nil {
-			fmt.Fprintf(&text, " When a request has more than %s tokens, the full request costs %s and %s.", strs.Thousands(price.Threshold),
-				dollars(rat(price.Above.Input, true)), dollars(rat(price.Above.Output, true)))
-		}
-		if source != "" {
-			fmt.Fprintf(&text, " The prices come from %s.", source)
-		}
-	default:
-		fmt.Fprintf(&text, "%s is a model people often pick by mistake, and it costs far more than most.", model)
+	fmt.Fprintf(&text, "%s costs %s a million tokens read and %s a million written, over the %s and %s limits set in Model safeguards.", model,
+		dollars(in), dollars(out), dollars(ratOf(input)), dollars(ratOf(output)))
+	if price.Threshold > 0 && price.Above != nil {
+		fmt.Fprintf(&text, " When a request has more than %s tokens, the full request costs %s and %s.", strs.Thousands(price.Threshold),
+			dollars(rat(price.Above.Input, true)), dollars(rat(price.Above.Output, true)))
 	}
-	if confusing {
-		fmt.Fprintf(&text, " Did you mean %s?", meantModel)
+	if source != "" {
+		fmt.Fprintf(&text, " The prices come from %s.", source)
 	}
 	text.WriteString(" Go ahead only if you mean to use this model.")
 	return Warning{Kind: Expensive, Title: "Expensive model", Text: text.String(), Lasting: true}, true
 }
 
-// Price of a token as an exact number, nil when it is not known
+// rat returns the price of a token as an exact number. It is nil when the price is not known.
 func rat(price string, known bool) *big.Rat {
 	if !known || strings.TrimSpace(price) == "" {
 		return nil
@@ -443,7 +417,7 @@ func ratOf(v float64) *big.Rat {
 	return r
 }
 
-// A price as a user reads it, in dollars to two places. Unknown for none
+// dollars returns a price as a user reads it, in dollars to two places, or "an unknown price" when it is not known.
 func dollars(r *big.Rat) string {
 	if r == nil {
 		return "an unknown price"
@@ -451,74 +425,33 @@ func dollars(r *big.Rat) string {
 	return "$" + fixed(r, 2)
 }
 
-// Warning of a model on a tier that trains on what is sent, as the settings say what such a pick does
-func trained(cfg *config.Config, pick Pick) (Warning, bool) {
-	mode := strings.ToLower(strings.TrimSpace(cfg.GetString(modelsconfig.GuardTraining)))
-	if mode == modelsconfig.TrainingAllow {
+// deprecated returns the warning of a model that its provider's listing or the models.dev registry marks as deprecated.
+func (m *Models) deprecated(ctx context.Context, cfg *config.Config, pick Pick) (Warning, bool) {
+	if !cfg.GetBool(modelsconfig.GuardDeprecated) || pick.Route.Model == "" {
 		return Warning{}, false
 	}
-	w, ok := Trains(pick.Route.Model)
-	if !ok {
-		return Warning{}, false
-	}
-	w.Never = mode == modelsconfig.TrainingRefuse
-	w.Unasked = cfg.GetBool(modelsconfig.GuardTrainingUnattended)
-	return w, true
+	return Retiring(pick.Route.Model, m.Facts(ctx, cfg, pick.Route))
 }
 
-// One tier of a provider that trains on what is sent, told by the model's id alone so every provider that serves it is caught
-type trainingTier struct {
-	match func(model string) bool
-	text  func(model string) string
-}
-
-// Tiers that train on what is sent, the first that matches saying it. Alpha's rules
-var trainingTiers = []trainingTier{{
-	// Meta's contributor tier: an id that ends in -contributor or holds contributor as a part between dashes
-	match: func(model string) bool {
-		return strings.HasSuffix(model, "-contributor") || slices.Contains(strings.Split(model, "-"), "contributor")
-	},
-	text: func(model string) string {
-		return model + " is Meta's contributor tier. Picking it lets Meta use your prompts and the answers to train its future models. It " +
-			"costs less, which suits trying things out where training on what you send is fine, but never use it for anything " +
-			"confidential, private or sensitive. The same model without -contributor at the end does not train on what you send. Meta's " +
-			"prices and limits: https://dev.meta.ai/docs/pricing-rate-limits/. Go ahead only if training on your prompts and the answers " +
-			"is fine with you."
-	},
-}}
-
-// Warning of a model on a tier whose provider may train on what is sent, by the lower case id whatever the provider. A rule that panics
-// counts as no match. Alpha's rule
-func Trains(model string) (Warning, bool) {
+// Retiring returns the warning of a model whose facts mark it as deprecated. It does not warn for a model no source marks.
+func Retiring(model string, facts provider.Facts) (Warning, bool) {
 	model = strings.TrimSpace(model)
-	lower := strings.ToLower(model)
-	if lower == "" {
+	if model == "" || !facts.Deprecated {
 		return Warning{}, false
 	}
-	for _, t := range trainingTiers {
-		if t.matched(lower) {
-			return Warning{Kind: Training, Title: "Data-training tier", Text: t.text(model), Lasting: true}, true
-		}
-	}
-	return Warning{}, false
+	text := fmt.Sprintf("%s is marked as deprecated by its provider's model list or by models.dev, so the provider may stop serving it soon. "+
+		"Go ahead only if you mean to use this model.", model)
+	return Warning{Kind: Deprecated, Title: "Deprecated model", Text: text, Lasting: true}, true
 }
 
-func (t trainingTier) matched(model string) (ok bool) {
-	defer func() {
-		if recover() != nil {
-			ok = false
-		}
-	}()
-	return t.match(model)
-}
-
-// Warning of the switch of a session's model while it holds many tokens, with what reading them again costs at the new model's prices
+// switched returns the warning of a switch of a session's model while the session has many tokens, with the cost of reading them again
+// at the new model's prices.
 func (m *Models) switched(ctx context.Context, cfg *config.Config, pick Pick) (Warning, bool) {
 	w, ok := Switching(pick.Held, cfg.GetInt(modelsconfig.GuardSwitch), pick.From, pick.Route.Model)
 	if !ok {
 		return w, false
 	}
-	found, priced := m.pricing(ctx, cfg, pick.Route)
+	found, priced := m.pricing(ctx, cfg, pick.Route, true)
 	if !priced || m.Spec(pick.Route).Included {
 		return w, true
 	}
@@ -536,15 +469,16 @@ func (m *Models) switched(ctx context.Context, cfg *config.Config, pick Pick) (W
 	return w, true
 }
 
-// Warning of the switch of a session's model to another while it holds at least the threshold of tokens, which the new model reads again
-// uncached. None for no measure, a threshold of 0, no model named or the model the session runs on already. Alpha's rule
+// Switching returns the warning of a switch of a session's model to another while the session has at least the threshold of tokens,
+// which the new model reads again uncached. It does not warn for an unmeasured session, a threshold of 0, an empty model, or the model
+// the session already runs on.
 func Switching(held, threshold int, from, to string) (Warning, bool) {
 	to, from = strings.TrimSpace(to), strings.TrimSpace(from)
 	if held <= 0 || threshold <= 0 || held < threshold || to == "" || from != "" && to == from {
 		return Warning{}, false
 	}
-	text := fmt.Sprintf("This session holds about %s tokens. %s reads all of them again at the next reply without a cache, as providers "+
-		"keep their caches for each model: a cost at the full input price, once. Large switch warning in /settings, %s now, says when "+
-		"this is asked, and 0 never asks.", strs.Thousands(held), to, strs.Thousands(threshold))
+	text := fmt.Sprintf("This session has about %s tokens. %s reads all of them again at the next reply without a cache, because providers "+
+		"keep a separate cache for each model: a one-time cost at the full input price. Model switch threshold in /settings, now %s, sets "+
+		"when this is asked, and 0 never asks.", strs.Thousands(held), to, strs.Thousands(threshold))
 	return Warning{Kind: Switch, Title: "Large switch", Text: text}, true
 }

@@ -88,13 +88,13 @@ func whitespace(t text) ([]text, error) {
 	return out, nil
 }
 
-// GPT-2's split, which a ByteLevel pre-tokenizer runs when it uses its regex
-const GPT2Split = `'s|'t|'re|'ve|'m|'ll|'d| ?\p{L}+| ?\p{N}+| ?[^\s\p{L}\p{N}]+|\s+(?!\S)|\s+`
+// ByteLevelSplit is the regular expression that the tokenizer.json format's ByteLevel pre-tokenizer cuts text by when it uses its regex.
+const ByteLevelSplit = `'s|'t|'re|'ve|'m|'ll|'d| ?\p{L}+| ?\p{N}+| ?[^\s\p{L}\p{N}]+|\s+(?!\S)|\s+`
 
-// The ByteLevel pre-tokenizer of tokenizer.json 1.0: a space put first where asked, GPT-2's split where asked, each byte as its byte
+// The ByteLevel pre-tokenizer in tokenizer.json 1.0: a space put first where asked, ByteLevelSplit where asked, each byte as its byte
 // level character
 func byteLevelPre(prefixSpace, useRegex bool) (preTokenizer, error) {
-	re, err := compileRegex(GPT2Split, pattern.Oniguruma)
+	re, err := compileRegex(ByteLevelSplit, pattern.Oniguruma)
 	if err != nil {
 		return nil, err
 	}

@@ -72,7 +72,7 @@ func (p *page) webhookPage(key string) tea.Cmd {
 			}
 			return p.options.Facts(lines[i].setting)
 		},
-		Empty: func() string { return "There is no webhook " + title + " now." },
+		Empty: func() string { return "Webhook not found: " + title },
 		Hints: func(_ *cards.List, i int) []wm.Hint {
 			if i < 0 || i >= len(lines) {
 				return nil

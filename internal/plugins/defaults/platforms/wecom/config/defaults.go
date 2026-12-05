@@ -18,7 +18,7 @@ var CallbackShape = access.Shape{Env: "WECOM_CALLBACK", ID: "a user ID from your
 func Register(cfg *config.Config) {
 	bot := []config.Setting{
 		{Key: BotID, Title: "Bot ID", About: "WeCom bot ID.",
-			Help:    "Leave the ID and secret empty to create a bot. icebath provides a page with a code to scan in WeCom.",
+			Help:    "To create a bot, leave the ID and secret empty, then scan the code with WeCom.",
 			Default: "", Empty: true, Env: []string{"WECOM_BOT_ID"}},
 		{Key: Secret, Title: "Secret", About: "Bot secret.", Default: "", Secret: true, Empty: true, Env: []string{"WECOM_SECRET"}},
 	}
@@ -29,7 +29,7 @@ func Register(cfg *config.Config) {
 		config.Setting{Key: SocketURL, Title: "Address", About: "WebSocket URL for incoming messages.", Default: DefaultSocketURL,
 			Starts: []string{"ws://", "wss://"}, Env: []string{"WECOM_WEBSOCKET_URL"}, Advanced: true},
 		config.Setting{Key: TextWait, Title: "Message grouping delay", About: "Wait this long to combine message parts.",
-			Help:    "Combines split messages and attachments with their accompanying text.",
+			Help:    "Groups message parts together and keeps attachments with their text.",
 			Default: 600 * time.Millisecond, Min: config.Bound(0), Advanced: true},
 		config.Setting{Key: LongTextWait, Title: "Long-message delay", About: "Wait this long after receiving a full-length message part.",
 			Help:    "WeCom splits long messages into roughly 4,000-character parts.",

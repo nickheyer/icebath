@@ -707,13 +707,13 @@ func (p *hatchPage) form(description string, ask hatchAsk) *cards.Form {
 			looks = append(looks, cards.Choice{Value: strconv.Itoa(n), Label: fmt.Sprintf("%s · %d to %d pictures", strs.Count(n, "look"), least, most)})
 		}
 		return []cards.Field{
-			{ID: "concept", Label: "Description", Value: values["concept"], Required: true, Help: "An original pet's look and mood."},
+			{ID: "concept", Label: "Description", Value: values["concept"], Required: true, Help: "Describe your pet's appearance and mood."},
 			{ID: "title", Label: "Title", Value: values["title"], Help: "Leave empty to generate a title from the description."},
 			{ID: "style", Label: "Style", Kind: cards.FieldChoice, Value: values["style"], Choices: styles},
 			{ID: "looks", Label: "First looks", Kind: cards.FieldChoice, Value: values["looks"], Choices: looks,
-				Help: "Looks to choose from, one picture each."},
+				Help: "Generate one image per design, then choose a favorite."},
 			{ID: "looking", Label: "Looking poses", Kind: cards.FieldBool, Value: strconv.FormatBool(looking),
-				Help: "One more picture, so it turns toward the pointer."},
+				Help: "Generate an extra image so the pet can turn toward the pointer."},
 			{ID: "cost", Kind: cards.FieldNote, Label: drawing},
 		}
 	}
@@ -1086,10 +1086,10 @@ func (p *hatchPage) discard() tea.Cmd {
 	if it == nil || ended(it) && it.GetState() != hatchFailed {
 		return nil
 	}
-	question := cards.Question{Text: "Discard " + it.GetTitle() + "? Its pictures are deleted.", Verb: "Discard", Deletes: true}
+	question := cards.Question{Text: "Discard " + it.GetTitle() + " and delete its images?", Verb: "Discard", Deletes: true}
 	done := "Discarded " + it.GetTitle() + "."
 	if state := it.GetState(); state == hatchDrawing || state == hatchHatching {
-		question = cards.Question{Text: "Stop hatching " + it.GetTitle() + "? Its pictures so far are deleted.", Verb: "Stop", Deletes: true}
+		question = cards.Question{Text: "Stop hatching " + it.GetTitle() + "? This deletes the images generated so far.", Verb: "Stop", Deletes: true}
 		done = "Stopped hatching " + it.GetTitle() + "."
 	}
 	p.page.Confirm(question, func() tea.Cmd {

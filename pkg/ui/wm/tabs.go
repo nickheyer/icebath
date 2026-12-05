@@ -2,6 +2,7 @@ package wm
 
 import (
 	"encoding/json"
+	"slices"
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
@@ -253,9 +254,7 @@ func (g *Tabs) Update(msg tea.Msg) (Card, tea.Cmd) {
 		for i, c := range g.cards {
 			if c == msg.Addressee() {
 				next, cmd := c.Update(msg)
-				if next != nil {
-					g.cards[i] = next
-				}
+				g.keep(i, c, next)
 				return g, cmd
 			}
 		}
@@ -308,24 +307,29 @@ func (g *Tabs) Update(msg tea.Msg) (Card, tea.Cmd) {
 		return g, g.forward(msg)
 	}
 	cmds := make([]tea.Cmd, 0, len(g.cards))
-	for i, c := range g.cards {
+	for i, c := range slices.Clone(g.cards) {
 		next, cmd := c.Update(msg)
-		if next != nil {
-			g.cards[i] = next
-		}
+		g.keep(i, c, next)
 		cmds = append(cmds, cmd)
 	}
 	return g, tea.Batch(cmds...)
+}
+
+// keep stores the card that a tab's update returned in the tab's place. A tab that put another card in its place while it handled the
+// message, as Replace does, stays replaced.
+func (g *Tabs) keep(i int, was, next Card) {
+	if next != nil && i < len(g.cards) && g.cards[i] == was {
+		g.cards[i] = next
+	}
 }
 
 func (g *Tabs) forward(msg tea.Msg) tea.Cmd {
 	if len(g.cards) == 0 {
 		return nil
 	}
-	next, cmd := g.cards[g.active].Update(msg)
-	if next != nil {
-		g.cards[g.active] = next
-	}
+	shown, was := g.active, g.cards[g.active]
+	next, cmd := was.Update(msg)
+	g.keep(shown, was, next)
 	return cmd
 }
 

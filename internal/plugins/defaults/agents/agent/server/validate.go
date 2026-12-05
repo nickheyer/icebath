@@ -10,6 +10,7 @@ import (
 	"strings"
 	"unicode"
 
+	"github.com/nickheyer/icebath/v2/internal/provider"
 	"github.com/nickheyer/icebath/v2/internal/tools"
 	"github.com/nickheyer/icebath/v2/internal/tools/diff"
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
@@ -43,9 +44,9 @@ type vetted struct {
 
 // Checks the calls of a reply before any runs: ids made unique, names repaired to the tools offered, arguments read. A reply naming only
 // tools that don't exist is answered with errors the model can correct, up to the strike limit. Arguments that are no JSON are asked for
-// again, cut off ones end the turn. Gives what to do and, for answered, the error result of each call
+// again, cut off ones end the turn. Gives what to do and, for answered, the error result of each call. mode is the API the reply came over
 func (a *Agent) vet(r *run, env *tools.Env, reply *sessionsv1.Message, history []*sessionsv1.Message, offered map[string]tools.Def, finish string,
-	strike *vetted) (vetting, map[string]string, string) {
+	mode provider.APIMode, strike *vetted) (vetting, map[string]string, string) {
 	calls := reply.GetToolCalls()
 	taken := map[string]bool{}
 	for _, m := range history {
@@ -118,9 +119,12 @@ func (a *Agent) vet(r *run, env *tools.Env, reply *sessionsv1.Message, history [
 			strike.json = 0
 			a.tell(r, "The model's tool call arrived cut off, so icebath did not run it.")
 			if finish == "length" {
-				return halted, nil, "The model's reply reached its length limit before its action was whole, so icebath did not run it and nothing " +
-					"changed. Send “continue”, or ask for the work in smaller steps.\nFor Claude models you can also raise Max output with " +
-					"/settings max output."
+				said := "The model's reply reached its length limit before its action was whole, so icebath did not run it and nothing " +
+					"changed. Send “continue”, or ask for the work in smaller steps."
+				if mode == provider.ModeAnthropicMessages {
+					said += "\nYou can also raise Max output with /settings max output."
+				}
+				return halted, nil, said
 			}
 			return halted, nil, "The model's action arrived cut off, most likely by a dropped connection, so icebath did not run it and nothing " +
 				"changed. Send /retry, and if it keeps happening, ask for the work in smaller steps."

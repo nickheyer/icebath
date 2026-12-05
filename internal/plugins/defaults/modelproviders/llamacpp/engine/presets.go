@@ -13,8 +13,8 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/llamacpp/catalog"
 	llamacppconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/llamacpp/config"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/llamacpp/gguf"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
@@ -86,18 +86,6 @@ func (p *Preset) flags(args []string) {
 	}
 }
 
-// Path of a companion of the catalog on disk, empty when it is not there
-func (e *Engine) companion(f *catalog.File) string {
-	if f == nil {
-		return ""
-	}
-	path := filepath.Join(e.AssetsDir(), f.Name())
-	if !fsx.IsFile(path) {
-		return ""
-	}
-	return path
-}
-
 // Window a model was given to grow to, by id, from the file every icebath of the settings folder shares
 func (e *Engine) windows() map[string]int {
 	out := map[string]int{}
@@ -134,22 +122,20 @@ func (e *Engine) asked(model string) int {
 	return e.windows()[model]
 }
 
-// Engine build a draft model needs, compared with the build in use: whether the build runs it
-func runs(build int, need string) bool {
-	n, err := strconv.Atoi(strings.TrimPrefix(need, "b"))
-	return need == "" || err != nil || build >= n
-}
-
-// What the server is told of one model on the budget: its plan at the window it fits or is asked for, narrowed to what the graphics hold
-// beside other programs now, with its companions, its sampling defaults, and on the CPU's engine no layers on the graphics
+// preset returns what the server is told of one model on the budget: its plan at the window it fits or is asked for, narrowed to what the
+// graphics have free beside other programs now, with its projector and draft model, its sampling defaults, and on the CPU's engine no
+// layers on the graphics. A model whose architecture the build in use refused is refused until the engine is updated.
 func (e *Engine) preset(model Model, b Budget, live *Budget, residents, build int, backend string) (*Preset, error) {
 	header, profile, err := e.read(model.Path)
 	if err != nil {
 		return nil, err
 	}
+	if model.Needs != "" {
+		return &Preset{ID: model.ID, Refusal: needsText(model)}, nil
+	}
 	profile = Loaded(profile, b)
-	entry, _, known := e.Catalog().Owner(model.ID)
-	drafts, fixed := e.drafting(model)
+	own := e.drafting(model, header)
+	drafts, fixed := own.drafts, own.fixed
 	saving := e.battery() == llamacppconfig.BatterySaving
 	asked := e.asked(model.ID)
 	if saving {
@@ -169,27 +155,22 @@ func (e *Engine) preset(model Model, b Budget, live *Budget, residents, build in
 		narrowed.Reason = fmt.Sprintf("the floor of %dK, as the computer runs on battery", narrowed.Window/1024)
 		decision = &narrowed
 	}
-	dflash := ""
-	if known && !decision.Spilled() && entry.Draft != nil && entry.DraftSpec() == "draft-dflash" && runs(build, entry.DraftMinEngine) {
-		if path := e.companion(entry.Draft); path != "" {
-			lean := profile
-			lean.Scale = 1.0
-			extra := entry.Draft.Size + profile.RecurrentState*int64(entry.DraftAhead()+1) + draftContext
-			candidate := PlanLaunch(lean, b, false, fixed+extra, asked)
-			if live != nil {
-				candidate = FitFree(candidate, lean, *live, false, fixed+extra)
-			}
-			if d := candidate.Decision; d != nil && !d.Spilled() && d.Window >= min(decision.Window, max(profile.Trained/2, Floor)) {
-				plan, decision, drafts, dflash = candidate, d, false, path
-			}
+	draft, hasDraft := e.companionDraft(model, build)
+	beside := ""
+	if hasDraft && !decision.Spilled() {
+		lean := profile
+		lean.Scale = 1.0
+		extra := draft.size + profile.RecurrentState*int64(DraftDepth+1) + draftContext
+		candidate := PlanLaunch(lean, b, false, fixed+extra, asked)
+		if live != nil {
+			candidate = FitFree(candidate, lean, *live, false, fixed+extra)
+		}
+		if d := candidate.Decision; d != nil && !d.Spilled() && d.Window >= min(decision.Window, max(profile.Trained/2, Floor)) {
+			plan, decision, drafts, beside = candidate, d, false, draft.path
 		}
 	}
-	depth := DraftDepth
-	if known {
-		depth = entry.Depth()
-	}
 	out := &Preset{ID: model.ID, Window: decision.Window, Spilled: decision.Spilled(), Reason: decision.Reason, Of: len(profile.Layers)}
-	out.flags(launchArgs(profile, decision, drafts, depth, b.Shared, plan.Prefill))
+	out.flags(launchArgs(profile, decision, drafts, own.kind, DraftDepth, b.Shared, plan.Prefill))
 	out.set("model", model.Path)
 	out.Layers = len(profile.Layers)
 	switch {
@@ -212,42 +193,41 @@ func (e *Engine) preset(model Model, b Budget, live *Budget, residents, build in
 	if profile.Lazy != 0 {
 		out.set("lazy-mode", "on")
 	}
-	if known && drafts {
+	if drafts {
 		out.set("backend-sampling", "on")
 		out.set("spec-draft-backend-sampling", "on")
 	}
 	for _, s := range header.Sampling() {
 		out.fill(s.Key, s.Value)
 	}
-	if !known {
-		if model.Projector != "" {
-			out.set("mmproj", model.Projector)
-		}
-		return out, nil
-	}
-	for _, s := range entry.Sampling {
+	for _, s := range e.Downloads()[model.ID].Sampling {
 		out.fill(s.Key, s.Value)
 	}
-	if path := e.companion(entry.Projector); path != "" {
-		out.set("mmproj", path)
+	if model.Projector != "" {
+		out.set("mmproj", model.Projector)
 	}
-	if path := e.companion(entry.MTPHead); path != "" {
-		out.set("model-draft", path)
-	}
-	if dflash != "" {
-		out.set("model-draft", dflash)
-		out.set("spec-type", "draft-dflash")
-		out.set("spec-draft-n-max", strconv.Itoa(entry.DraftAhead()))
-		out.set("parallel", "1")
-	}
-	if path := e.companion(entry.Draft); decision.Spilled() && entry.DraftSpec() == "draft-dspark" && path != "" {
-		if fits := e.draftFits(path, plan, decision, b); fits {
-			out.set("model-draft", path)
-			out.set("spec-type", "draft-dspark")
-			out.set("spec-draft-n-max", "3")
+	switch {
+	case beside != "":
+		out.set("model-draft", beside)
+		if draft.kind != "" {
+			out.set("spec-type", draft.kind)
 		}
+		out.set("spec-draft-n-max", strconv.Itoa(DraftDepth))
+		out.set("parallel", "1")
+	case hasDraft && decision.Spilled() && e.draftFits(draft.profile, plan, decision, b):
+		out.set("model-draft", draft.path)
+		if draft.kind != "" {
+			out.set("spec-type", draft.kind)
+		}
+		out.set("spec-draft-n-max", strconv.Itoa(DraftDepth))
 	}
 	return out, nil
+}
+
+// needsText says that a model's architecture needs a newer engine build, with the update path.
+func needsText(model Model) string {
+	return fmt.Sprintf("%s needs llama.cpp %s or newer for its %s architecture. Update the engine in Programs.", model.ID, model.Needs,
+		model.Facts.Architecture)
 }
 
 // Layers of a dense model whose weights spill that the graphics hold beside its cache and the runtime: what is left of the graphics'
@@ -262,44 +242,72 @@ func gpuLayers(p Profile, d *Decision, b Budget, overhead int64) int {
 	return int(max(0, min(int64(layers), room/per)))
 }
 
-// Whether a draft model fits beside the model without shrinking its window or moving its buffers off the graphics
-func (e *Engine) draftFits(path string, plan Plan, d *Decision, b Budget) bool {
-	_, draft, err := e.read(path)
-	if err != nil {
-		return false
-	}
+// draftFits reports whether a draft model fits beside the model without shrinking its window or moving its buffers off the graphics.
+func (e *Engine) draftFits(draft Profile, plan Plan, d *Decision, b Budget) bool {
 	need := Footprint(draft, d.Window, false, Overhead+logits(draft.Vocab, false, false))
 	return Footprint(plan.Profile, d.Window, true, plan.Overhead)+need <= b.Usable+b.RAM &&
 		ContextBytes(plan.Profile, d.Window, true)+plan.Overhead+need <= b.Usable
 }
 
-// Whether a model drafts with a head of its own, and the bytes the runtime and its companions on disk take beside it
-func (e *Engine) drafting(model Model) (bool, int64) {
-	fixed := Overhead
-	entry, _, known := e.Catalog().Owner(model.ID)
-	if !known {
-		if info, err := os.Stat(model.Projector); model.Projector != "" && err == nil {
-			fixed += info.Size()
-		}
-		return false, fixed
+// ownDrafting is whether a model drafts tokens with heads of its own and the speculative decoding type that runs them, and the bytes the
+// runtime and its projector take beside it.
+type ownDrafting struct {
+	drafts bool
+	kind   string
+	fixed  int64
+}
+
+// drafting returns whether a model drafts tokens with heads of its own, as its header states layers that predict past the next token and
+// the engine in use lists draft-mtp, and the bytes the runtime and its projector on disk take beside it.
+func (e *Engine) drafting(model Model, header *gguf.Header) ownDrafting {
+	out := ownDrafting{fixed: Overhead}
+	if info, err := os.Stat(model.Projector); model.Projector != "" && err == nil {
+		out.fixed += info.Size()
 	}
-	if e.companion(entry.Projector) != "" {
-		fixed += entry.Projector.Size
+	if header != nil && header.NextN() > 0 && e.specs()["draft-mtp"] {
+		out.drafts, out.kind = true, "draft-mtp"
 	}
-	if e.companion(entry.MTPHead) != "" {
-		fixed += entry.MTPHead.Size
+	return out
+}
+
+// companion is a draft model kept beside a model: its path, the speculative decoding type that runs it, its bytes and its profile.
+type companion struct {
+	path, kind string
+	size       int64
+	profile    Profile
+}
+
+// companionDraft returns the draft model kept beside a model when the build in use runs its architecture. Its speculative decoding type is
+// the one the build lists under the draft's own architecture, otherwise draft-mtp for a file of heads that predict past the next token,
+// otherwise the engine's plain draft.
+func (e *Engine) companionDraft(model Model, build int) (companion, bool) {
+	if model.Draft == "" {
+		return companion{}, false
 	}
-	return entry.MTP || e.companion(entry.MTPHead) != "", fixed
+	header, profile, err := e.read(model.Draft)
+	info, statErr := os.Stat(model.Draft)
+	if err != nil || statErr != nil || e.Architectures()[header.Architecture()].Needs(build) != "" {
+		return companion{}, false
+	}
+	c := companion{path: model.Draft, size: info.Size(), profile: profile}
+	specs := e.specs()
+	switch arch := strings.ToLower(header.Architecture()); {
+	case arch != "" && specs["draft-"+arch]:
+		c.kind = "draft-" + arch
+	case header.NextN() > 0 && specs["draft-mtp"]:
+		c.kind = "draft-mtp"
+	}
+	return c, true
 }
 
 // Plan of a model on the budget at the window asked for, its profile as loaded. false for one whose header does not read
 func (e *Engine) launch(model Model, b Budget, asked int) (Plan, bool) {
-	_, profile, err := e.read(model.Path)
+	header, profile, err := e.read(model.Path)
 	if err != nil {
 		return Plan{}, false
 	}
-	drafts, fixed := e.drafting(model)
-	return PlanLaunch(Loaded(profile, b), b, drafts, fixed, asked), true
+	own := e.drafting(model, header)
+	return PlanLaunch(Loaded(profile, b), b, own.drafts, own.fixed, asked), true
 }
 
 // Bytes a model holds at the window its plan gives it, false for one whose header does not read or that is refused
@@ -503,6 +511,7 @@ func (e *Engine) grow(ctx context.Context, r Record, model Model, tokens int, te
 	capacity := e.Budget(true)
 	idle, _ := e.Idle(ctx, r, model.ID)
 	speed := e.metric(ctx, r, model.ID, "llamacpp:predicted_tokens_seconds")
+	e.noteSpeed(model.ID, speed)
 	growth := DecideGrowth(Loaded(profile, capacity), capacity, decision.Window, tokens, speed, idle, true)
 	if !growth.Grow {
 		return nil

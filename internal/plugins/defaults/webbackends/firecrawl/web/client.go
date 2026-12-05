@@ -22,8 +22,8 @@ const cloud = firecrawlconfig.Cloud
 // Longest a call to Firecrawl may take, and a scrape it is asked to give up after
 const timeout = 60 * time.Second
 
-// Firecrawl at an address and the key sent to it, none for the keyless cloud, called for the profile of the settings. Shown is the address
-// as the settings write it, which an error says in its place. The address itself when empty
+// client is Firecrawl at an address with its key, called for the settings' profile. The keyless cloud has an empty key. Shown is the
+// address in its written form, which an error shows instead of the address. An empty Shown means the address itself.
 type client struct {
 	cfg              *config.Config
 	base, key, shown string
@@ -91,7 +91,7 @@ type scraped struct {
 	Metadata json.RawMessage `json:"metadata"`
 }
 
-// What Firecrawl tells of a scraped page
+// metadata is Firecrawl's metadata for a scraped page.
 type metadata struct {
 	Title scalar `json:"title"`
 	// Where the page ended up after redirects
@@ -113,7 +113,7 @@ func (m metadata) status() any {
 	return m.StatusSnake
 }
 
-// Search results of the v1 answer, a data list, or of the v2 answer, a web or results list in data or at the top
+// hits returns the search results from a v1 answer's data list, or from a v2 answer's web or results list in data or at the top level.
 func hits(answer json.RawMessage) []web.Hit {
 	var top struct {
 		Data    json.RawMessage `json:"data"`
@@ -142,7 +142,7 @@ func hits(answer json.RawMessage) []web.Hit {
 	return nil
 }
 
-// Results of a list, entries that are no objects left out
+// rows returns a list's results, without the entries that are not objects.
 func rows(raw json.RawMessage) []web.Hit {
 	var entries []json.RawMessage
 	if json.Unmarshal(raw, &entries) != nil {
@@ -163,7 +163,7 @@ func rows(raw json.RawMessage) []web.Hit {
 	return found
 }
 
-// Rank Firecrawl gives a result as a whole number, a fraction cut toward zero. Zero when it gives none
+// position returns Firecrawl's rank for a result as a whole number, with a fraction cut toward zero. It is 0 when the rank is missing.
 func position(value any) int {
 	switch v := value.(type) {
 	case float64:

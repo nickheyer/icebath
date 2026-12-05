@@ -85,9 +85,10 @@ func (c checks) headers(_ context.Context, cfg *config.Config) ([]doctor.Finding
 	return out, nil
 }
 
-// Whether what the main model costs is known at each speed its provider has for it beside the normal one, as a request the tier served is
-// billed: a tier whose price for the model is not known leaves the cost of the requests it serves out of every sum
-func (c checks) speeds(_ context.Context, cfg *config.Config) ([]doctor.Finding, error) {
+// speeds checks whether the main model's cost is known at each speed tier that a source lists for it beside the normal one, as a request
+// the tier served is billed: a tier whose price for the model is not known leaves the cost of the requests it serves out of every sum. A
+// tier the provider refused for the model is left out.
+func (c checks) speeds(ctx context.Context, cfg *config.Config) ([]doctor.Finding, error) {
 	providerKey, modelKey, ok := c.providers.Primary()
 	if !ok {
 		return nil, nil
@@ -96,15 +97,18 @@ func (c checks) speeds(_ context.Context, cfg *config.Config) ([]doctor.Finding,
 	if !ok {
 		return nil, nil
 	}
-	model := cmp.Or(strings.TrimSpace(cfg.GetString(modelKey)), instance.Spec.DefaultModel)
+	model := cmp.Or(strings.TrimSpace(cfg.GetString(modelKey)), c.models.DefaultModel(cfg, instance))
 	if model == "" {
 		return nil, nil
 	}
-	route := provider.Route{Provider: instance.ID, Spec: instance.Spec.Name, Model: model, BaseURL: instance.Spec.BaseURL}
+	spec := instance.Spec
+	route := provider.Route{Provider: instance.ID, Spec: spec.Name, Model: model, BaseURL: spec.BaseURL, Address: instance.Address, Mode: spec.Mode,
+		Auth: spec.Auth, Local: spec.Local, Resolved: &spec}
+	facts := c.models.Facts(ctx, cfg, route)
 	var out []doctor.Finding
 	var priced []string
-	for _, tier := range []string{"priority", "ultrafast", "flex"} {
-		if len(provider.TierFields(model, instance.Spec.Name, instance.Spec.BaseURL, tier)) == 0 {
+	for _, tier := range facts.Tiers() {
+		if facts.TierRefused(spec.Mode, tier) {
 			continue
 		}
 		word := provider.TierWord(tier)
@@ -208,7 +212,7 @@ func (c checks) answers(ctx context.Context, cfg *config.Config, id string) ([]d
 	catalog := c.models.Catalog(ctx, cfg, route, true)
 	unlisted := catalog.Unlisted
 	switch {
-	case len(catalog.IDs) > 0 && !catalog.Fallback:
+	case len(catalog.IDs) > 0 && !catalog.StandIn:
 		return []doctor.Finding{{Status: doctor.Good, Text: name + " answers with its key", Detail: "it lists " + strs.Count(len(catalog.IDs), "model")}}, nil
 	case unlisted == nil:
 		return nil, nil

@@ -425,7 +425,7 @@ func (c *Composer) DropStashed(i int) tea.Cmd {
 	if !ok {
 		return c.missing(i)
 	}
-	said := lang.T("Deleted the stashed message: %s", entry.Text)
+	said := lang.T("Deleted draft: %s", entry.Text)
 	return tea.Batch(c.keepStash(), wm.Notify(said, wm.Info))
 }
 
@@ -433,10 +433,10 @@ func (c *Composer) DropStashed(i int) tea.Cmd {
 func (c *Composer) ClearStash() tea.Cmd {
 	n := c.stash.Len()
 	if n == 0 {
-		return wm.Notify(lang.T("No stashed messages."), wm.Info)
+		return wm.Notify(lang.T("No saved drafts."), wm.Info)
 	}
 	c.stash.Clear()
-	said := lang.N(n, "Deleted %s stashed message.", "Deleted %s stashed messages.", lang.Window().Number(n))
+	said := lang.N(n, "Deleted %s draft.", "Deleted %s drafts.", lang.Window().Number(n))
 	return tea.Batch(c.keepStash(), wm.Notify(said, wm.Info))
 }
 
@@ -456,7 +456,7 @@ func (c *Composer) missing(i int) tea.Cmd {
 		return wm.Notify(lang.N(n, "Draft %[1]s does not exist. There is only %[2]s saved draft.",
 			"Draft %[1]s does not exist. There are only %[2]s saved drafts.", number(i+1), number(n)), wm.Warn)
 	}
-	return wm.Notify(lang.T("No stashed messages."), wm.Info)
+	return wm.Notify(lang.T("No saved drafts."), wm.Info)
 }
 
 // Takes a key of the open panel: the highlight moves, the highlighted prompt comes back or goes, the panel closes
@@ -486,7 +486,7 @@ func (c *Composer) stashKey(id string) tea.Cmd {
 func (c *Composer) bringBack(entry Stashed) tea.Cmd {
 	var cmds []tea.Cmd
 	if c.stash.Push(c.draftStashed()) {
-		cmds = append(cmds, wm.Notify(lang.T("Your current text was saved as a draft."), wm.Info))
+		cmds = append(cmds, wm.Notify(lang.T("Saved your current text as a draft."), wm.Info))
 	}
 	c.attachments = nil
 	c.revision++
@@ -526,9 +526,9 @@ func (c *Composer) stashHint() string {
 	case 0:
 		return ""
 	case 1:
-		return lang.T("%s brings back the stashed message", key)
+		return lang.T("Restore draft: %s", key)
 	default:
-		return lang.N(n, "%[1]s browses %[2]s stashed message", "%[1]s browses %[2]s stashed messages", key, lang.Window().Number(n))
+		return lang.N(n, "Browse %[2]s draft: %[1]s", "Browse %[2]s drafts: %[1]s", key, lang.Window().Number(n))
 	}
 }
 

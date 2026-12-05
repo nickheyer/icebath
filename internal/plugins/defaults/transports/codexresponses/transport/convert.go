@@ -14,7 +14,6 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	"github.com/nickheyer/icebath/v2/internal/provider"
 	"github.com/nickheyer/icebath/v2/internal/transport"
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
@@ -34,25 +33,6 @@ const maxItemID = 64
 // Text standing in for an image an assistant turn held, which the API takes no image in
 const assistantImage = "[Assistant image omitted during replay]"
 
-// Families of OpenAI models that keep the reasoning of every turn on api.openai.com when asked
-var allTurnsFamilies = []string{"gpt-5.4", "gpt-5.5", "gpt-5.6", "gpt-6"}
-
-// All turns family of the model, empty for any other
-func allTurnsFamily(model string) string {
-	name := strings.ToLower(strings.TrimSpace(model))
-	for _, f := range allTurnsFamilies {
-		if name == f || strings.HasPrefix(name, f+"-") || strings.HasPrefix(name, f+".") {
-			return f
-		}
-	}
-	return ""
-}
-
-// Model as the endpoint names it in a stamp: without the -900k a picker variant adds
-func identity(model string) string {
-	return strings.TrimSpace(strings.TrimSuffix(model, "-900k"))
-}
-
 // Endpoint that made an encrypted blob: xAI's, the kind's own name for it, the Codex backend, otherwise any other by its address
 func issuerOf(p *prepared) string {
 	switch {
@@ -68,14 +48,9 @@ func issuerOf(p *prepared) string {
 	return "other:" + strings.ToLower(strings.TrimRight(strings.TrimSpace(p.route.BaseURL), "/"))
 }
 
-// Whether a blob another model made can be read: one the same model made, or one of the same all turns family on api.openai.com
-func readable(issuer, made, current string) bool {
-	if current == "" || made == "" || made == current {
-		return true
-	}
-	family := allTurnsFamily(current)
-	return family != "" && family == allTurnsFamily(made) && strings.HasPrefix(issuer, "other:") &&
-		provider.BaseHost(strings.TrimPrefix(issuer, "other:")) == "api.openai.com"
+// Whether a blob can be read: one the model asked made, the only model a blob is sealed to, or one whose model is not known
+func readable(made, current string) bool {
+	return current == "" || made == "" || made == current
 }
 
 // Reserved tokens of OpenAI's Harmony format, which text sent to the Codex backend can't carry as they are
@@ -401,7 +376,7 @@ func replayReasoning(reasoning []map[string]any, seen map[string]bool, rules rep
 		}
 		made, _ := item["_issuer_kind"].(string)
 		madeModel, _ := item["_issuer_model"].(string)
-		if rules.issuer != "" && made != "" && made != rules.issuer || !readable(rules.issuer, madeModel, rules.model) {
+		if rules.issuer != "" && made != "" && made != rules.issuer || !readable(madeModel, rules.model) {
 			log.Warn().Msgf("Dropping reasoning item minted by %s/%s while calling %s/%s, because encrypted_content is sealed to its issuer and "+
 				"model. This happens when a session switches model partway through.", made, madeModel, rules.issuer, rules.model)
 			continue

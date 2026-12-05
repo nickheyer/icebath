@@ -1,10 +1,9 @@
 package config
 
 const (
-	Name         = "nebius-token-factory"
-	Title        = "Nebius Token Factory"
-	BaseURL      = Endpoint
-	DefaultModel = ""
+	Name    = "nebius-token-factory"
+	Title   = "Nebius Token Factory"
+	BaseURL = Endpoint
 )
 
 const (

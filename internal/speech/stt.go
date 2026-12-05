@@ -32,9 +32,6 @@ var audioFormats = []string{".aac", ".caf", ".flac", ".m4a", ".mp3", ".mp4", ".m
 // Largest upload of the cloud services that state none of their own
 const UploadCap = 25 << 20
 
-// Last 224 tokens of a prompt are all the whisper family reads, at four characters a token
-const whisperPromptChars = 224 * 4
-
 // Where speech to text is set up, as a sentence that can't open it says it
 const sttPlace = "Settings › Voice › Speech to text"
 
@@ -197,30 +194,61 @@ func (j *Job) Transcribe(ctx context.Context, path, model, source string) Transc
 			path = trimmed
 		}
 	}
+	hints := j.hints(ctx, recognizer, path, model, source)
+	if recognizer.Local {
+		return recognizer.Transcribe(ctx, j, path, hints)
+	}
 	// Every upload is capped, the services that state no cap of their own at 25 MB
-	if !recognizer.Local {
-		limit := Limit{Bytes: UploadCap}
-		if recognizer.Limit != nil {
-			limit = recognizer.Limit(j.model(recognizer, model))
-		}
-		if j.over(ctx, path, limit) {
-			hints := j.hints(ctx, recognizer, path, model, source)
-			return j.oversized(ctx, path, limit, func(part string) Transcript { return recognizer.Transcribe(ctx, j, part, hints) })
+	limit := j.uploadLimit(ctx, recognizer, hints.Model)
+	if j.over(ctx, path, limit) {
+		return j.oversized(ctx, path, limit, func(part string) Transcript { return recognizer.Transcribe(ctx, j, part, hints) })
+	}
+	t := recognizer.Transcribe(ctx, j, path, hints)
+	// A refusal of the upload can teach a smaller cap: the recording is then cut under it and sent again
+	if !t.Success {
+		if taught := j.uploadLimit(ctx, recognizer, hints.Model); taught != limit && j.over(ctx, path, taught) {
+			log.Info().Msgf("%s refused the upload and stated a smaller limit, so the recording is sent in pieces", recognizer.Name)
+			return j.oversized(ctx, path, taught, func(part string) Transcript { return recognizer.Transcribe(ctx, j, part, hints) })
 		}
 	}
-	return recognizer.Transcribe(ctx, j, path, j.hints(ctx, recognizer, path, model, source))
+	return t
 }
 
-// Transcription of a voice recording, a known hallucination on silence read as nothing said unless it is a stop phrase
+// uploadLimit returns the caps of one upload to the recognizer with the model: what the service's refusals taught, then what the
+// recognizer states, then a 25 MB cap.
+func (j *Job) uploadLimit(ctx context.Context, recognizer Recognizer, model string) Limit {
+	limit := Limit{}
+	if recognizer.Limit != nil {
+		limit = recognizer.Limit(ctx, j, model)
+	}
+	learned := j.Learned(recognizer.Name, model)
+	if learned.Bytes > 0 {
+		limit.Bytes = learned.Bytes
+	}
+	if learned.Seconds > 0 {
+		limit.Seconds = learned.Seconds
+	}
+	if learned.Prompt > 0 {
+		limit.Prompt = learned.Prompt
+	}
+	if limit.Bytes <= 0 {
+		limit.Bytes = UploadCap
+	}
+	return limit
+}
+
+// Transcription of a voice recording, read as nothing said when the reply's own scores mark it as silence
 func (j *Job) Recording(ctx context.Context, path string) Transcript {
 	return j.Settle(j.Transcribe(ctx, path, "", "voice_mode"))
 }
 
-// A recording's transcript with what Whisper hears in silence read as nothing said, a stop phrase kept
+// A recording's transcript: nothing said when it is empty or the reply's own scores marked it as silence
 func (j *Job) Settle(t Transcript) Transcript {
-	if t.Success && Hallucination(t.Text) && !StopPhrase(StopPhrases(j.Config), t.Text) {
-		log.Info().Msgf("Filtered Whisper hallucination: %q", t.Text)
+	if t.Filtered {
 		return Transcript{Success: true, Filtered: true, Provider: t.Provider}
+	}
+	if t.Success && strings.TrimSpace(t.Text) == "" {
+		return Transcript{Success: true, NoSpeech: true, Provider: t.Provider}
 	}
 	if t.NoSpeech {
 		return Transcript{Success: true, NoSpeech: true, Provider: t.Provider}
@@ -261,8 +289,8 @@ func (j *Job) prompt(recognizer Recognizer) string {
 }
 
 // Model, language and prompt of a transcription: what the pre_transcription hooks set over the call's model, the recognizer's language and
-// its hint text. Then the recognizer's model setting under the model, its language under the language, and the prompt cut to what the
-// whisper family reads
+// its hint text. Then the recognizer's model setting under the model, its language under the language, and the prompt cut to the part
+// the model reads when its service states or taught one
 func (j *Job) hints(ctx context.Context, recognizer Recognizer, path, model, source string) Hints {
 	prompt, language := j.prompt(recognizer), j.language(recognizer)
 	own := ""
@@ -276,10 +304,19 @@ func (j *Job) hints(ctx context.Context, recognizer Recognizer, path, model, sou
 		language = cmp.Or(strings.TrimSpace(hooked), language)
 	}
 	hints := Hints{Model: j.model(recognizer, model), Language: language, Prompt: prompt}
-	if runes := []rune(hints.Prompt); recognizer.Whisper && len(runes) > whisperPromptChars {
-		log.Warn().Msgf("The transcription prompt is about %d tokens, and the whisper-family provider '%s' uses only the last 224 or so, "+
-			"so it is cut to the last %d characters.", len(runes)/4, recognizer.Name, whisperPromptChars)
-		hints.Prompt = string(runes[len(runes)-whisperPromptChars:])
+	return j.cutPrompt(ctx, recognizer, hints)
+}
+
+// cutPrompt returns the hints with the prompt cut to its last part that the model reads, when the service states or taught that cap.
+func (j *Job) cutPrompt(ctx context.Context, recognizer Recognizer, hints Hints) Hints {
+	if hints.Prompt == "" || recognizer.Local && recognizer.Limit == nil {
+		return hints
+	}
+	most := j.uploadLimit(ctx, recognizer, hints.Model).Prompt
+	if runes := []rune(hints.Prompt); most > 0 && len(runes) > most {
+		log.Warn().Msgf("The transcription prompt has %d characters, and %s reads only the last %d of them with %s, so it is cut to those.",
+			len(runes), recognizer.Name, most, cmp.Or(hints.Model, "its default model"))
+		hints.Prompt = string(runes[len(runes)-most:])
 	}
 	return hints
 }
@@ -608,7 +645,7 @@ func (j *Job) oversized(ctx context.Context, path string, limit Limit, transcrib
 		if !result.Success {
 			return Transcript{Error: fmt.Sprintf("Segment %d/%d failed: %s", i+1, len(parts), cmp.Or(result.Error, "unknown error")), Provider: provider}
 		}
-		if text := strings.TrimSpace(result.Text); text != "" && !Hallucination(text) {
+		if text := strings.TrimSpace(result.Text); text != "" && !result.Filtered {
 			texts = append(texts, text)
 		}
 	}
@@ -629,7 +666,7 @@ func (j *Job) Listen(ctx context.Context, partial func(string)) (Live, string, e
 		return nil, "", nil
 	}
 	// Live sessions take no pre_transcription hook: the recognizer's language and hint text as the one rule gives them
-	hints := Hints{Model: j.model(recognizer, ""), Language: j.language(recognizer), Prompt: j.prompt(recognizer)}
+	hints := j.cutPrompt(ctx, recognizer, Hints{Model: j.model(recognizer, ""), Language: j.language(recognizer), Prompt: j.prompt(recognizer)})
 	live, err := recognizer.Live(ctx, j, hints, partial)
 	if err != nil {
 		log.Warn().Msgf("Live STT session for %s could not open: %s", name, err)
@@ -643,7 +680,7 @@ func Transcribed(path, via, model string, text string) {
 	log.Info().Msgf("Transcribed %s via %s (%s, %d chars)", filepath.Base(path), via, model, utf8.RuneCountInString(text))
 }
 
-// Text of a command's output decoded as the whisper programs write it, a byte order mark dropped
+// Text of a command's output decoded as transcription programs write it, a byte order mark dropped
 func Decoded(data []byte) string {
 	return strings.TrimSpace(strings.TrimPrefix(strings.ToValidUTF8(string(data), "�"), "\ufeff"))
 }

@@ -9,7 +9,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/web"
 )
 
-// Anonymous MCP endpoint of the free plan
+// mcp is the free plan's anonymous MCP endpoint.
 const mcp = "https://mcp.exa.ai/mcp"
 
 // Labels opening the lines of a search block
@@ -66,8 +66,8 @@ func freeExtract(ctx context.Context, cfg *config.Config, urls []string) ([]*web
 	return pages, nil
 }
 
-// Page read on the free plan for the profile of the settings, titled by its first heading or Title line. A crawl failure naming the
-// page's own HTTP answer is told so
+// fetch reads a page on the free plan for the settings' profile, titled by its first heading or Title line. A crawl failure that gives
+// the page's own HTTP status reports that status.
 func fetch(ctx context.Context, cfg *config.Config, url string) *web.Page {
 	text, err := web.FreeMCP(ctx, cfg, mcp, "web_fetch_exa", map[string]any{"urls": []string{url}})
 	if err != nil {

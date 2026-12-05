@@ -2,6 +2,7 @@ package transport
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -10,7 +11,6 @@ import (
 	"maps"
 	"net"
 	"net/http"
-	"regexp"
 	"strings"
 	"sync"
 	"syscall"
@@ -38,9 +38,8 @@ type registrant struct {
 	providers *provider.Registry
 	models    *models.Models
 	pool      transport.Pool
-	// Sessions that stopped replaying encrypted reasoning after it was refused, models that refused every turn's reasoning, models warned of
-	// as taking no reasoning off
-	replayOff, allTurnsOff, warned sync.Map
+	// Sessions that stopped replaying encrypted reasoning after it was refused, models warned of as taking no reasoning off
+	replayOff, warned sync.Map
 }
 
 func Register(registry *transport.Registry, cfg *config.Config, providers *provider.Registry, m *models.Models) {
@@ -64,11 +63,6 @@ func (r *registrant) off(session, model string) bool {
 	return ok
 }
 
-func (r *registrant) rejectsAllTurns(model string) bool {
-	_, ok := r.allTurnsOff.Load(model)
-	return ok
-}
-
 type client struct {
 	r     *registrant
 	route provider.Route
@@ -85,16 +79,28 @@ func (c *client) Stream(ctx context.Context, request *provider.Request, fn provi
 	clocks := &clocks{call: time.Now()}
 	recovered := map[string]bool{}
 	asked := request
+	known := transport.Know(ctx, c.r.models, cmp.Or(request.Config, c.r.config), c.route, cmp.Or(request.Model, c.route.Model))
+	delivered := false
+	watched := func(event provider.StreamEvent) error {
+		delivered = delivered || event.Delivers()
+		if fn == nil {
+			return nil
+		}
+		return fn(event)
+	}
 	for {
-		p, err := c.prepare(ctx, asked)
+		p, err := c.prepare(ctx, asked, known)
 		if err != nil {
 			return nil, err
 		}
 		w := c.watchdogs(ctx, p)
-		response, err := c.attempts(ctx, p, w, clocks, fn)
+		response, err := c.attempts(ctx, p, w, clocks, watched)
 		if err == nil || ctx.Err() != nil {
 			if response != nil && recovered["flex"] {
 				response.Refused = "flex"
+			}
+			if err == nil && response != nil {
+				known.Answered(response.Usage)
 			}
 			return response, err
 		}
@@ -115,7 +121,7 @@ func (c *client) Stream(ctx context.Context, request *provider.Request, fn provi
 				continue
 			}
 			recovered["flex"] = true
-			asked = usual(request)
+			asked = usual(request, known.Facts)
 			transport.Say(fn, provider.EventStatus, fmt.Sprintf("OpenAI's flex tier has no room for %s now, so this request goes at the usual "+
 				"tier and costs what it does.", p.model))
 			log.Warn().Str("model", p.model).Msg("The flex tier had no room; the request goes at the usual tier")
@@ -125,7 +131,8 @@ func (c *client) Stream(ctx context.Context, request *provider.Request, fn provi
 		// "HTTP 400 invalid_request_error" for a model not on its flex list: the request goes at the usual tier
 		if ok && p.flex && !recovered["flex"] && failure.StatusCode == http.StatusBadRequest && flexRefused(failure) {
 			recovered["flex"] = true
-			asked = usual(request)
+			asked = usual(request, known.Facts)
+			known.Refuse(provider.TierRefusal("flex"), provider.RemedyDrop)
 			transport.Say(fn, provider.EventStatus, fmt.Sprintf("The provider does not serve %s at the flex tier, so this request goes at the "+
 				"usual tier and costs what it does.", p.model))
 			log.Warn().Str("model", p.model).Msg("The flex tier was refused for the model; the request goes at the usual tier")
@@ -136,18 +143,26 @@ func (c *client) Stream(ctx context.Context, request *provider.Request, fn provi
 		}
 		text := strings.ToLower(failure.Message + " " + fmt.Sprint(failure.Err))
 		switch {
-		case p.allTurns && !recovered["all_turns"] && (strings.Contains(text, "reasoning.context") || strings.Contains(text, "all_turns")):
-			recovered["all_turns"] = true
-			c.r.allTurnsOff.Store(p.model, true)
-			log.Warn().Msgf("reasoning.context rejected by %s; omitting it for this session", p.model)
 		case !recovered["replay"] && !c.r.off(request.SessionID, p.model) && encryptedRefusal(text):
 			recovered["replay"] = true
 			c.r.replayOff.Store(request.SessionID+"\x00"+p.model, true)
-			log.Warn().Msgf("%s refused the replayed encrypted reasoning; this session sends it no more", p.model)
+			log.Warn().Str("model", p.model).Msg("A session's replayed encrypted reasoning was refused, so the session no longer sends it")
+		case !delivered && known.Taught(err, p.body, allTurns):
+			transport.Say(fn, provider.EventStatus, "The provider turned down part of the request, so it is sent again with that part changed.")
 		default:
 			return nil, err
 		}
 	}
+}
+
+// allTurns reads a refusal of every turn's reasoning, which the request then goes without.
+func allTurns(failure *provider.APIError, sent map[string]any, _ provider.Facts) []transport.Lesson {
+	reasoning, _ := sent[provider.FieldReasoning].(map[string]any)
+	text := strings.ToLower(failure.Message + " " + fmt.Sprint(failure.Err))
+	if reasoning["context"] == nil || !strings.Contains(text, "reasoning.context") && !strings.Contains(text, "all_turns") {
+		return nil
+	}
+	return []transport.Lesson{{Field: fieldTurns, Remedy: provider.RemedyDrop}}
 }
 
 // Longest a request of the flex tier is waited on, as OpenAI's flex guide sets its client's timeout, and the longest wait a refusal of it
@@ -171,10 +186,9 @@ func flexRefused(failure *provider.APIError) bool {
 }
 
 // The request as it goes again at the usual tier, once the flex tier had no room for it or was refused for the model
-func usual(request *provider.Request) *provider.Request {
+func usual(request *provider.Request, facts provider.Facts) *provider.Request {
 	copied := *request
-	copied.Extra = maps.Clone(request.Extra)
-	delete(copied.Extra, "service_tier")
+	copied.Extra = facts.WithoutTier(request.Extra)
 	return &copied
 }
 
@@ -395,8 +409,9 @@ func (c *client) watchdogs(ctx context.Context, p *prepared) watchdogs {
 			w.firstEvent = ceiling
 		}
 	}
+	observed := p.knowledge.Floor()
 	if w.firstEventOn && !explicit {
-		w.firstEvent = max(w.firstEvent, effortFloor)
+		w.firstEvent = max(w.firstEvent, effortFloor, observed.FirstEvent)
 	}
 	// The flex tier answers later than the usual one, and OpenAI's flex guide gives its client a timeout of 15 minutes: a request of it is
 	// waited on that long, unless the user's own settings bound it closer
@@ -410,7 +425,7 @@ func (c *client) watchdogs(ctx context.Context, p *prepared) watchdogs {
 	}
 	// An empty Silence limit picks the limit from the request, and a 0 sets no limit
 	idleSet := cfg.Present(codexconfig.EventTimeout)
-	w.idle = idle
+	w.idle = max(idle, observed.Silence)
 	if idleSet {
 		w.idle = cfg.GetDuration(codexconfig.EventTimeout)
 	}
@@ -419,18 +434,6 @@ func (c *client) watchdogs(ctx context.Context, p *prepared) watchdogs {
 		w.afterProgress, w.progress = true, firstProgress
 	}
 	return w
-}
-
-var silentReject = regexp.MustCompile(`(?:^|[/\-_])gpt-5\.5(?:$|[\-_])`)
-
-// What to try when the Codex backend shows its known silent rejection of a model: no events and no error
-func hint(p *prepared) string {
-	if !p.codex || !silentReject.MatchString(strings.ToLower(p.model)) {
-		return ""
-	}
-	return fmt.Sprintf("OpenAI seems to be quietly refusing %s for this ChatGPT account, which has happened to some ChatGPT Plus accounts. "+
-		"Switch with `/model gpt-5.4`, or add a fallback model in /settings under Agent, because each reply otherwise waits the whole silence "+
-		"limit first. Some accounts can't use gpt-5.4-codex.", p.model)
 }
 
 // Error the consumer of the stream's events returned, which ends the stream as it is
@@ -521,12 +524,13 @@ func (c *client) once(ctx context.Context, p *prepared, w watchdogs, attempt int
 	}()
 	frames := make(chan frame, 32)
 	var response *http.Response
-	h := hint(p)
-	with := func(message, separator string) string {
-		if h != "" {
-			return message + separator + h
+	// When the first event came and the longest silence between two events, which a reply that ends well tells the model's pace with
+	var firstAt time.Time
+	var gap time.Duration
+	paced := func() {
+		if !firstAt.IsZero() {
+			p.knowledge.Observe(firstAt.Sub(start), gap)
 		}
-		return message
 	}
 	kill := func(status, message string) error {
 		_ = emit(fn, provider.EventStatus, status)
@@ -595,9 +599,10 @@ func (c *client) once(ctx context.Context, p *prepared, w watchdogs, attempt int
 				log.Warn().Msgf("Codex stream did not produce a parsed stream event within TTFB cutoff (%.0fs > %.0fs, model=%s). Backend "+
 					"accepted the connection but did not send any stream events. Killing connection so the retry loop can reconnect.",
 					attemptElapsed.Seconds(), w.firstEvent.Seconds(), p.model)
-				return nil, events, kill(with(fmt.Sprintf("%s sent nothing in its first %s. Connecting again.", p.model, span(attemptElapsed)),
-					"\n"), with(fmt.Sprintf("%s sent nothing in its first %s, past the first output wait of %s. Raise First output wait in "+
-					"/settings under Connections › OpenAI responses API if it needs longer.", p.model, span(attemptElapsed), span(w.firstEvent)), "\n"))
+				p.knowledge.Observe(attemptElapsed, 0)
+				return nil, events, kill(fmt.Sprintf("%s sent nothing in its first %s. Connecting again.", p.model, span(attemptElapsed)),
+					fmt.Sprintf("%s sent nothing in its first %s, past the first output wait of %s. Raise First output wait in "+
+						"/settings under Connections › OpenAI responses API if it needs longer.", p.model, span(attemptElapsed), span(w.firstEvent)))
 			case w.progress > 0 && !clocks.event.IsZero() && clocks.progress.IsZero() && attemptElapsed > w.progress:
 				log.Warn().Msgf("Codex stream produced lifecycle events but no substantive model progress for %.0fs (threshold %.0fs, "+
 					"model=%s, context=~%s tokens). Reconnecting.", attemptElapsed.Seconds(), w.progress.Seconds(), p.model,
@@ -614,17 +619,15 @@ func (c *client) once(ctx context.Context, p *prepared, w watchdogs, attempt int
 				log.Warn().Msgf("Codex stream did not produce any SSE events for %.0fs after %s (threshold %.0fs, model=%s, context=~%s tokens). "+
 					"Killing connection so the retry loop can reconnect.", idle.Seconds(), point, w.idle.Seconds(), p.model,
 					strs.Thousands(w.tokens))
+				p.knowledge.Observe(0, idle)
 				return nil, events, kill(fmt.Sprintf("The reply from %s went quiet for %s after %s. Connecting again.", p.model, span(idle), point),
 					fmt.Sprintf("The reply from %s went quiet for %s after %s, past the silence limit of %s. Raise Silence limit in /settings under "+
 						"Connections › OpenAI responses API if it needs longer.", p.model, span(idle), point, span(w.idle)))
 			case w.stale != transport.Forever && elapsed > w.stale:
 				log.Warn().Msgf("Non-streaming API call stale for %.0fs (threshold %.0fs). model=%s context=~%s tokens. Killing "+
 					"connection.", elapsed.Seconds(), w.stale.Seconds(), p.model, strs.Thousands(w.tokens))
-				status := "The request is stopped."
-				if h != "" {
-					status = h
-				}
-				_ = emit(fn, provider.EventStatus, fmt.Sprintf("%s sent nothing for %s. %s", p.model, span(elapsed), status))
+				p.knowledge.Observe(elapsed, 0)
+				_ = emit(fn, provider.EventStatus, fmt.Sprintf("%s sent nothing for %s. The request is stopped.", p.model, span(elapsed)))
 				cancel()
 				return nil, events, &killed{&transport.TimeoutError{Phase: transport.PhaseRead, Err: &transport.StallError{Silence: elapsed,
 					Model: p.model, Limit: w.stale}}}
@@ -638,16 +641,14 @@ func (c *client) once(ctx context.Context, p *prepared, w watchdogs, attempt int
 					return nil, events, p.refused.Closed()
 				}
 				reply, err := c.finish(p, a.result(), response.Header)
+				if err == nil {
+					paced()
+				}
 				return reply, events, err
 			}
+			// A frame without data is no event, such as the comment line a backend sends to keep a quiet stream open, so it is passed over
 			data := strings.TrimSpace(f.frame.Data)
-			if data == "" {
-				if f.frame.Event != "" {
-					continue
-				}
-				return nil, events, transport.FrameError("", response.Header)
-			}
-			if data == "[DONE]" {
+			if data == "" || data == "[DONE]" {
 				continue
 			}
 			var event map[string]any
@@ -661,6 +662,11 @@ func (c *client) once(ctx context.Context, p *prepared, w watchdogs, attempt int
 			if clocks.event.IsZero() {
 				log.Info().Msgf("Codex stream first parsed event at %.3f (attempt=%d/%d, model=%s)", float64(now.UnixNano())/1e9, attempt+1,
 					physicalRetries+1, p.model)
+			}
+			if firstAt.IsZero() {
+				firstAt = now
+			} else {
+				gap = max(gap, now.Sub(clocks.event))
 			}
 			clocks.event = now
 			events++
@@ -688,6 +694,9 @@ func (c *client) once(ctx context.Context, p *prepared, w watchdogs, attempt int
 						state, assembled["incomplete_details"], assembled["error"], len(fmt.Sprint(assembled["output_text"])))
 				}
 				reply, err := c.finish(p, assembled, response.Header)
+				if err == nil {
+					paced()
+				}
 				return reply, events, err
 			}
 		}

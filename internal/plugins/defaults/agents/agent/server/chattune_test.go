@@ -124,6 +124,10 @@ func chatting(t *testing.T) (*agentserver.Agent, *config.Config, sessions.Store,
 	if _, err := providers.Connect(settings, "acme", "", "", "", map[string]any{providerconfig.APIKeyField: "key-default"}); err != nil {
 		t.Fatal(err)
 	}
+	// The provider's default model, which a session that names no model takes
+	if err := settings.Set(providerconfig.Key+".acme."+providerconfig.DefaultModel, "a1"); err != nil {
+		t.Fatal(err)
+	}
 	// A known window, otherwise each reply asks acme.test over the network for it
 	if err := settings.Set(modelsconfig.Overrides, map[string]any{"acme": map[string]any{modelsconfig.EveryModel: map[string]any{
 		modelsconfig.OverrideContext: 128000}}}); err != nil {

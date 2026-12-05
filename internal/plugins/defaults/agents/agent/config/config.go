@@ -212,7 +212,7 @@ const (
 	CodingOff   = "off"
 )
 
-// Values of the guidance that turns itself on for the model families that need it
+// Values of the guidance settings that automatic turns on while the session's record shows the model may announce actions without making them
 const (
 	GuidanceAuto   = "auto"
 	GuidanceAlways = "always"

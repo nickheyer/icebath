@@ -17,7 +17,6 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/packages"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/llamacpp/catalog"
 	llamacppconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/llamacpp/config"
 	"github.com/nickheyer/icebath/v2/internal/provider"
 	"github.com/nickheyer/icebath/v2/internal/terminal"
@@ -36,7 +35,8 @@ type Engine struct {
 	terminal   *terminal.Terminal
 	providers  *provider.Registry
 	tokenizers *tokenizers.Tokenizers
-	catalog    *catalog.Catalog
+	// archs has what the server's logs taught of each architecture.
+	archs architectures
 
 	mu sync.Mutex
 	// Facts of the model files read, by path, kept while the file's size and time stay
@@ -53,11 +53,13 @@ type Engine struct {
 	starting sync.Mutex
 	// spawned wakes this process's supervisor once a server it started is recorded.
 	spawned chan struct{}
+	// reading has the cache files being read again from Hugging Face now.
+	reading map[string]bool
 }
 
 func New(cfg *config.Config, pk *packages.Packages, tm *terminal.Terminal, providers *provider.Registry, tk *tokenizers.Tokenizers) *Engine {
 	return &Engine{config: cfg, packages: pk, terminal: tm, providers: providers, tokenizers: tk, facts: map[string]facts{},
-		loading: map[string]Progress{}, used: map[string]time.Time{}, spawned: make(chan struct{}, 1)}
+		loading: map[string]Progress{}, used: map[string]time.Time{}, spawned: make(chan struct{}, 1), reading: map[string]bool{}}
 }
 
 // Folder of the server's record, key, presets and the rest every icebath of the settings folder shares
@@ -78,16 +80,6 @@ func (e *Engine) AssetsDir() string {
 // Log of the server's output
 func (e *Engine) LogPath() string {
 	return filepath.Join(e.config.Dir(), "logs", "llama-server.log")
-}
-
-// The catalog of models a user picks from
-func (e *Engine) Catalog() *catalog.Catalog {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	if e.catalog == nil {
-		e.catalog = catalog.New(e.Dir())
-	}
-	return e.catalog
 }
 
 // Whether icebath starts the server by itself for a session that uses a local model
@@ -181,6 +173,8 @@ func (e *Engine) Prepare(ctx context.Context, cfg *config.Config, route provider
 	case found.Problem != "":
 		return route, refused(model, fmt.Sprintf("The local model %s can't be loaded: %s Download it again in /local.", model, found.Problem),
 			provider.ErrModelNotFound)
+	case found.Needs != "":
+		return route, refused(model, needsText(found), provider.ErrServer)
 	}
 	record, running := e.Running()
 	if !running {

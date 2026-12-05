@@ -18,7 +18,7 @@ func Register(cfg *config.Config) {
 			{Key: Hub, Title: "Model hub", About: "Download source for open-model tokenizers.",
 				Help: "Use Hugging Face or a compatible mirror.", Default: HubURL, Env: []string{"HF_ENDPOINT"},
 				Advanced: true},
-			{Key: AskProvider, Title: "Provider counting", About: "Ask the provider to count tokens when no local tokenizer is available.",
+			{Key: AskProvider, Title: "Provider counting", About: "Ask the provider to count a request before using a local tokenizer.",
 				Help: "Used when exact counts are needed to decide whether to summarize a session.", Default: true, Advanced: true},
 		},
 	}})

@@ -23,7 +23,7 @@ import (
 func Register(registry *speech.Registry) {
 	p := &piper{}
 	registry.Register(speech.Services{Speakers: []speech.Voice{{
-		Name: config.Name, Title: "Piper", Label: "Piper (local)", About: "Voices in 44 languages on this computer, no API key needed",
+		Name: config.Name, Title: "Piper", Label: "Piper (local)", About: "Voices on this computer, no API key needed",
 		Local:      true,
 		Setup:      speech.Setup{Badge: "free"},
 		Ready:      func(*speech.Job) bool { return sherpa.Supported() },
@@ -38,7 +38,9 @@ func Register(registry *speech.Registry) {
 			return nil
 		},
 		Resident: true,
-		Choices:  []speech.Choices{speech.Fixed(config.Voice, Voices()...)},
+		Choices: []speech.Choices{speech.Offered(config.Voice, func(ctx context.Context, job *speech.Job) ([]speech.Row, error) {
+			return job.Rows(ctx, voices(job.Config.Getenv), false)
+		}, func(row speech.Row) bool { return row.Kind == speech.KindVoice })},
 	}}})
 }
 
@@ -46,7 +48,7 @@ type piper struct {
 	voices speech.Resident[*sherpa.Voice]
 }
 
-// Files of the voice setting: a voice file you have, then one of the name in the voices folder, then the catalog's
+// resolve returns the voice setting's files: a voice file you have, then a file with that name in the voices folder, then the listed voice.
 func resolve(ctx context.Context, job *speech.Job, name string) (voice, error) {
 	if candidate := fsx.ExpandHome(name); strings.EqualFold(filepath.Ext(candidate), ".onnx") && fsx.Exists(candidate) {
 		return adopt(ctx, job, candidate)
@@ -59,13 +61,17 @@ func resolve(ctx context.Context, job *speech.Job, name string) (voice, error) {
 	return fetch(ctx, job, name)
 }
 
-// The voice of the settings loaded into the engine, the scales that are set over its own. Refused where the engine has no build
+// load returns the settings' voice loaded into the engine, with the scales that are set over its own. It is refused where the engine has no build
 func (p *piper) load(ctx context.Context, job *speech.Job) (*sherpa.Voice, error) {
 	if !sherpa.Supported() {
 		return nil, speech.Absent("Piper can't run on this computer, because the local speech engine has no build for it. Pick another service in " +
 			"Settings › Voice › Text to speech.")
 	}
-	files, err := resolve(ctx, job, job.Text(config.Voice, config.DefaultVoice))
+	name, err := job.Choose(ctx, config.Voice, voices(job.Config.Getenv), fitting(job), "Piper voice")
+	if err != nil {
+		return nil, err
+	}
+	files, err := resolve(ctx, job, name)
 	if err != nil {
 		return nil, err
 	}
@@ -121,7 +127,7 @@ func pcm16(samples []float32) []byte {
 	return out
 }
 
-// Speech of the engine as WAV, then the container the path asks for
+// synthesize writes the engine's speech as WAV, then converts it to the path's container
 func (p *piper) synthesize(ctx context.Context, job *speech.Job, request speech.Request) (string, error) {
 	v, err := p.load(ctx, job)
 	if err != nil {

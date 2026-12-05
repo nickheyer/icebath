@@ -305,7 +305,7 @@ func (s *screen) skillPage(name string) tea.Cmd {
 			}
 			return []string{shown[i].about}
 		},
-		Empty: func() string { return "There is no skill " + name + " now." },
+		Empty: func() string { return "Skill not found: " + name },
 		Hints: func(_ *cards.List, i int) []wm.Hint {
 			if i < 0 || i >= len(shown) || shown[i].run == nil {
 				return nil

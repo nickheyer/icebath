@@ -364,7 +364,7 @@ func (p *page) change(loop *loopsv1.Loop, busy string,
 func (p *page) add() tea.Cmd {
 	sessions := p.kit.Sessions()
 	if len(sessions) == 0 {
-		return p.hub.Fail("A loop needs an open session. Open a session first.")
+		return p.hub.Fail("Open a session before creating a loop.")
 	}
 	session := sessions[0]
 	if said := p.kit.RunBy(session, nil); said != "" {
@@ -373,12 +373,12 @@ func (p *page) add() tea.Cmd {
 	fields := []cards.Field{
 		{ID: "kind", Label: "Kind", Kind: cards.FieldChoice, Value: kindLoop, Choices: []cards.Choice{
 			{Value: kindLoop, Label: "Loop"}, {Value: kindHeartbeat, Label: "Heartbeat"}},
-			Help: "A loop comes back again and again, a heartbeat each time the session sits idle."},
+			Help: "A loop repeats the task. A heartbeat runs it when the session is idle."},
 		{ID: "prompt", Label: "Prompt", Required: true, Help: "Task for the agent at each wakeup, or a slash command."},
 		{ID: "every", Label: "Every", Help: "Interval between wakeups. Required for a heartbeat."},
-		{ID: "times", Label: "Runs", Kind: cards.FieldNumber, More: true, Help: "How many wakeups a loop makes, then it ends.",
+		{ID: "times", Label: "Runs", Kind: cards.FieldNumber, More: true, Help: "Stop the loop after this many wakeups.",
 			Check: wholeNumber},
-		{ID: "until", Label: "Until", More: true, Help: "A condition that ends the loop when the agent's judge finds it true."},
+		{ID: "until", Label: "Until", More: true, Help: "Stop when the judge determines this condition is met."},
 		{ID: "writable", Label: "Writable folders", Path: cards.PathFolder, More: true,
 			Help: "Folders separated by " + string(os.PathListSeparator) + "."},
 	}
@@ -391,7 +391,7 @@ func (p *page) add() tea.Cmd {
 			// The field's check passed, so the text is empty or a whole number.
 			times, _ := strconv.Atoi(strings.TrimSpace(values["times"]))
 			every, prompt := strings.TrimSpace(values["every"]), strings.TrimSpace(values["prompt"])
-			p.hub.Busy("Setting it...")
+			p.hub.Busy("Scheduling task...")
 			// The form takes no second send until the answer comes, and stays as it was typed when the loop is refused
 			f.SetBusy(true)
 			return tui.Async(func() func() tea.Cmd {

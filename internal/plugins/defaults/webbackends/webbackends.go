@@ -15,8 +15,8 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/webbackends/xai"
 )
 
-// Registers the web backends in the order a profile with several set up picks the first of, the free ring going round those of them
-// with a free plan in the same order
+// Register registers the web backends in priority order: a profile with several set up picks the first one, and the free ring rotates
+// through the backends with a free plan in the same order.
 func Register(registries *plugins.Registries) {
 	tavily.Register(registries)
 	perplexity.Register(registries)

@@ -1,8 +1,12 @@
 package doctor
 
 import (
+	"cmp"
 	"context"
+	"strings"
 	"time"
+
+	"github.com/spf13/cast"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/doctor"
@@ -14,56 +18,34 @@ type checks struct {
 	models *models.Models
 }
 
-// Registers the checks of the online lists of models the profile reads, and of the models its settings pick that the guards warn of
+// Register registers the checks of the models.dev registry the profile reads, and of the models its settings pick that the guards warn
+// of.
 func Register(host *doctor.Doctor, m *models.Models) {
 	host.Register(checks{models: m})
 }
 
 func (c checks) Checks(*config.Config) []doctor.Check {
-	return []doctor.Check{{Name: "models.catalog", Title: "Online list of models", Area: doctor.AreaModels, Order: 50, Reach: doctor.Online,
-		Limit: time.Minute, Run: c.catalog},
+	return []doctor.Check{{Name: "models.dev", Title: "Model details from models.dev", Area: doctor.AreaModels, Order: 50, Reach: doctor.Online,
+		Limit: time.Minute, Run: c.dev},
 		{Name: "models.guards", Title: "Models with guard warnings", Area: doctor.AreaModels, Order: 55, Reach: doctor.Online, Limit: time.Minute,
 			Run: c.guards}}
 }
 
-// Every address the profile reads a list of models from, asked now: one the profile set that does not answer with a list is wrong, as
-// the pickers then offer another list than the one asked for. Icebath's own failing is worked around by its copy on GitHub
-func (c checks) catalog(ctx context.Context, cfg *config.Config) ([]doctor.Finding, error) {
-	sources := c.models.CatalogSources(cfg)
-	if len(sources) == 0 {
-		return nil, nil
+// dev asks the models.dev registry now. When it can't be read, models that their provider's listing does not describe have no window,
+// price or abilities except the profile's overrides.
+func (c checks) dev(_ context.Context, cfg *config.Config) ([]doctor.Finding, error) {
+	if !cfg.GetBool(modelsconfig.DevEnabled) {
+		return []doctor.Finding{{Status: doctor.Note, Text: "Model details are not fetched from models.dev", Key: "off",
+			Fix: "Turn on Fetch details in Model list in /settings, so models that their provider's list does not describe get windows, " +
+				"prices and abilities."}}, nil
 	}
-	var out []doctor.Finding
-	answered := 0
-	for _, source := range sources {
-		err := c.models.AskCatalog(ctx, cfg, source)
-		switch {
-		case err == nil:
-			answered++
-		case source.Provider != "":
-			out = append(out, doctor.Finding{Status: doctor.Warn, Text: source.Provider + "'s model list is unreachable at " +
-				source.Shown, Detail: doctor.Said(err), Key: "provider:" + source.Provider,
-				Fix: "Correct its address under Provider catalogs in Model list, then Online list, in /settings, or remove it so the " +
-					source.Provider + " pickers use the main list."})
-		case source.Set:
-			out = append(out, doctor.Finding{Status: doctor.Warn, Text: "The model list at " + source.Shown + " is unreachable, so the " +
-				"pickers use the bundled list", Detail: doctor.Said(err), Key: "address",
-				Fix: "Correct Fetch address in Model list, then Online list, in /settings, or clear it to read icebath's own list."})
-		default:
-			mirror := models.CatalogSource{Address: modelsconfig.MirrorCatalogURL, Shown: modelsconfig.MirrorCatalogURL}
-			if c.models.AskCatalog(ctx, cfg, mirror) == nil {
-				out = append(out, doctor.Finding{Status: doctor.Note, Text: "icebath.app does not answer with the list of models, so its " +
-					"copy on GitHub is read", Detail: doctor.Said(err), Key: "site"})
-				continue
-			}
-			out = append(out, doctor.Finding{Status: doctor.Warn, Text: "The model list is unreachable on both icebath.app and GitHub, " +
-				"so the pickers use the last cached copy or the bundled list", Detail: doctor.Said(err), Key: "site",
-				Fix: "Check that this computer can reach icebath.app and raw.githubusercontent.com, through the profile's proxy if " +
-					"it is set."})
-		}
+	// The address is shown as the settings write it, every ${NAME} kept
+	address := cmp.Or(strings.TrimSpace(cast.ToString(cfg.Written(modelsconfig.DevURL))), strings.TrimSpace(cfg.GetString(modelsconfig.DevURL)))
+	if err := c.models.RefreshDev(cfg); err != nil {
+		return []doctor.Finding{{Status: doctor.Warn, Text: "The models.dev registry at " + address + " is unreachable, so models that their " +
+			"provider's list does not describe use the default window and have no price", Detail: doctor.Said(err), Key: "unreachable",
+			Fix: "Check that this computer can reach " + address + ", through the profile's proxy if it is set, or correct Details address " +
+				"in Model list in /settings."}}, nil
 	}
-	if answered == len(sources) {
-		out = append(out, doctor.Finding{Status: doctor.Good, Text: "Every list of models the profile reads answers"})
-	}
-	return out, nil
+	return []doctor.Finding{{Status: doctor.Good, Text: "The models.dev registry answers"}}, nil
 }

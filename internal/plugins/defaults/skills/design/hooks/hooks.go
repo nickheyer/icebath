@@ -91,7 +91,7 @@ func bounded(ctx context.Context, cfg *config.Config) (context.Context, context.
 }
 
 // Files a call that went well wrote and that are still there, as its tool says of itself and its result says it landed, made whole against
-// the folder the session works in. And the name Claude's hooks give such a tool, Write for one that writes whole files and Edit for one
+// the folder the session works in. And the name Claude Code's hooks give such a tool, Write for one that writes whole files and Edit for one
 // that changes them
 func (p *points) landed(cfg *config.Config, o hooks.Outcome, cwd string) ([]string, string) {
 	if o.Status != "" && o.Status != "ok" {
@@ -164,7 +164,7 @@ func (p *points) written(ctx context.Context, cfg *config.Config, o hooks.Outcom
 	return &hooks.Result{Replace: &result}
 }
 
-// What Claude's hook of an edit is told of the write of one file
+// What Claude Code's hook of an edit is told of the write of one file
 func editEvent(o hooks.Outcome, cwd, tool, path string) *jsonx.Object {
 	event := jsonx.NewObject("hook_event_name", "PostToolUse", "cwd", cwd, "tool_name", tool, "tool_input", jsonx.NewObject("file_path", path))
 	if o.Session != "" {
@@ -294,7 +294,7 @@ func workdir(cwd, path string) string {
 }
 
 // Runs a hook program in the folder with the event as JSON on its input, the answer it prints as an object of JSON. nil when it prints
-// nothing. Its exit code is its own to give, as Claude's hooks take it
+// nothing. Its exit code is its own to give, as Claude Code's hooks take it
 func run(ctx context.Context, cmd *exec.Cmd, dir string, event *jsonx.Object) (*jsonx.Object, error) {
 	data, err := jsonx.Encode(event)
 	if err != nil {
@@ -326,7 +326,7 @@ func run(ctx context.Context, cmd *exec.Cmd, dir string, event *jsonx.Object) (*
 	return answer, nil
 }
 
-// The additionalContext of the answer of a Claude hook, empty when it has none
+// The additionalContext of the answer of a Claude Code hook, empty when it has none
 func extra(answer *jsonx.Object) string {
 	if answer == nil {
 		return ""

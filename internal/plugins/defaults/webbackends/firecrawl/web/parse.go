@@ -22,13 +22,13 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/httpx"
 )
 
-// Longest Firecrawl Parse may take to read a file
+// parseTimeout is the time limit for Firecrawl Parse to read a file.
 const parseTimeout = 300 * time.Second
 
-// Characters a file name in a form part header cannot hold
+// unquotable replaces the characters that a form part header's file name can't contain.
 var unquotable = strings.NewReplacer(`"`, "_", "\r", "_", "\n", "_")
 
-// Markdown Firecrawl Parse reads from a whole PDF, scanned pages included, ending in a newline
+// parse returns the Markdown that Firecrawl Parse reads from a complete PDF, scanned pages included, ending in a newline.
 func parse(ctx context.Context, cfg *config.Config, data []byte, filename string) (string, error) {
 	body, contentType, err := form(data, filename)
 	if err != nil {
@@ -60,7 +60,7 @@ func parse(ctx context.Context, cfg *config.Config, data []byte, filename string
 			Markdown any `json:"markdown"`
 		} `json:"data"`
 	}
-	// A reply that is no JSON object, or no valid UTF-8, says nothing beyond its status
+	// A reply that is not a JSON object, or not valid UTF-8, does not add anything to its status
 	if utf8.Valid(raw) {
 		_ = json.Unmarshal(bytes.TrimPrefix(raw, []byte("\uFEFF")), &reply)
 	}

@@ -330,7 +330,7 @@ func (s *screen) bundleView(name string) *cards.List {
 			}
 			return []string{bundleAbout[parts[i].field]}
 		},
-		Empty: func() string { return "There is no bundle " + *at + " now." },
+		Empty: func() string { return "Bundle not found: " + *at },
 		Hints: func(_ *cards.List, i int) []wm.Hint {
 			if i < 0 || i >= len(parts) {
 				return nil

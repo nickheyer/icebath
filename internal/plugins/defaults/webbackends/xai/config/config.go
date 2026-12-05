@@ -9,6 +9,3 @@ const (
 	AllowedDomains  = Key + ".allowed_domains"
 	ExcludedDomains = Key + ".excluded_domains"
 )
-
-// Model of a search when web.xai.model is blank
-const DefaultModel = "grok-build-0.1"

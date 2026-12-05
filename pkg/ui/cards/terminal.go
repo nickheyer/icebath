@@ -967,11 +967,11 @@ func (t *Terminal) act(id string) tea.Cmd {
 		t.locked, t.led = !t.locked, false
 		if t.locked {
 			if key := t.env.key("terminal.lock"); key != "" {
-				return wm.Notify(lang.T("Every key now goes to the shell. %s gives them back.", key), wm.Info)
+				return wm.Notify(lang.T("All keys now go to the shell. Press %s to restore window shortcuts.", key), wm.Info)
 			}
-			return wm.Notify(lang.T("Every key now goes to the shell."), wm.Info)
+			return wm.Notify(lang.T("All keys now go to the shell."), wm.Info)
 		}
-		return wm.Notify(lang.T("Window keys work again."), wm.Info)
+		return wm.Notify(lang.T("Window shortcuts restored."), wm.Info)
 	case "terminal.clear":
 		if t.sess != nil {
 			t.sess.Emu.ClearScrollback()
@@ -1035,7 +1035,7 @@ func (t *Terminal) jumpPrompt(d int) tea.Cmd {
 	}
 	row, ok := t.sess.Emu.Prompt(t.top(), d)
 	if !ok {
-		return wm.Notify(lang.T("No more prompts. Moving between prompts needs shell integration."), wm.Info)
+		return wm.Notify(lang.T("No more shell prompts found. Prompt navigation requires shell integration."), wm.Info)
 	}
 	t.show(row)
 	return nil

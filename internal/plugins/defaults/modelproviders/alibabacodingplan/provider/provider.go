@@ -16,6 +16,7 @@ func (specs) Specs() []provider.Spec {
 		Name:               alibabacodingplanconfig.IntlName,
 		Shape:              shape,
 		DisplayName:        alibabacodingplanconfig.IntlTitle,
+		ModelsDevID:        alibabacodingplanconfig.IntlName,
 		Description:        "Coding Plan models, with your plan's key",
 		SignupURL:          "https://help.aliyun.com/zh/model-studio/",
 		BaseURL:            alibabacodingplanconfig.IntlBaseURL,
@@ -25,13 +26,12 @@ func (specs) Specs() []provider.Spec {
 		Auth:               provider.AuthAPIKey,
 		KeyEnv:             []string{alibabacodingplanconfig.CodingPlanAPIKeyEnv, alibabacodingplanconfig.DashScopeAPIKeyEnv},
 		Aliases:            []string{"alibaba_coding", "alibaba-coding", "dashscope-coding", "alibaba_coding_plan"},
-		DefaultModel:       alibabacodingplanconfig.IntlDefaultModel,
 		VisionToolMessages: true,
-		StaticModels:       []string{"qwen3.7-plus", "qwen3.6-plus", "qwen3.5-plus", "qwen3-max-2026-01-23", "qwen3-coder-plus", "qwen3-coder-next", "kimi-k2.5", "glm-5", "glm-4.7", "MiniMax-M2.5"},
 	}, {
 		Name:               alibabacodingplanconfig.CNName,
 		Shape:              shape,
 		DisplayName:        alibabacodingplanconfig.CNTitle,
+		ModelsDevID:        alibabacodingplanconfig.CNName,
 		Description:        "Coding Plan models, with your plan's key",
 		SignupURL:          "https://help.aliyun.com/zh/model-studio/",
 		BaseURL:            alibabacodingplanconfig.CNBaseURL,
@@ -41,8 +41,6 @@ func (specs) Specs() []provider.Spec {
 		Auth:               provider.AuthAPIKey,
 		KeyEnv:             []string{alibabacodingplanconfig.CodingPlanCNAPIKeyEnv, alibabacodingplanconfig.CodingPlanAPIKeyEnv, alibabacodingplanconfig.DashScopeAPIKeyEnv},
 		Aliases:            []string{"alibaba-coding-cn", "dashscope-coding-cn"},
-		DefaultModel:       alibabacodingplanconfig.CNDefaultModel,
 		VisionToolMessages: true,
-		StaticModels:       []string{"qwen3.7-plus", "qwen3.6-plus", "qwen3.5-plus", "qwen3-max-2026-01-23", "qwen3-coder-plus", "qwen3-coder-next", "kimi-k2.5", "glm-5", "glm-4.7", "MiniMax-M2.5"},
 	}}
 }

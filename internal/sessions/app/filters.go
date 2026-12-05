@@ -24,7 +24,7 @@ const rangeTakes = "10-200, 10+, -200 or 10"
 // A filter without one takes every ending.
 var endings = []cards.Choice{
 	{Value: sessions.EndNewSession, Label: "New", Meaning: "Left for a new session"},
-	{Value: sessions.EndCompression, Label: "Summarized", Meaning: "Went on in a session that holds their summary"},
+	{Value: sessions.EndCompression, Label: "Summarized", Meaning: "Continued in a new session with a summary of this one"},
 	{Value: sessions.EndReset, Label: "Reset", Meaning: "Reset in a chat app"},
 	{Value: sessions.EndSwitch, Label: "Switched", Meaning: "Left for another session in a chat app"},
 	{Value: sessions.EndIdle, Label: "Idle", Meaning: "Sat idle too long in a chat app"},
@@ -38,25 +38,25 @@ var endings = []cards.Choice{
 // more row, as Delete, Archive and Export ask them
 func conditions(idle string) []cards.Field {
 	return []cards.Field{
-		{ID: "idle", Label: "Idle", Value: idle, Help: "Only sessions last used longer ago than this."},
-		{ID: "title", Label: "Title", Help: "Only sessions whose title holds these words."},
-		{ID: "source", Label: "From", Help: "Only sessions from this place."},
-		{ID: "folder", Label: "Folder", Path: cards.PathFolder, Help: "Only sessions that worked in this folder or one inside it."},
+		{ID: "idle", Label: "Idle", Value: idle, Help: "Sessions last active before this date or idle for longer than this duration."},
+		{ID: "title", Label: "Title", Help: "Look for this text in the session title."},
+		{ID: "source", Label: "From", Help: "Filter by session source."},
+		{ID: "folder", Label: "Folder", Path: cards.PathFolder, Help: "Include sessions from this folder and its subfolders."},
 		{ID: "recent", Label: "Recent", More: true, Help: "Only sessions used within this time, or since this date."},
 		{ID: "after", Label: "After", More: true, Help: "Only sessions started within this time, or since this date."},
 		{ID: "before", Label: "Before", More: true, Help: "Only sessions started longer ago than this, or before this date."},
-		{ID: "model", Label: "Model", More: true, Help: "Only sessions whose model name holds these words."},
+		{ID: "model", Label: "Model", More: true, Help: "Look for this text in the model name."},
 		{ID: "provider", Label: "Provider", More: true, Help: "Only sessions billed through this provider."},
-		{ID: "branch", Label: "Branch", More: true, Help: "Only sessions whose git branch holds these words."},
+		{ID: "branch", Label: "Branch", More: true, Help: "Look for this text in the Git branch name."},
 		{ID: "ended", Label: "Ended", Kind: cards.FieldChoice, Choices: endings, Unset: true, More: true,
 			Help: "Only sessions that ended this way."},
 		{ID: "user", Label: "User", More: true, Help: "Only sessions for this user id on a chat platform."},
 		{ID: "chat", Label: "Chat", More: true, Help: "Only sessions for this chat or channel id on a chat platform."},
 		{ID: "kind", Label: "Kind", More: true, Help: "Only sessions with this chat kind."},
-		{ID: "messages", Label: "Messages", More: true, Check: whole, Help: "Only sessions with this many messages, or a range of them."},
-		{ID: "tokens", Label: "Tokens", More: true, Check: whole, Help: "Only sessions with this many tokens in and out, or a range of them."},
-		{ID: "calls", Label: "Calls", More: true, Check: whole, Help: "Only sessions with this many tool calls, or a range of them."},
-		{ID: "cost", Label: "Cost", More: true, Check: spent, Unit: "US dollars", Help: "Only sessions that cost this much, or a range of it."},
+		{ID: "messages", Label: "Messages", More: true, Check: whole, Help: "Enter a message count or range, such as 10-200."},
+		{ID: "tokens", Label: "Tokens", More: true, Check: whole, Help: "Enter a count or range for input and output tokens combined."},
+		{ID: "calls", Label: "Calls", More: true, Check: whole, Help: "Enter a tool call count or range, such as 10+ for at least 10 calls."},
+		{ID: "cost", Label: "Cost", More: true, Check: spent, Unit: "US dollars", Help: "Enter an amount or range, such as 0.50-2."},
 	}
 }
 
@@ -84,13 +84,11 @@ func (s *storage) filtered(values map[string]string) (*sessionsv1.Filter, bool, 
 	}
 	if after, before := filter.StartedAfter.AsTime(), filter.StartedBefore.AsTime(); filter.StartedAfter != nil && filter.StartedBefore != nil &&
 		!after.Before(before) {
-		return nil, false, errors.New("No session can match, because one started since " + render.When(after) + " can't have started before " +
-			render.When(before) + ".")
+		return nil, false, errors.New("After (" + render.When(after) + ") must be earlier than Before (" + render.When(before) + ").")
 	}
 	if since, before := filter.ActiveAfter.AsTime(), filter.ActiveBefore.AsTime(); filter.ActiveAfter != nil && filter.ActiveBefore != nil &&
 		!since.Before(before) {
-		return nil, false, errors.New("No session can match, because one used since " + render.When(since) + " can't be last used before " +
-			render.When(before) + ".")
+		return nil, false, errors.New("Recent (" + render.When(since) + ") must be earlier than the Idle cutoff (" + render.When(before) + ").")
 	}
 	for _, counted := range []struct {
 		id        string

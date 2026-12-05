@@ -135,7 +135,7 @@ func (w *worktree) run(argument string) tea.Cmd {
 	return w.load(open, func() tea.Cmd {
 		switch {
 		case !known:
-			return w.hub.Fail("There is no /worktree " + sub + ". It takes new and a name, list, or prune and --dry-run.")
+			return w.hub.Fail("Unknown /worktree command: " + sub + ". Use /worktree new <name>, /worktree list, or /worktree prune --dry-run.")
 		case !w.repo:
 			// The list says the folder is in no repository
 			return nil
@@ -508,7 +508,7 @@ func (w *worktree) create(name string) tea.Cmd {
 			return func() tea.Cmd { return w.hub.Fail("Could not make the worktree. " + strs.Full(tui.Reason(err))) }
 		}
 		if created.GetRepo() == "" {
-			return func() tea.Cmd { return w.hub.Fail("A worktree can only be made inside a git repository.") }
+			return func() tea.Cmd { return w.hub.Fail("Open a Git repository before creating a worktree.") }
 		}
 		lines := created.GetLines()
 		tree := created.GetTree()

@@ -7,34 +7,38 @@ import (
 	"math"
 	"math/big"
 	"net/url"
-	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/provider"
-	providerconfig "github.com/nickheyer/icebath/v2/internal/provider/config"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Note of a cost a subscription covers
+// IncludedNote is the note of a cost a subscription covers.
 const IncludedNote = "subscription-included, no provider invoice for usage"
 
-// Where a price came from
+// The sources a price comes from.
 const (
-	FromPriceList = "official_docs_snapshot"
-	FromProvider  = "provider_models_api"
-	FromNowhere   = "none"
+	// FromProvider is a price the provider's own listing states.
+	FromProvider = "provider_models_api"
+	// FromEndpoint is a price the models listing at an address no plugin lists for states. A guard does not trust it.
+	FromEndpoint = "endpoint_models_api"
+	// FromDev is a price the models.dev registry states.
+	FromDev = "models.dev"
+	// FromNowhere is the source of a price no source states.
+	FromNowhere = "none"
 )
 
-// What a request cost, or why that is not known
+// Cost is what a request cost, or the reason that is not known.
 type Cost struct {
-	// USD, nil when not known
+	// USD is nil when the cost is not known.
 	USD *big.Rat
-	// USD of each part the price prices: input, output, cache_read, cache_write and request. nil when not known
+	// Parts has the USD of each part the price prices: input, output, cache_read, cache_write and request. It is nil when not known.
 	Parts map[string]*big.Rat
-	// estimated, included or unknown
+	// Status is estimated, included or unknown.
 	Status  string
 	Source  string
 	Label   string
@@ -43,7 +47,7 @@ type Cost struct {
 	Notes   []string
 }
 
-// USD of the cost, 0 when not known
+// Amount returns the cost in USD. It is 0 when the cost is not known.
 func (c Cost) Amount() float64 {
 	if c.USD == nil {
 		return 0
@@ -52,175 +56,91 @@ func (c Cost) Amount() float64 {
 	return f
 }
 
-// Price of a route's model with where it came from
+// pricing is the price of a route's model with its source, and the speed and service tiers the sources state for the model.
 type pricing struct {
 	price   provider.Price
 	source  string
 	version string
 	fetched time.Time
 	notes   []string
+	modes   map[string]provider.Mode
 }
 
-// Kind whose price list a route bills by: its own when it publishes one, otherwise the one claiming its address
-func (m *Models) priceSpec(route provider.Route) provider.Spec {
-	spec := m.Spec(route)
-	if len(spec.Prices) > 0 || spec.ListPrices != "" {
-		return spec
-	}
-	if claimed, ok := m.providers.Spec(m.Kind(route.BaseURL)); ok && route.BaseURL != "" {
-		return claimed
-	}
-	return spec
-}
+// unpublished is the note for a cost when no source publishes the price.
+const unpublished = "This model's price is not published by its provider or by models.dev."
 
-// Spellings of a model a price list may use: as it is, and without a vendor or region before it, with dashed versions and without a
-// revision or date after it
-func priceKeys(model string) []string {
-	lower := strings.ToLower(strings.TrimSpace(model))
-	keys := []string{lower}
-	bare := lower
-	for _, prefix := range []string{"anthropic/", "global.", "us.", "eu.", "apac.", "ap.", "au.", "jp.", "ca.", "sa.", "me.", "af."} {
-		if strings.HasPrefix(bare, prefix) {
-			bare = bare[len(prefix):]
-			break
-		}
-	}
-	bare = dotted.ReplaceAllString(bare, "$1-$2")
-	for _, trailer := range revisions {
-		bare = trailer.ReplaceAllString(bare, "")
-	}
-	if bare != lower {
-		keys = append(keys, bare)
-	}
-	return keys
-}
-
-var (
-	dotted    = regexp.MustCompile(`(\d+)\.(\d+)`)
-	revisions = []*regexp.Regexp{regexp.MustCompile(`:\d+$`), regexp.MustCompile(`-v\d+$`), regexp.MustCompile(`-\d{8}$`)}
-)
-
-func lookupPrice(prices map[string]provider.Price, model string) (provider.Price, bool) {
-	for _, key := range priceKeys(model) {
-		if price, ok := prices[key]; ok {
-			return price, true
-		}
-	}
-	return provider.Price{}, false
-}
-
-// Name of the model after its vendor's
-func bare(model string) string {
-	return model[strings.LastIndex(model, "/")+1:]
-}
-
-// Price of the route's model: none for a subscription, an aggregator's own catalog, the published price list of the kind billing it, the
-// prices its endpoint lists, otherwise the list prices models.dev keeps for a first party API
-func (m *Models) pricing(ctx context.Context, cfg *config.Config, route provider.Route) (pricing, bool) {
+// pricing returns the route model's price: an empty price for a subscription, the price the provider's listing states, otherwise the
+// models.dev registry's price. network reads the listing when none is cached. ok is false when no source states a price, and the
+// pricing still has the tiers the sources state.
+func (m *Models) pricing(ctx context.Context, cfg *config.Config, route provider.Route, network bool) (pricing, bool) {
 	spec := m.Spec(route)
 	if spec.Included {
 		return pricing{source: FromNowhere, version: "included-route"}, true
 	}
-	if spec.Aggregator {
-		if prices, ok := m.Registry.prices(ctx, m.env(cfg, route, false)); ok {
-			if price, ok := prices[route.Model]; ok {
-				return pricing{price: price, source: FromProvider, version: route.Spec + "-models-api", fetched: time.Now(),
-					notes: []string{spec.Label() + " cost is estimated from the models API until reconciled."}}, true
-			}
+	if strings.TrimSpace(route.Model) == "" {
+		return pricing{}, false
+	}
+	var rows []provider.Facts
+	endpoint := false
+	if network {
+		read := m.listing(ctx, cfg, route, false)
+		rows, endpoint = read.rows, read.endpoint
+	} else {
+		rows, _ = m.kept(cfg, route)
+		s := m.of(cfg)
+		endpoint = s.keptListings(s.file(listingCache))[listingKey(route)].Endpoint
+	}
+	var row *provider.Facts
+	if found, ok := Find(rows, route.Model); ok {
+		row = &found
+	}
+	facts := m.merged(ctx, cfg, route, row, false)
+	found := pricing{modes: facts.Modes}
+	if row != nil && row.Price != nil {
+		found.price, found.source, found.version, found.fetched = *row.Price, FromProvider, route.Spec+"-models-api", time.Now()
+		if endpoint {
+			found.source, found.version = FromEndpoint, "openai-compatible-models-api"
+		}
+		if spec.Aggregator && !endpoint {
+			found.notes = []string{spec.Label() + " cost is estimated from the models API until reconciled."}
+		}
+		return found, true
+	}
+	if !listPriced(route, spec) {
+		return found, false
+	}
+	for _, id := range []string{route.Model, facts.Canonical} {
+		if registered, ok := m.devFacts(cfg, route, id); ok && id != "" && registered.Price != nil {
+			found.price, found.source, found.version, found.fetched = *registered.Price, FromDev, FromDev, time.Now()
+			return found, true
 		}
 	}
-	billing := m.priceSpec(route)
-	if price, ok := lookupPrice(billing.Prices, bare(route.Model)); ok {
-		price, ok = m.billed(cfg, route, billing, price)
-		return pricing{price: price, source: FromPriceList, version: price.Version}, ok
-	}
-	if route.BaseURL != "" {
-		if r, ok := m.Endpoint(ctx, cfg, route.BaseURL, route.APIKey, route.Address)[route.Model]; ok {
-			if price, ok := r.Price(); ok {
-				return pricing{price: price, source: FromProvider, version: "openai-compatible-models-api", fetched: time.Now()}, true
-			}
-		}
-	}
-	if domain := billing.ListPrices; domain != "" && route.Model != "" {
-		if route.BaseURL != "" {
-			parsed, err := url.Parse(route.BaseURL)
-			host := ""
-			if err == nil {
-				host = strings.ToLower(parsed.Hostname())
-			}
-			if err != nil || parsed.Scheme != "https" || parsed.Port() != "" && parsed.Port() != "443" || host != domain && !strings.HasSuffix(host, "."+domain) {
-				return pricing{}, false
-			}
-		}
-		lookup := route
-		lookup.Spec, lookup.Model = billing.Name, bare(route.Model)
-		if info, ok := m.Info(cfg, lookup); ok && info.Priced() {
-			return pricing{price: devPrice(info), source: FromProvider, version: "models.dev", fetched: time.Now()}, true
-		}
-	}
-	return pricing{}, false
+	return found, false
 }
 
-// Price of a model as models.dev lists it
-func devPrice(info Info) provider.Price {
-	text := func(v float64) string { return strconv.FormatFloat(v, 'f', -1, 64) }
-	price := provider.Price{Input: text(info.CostInput), Output: text(info.CostOutput), URL: "https://models.dev", Version: "models.dev"}
-	if info.CostCacheRead != nil {
-		price.CacheRead = text(*info.CostCacheRead)
+// listPriced reports whether the models.dev registry's prices apply to the route: always, unless the route's kind bills at list prices
+// only on its own domain and the route's address is not on that domain over https.
+func listPriced(route provider.Route, spec provider.Spec) bool {
+	domain := strings.ToLower(strings.TrimSpace(spec.ListPrices))
+	if domain == "" || route.BaseURL == "" {
+		return true
 	}
-	if info.CostCacheWrite != nil {
-		price.CacheWrite = text(*info.CostCacheWrite)
+	parsed, err := url.Parse(route.BaseURL)
+	if err != nil || parsed.Scheme != "https" || parsed.Port() != "" && parsed.Port() != "443" {
+		return false
 	}
-	return price
+	host := strings.ToLower(parsed.Hostname())
+	return host == domain || strings.HasSuffix(host, "."+domain)
 }
 
-// Prices of the models of the route's provider in the models.dev registry as held, by id
-func (m *Models) DevPrices(cfg *config.Config, route provider.Route) map[string]provider.Price {
-	out := map[string]provider.Price{}
-	for id, raw := range m.devModels(cfg, route, false) {
-		entry, _ := raw.(map[string]any)
-		cost, ok := entry["cost"].(map[string]any)
-		if !ok || cost["input"] == nil && cost["output"] == nil {
-			continue
-		}
-		info := Info{CostInput: floatOf(cost["input"]), CostOutput: floatOf(cost["output"])}
-		if config.Truthy(cost["cache_read"]) {
-			info.CostCacheRead = new(floatOf(cost["cache_read"]))
-		}
-		out[id] = devPrice(info)
+// ShownPrice returns the route model's price for showing beside it, at this moment, the same price Cost bills at the standard tier.
+// Nothing is fetched. ok is false when no source states a price.
+func (m *Models) ShownPrice(cfg *config.Config, route provider.Route) (provider.Price, bool) {
+	if m.Spec(route).Included {
+		return provider.Price{}, false
 	}
-	return out
-}
-
-func floatOf(v any) float64 {
-	f, _ := v.(float64)
-	return f
-}
-
-// Prices of every model of the route's provider for showing beside them, as its own catalog publishes them. Empty when it publishes none
-func (m *Models) Prices(ctx context.Context, cfg *config.Config, route provider.Route, refresh bool) map[string]provider.Price {
-	prices, _ := m.Registry.prices(ctx, m.env(cfg, route, refresh))
-	return prices
-}
-
-// Price of one model for showing beside it: the provider's own catalog, otherwise its kind's price list or the list prices models.dev
-// keeps; nothing is fetched
-func (m *Models) ShownPrice(cfg *config.Config, route provider.Route, catalog map[string]provider.Price) (provider.Price, bool) {
-	if price, ok := catalog[route.Model]; ok {
-		return price, true
-	}
-	billing := m.priceSpec(route)
-	if price, ok := lookupPrice(billing.Prices, bare(route.Model)); ok {
-		return m.billed(cfg, route, billing, price.At(time.Now()))
-	}
-	if billing.ListPrices != "" {
-		lookup := route
-		lookup.Spec, lookup.Model = billing.Name, bare(route.Model)
-		if info, ok := m.Info(cfg, lookup); ok && info.Priced() {
-			return devPrice(info), true
-		}
-	}
-	return provider.Price{}, false
+	found, ok := m.pricing(context.Background(), cfg, route, false)
+	return found.price.At(time.Now()), ok
 }
 
 // The price at a share of it, as a vendor prices a tier: every rate scaled, those above its threshold too. false for a share or a rate
@@ -259,75 +179,63 @@ func unknownCost(source string, notes ...string) Cost {
 	return Cost{Status: "unknown", Source: source, Notes: notes}
 }
 
-// The price at the share of it the provider of the route bills at, as the settings of the provider say for a kind whose prices depend on
-// them. false for a share that reads as no number
-func (m *Models) billed(cfg *config.Config, route provider.Route, billing provider.Spec, price provider.Price) (provider.Price, bool) {
-	if billing.Billed == nil {
-		return price, true
-	}
-	share := billing.Billed(cfg.View(providerconfig.Key).View(route.Provider), route.Model)
-	if share == "" {
-		return price, true
-	}
-	return scaledPrice(price.At(time.Now()), share)
-}
+// standardTiers are the names an answer gives the standard service tier.
+var standardTiers = []string{"", "default", "standard", "auto", "on_demand"}
 
-// tierPricing returns the price for a request that the tier served on the route, given the standard price found: the tier's price table
-// when the kind has a table for the tier, the standard price scaled by the tier's share when the kind prices the tier as a share,
-// otherwise the standard price, each at the provider's billing share. It returns false when the price is not known, with the reason when
-// the kind has a table for the tier but not for the model.
-func (m *Models) tierPricing(cfg *config.Config, route provider.Route, tier string, found pricing, ok bool) (pricing, bool, string) {
-	billing := m.priceSpec(route)
-	if tiers, has := billing.TierPrices[tier]; tier != "" && has {
-		price, known := lookupPrice(tiers, bare(route.Model))
-		if known {
-			price, known = m.billed(cfg, route, billing, price)
-		}
-		if !known {
-			word := tier
-			if word == "fast" {
-				word = "fast-mode"
-			}
-			return pricing{}, false, word + " pricing unavailable for model"
-		}
-		return pricing{price: price, source: FromPriceList, version: price.Version}, true, ""
+// tierPricing returns the price of a request that the tier served on the route, given the standard price found: the tier's own price when
+// a source states one, otherwise the standard price scaled by the share the route's kind states for the tier. It returns false when the
+// price is not known, with the reason when the tier's price is not published.
+func (m *Models) tierPricing(route provider.Route, tier string, found pricing, ok bool) (pricing, bool, string) {
+	tier = strings.ToLower(strings.TrimSpace(tier))
+	if slices.Contains(standardTiers, tier) {
+		return found, ok, ""
 	}
-	if share, has := billing.TierShares[tier]; tier != "" && has && ok {
+	if mode, has := found.modes[tier]; has && mode.Price != nil {
+		found.price, found.version = *mode.Price, cmp.Or(mode.Price.Version, found.version)
+		if found.source == "" || found.source == FromNowhere {
+			found.source = FromDev
+		}
+		return found, true, ""
+	}
+	if share, has := m.Spec(route).TierShares[tier]; has && ok {
 		scaled, known := scaledPrice(found.price.At(time.Now()), share)
 		if !known {
-			return pricing{}, false, tier + " pricing unavailable for model"
+			return pricing{}, false, tier + " tier pricing is not published for this model"
 		}
 		found.price = scaled
+		return found, true, ""
 	}
-	return found, ok, ""
+	if !ok {
+		return found, false, ""
+	}
+	return pricing{}, false, tier + " tier pricing is not published for this model"
 }
 
-// Price a request the tier served on the route bills at, as Cost prices it, at the moment, for showing beside the tier: nothing is fetched,
-// so a price only the provider's own listing gives is not known here. The empty tier, and default or standard as an answer names the usual
-// one, is the standard price
+// TierPrice returns the price Cost bills for a request that the tier served on the route, at this moment, for showing beside the tier.
+// Nothing is fetched. The empty tier, and the standard tier's names (default, standard, auto, on_demand), give the standard price.
 func (m *Models) TierPrice(cfg *config.Config, route provider.Route, tier string) (provider.Price, bool) {
 	if m.Spec(route).Included {
 		return provider.Price{}, false
 	}
-	standard, ok := m.ShownPrice(cfg, route, nil)
-	found, ok, _ := m.tierPricing(cfg, route, tier, pricing{price: standard}, ok)
+	standard, ok := m.pricing(context.Background(), cfg, route, false)
+	found, ok, _ := m.tierPricing(route, tier, standard, ok)
 	return found.price.At(time.Now()), ok
 }
 
-// What one request on the route cost: its tokens at the model's prices, those of the tier that served it when it has its own, those past
-// the price's threshold at the higher ones, a part the higher ones leave out not known
+// Cost returns the cost of one request on the route: its tokens at the model's prices, at the serving tier's prices when the tier has its
+// own, and at the higher prices past the price's threshold. A part without a stated price makes the cost unknown.
 func (m *Models) Cost(ctx context.Context, cfg *config.Config, route provider.Route, usage provider.Usage) Cost {
 	spec := m.Spec(route)
 	if spec.Included {
 		return Cost{USD: new(big.Rat), Status: "included", Source: FromNowhere, Label: "included", Version: "included-route", Notes: []string{IncludedNote}}
 	}
-	standard, ok := m.pricing(ctx, cfg, route)
-	found, ok, why := m.tierPricing(cfg, route, usage.Tier, standard, ok)
+	standard, ok := m.pricing(ctx, cfg, route, true)
+	found, ok, why := m.tierPricing(route, usage.Tier, standard, ok)
 	if why != "" {
-		return unknownCost(FromPriceList, why)
+		return unknownCost(cmp.Or(found.source, standard.source, FromNowhere), why)
 	}
 	if !ok {
-		return unknownCost(FromNowhere)
+		return unknownCost(FromNowhere, unpublished)
 	}
 	price := found.price.At(time.Now())
 	above := price.Above != nil && price.Threshold > 0 && usage.Prompt() > int64(price.Threshold)
@@ -369,13 +277,8 @@ func (m *Models) Cost(ctx context.Context, cfg *config.Config, route provider.Ro
 		amount.Add(amount, request)
 		parts["request"] = request
 	}
-	cost := Cost{USD: amount, Parts: parts, Status: "estimated", Source: found.source, Label: CostLabel(amount),
+	return Cost{USD: amount, Parts: parts, Status: "estimated", Source: found.source, Label: CostLabel(amount),
 		Version: cmp.Or(found.version, price.Version), Fetched: found.fetched, Notes: found.notes}
-	if found.source == FromNowhere && amount.Sign() == 0 {
-		cost.Status, cost.Label = "included", "included"
-		cost.Notes = append(cost.Notes, IncludedNote)
-	}
-	return cost
 }
 
 func aboveOf(price provider.Price, field func(*provider.Price) string) string {

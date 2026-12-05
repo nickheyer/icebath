@@ -29,7 +29,8 @@ try:
 except BaseException as exc:
     reply({"error": str(exc), "type": type(exc).__name__})
     sys.exit(0)
-reply({"ok": True})
+voices = getattr(model, "available_voices", None)
+reply({"ok": True, "voices": [str(v) for v in voices] if isinstance(voices, (list, tuple)) else None})
 for line in sys.stdin:
     req = json.loads(line)
     try:
@@ -44,13 +45,13 @@ for line in sys.stdin:
 func Register(registry *speech.Registry) {
 	k := &kitten{}
 	registry.Register(speech.Services{Speakers: []speech.Voice{{
-		Name: config.Name, Title: "KittenTTS", Label: "KittenTTS (local, ~25MB)", About: "A small voice model on this computer, no API key needed",
+		Name: config.Name, Title: "KittenTTS", Label: "KittenTTS (local)", About: "A small voice model on this computer, no API key needed",
 		Local:      true,
 		Ready:      func(job *speech.Job) bool { return job.Provisioned(config.Extra) },
 		Limit:      func(*speech.Job) int { return config.DefaultLimit },
 		Synthesize: k.synthesize,
 		Opus:       speech.TranscodedOpus,
-		Warm:       func(ctx context.Context, job *speech.Job) error { _, err := k.load(job); return err },
+		Warm:       func(ctx context.Context, job *speech.Job) error { _, _, err := k.load(ctx, job); return err },
 		Release: func(context.Context, *speech.Job) error {
 			if n := k.models.Clear(); n > 0 {
 				log.Info().Msg("[TTS] released " + strs.Count(n, "resident local model"))
@@ -59,6 +60,18 @@ func Register(registry *speech.Registry) {
 		},
 		Resident: true,
 		Setup:    speech.Setup{Extra: config.Extra, Badge: "free"},
+		Choices: []speech.Choices{
+			speech.Offered(config.Model, func(ctx context.Context, job *speech.Job) ([]speech.Row, error) {
+				return job.Rows(ctx, models(job.Config.Getenv), false)
+			}, nil),
+			speech.Offered(config.Voice, func(ctx context.Context, job *speech.Job) ([]speech.Row, error) {
+				name, err := model(ctx, job)
+				if err != nil {
+					return nil, err
+				}
+				return voices(ctx, job, name)
+			}, nil),
+		},
 	}}})
 }
 
@@ -66,11 +79,12 @@ type kitten struct {
 	models speech.Resident[*speech.Worker]
 }
 
-// Failure a worker answered, with the kind of Python error it was
+// answer is a worker's reply: a failure with its Python error type, or the voices that a loaded model states
 type answer struct {
-	OK    bool   `json:"ok"`
-	Error string `json:"error"`
-	Type  string `json:"type"`
+	OK     bool     `json:"ok"`
+	Error  string   `json:"error"`
+	Type   string   `json:"type"`
+	Voices []string `json:"voices"`
 }
 
 func (a answer) err() error {
@@ -80,20 +94,23 @@ func (a answer) err() error {
 	return speech.Raised(a.Type, a.Error)
 }
 
-// Worker holding the model of the settings, loaded on first use
-func (k *kitten) load(job *speech.Job) (*speech.Worker, error) {
+// load returns the worker that runs the settings' model, loaded on first use, and the model's name.
+func (k *kitten) load(ctx context.Context, job *speech.Job) (*speech.Worker, string, error) {
 	if !job.Provisioned(config.Extra) {
-		return nil, speech.Absent("KittenTTS is not installed. Install it in Settings › Voice › Text to speech › KittenTTS.")
+		return nil, "", speech.Absent("KittenTTS is not installed. Install it in Settings › Voice › Text to speech › KittenTTS.")
 	}
-	model := job.Text(config.Model, config.DefaultModel)
-	return k.models.Load(model, func() (*speech.Worker, error) {
-		log.Info().Msg("[KittenTTS] Loading model: " + model)
+	name, err := model(ctx, job)
+	if err != nil {
+		return nil, "", err
+	}
+	w, err := k.models.Load(name, func() (*speech.Worker, error) {
+		log.Info().Msg("[KittenTTS] Loading model: " + name)
 		w, err := job.Worker(config.Extra, "import os\n"+speech.ShortEspeak+script, nil)
 		if err != nil {
 			return nil, err
 		}
 		var verdict answer
-		if err := w.Ask(map[string]any{"model_name": model}, &verdict); err != nil {
+		if err := w.Ask(map[string]any{"model_name": name}, &verdict); err != nil {
 			w.Close()
 			return nil, err
 		}
@@ -101,21 +118,29 @@ func (k *kitten) load(job *speech.Job) (*speech.Worker, error) {
 			w.Close()
 			return nil, err
 		}
+		if len(verdict.Voices) > 0 {
+			job.Learn(config.Name, name, func(learned *speech.Row) { learned.Voices = verdict.Voices })
+		}
 		log.Info().Msg("[KittenTTS] Model loaded successfully")
 		return w, nil
 	})
+	return w, name, err
 }
 
-// Speech at 24 kHz as WAV, then the container the path asks for
+// synthesize writes speech at 24 kHz as WAV, then converts it to the path's container
 func (k *kitten) synthesize(ctx context.Context, job *speech.Job, request speech.Request) (string, error) {
-	w, err := k.load(job)
+	w, name, err := k.load(ctx, job)
+	if err != nil {
+		return "", err
+	}
+	spoken, err := voice(ctx, job, request, name)
 	if err != nil {
 		return "", err
 	}
 	speed, _ := job.Speed(request, config.Speed)
 	wav := speech.WAVPath(request.Path)
 	var reply answer
-	if err := w.Ask(map[string]any{"text": request.Text, "wav_path": wav, "voice": job.Text(config.Voice, config.DefaultVoice), "speed": speed,
+	if err := w.Ask(map[string]any{"text": request.Text, "wav_path": wav, "voice": spoken, "speed": speed,
 		"clean_text": job.Config.GetBool(config.CleanText)}, &reply); err != nil {
 		return "", err
 	}

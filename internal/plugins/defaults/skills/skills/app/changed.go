@@ -148,7 +148,7 @@ func (s *screen) removePristine(l *cards.List) tea.Cmd {
 		s.hub.Quiet()
 		names := found.GetRemoved()
 		if len(names) == 0 {
-			return s.hub.Done("No built-in skill you never edited is left to remove.")
+			return s.hub.Done("No unmodified built-in skills remain to remove.")
 		}
 		l.Confirm(cards.Question{Text: "Delete " + strs.Count(len(names), "built-in skill") + " you never edited? " + strs.And(names) + ".",
 			Verb: "Delete", Deletes: true}, func() tea.Cmd {

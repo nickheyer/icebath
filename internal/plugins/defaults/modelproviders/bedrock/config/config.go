@@ -1,24 +1,24 @@
 package config
 
 const (
-	Name         = "bedrock"
-	Title        = "AWS Bedrock"
-	BaseURL      = "https://bedrock-runtime.us-east-1.amazonaws.com"
-	DefaultModel = ""
+	Name    = "bedrock"
+	Title   = "AWS Bedrock"
+	BaseURL = "https://bedrock-runtime.us-east-1.amazonaws.com"
 )
 
 const (
 	APIKeyEnv  = "AWS_BEARER_TOKEN_BEDROCK"
 	BaseURLEnv = "BEDROCK_BASE_URL"
-	// Variable of the Anthropic Messages API's setting that sends Claude on Bedrock to an address of its own, over the runtime's
-	ClaudeBaseURLEnv = "ANTHROPIC_BEDROCK_BASE_URL"
+	// MessagesBaseURLEnv is the variable for the Anthropic Messages API's Bedrock URL setting. That setting sends the API's Bedrock requests
+	// to an address in place of the runtime host.
+	MessagesBaseURLEnv = "ANTHROPIC_BEDROCK_BASE_URL"
 )
 
-// Settings of a provider, below its name
+// Provider setting names, below the provider's name
 const (
 	// Region requests are signed for and sent to
 	Region = "region"
-	// Profile of the AWS shared config the provider signs in with
+	// AWS shared config profile for the provider's sign-in
 	Profile = "aws_profile"
 	// Whether every call goes to AWS's FIPS hosts and to its dual-stack hosts, each true or false, or empty for what AWS's own variables
 	// and the AWS profile say

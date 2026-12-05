@@ -227,7 +227,7 @@ func (fm Frontmatter) Description() string {
 }
 
 // Whether the skill is loaded only by a user's slash command and never offered to the model in the index, as disable-model-invocation
-// says in the skills Claude reads
+// says in the skills Claude Code reads
 func (fm Frontmatter) Manual() bool {
 	switch v := fm["disable-model-invocation"].(type) {
 	case bool:

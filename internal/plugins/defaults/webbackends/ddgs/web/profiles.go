@@ -80,10 +80,10 @@ const (
 	iOS
 )
 
-// How client hints name each system
+// platforms are the client hint values for each system.
 var platforms = [...]string{`"Windows"`, `"macOS"`, `"Linux"`, `"Android"`, `"iOS"`}
 
-// Headers of a browser picked at random, as primp's random impersonation sends them
+// impersonate returns a random browser's headers, the same way primp's random impersonation sends them.
 func impersonate() http.Header {
 	return profiles[rand.IntN(len(profiles))].header(system(rand.IntN(len(platforms))))
 }
@@ -161,7 +161,7 @@ func (p profile) userAgent(os system) string {
 		}
 		return desktop(os, "10_15_7", p.version)
 	case edge:
-		// Edge 147 names its full build, and another phone
+		// Edge 147 sends its full build and another phone
 		build, phone := p.version+".0.0.0", "Pixel 3 XL"
 		if p.version == "147" {
 			build, phone = "147.0.3912.51", "SM-G973F"
@@ -208,7 +208,7 @@ func (p profile) userAgent(os system) string {
 	return "Mozilla/5.0 (iPhone; CPU iPhone OS 18_2 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) FxiOS/" + version + " Mobile/15E148 Safari/605.1.15"
 }
 
-// User agent of a Chromium based browser on a desktop system
+// desktop returns a Chromium-based browser's user agent on a desktop system.
 func desktop(os system, mac, chromium string) string {
 	platform := "X11; Linux x86_64"
 	switch os {

@@ -34,8 +34,8 @@ func Register(registry *setup.Registry, agent *server.Agent, providers *provider
 func (s steps) Steps(*config.Config) []setup.Step {
 	return []setup.Step{
 		{Step: firstrun.Step{ID: "model", Title: "Model", Order: 20, Needed: true, Setting: agentconfig.Model,
-			About: "The model for new sessions, with its provider and your account. You can use a key found on " +
-				"this computer, another program's sign-in or a local model."},
+			About: "Choose a model and provider account for new sessions. Use an API key on this computer, " +
+				"an existing sign-in from another program, or a local model."},
 			Look: s.model, Prove: s.prove},
 		{Step: firstrun.Step{ID: "agent", Title: "Agent", Order: 40, Area: agentconfig.Key,
 			About: "Step limits, tool call display and other agent settings."},
@@ -48,7 +48,7 @@ func (s steps) Steps(*config.Config) []setup.Step {
 func (s steps) model(_ context.Context, cfg *config.Config) firstrun.Found {
 	instance, route, err := s.agent.NewChats(cfg)
 	if err == nil && route.Model != "" {
-		return firstrun.Found{Done: true, Said: "New sessions use " + route.Model + " of " + instance.Label() + "."}
+		return firstrun.Found{Done: true, Said: "New sessions use " + route.Model + " through " + instance.Label() + "."}
 	}
 	found := firstrun.Found{Offers: s.offers(cfg)}
 	switch {
@@ -98,14 +98,16 @@ func (s steps) prove(ctx context.Context, cfg *config.Config) (setup.Proof, erro
 		return setup.Proof{}, err
 	}
 	host := s.catalog.Host()
-	said := []string{fmt.Sprintf("%s of %s answered in %.1f s.", tried.Served, tried.Instance.Label(), tried.Took.Seconds())}
+	said := []string{fmt.Sprintf("%s (%s) replied in %.1f s.", tried.Served, tried.Instance.Label(), tried.Took.Seconds())}
 	if tried.Usage != nil {
 		if cost := host.Cost(ctx, cfg, tried.Route, *tried.Usage); cost.USD != nil {
-			said = append(said, "The try cost "+cost.Label+".")
+			said = append(said, "This request cost "+cost.Label+".")
 		}
 	}
-	if price, ok := host.ShownPrice(cfg, tried.Route, nil); ok && (price.Input != "" || price.Output != "") {
-		said = append(said, "The model costs $"+price.Input+" a million tokens read and $"+price.Output+" a million written.")
+	if price, ok := host.ShownPrice(cfg, tried.Route); ok && price.Input != "" && price.Output != "" {
+		said = append(said, "Price per million tokens: $"+price.Input+" for input and $"+price.Output+" for output.")
+	} else if !tried.Instance.Spec.Included {
+		said = append(said, "Neither the provider nor models.dev lists a price for this model.")
 	}
 	guarded := host.Guards(ctx, cfg, models.Pick{Route: tried.Route})
 	if len(guarded.Warnings) > 0 {

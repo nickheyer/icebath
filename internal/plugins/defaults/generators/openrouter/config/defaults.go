@@ -7,7 +7,12 @@ import (
 	generationconfig "github.com/nickheyer/icebath/v2/internal/generation/config"
 )
 
-func Register(cfg *config.Config) {
+// Register adds the OpenRouter settings. offers lists the values that OpenRouter's listing or refusals state for one request field, such
+// as aspect_ratio or quality, for the configured image model. That field's setting offers them.
+func Register(cfg *config.Config, offers func(values *config.Config, field string) []config.Option) {
+	offered := func(field string) func(values *config.Config) []config.Option {
+		return func(values *config.Config) []config.Option { return offers(values, field) }
+	}
 	cfg.Register(config.Sections{{
 		Key:    Key,
 		Parent: generationconfig.ImageKey,
@@ -15,18 +20,18 @@ func Register(cfg *config.Config) {
 		About:  "Image generation through OpenRouter",
 		Order:  40,
 		Settings: []config.Setting{
-			{Key: Model, Title: "Model", About: "OpenRouter image model.", Help: "You can also enter an OpenRouter model ID.",
-				Default: DefaultImageModel, Picks: generationconfig.ImageModelOf(Name)},
+			{Key: Model, Title: "Model", About: "OpenRouter image model.", Help: "Leave empty to use the first image model that OpenRouter lists.",
+				Default: "", Empty: true, Picks: generationconfig.ImageModelOf(Name)},
 			{Key: AspectRatio, Title: "Aspect ratio", About: "Requested image aspect ratio.", Help: "Leave empty to use the aspect ratio requested by the agent.",
-				Default: "", Empty: true},
+				Default: "", Empty: true, NamesOf: offered("aspect_ratio")},
 			{Key: Resolution, Title: "Resolution", About: "Requested image resolution.", Help: "Leave empty to use the model default.",
-				Default: "", Empty: true},
+				Default: "", Empty: true, NamesOf: offered("resolution")},
 			{Key: Quality, Title: "Quality", About: "Requested image quality.", Help: "Leave empty to use the model default.", Default: "",
-				Empty: true},
+				Empty: true, NamesOf: offered("quality")},
 			{Key: Background, Title: "Background", About: "Requested background type.", Help: "Leave empty to use the model default.", Default: "",
-				Empty: true},
+				Empty: true, NamesOf: offered("background")},
 			{Key: OutputFormat, Title: "Format", About: "Output image format.", Help: "Leave empty to use the model default.", Default: "",
-				Empty: true},
+				Empty: true, NamesOf: offered("output_format")},
 			{Key: Count, Title: "Count", About: "Images to generate per request.", Default: 1, Counts: "images", Least: config.Num(1)},
 			{Key: Surface, Title: "API endpoint", About: "API endpoint for image generation.", Help: "Leave empty to choose based on the model.",
 				Default: "", Empty: true,
@@ -50,8 +55,8 @@ func Register(cfg *config.Config) {
 		About:  "Video generation through OpenRouter",
 		Order:  30,
 		Settings: []config.Setting{
-			{Key: VideoModel, Title: "Model", About: "OpenRouter video model.", Help: "You can also enter an OpenRouter video model ID.",
-				Default: DefaultVideoModel, Picks: generationconfig.VideoModelOf(Name)},
+			{Key: VideoModel, Title: "Model", About: "OpenRouter video model.", Help: "Leave empty to use the first video model that OpenRouter lists.",
+				Default: "", Empty: true, Picks: generationconfig.VideoModelOf(Name)},
 		},
 	}})
 }

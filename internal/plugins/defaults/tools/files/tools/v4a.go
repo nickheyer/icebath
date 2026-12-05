@@ -33,7 +33,7 @@ type hunk struct {
 	lines []hunkLine
 }
 
-// One operation of a patch. To is set only for a move
+// operation is one patch operation. To is set only for a move.
 type operation struct {
 	kind  string
 	path  string
@@ -57,12 +57,12 @@ var (
 		{v4aMove, regexp.MustCompile(`^\*\*\*` + space + `*Move` + space + `+File:` + space + `*(.+?)` + space + `*->` + space + `*(.+)`)},
 	}
 	hintRe = regexp.MustCompile(`^@@` + space + `*(.+?)` + space + `*@@`)
-	// Headers of a whole patch: the prefix, the operation and the path. And the prefix, source and destination of a move
+	// singleHeader finds a patch header: the prefix, the operation and the path. moveHeader finds a move's prefix, source and destination
 	singleHeader = regexp.MustCompile(`(?m)^(\*\*\*` + space + `*(Update|Add|Delete)` + space + `+File:` + space + `*)(.+)$`)
 	moveHeader   = regexp.MustCompile(`(?m)^(\*\*\*` + space + `*Move` + space + `+File:` + space + `*)(.+?)` + space + `*->` + space + `*(.+)$`)
 )
 
-// Operations of a V4A patch, or the parse errors joined
+// parseV4A returns a V4A patch's operations, or its joined parse errors.
 func parseV4A(text string) ([]*operation, string) {
 	lines := strings.Split(text, "\n")
 	for i, line := range lines {
@@ -153,7 +153,8 @@ func parseV4A(text string) ([]*operation, string) {
 	return operations, ""
 }
 
-// Every path the headers name, those whose text the patch writes, and those it acts on as entries. The error result when one climbs out
+// headerPaths returns every header path, the paths with text the patch writes, and the paths it changes as entries. It returns the error
+// result when a path climbs out with '..'.
 func headerPaths(patch string) ([]string, []string, []string, string) {
 	type header struct {
 		raw    string
@@ -200,7 +201,7 @@ func rewriteHeaders(patch string, resolved, entries map[string]string) string {
 	return replaceGroups(moveHeader, patch, func(m []string) string { return m[1] + pick(m[2], true) + " -> " + pick(m[3], true) })
 }
 
-// Every match replaced by what the callback makes of its groups
+// replaceGroups replaces every match with the callback's text for its groups.
 func replaceGroups(re *regexp.Regexp, s string, with func([]string) string) string {
 	var b strings.Builder
 	last := 0
@@ -219,7 +220,7 @@ func replaceGroups(re *regexp.Regexp, s string, with func([]string) string) stri
 	return b.String()
 }
 
-// Occurrences of the pattern, overlapping ones counted
+// occurrences counts the pattern's occurrences, including overlapping ones.
 func occurrences(text, pattern string) int {
 	if pattern == "" {
 		return utf8.RuneCountInString(text) + 1
@@ -233,7 +234,7 @@ func occurrences(text, pattern string) int {
 	return n
 }
 
-// Lines a hunk looks for, its context and removed lines, and the lines it leaves, its context and added lines
+// split returns the hunk's search lines (context and removed lines) and its result lines (context and added lines).
 func (h *hunk) split() ([]string, []string) {
 	search, replace := []string{}, []string{}
 	for _, l := range h.lines {
@@ -247,7 +248,7 @@ func (h *hunk) split() ([]string, []string) {
 	return search, replace
 }
 
-// Occurrences of an addition only hunk's hint, and the error when there are several
+// ambiguous counts an addition-only hunk's hint occurrences, and returns the error when there are several.
 func ambiguous(content, hint, tail string) (int, string) {
 	n := occurrences(content, hint)
 	if n > 1 {
@@ -395,7 +396,7 @@ func (o *ops) validateV4A(operations []*operation) []string {
 	return errs
 }
 
-// Outcome of one applied operation: its diff or error, what the write said and the notes it left
+// applied is one applied operation's outcome: its diff or error, the write's report and its notes.
 type applied struct {
 	ok          bool
 	text        string
@@ -413,11 +414,14 @@ func bullets(errs []string) string {
 	return strings.Join(rows, "\n")
 }
 
+// parseFailure starts a V4A patch's parse error.
+const parseFailure = "Failed to parse patch: "
+
 // Parses then applies a V4A patch: every operation checked first, none applied when any would fail
 func (o *ops) patchV4A(text string) *patchResult {
 	operations, failed := parseV4A(text)
 	if failed != "" {
-		return &patchResult{Error: "Failed to parse patch: " + failed}
+		return &patchResult{Error: parseFailure + failed}
 	}
 	if errs := o.validateV4A(operations); len(errs) > 0 {
 		return &patchResult{Error: "Patch validation failed (no files were modified):\n" + bullets(errs)}
@@ -475,7 +479,7 @@ func (o *ops) patchV4A(text string) *patchResult {
 	return result
 }
 
-// Lints of a patch by file, in the order the files were written
+// orderedLints has a patch's lints by file, in the file write order.
 type orderedLints struct {
 	order []string
 	lints map[string]*lintResult
@@ -498,7 +502,7 @@ func (l orderedLints) MarshalJSON() ([]byte, error) {
 	return []byte(b.String()), nil
 }
 
-// Applied write: the error, or its diff with what the write said and the sha256 of the bytes it replaced
+// written returns an applied write: the error, or its diff with the write's report and the replaced bytes' sha256.
 func written(result *writeResult, text, path string, read *string) applied {
 	if result.Error != "" {
 		return applied{text: result.Error}
@@ -513,7 +517,7 @@ func written(result *writeResult, text, path string, read *string) applied {
 	return applied{ok: true, text: text, diagnostics: result.LSPDiagnostics, lint: result.Lint, write: w}
 }
 
-// Unified diff of a file that was not there, under its headers alone when it holds nothing
+// created returns a new file's unified diff, with only its headers when the file is empty.
 func created(path, content string) string {
 	if text := diff.Unified(nil, diff.Lines(content), "/dev/null", "b/"+path, 3); text != "" {
 		return text

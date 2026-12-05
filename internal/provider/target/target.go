@@ -169,7 +169,7 @@ func (r Resolver) Shortcut(cfg *config.Config, model string) (Target, bool) {
 }
 
 // Provider and model of an item of a list of models, such as a fallback: the part before the first colon is a provider only when the profile
-// has a provider of that id, so a model whose name holds a colon, such as qwen3:8b, stays whole
+// has a provider of that id, so a model whose name holds a colon, such as model-a:large, stays whole
 func (r Resolver) Split(cfg *config.Config, item string) (providerID, model string) {
 	item = strings.TrimSpace(item)
 	if before, after, ok := strings.Cut(item, ":"); ok {

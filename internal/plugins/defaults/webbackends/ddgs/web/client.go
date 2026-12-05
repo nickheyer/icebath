@@ -24,24 +24,24 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// One search as every engine is asked it
+// query is one search, in the form that every engine receives.
 type query struct {
 	text, region, safesearch, timelimit string
 }
 
-// Country and language of a region such as us-en
+// split returns a region's country and language, such as us and en for us-en.
 func split(region string) (string, string) {
 	country, language, _ := strings.Cut(region, "-")
 	return country, language
 }
 
-// Search engine ddgs asks, and the provider whose index it serves: one answer per provider is enough
+// engine is a search engine that ddgs asks, with the provider that serves its index: one answer per provider is enough.
 type engine struct {
 	provider string
 	search   func(ctx context.Context, b *browser, q query) ([]result, error)
 }
 
-// One hit as an engine gives it
+// result is one hit in an engine's format.
 type result struct {
 	title, href, body string
 }
@@ -53,8 +53,8 @@ func hit(title, href, body string) result {
 
 var tags = regexp.MustCompile(`<.*?>`)
 
-// Text with its tags dropped, its entities unescaped, control, format, private and unassigned characters left out, its whitespace
-// collapsed
+// normalText returns the text without tags, with unescaped entities, without control, format, private and unassigned characters, and
+// with collapsed whitespace.
 func normalText(text string) string {
 	text = norm.NFC.String(html.UnescapeString(tags.ReplaceAllString(text, "")))
 	text = strings.Map(func(r rune) rune {
@@ -90,7 +90,7 @@ func unquote(text string) string {
 	return strings.ToValidUTF8(b.String(), "\uFFFD")
 }
 
-// Hits of the search: the engines asked, their results merged and ranked, cut to the limit
+// lookup returns the search hits: it asks the engines, then merges, ranks and cuts their results to the limit.
 func lookup(ctx context.Context, cfg *config.Config, text string, limit int) ([]web.Hit, error) {
 	if text == "" {
 		return nil, errors.New("query is mandatory.")
@@ -112,7 +112,7 @@ func lookup(ctx context.Context, cfg *config.Config, text string, limit int) ([]
 	return hits, nil
 }
 
-// Search the settings ask for and the proxy it goes through, or which setting is wrong
+// read returns the search from the settings and its proxy, or an error for the invalid setting.
 func read(cfg *config.Config, text string) (query, *url.URL, error) {
 	q := query{
 		text:       text,
@@ -132,7 +132,7 @@ func read(cfg *config.Config, text string) (query, *url.URL, error) {
 	return q, proxy, err
 }
 
-// Proxy the setting names, none when it is empty. Tb is the Tor Browser's
+// proxyURL returns the setting's proxy, or nil when the setting is empty. tb is the Tor Browser proxy.
 func proxyURL(setting string) (*url.URL, error) {
 	setting = strings.TrimSpace(setting)
 	switch setting {
@@ -148,8 +148,8 @@ func proxyURL(setting string) (*url.URL, error) {
 	return address, nil
 }
 
-// Connections of one search for the profile of the settings, through the proxy of the setting when there is one, otherwise the profile's
-// own
+// transport returns one search's connections for the settings' profile, through the setting's proxy when it is set, otherwise through
+// the profile's proxy.
 func transport(cfg *config.Config, proxy *url.URL) *http.Transport {
 	connections := httpx.Transport(cfg.Getenv).Clone()
 	if proxy != nil {
@@ -158,7 +158,7 @@ func transport(cfg *config.Config, proxy *url.URL) *http.Transport {
 	return connections
 }
 
-// One engine's search under way
+// run is one engine's running search.
 type run struct {
 	engine  engine
 	over    chan struct{}
@@ -175,8 +175,8 @@ func (r *run) done() bool {
 	}
 }
 
-// Results of the engines asked a few at a time, one skipped once another of its provider answered, until enough pages are in; the
-// engines still running then are stopped and waited for. The error of the last engine that failed when none answered
+// gather asks the engines a few at a time, and skips an engine after another engine with its provider answered, until there are enough
+// pages. Then it stops the running engines and waits for them. When no engine answered, it returns the last engine failure.
 func gather(ctx context.Context, connections http.RoundTripper, q query, limit int) ([]result, error) {
 	ctx, stop := context.WithCancel(ctx)
 	var started []*run
@@ -244,8 +244,8 @@ func gather(ctx context.Context, connections http.RoundTripper, q query, limit i
 	return nil, errors.New("No results found.")
 }
 
-// Waits until every run is over or one failed, at most the patience of a request: concurrent.futures' wait for the first exception.
-// The error of the search when it ends first
+// wait waits until every run ended or one failed, up to a request's patience, like concurrent.futures' wait for the first exception. It
+// returns the search's error when the search ends first.
 func wait(ctx context.Context, runs []*run, finished <-chan struct{}) error {
 	timer := time.NewTimer(patience)
 	defer timer.Stop()
@@ -302,8 +302,8 @@ func (m *merge) results() []result {
 	return out
 }
 
-// Wikipedia first, then the pages matching a word of the query in title and body, in the title, in the body, and the rest; Wikimedia
-// category pages left out. Words are three letters or more
+// rank orders the results: Wikipedia first, then pages that match a query word in title and body, in the title, in the body, and the
+// rest. Wikimedia category pages are left out. Words have three letters or more.
 func rank(results []result, text string) []result {
 	var words []string
 	for _, word := range strings.FieldsFunc(strings.ToLower(text), func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsNumber(r) && r != '_' }) {

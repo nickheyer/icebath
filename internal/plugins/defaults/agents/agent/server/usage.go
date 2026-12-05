@@ -15,6 +15,7 @@ import (
 	"github.com/rs/zerolog/log"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/models"
 	agentusage "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/usage"
 	"github.com/nickheyer/icebath/v2/internal/provider"
 	"github.com/nickheyer/icebath/v2/internal/sessions"
@@ -344,7 +345,11 @@ func (a *Agent) Usage(ctx context.Context, id, argument string) (string, error) 
 						mark = "about "
 					}
 				}
-				lines = append(lines, fmt.Sprintf("Context: %s%s of %s tokens, %.0f%% full", mark, strs.Thousands(used), strs.Thousands(window), 100*float64(used)/float64(window)))
+				line := fmt.Sprintf("Context: %s%s of %s tokens, %.0f%% full", mark, strs.Thousands(used), strs.Thousands(window), 100*float64(used)/float64(window))
+				if a.facts(ctx, settings, route).Window <= 0 {
+					line += ". The model's window is " + notPublished + ", so icebath assumes " + strs.Thousands(window) + " tokens"
+				}
+				lines = append(lines, line)
 			}
 		}
 	}
@@ -360,32 +365,112 @@ func (a *Agent) Usage(ctx context.Context, id, argument string) (string, error) 
 	return strings.TrimRight(strings.Join(lines, "\n"), "\n"), nil
 }
 
-// Lines after a model switch of what is known of the model: its window, its most output and what it can do
-func (a *Agent) modelInfo(settings *config.Config, route provider.Route) string {
-	if route.Model == "" {
-		return ""
+// ModelFact is one fact about a model as /model and the agent's status show it: its label and its value. The value says "not published"
+// when no source states the fact.
+type ModelFact struct {
+	Label, Value string
+}
+
+// notPublished is the value of a fact that no source states.
+const notPublished = "not published"
+
+// ModelFacts returns the known facts about a model on the profile's provider with the id. The facts are the context window, the output
+// limit, the price, the listed speed tiers, the abilities and whether the provider caches prompts. It is nil when the profile lacks the
+// provider or the model is empty.
+func (a *Agent) ModelFacts(ctx context.Context, settings *config.Config, name, model string) []ModelFact {
+	instance, ok := a.providers.Instance(settings, name)
+	if !ok || strings.TrimSpace(model) == "" {
+		return nil
 	}
-	var out strings.Builder
-	info, known := a.models.Host().Info(settings, route)
-	if window := a.window(a.ctx, settings, route); window > 0 {
-		fmt.Fprintf(&out, "\nContext window: %s tokens", strs.Thousands(int64(window)))
-		if _, set := a.models.Host().WindowSet(settings, route); set {
-			out.WriteString(", from your model limits in /providers")
+	route, err := a.looking()(instance, model)
+	if err != nil {
+		return nil
+	}
+	return a.modelFacts(ctx, settings, route)
+}
+
+// modelFacts returns the known facts about the route's model, in ModelFacts order.
+func (a *Agent) modelFacts(ctx context.Context, settings *config.Config, route provider.Route) []ModelFact {
+	host := a.models.Host()
+	if host == nil || route.Model == "" {
+		return nil
+	}
+	facts := host.Facts(ctx, settings, route)
+	window := ModelFact{Label: "Context window", Value: notPublished}
+	if planned := a.window(ctx, settings, route); facts.Window > 0 {
+		window.Value = strs.Thousands(int64(planned)) + " tokens"
+		if _, set := host.WindowSet(settings, route); set {
+			window.Value += ", from your model limits in /providers"
+		}
+	} else if planned > 0 {
+		window.Value += ", so icebath assumes " + strs.Thousands(int64(planned)) + " tokens"
+	}
+	output := ModelFact{Label: "Max output", Value: notPublished}
+	if facts.MaxOutput > 0 {
+		output.Value = strs.Thousands(int64(facts.MaxOutput)) + " tokens"
+	}
+	price := ModelFact{Label: "Price", Value: notPublished}
+	if spec, ok := a.providers.RouteSpec(route); ok && spec.Included {
+		price.Value = "included in your plan"
+	} else if shown, ok := host.ShownPrice(settings, route); ok {
+		price.Value = priceText(shown)
+	}
+	tiers := ModelFact{Label: "Speed tiers", Value: notPublished}
+	if listed := facts.Tiers(); len(listed) > 0 {
+		words := make([]string, 0, len(listed))
+		for _, tier := range listed {
+			words = append(words, provider.SpeedTitle(provider.TierWord(tier)))
+		}
+		tiers.Value = strings.Join(words, ", ")
+	}
+	out := []ModelFact{window, output, price, tiers, {Label: "Can do", Value: models.Abilities(facts)}}
+	switch {
+	case facts.Caching == provider.Yes || facts.Caching == provider.Unknown && facts.Price != nil && (facts.Price.CacheRead != "" ||
+		facts.Price.CacheWrite != ""):
+		out = append(out, ModelFact{Label: "Prompt caching", Value: "On"})
+	case facts.Caching == provider.No:
+		out = append(out, ModelFact{Label: "Prompt caching", Value: "Off"})
+	}
+	return out
+}
+
+// priceText returns a price in a user's words: dollars per million tokens read and written, and the price per request when requests have
+// their own price.
+func priceText(price provider.Price) string {
+	if models.Free(&price) {
+		return "free"
+	}
+	var parts []string
+	for _, part := range []struct {
+		value, unit string
+		tokens      bool
+	}{{price.Input, "per million tokens read", true}, {price.Output, "per million tokens written", true}, {price.Request, "per request", false}} {
+		switch dollars := models.PerMillion(part.value); dollars {
+		case "":
+		case "free":
+			if part.tokens {
+				parts = append(parts, "$0 "+part.unit)
+			}
+		default:
+			parts = append(parts, dollars+" "+part.unit)
 		}
 	}
-	if known && info.MaxOutput > 0 {
-		fmt.Fprintf(&out, "\nMax output: %s tokens", strs.Thousands(int64(info.MaxOutput)))
+	if len(parts) == 0 {
+		return notPublished
 	}
-	if known {
-		out.WriteString("\nCan do: " + info.Abilities())
-	}
-	if route.Mode == provider.ModeAnthropicMessages || provider.BaseHostMatches(route.BaseURL, "openrouter.ai") && strings.Contains(strings.ToLower(route.Model), "claude") {
-		out.WriteString("\nPrompt caching: On")
+	return strings.Join(parts, ", ")
+}
+
+// modelInfo returns the lines shown after a model switch: the model's facts, one per line.
+func (a *Agent) modelInfo(ctx context.Context, settings *config.Config, route provider.Route) string {
+	var out strings.Builder
+	for _, fact := range a.modelFacts(ctx, settings, route) {
+		out.WriteString("\n" + fact.Label + ": " + fact.Value)
 	}
 	return out.String()
 }
 
-// Fetches the online model catalog again and forgets the model lists kept for the session's provider, so the next listing reads them again
+// Fetches the models.dev registry again and reads the model list of the session's provider again
 func (a *Agent) RefreshModels(ctx context.Context, id string) error {
 	r, err := a.run(id)
 	if err != nil {
@@ -393,7 +478,9 @@ func (a *Agent) RefreshModels(ctx context.Context, id string) error {
 	}
 	settings := a.settings(r)
 	host := a.models.Host()
-	host.RefreshCatalogs(settings)
+	if err := host.RefreshDev(settings); err != nil {
+		log.Warn().Err(err).Msg("The models.dev registry could not be fetched")
+	}
 	if _, route, err := a.step(ctx, r); err == nil {
 		host.Catalog(ctx, settings, route, true)
 	}

@@ -2,6 +2,7 @@ package app
 
 import (
 	"cmp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -106,7 +107,7 @@ func pickModel(kit *tui.Kit, hub *cards.Hub, service generatev1connect.GenerateS
 			keep := func(model string) tea.Cmd {
 				return ask.Done(map[string]string{ask.Key: strconv.Quote(strings.TrimSpace(model))})
 			}
-			// The model in force is marked: the one held, otherwise the one the service runs when none is. Only a model held can be emptied
+			// The current model is marked: the saved model, otherwise the service's default. Only a saved model can be cleared
 			current := cmp.Or(held(ask), response.GetDefault())
 			if held(ask) == "" {
 				ask.Empty = nil
@@ -117,8 +118,9 @@ func pickModel(kit *tui.Kit, hub *cards.Hub, service generatev1connect.GenerateS
 				if m.GetId() == response.GetDefault() {
 					facts = append(facts, "Default")
 				}
-				choices = append(choices, tui.Choice{ID: m.GetId(), Title: cmp.Or(m.GetTitle(), m.GetId()),
-					Detail: strings.Join(filled(append(facts, m.GetStrengths(), m.GetSpeed(), m.GetPrice())...), " · ")})
+				facts = append(facts, made(k, m.GetModalities()), lengths(m.GetMinDuration(), m.GetMaxDuration()), m.GetStrengths(), m.GetSpeed(),
+					m.GetPrice())
+				choices = append(choices, tui.Choice{ID: m.GetId(), Title: cmp.Or(m.GetTitle(), m.GetId()), Detail: strings.Join(filled(facts...), " · ")})
 			}
 			// A failed read raises its reason as a toast, and the picker still offers a model typed by hand
 			var failed tea.Cmd
@@ -139,6 +141,37 @@ func pickModel(kit *tui.Kit, hub *cards.Hub, service generatev1connect.GenerateS
 			}))
 		}
 	})
+}
+
+// made describes a model's input types from the service's listing. It is empty when the listing does not state them.
+func made(k kind, modalities []string) string {
+	text, image := slices.Contains(modalities, "text"), slices.Contains(modalities, "image")
+	switch {
+	case k.proto == generatev1.Kind_KIND_VIDEO && text && image:
+		return "From text or an image"
+	case k.proto == generatev1.Kind_KIND_VIDEO && image:
+		return "From an image"
+	case k.proto == generatev1.Kind_KIND_VIDEO && text:
+		return "From text"
+	case text && image:
+		return "Draws and edits"
+	case image:
+		return "Edits images"
+	}
+	return ""
+}
+
+// lengths words the lengths a video model makes, in seconds. Empty when they are not known.
+func lengths(least, most int32) string {
+	switch {
+	case most <= 0:
+		return ""
+	case least <= 0:
+		return "Up to " + strconv.Itoa(int(most)) + " seconds"
+	case least == most:
+		return strconv.Itoa(int(most)) + " seconds"
+	}
+	return strconv.Itoa(int(least)) + " to " + strconv.Itoa(int(most)) + " seconds"
 }
 
 // Texts that are not empty

@@ -32,12 +32,12 @@ const (
 
 // Helper task that titles sessions, and the settings it keeps besides those of every task
 const (
-	TitleTask       = "title_generation"
-	TitleEnabled    = "enabled"
-	TitleUpgrade    = "model_upgrade_enabled"
-	TitleRetitle    = "retitle"
-	TitlePreferFast = "prefer_fast_model"
-	TitleLanguage   = "language"
+	TitleTask     = "title_generation"
+	TitleEnabled  = "enabled"
+	TitleUpgrade  = "model_upgrade_enabled"
+	TitleRetitle  = "retitle"
+	TitleHelper   = "use_helper_model"
+	TitleLanguage = "language"
 )
 
 var (
@@ -84,7 +84,8 @@ func (Titles) Tasks() []auxiliary.Task {
 				Default: false},
 			{Key: TitleRetitle, Title: "Retitle", About: "Title the session again from its second and third messages.", Default: false},
 			{Key: TitleLanguage, Title: "Language", About: "The language for session titles.", Default: "", Empty: true},
-			{Key: TitlePreferFast, Title: "Fast model", About: "Use a faster model from the session's provider when one is available.", Default: false,
+			{Key: TitleHelper, Title: "Helper model", About: "Write titles with the session provider's helper model instead of the " +
+				"session's model.", Help: "The helper model is the cheapest model the provider lists that calls tools.", Default: false,
 				Advanced: true},
 		},
 	}}
@@ -360,7 +361,7 @@ func titleEdges(title string) string {
 type TitleRequest struct {
 	// Message the user sent and the start of what they pasted with it
 	Message, Preview string
-	// Model to write the title on in place of the task's, such as a fast one of the session's provider
+	// Model that writes the title instead of the task's model, such as the session provider's helper model
 	Model string
 }
 
@@ -396,28 +397,4 @@ func GenerateTitle(ctx context.Context, aux *auxiliary.Client, request TitleRequ
 		return title, TitleDerived, nil
 	}
 	return title, TitleLLM, nil
-}
-
-// Families of fast models, the most wanted first, and words of models that are not plain chat models
-var (
-	fastFamilies = []string{"gpt-mini-latest", "gpt-nano-latest", "claude-haiku-latest", "gemini-flash-latest", "gpt-5.4-nano", "gpt-5.4-mini", "gpt-5-mini",
-		"haiku-4.5", "gemini-3.6-flash", "flash-lite", "-nano", "-mini", "-flash", "haiku"}
-	notFast = []string{"thinking", "reason", "-r1", "minilm", ":batch", ":free", "o1-", "o3-", "o4-", "codex", "audio", "-vl", "embed", "-tts",
-		"-transcribe", "-realtime", "-image", "-search-preview"}
-)
-
-// Newest model of the first fast family the list holds, empty when it holds none: the ids ordered with the numbers in them compared as
-// numbers, so a family's newest release comes first
-func FastModel(ids []string) string {
-	ids = slices.Clone(ids)
-	slices.SortStableFunc(ids, func(a, b string) int { return -strs.CompareVersions(strings.ToLower(a), strings.ToLower(b)) })
-	for _, family := range fastFamilies {
-		for _, id := range ids {
-			lowered := strings.ToLower(id)
-			if strings.Contains(lowered, family) && !slices.ContainsFunc(notFast, func(word string) bool { return strings.Contains(lowered, word) }) {
-				return id
-			}
-		}
-	}
-	return ""
 }

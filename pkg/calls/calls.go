@@ -132,14 +132,14 @@ type TimedOut struct {
 }
 
 func (t *TimedOut) Error() string {
-	return t.Said() + " Try again. If it keeps happening, check the server logs."
+	return t.Said() + " If this keeps happening, check the server logs."
 }
 
 // What went unanswered in a sentence, and that it may have been done already where it changes something
 func (t *TimedOut) Said() string {
-	said := "icebath did not answer " + Title(t.Procedure) + " within " + strs.Span(t.Wait)
+	said := Title(t.Procedure) + " timed out after " + strs.Span(t.Wait)
 	if t.Changes {
-		return said + ", and it may have been done already."
+		return said + ". Check whether the change took effect before retrying."
 	}
 	return said + "."
 }
@@ -151,8 +151,7 @@ type Silent struct {
 }
 
 func (s *Silent) Error() string {
-	return "icebath sent nothing on " + Title(s.Procedure) + " for " + strs.Span(s.Wait) + " and did not answer when asked, so it is " +
-		"connected again."
+	return Title(s.Procedure) + " was idle for " + strs.Span(s.Wait) + ". The server did not respond. Reconnecting."
 }
 
 // Procedures of the services long by their nature, which wait as long as they take: they install, download, upload, build, run what a

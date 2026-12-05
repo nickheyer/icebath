@@ -9,7 +9,8 @@ func Register(cfg *config.Config) {
 	cfg.Register(config.Sections{{Key: Key, Parent: speechconfig.TTS, Title: "Piper", About: "Free, local speech generation in multiple languages",
 		Order: 40, Settings: []config.Setting{
 			{Key: Voice, Title: "Voice", About: "Piper voice to use.",
-				Help: "Enter a voice name to download on first use, or a path to an .onnx voice file.", Default: DefaultVoice},
+				Help: "Pick a listed voice to download on first use, or enter a path to an .onnx voice file. Leave empty to use the first listed voice " +
+					"in your language.", Default: "", Empty: true},
 			{Key: Volume, Title: "Volume", About: "Speech volume multiplier.", Help: "1 is original volume.", Default: 1.0},
 			{Key: LengthScale, Title: "Pace", About: "Speech duration multiplier. Higher values slow speech.", Help: "Leave empty to use the voice default.",
 				Default: 0.0, Nullable: true, Least: config.Num(0.01)},

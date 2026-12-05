@@ -23,7 +23,7 @@ import (
 )
 
 const (
-	// Read aloud synthesis socket of the Edge browser
+	// DefaultEndpoint is the Edge browser's read-aloud synthesis socket.
 	DefaultEndpoint = "wss://speech.platform.bing.com/consumer/speech/synthesize/readaloud/edge/v1"
 
 	chromiumVersion = "143.0.3650.75"
@@ -49,8 +49,9 @@ func (e *StatusError) Error() string {
 	return fmt.Sprintf("edge speech service refused the connection with HTTP %d", e.Code)
 }
 
-// Voice and speaking rate of one synthesis
+// Options are the voice and speaking rate of one synthesis.
 type Options struct {
+	// Voice is the voice's full service spelling, from the Name field in the voice list.
 	Voice string
 	Rate  string
 }
@@ -65,26 +66,11 @@ type Client struct {
 }
 
 var (
-	shortVoice = regexp.MustCompile(`^([a-z]{2,})-([A-Z]{2,})-(.+Neural)$`)
-	fullVoice  = regexp.MustCompile(`^Microsoft Server Speech Text to Speech Voice \(.+,.+\)$`)
 	ratePat    = regexp.MustCompile(`^[+-]\d+%$`)
 	xmlEscaper = strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;")
+	// attributeEscaper escapes a value written inside a quoted SSML attribute.
+	attributeEscaper = strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;", "'", "&apos;", "\"", "&quot;")
 )
-
-// Service spelling of a voice given as a short name like en-US-AriaNeural or already in full
-func serviceVoice(voice string) (string, error) {
-	if m := shortVoice.FindStringSubmatch(voice); m != nil {
-		region, name := m[2], m[3]
-		if at := strings.Index(name, "-"); at >= 0 {
-			region, name = region+"-"+name[:at], name[at+1:]
-		}
-		voice = "Microsoft Server Speech Text to Speech Voice (" + m[1] + "-" + region + ", " + name + ")"
-	}
-	if !fullVoice.MatchString(voice) {
-		return "", fmt.Errorf("invalid Edge voice %q, expected a name like en-US-AriaNeural", voice)
-	}
-	return voice, nil
-}
 
 // Text with the control characters the service rejects turned into spaces
 func cleanText(text string) string {
@@ -145,7 +131,7 @@ func (c *Client) now() time.Time {
 func (c *Client) correctClock(resp *http.Response) error {
 	server, err := http.ParseTime(resp.Header.Get("Date"))
 	if err != nil {
-		return fmt.Errorf("edge speech service refused the connection and sent no usable Date header: %w", &StatusError{Code: resp.StatusCode})
+		return fmt.Errorf("edge speech service refused the connection and did not send a usable Date header: %w", &StatusError{Code: resp.StatusCode})
 	}
 	local := c.now()
 	c.mu.Lock()
@@ -159,7 +145,7 @@ func stamp(at time.Time) string {
 	return at.UTC().Format("Mon Jan 02 2006 15:04:05") + " GMT+0000 (Coordinated Universal Time)"
 }
 
-// Opens the synthesis socket through the proxy and with the authorities of the environment
+// dial opens the synthesis socket through the environment's proxy, trusting its certificate authorities.
 func (c *Client) dial(ctx context.Context, env httpx.Env) (*websocket.Conn, *http.Response, error) {
 	endpoint := c.Endpoint
 	if endpoint == "" {
@@ -267,7 +253,7 @@ func (c *Client) speak(ctx context.Context, env httpx.Env, voice, rate string, p
 	}
 }
 
-// Value of one header of a service frame, empty when the frame lacks it
+// frameHeader returns a service frame's header value, empty when the frame lacks the header.
 func frameHeader(head []byte, name string) string {
 	for _, line := range bytes.Split(head, []byte("\r\n")) {
 		key, value, ok := bytes.Cut(line, []byte(":"))
@@ -286,13 +272,14 @@ func wireError(ctx context.Context, err error) error {
 	return fmt.Errorf("edge speech service connection failed: %w", err)
 }
 
-// Speaks text in the chosen voice and writes one MP3 stream to w, reaching the service through the proxy and with the authorities of the
-// environment, such as that of the profile the speech is for
+// Synthesize speaks text in the chosen voice and writes one MP3 stream to w. It reaches the service through the environment's proxy and
+// certificate authorities, such as the speech job's profile environment.
 func (c *Client) Synthesize(ctx context.Context, env httpx.Env, text string, opts Options, w io.Writer) error {
-	voice, err := serviceVoice(opts.Voice)
-	if err != nil {
-		return err
+	voice := strings.TrimSpace(opts.Voice)
+	if voice == "" {
+		return errors.New("no Edge voice was given")
 	}
+	voice = attributeEscaper.Replace(voice)
 	rate := opts.Rate
 	if rate == "" {
 		rate = "+0%"

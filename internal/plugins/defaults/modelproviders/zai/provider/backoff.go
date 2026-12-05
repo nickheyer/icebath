@@ -21,7 +21,7 @@ const overloadCode = "1305"
 
 // Retry n of Z.AI's 429 overload (code 1305), which lifts within minutes: the caller's own wait for the first three, then 30, 60, 90 and
 // 120 seconds with a fifth of each again at random, the request retried until the whole schedule ran
-func backoff(route provider.Route, _ string, failure *provider.APIError, attempt int, wait time.Duration) (provider.Retry, bool) {
+func backoff(route provider.Route, _ provider.Facts, failure *provider.APIError, attempt int, wait time.Duration) (provider.Retry, bool) {
 	if !overloaded(route, failure) {
 		return provider.Retry{}, false
 	}
@@ -34,7 +34,7 @@ func backoff(route provider.Route, _ string, failure *provider.APIError, attempt
 		Reason: "Z.AI is still overloaded, so each wait grows while it passes.", Policy: "zai_overload_long"}, true
 }
 
-// Whether the refusal is the temporary overload of one of Z.AI's own endpoints, of any region or plan, whatever the model
+// overloaded reports whether the refusal is a temporary overload on one of Z.AI's own endpoints, in any region or plan.
 func overloaded(route provider.Route, failure *provider.APIError) bool {
 	if failure == nil || failure.StatusCode != http.StatusTooManyRequests || !official(route.BaseURL) {
 		return false

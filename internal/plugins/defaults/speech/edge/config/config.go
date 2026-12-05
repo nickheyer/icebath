@@ -8,7 +8,6 @@ const (
 	Voice         = Key + ".voice"
 	Speed         = Key + "." + speechconfig.ServiceSpeed
 	MaxTextLength = Key + "." + speechconfig.MaxTextLength
-	DefaultVoice  = "en-US-AriaNeural"
 	// Characters one Edge request takes when its setting is unset
 	DefaultLimit = 5000
 )

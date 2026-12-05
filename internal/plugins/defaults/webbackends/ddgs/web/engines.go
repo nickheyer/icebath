@@ -29,7 +29,7 @@ func order() []engine {
 	return append([]engine{{"wikipedia", wikipedia}, {"grokipedia", grokipedia}}, others...)
 }
 
-// Results of a page of hits: every element of the page that is an item, read into a result
+// scrape returns the results on a page of hits: each item element on the page, read into a result.
 func scrape(text string, items test, fields func(item *html.Node) result) ([]result, error) {
 	doc, err := parse(text)
 	if err != nil {
@@ -90,7 +90,7 @@ func duckduckgo(ctx context.Context, b *browser, q query) ([]result, error) {
 	return slices.DeleteFunc(results, func(r result) bool { return strings.HasPrefix(r.href, "https://duckduckgo.com/y.js?") }), err
 }
 
-// Google's WML pages, their redirect links unwrapped
+// google searches Google's WML pages and unwraps their redirect links.
 func google(ctx context.Context, b *browser, q query) ([]result, error) {
 	b.header.Set("User-Agent", nokia())
 	b.cookies("https://google.com", [][2]string{{"CONSENT", "YES+"}})
@@ -136,7 +136,7 @@ func google(ctx context.Context, b *browser, q query) ([]result, error) {
 	return kept, nil
 }
 
-// User agent of the old Nokia phone Google's WML pages are asked for by
+// nokia returns an old Nokia phone's user agent, which requests Google's WML pages.
 func nokia() string {
 	firmware := []string{"2.0617.1.0.3", "2.0625.2.0.2", "2.0635.2.0.2", "5.0706.4.0.1", "5.0819.4.0.1"}
 	agent := "NokiaN72/" + firmware[rand.IntN(len(firmware))] + " Series60/2.8 Profile/MIDP-2.0 Configuration/CLDC-1.1"
@@ -168,7 +168,7 @@ func grokipedia(ctx context.Context, b *browser, q query) ([]result, error) {
 	}
 	article := answer.Results[0]
 	if article.Slug == nil {
-		return nil, errors.New("the Grokipedia answer names no page")
+		return nil, errors.New("the Grokipedia answer does not mention a page")
 	}
 	body := article.Snippet
 	if _, rest, ok := strings.Cut(body, "\n\n"); ok {
@@ -227,7 +227,7 @@ func startpage(ctx context.Context, b *browser, q query) ([]result, error) {
 	})
 }
 
-// Token the search form of Startpage's home page carries, empty when it has none
+// startpageToken returns the token in the search form on Startpage's home page. It is empty when the form does not include one.
 func startpageToken(ctx context.Context, b *browser) (string, error) {
 	_, text, err := b.send(ctx, http.MethodGet, "https://www.startpage.com/", nil, nil)
 	if err != nil {
@@ -245,7 +245,7 @@ func startpageToken(ctx context.Context, b *browser) (string, error) {
 	return "", nil
 }
 
-// Wikipedia's closest article with its introduction, none for a disambiguation page
+// wikipedia returns Wikipedia's closest article with its introduction. A disambiguation page returns nil.
 func wikipedia(ctx context.Context, b *browser, q query) ([]result, error) {
 	_, language := split(strings.ToLower(q.region))
 	api := "https://" + language + ".wikipedia.org/w/api.php"
@@ -265,7 +265,7 @@ func wikipedia(ctx context.Context, b *browser, q query) ([]result, error) {
 		return nil, err
 	}
 	if len(links) == 0 {
-		return nil, errors.New("the Wikipedia search names no page")
+		return nil, errors.New("the Wikipedia search does not mention a page")
 	}
 	article := hit(titles[0], links[0], "")
 	text, err = b.page(ctx, http.MethodGet, api+"?action=query&format=json&prop=extracts&titles="+quote(article.title)+"&explaintext=0&exintro=0&redirects=1", nil, nil)
@@ -285,7 +285,7 @@ func wikipedia(ctx context.Context, b *browser, q query) ([]result, error) {
 	return []result{article}, nil
 }
 
-// Entry of an opensearch answer read into v
+// entry reads an opensearch answer's entry into v.
 func entry(answer []json.RawMessage, i int, v any) error {
 	if i >= len(answer) {
 		return errors.New("the Wikipedia search answer is incomplete")
@@ -293,7 +293,7 @@ func entry(answer []json.RawMessage, i int, v any) error {
 	return json.Unmarshal(answer[i], v)
 }
 
-// Extract of the first page a Wikipedia query answer lists
+// introduction returns the extract for the first listed page in a Wikipedia query answer.
 func introduction(text string) (string, error) {
 	var answer struct {
 		Query struct {
@@ -305,7 +305,7 @@ func introduction(text string) (string, error) {
 	}
 	pages := json.NewDecoder(bytes.NewReader(answer.Query.Pages))
 	if open, err := pages.Token(); err != nil || open != json.Delim('{') || !pages.More() {
-		return "", errors.New("the Wikipedia answer lists no page")
+		return "", errors.New("the Wikipedia answer does not list a page")
 	}
 	if _, err := pages.Token(); err != nil {
 		return "", err
@@ -319,7 +319,7 @@ func introduction(text string) (string, error) {
 	return page.Extract, nil
 }
 
-// Yahoo, served from Bing's index. Ads left out, its redirect links unwrapped
+// yahoo searches Yahoo, which is served from Bing's index, leaves out ads, and unwraps its redirect links.
 func yahoo(ctx context.Context, b *browser, q query) ([]result, error) {
 	params := [][2]string{{"p", q.text}}
 	if q.timelimit != "" {

@@ -664,9 +664,9 @@ func (j *jobs) form(job *cronv1.Job, skills, toolsets []cards.Choice) tea.Cmd {
 		{ID: "writable", Label: "Writable folders", Kind: cards.FieldList, Value: cards.ItemsValue(job.GetWritable()), Path: cards.PathFolder,
 			Adding: "Add a folder", Help: "Folders runs may write to."},
 		{ID: "continuity", Label: "Continuity", Kind: cards.FieldBool, Value: strconv.FormatBool(job.GetContinuity()),
-			Help: "Each run sees the job's own last result, so it leaves out what it reported already."},
+			Help: "Give each run the previous result so it can avoid repeating the same information."},
 		{ID: "attach", Label: "One session", Kind: cards.FieldBool, Value: strconv.FormatBool(job.GetAttach()),
-			Help: "All runs share one session, which keeps earlier runs and can be opened and answered."},
+			Help: "Keep all runs in one session. Open it to read earlier runs or reply."},
 		{ID: "repeat_times", Label: "Runs", Kind: cards.FieldNumber, Value: repeat, More: true},
 		{ID: "failure_deliver", Label: "Failures to", Kind: cards.FieldChoice, Value: job.GetFailureDeliver(), Picked: true, More: true,
 			Says: said},
@@ -687,20 +687,20 @@ func (j *jobs) form(job *cronv1.Job, skills, toolsets []cards.Choice) tea.Cmd {
 			Help: "A script from the profile's scripts folder that runs first. The agent gets its output."},
 		{ID: "interpreter", Label: "Interpreter", Value: job.GetInterpreter(), More: true},
 		{ID: "no_agent", Label: "Agentless", Kind: cards.FieldBool, Value: strconv.FormatBool(job.GetNoAgent()), More: true,
-			Help: "No model. The script's output is the result, and nothing is sent when it is empty."},
+			Help: "Send the script's output without calling a model. If the output is empty, send nothing."},
 		{ID: "monitor", Label: "Monitor", Value: job.GetMonitor(), More: true,
-			Help: "A run goes only when what it gives changed since the last run."},
+			Help: "Run the job only when the monitor output changes."},
 		{ID: "context_from", Label: "Reads", Kind: cards.FieldList, Value: cards.ItemsValue(job.GetContextFrom()), Choices: others, More: true,
-			Adding: "Add a job", Help: "Jobs whose last result each run is given."},
+			Adding: "Add a job", Help: "Give each run the latest result from each selected job."},
 		{ID: "catch_up", Label: "Catchup", Kind: cards.FieldChoice, Value: job.GetCatchUp(), Choices: catchUps, Unset: true, More: true,
-			Help: "Runs missed while icebath was off. Leave empty to follow the jobs settings."},
+			Help: "Choose how to handle missed runs. Leave empty to use the default for scheduled jobs."},
 		{ID: "grace", Label: "Grace", Value: lengthText(job.GetGrace()), More: true,
-			Help: "How late a run may still start before it is skipped to the next."},
+			Help: "Skip a run if it is late by more than this amount."},
 		{ID: "timezone", Label: "Zone", Value: job.GetTimezone(), More: true},
 	}
 	if creating {
 		fields = append(fields, cards.Field{ID: "paused", Label: "Start paused", Kind: cards.FieldBool, Value: "false", More: true,
-			Help: "Make it without scheduling it, to resume once you looked at it."})
+			Help: "Create the job now. It won't run on its schedule until you resume it."})
 	}
 	title := "Edit " + job.GetTitle()
 	if creating {
@@ -906,7 +906,7 @@ func (j *jobs) runs(job *cronv1.Job) tea.Cmd {
 		j.hub.Quiet()
 		outputs := listed.GetOutputs()
 		if len(outputs) == 0 {
-			return j.hub.Done(job.GetTitle() + " has no kept runs yet.")
+			return j.hub.Done("No saved runs for " + job.GetTitle() + ".")
 		}
 		choices := make([]tui.Choice, len(outputs))
 		for i, out := range outputs {

@@ -201,7 +201,6 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/models"
 	modelsdoctor "github.com/nickheyer/icebath/v2/internal/models/doctor"
 	modelsmonitoring "github.com/nickheyer/icebath/v2/internal/models/monitoring"
-	modelssecurity "github.com/nickheyer/icebath/v2/internal/models/security"
 	modelsstatus "github.com/nickheyer/icebath/v2/internal/models/status"
 	"github.com/nickheyer/icebath/v2/internal/monitoring"
 	monitoringapp "github.com/nickheyer/icebath/v2/internal/monitoring/app"
@@ -647,6 +646,8 @@ func compose(ctx context.Context, end context.CancelFunc, cfg *config.Config) *p
 	cr := credentials.New()
 	cr.Keep(cfg)
 	m := models.New(cfg, &p.Registry)
+	// A route's model, when none is asked for, and the API a request for it takes come from what the provider states of its models
+	cr.Know(m)
 	// The agent's lifecycle hook points, which plugins and the user's shell hooks set callbacks on
 	hk := hooks.New(cfg)
 	// The moments the core features fire hook points at, which the hooks screen and Doctor say of each point. Plugins say their own
@@ -888,7 +889,7 @@ func compose(ctx context.Context, end context.CancelFunc, cfg *config.Config) *p
 	// The tokens a text or a request takes for a model, counted with the model's own tokenizer as the provider plugins name it: the
 	// tokenizers fetched once through the package manager's checked downloads into icebath's folder, the provider's own counting and the
 	// estimate standing in where none is at hand
-	tk := tokenizers.New(cfg, pk, &t.Registry)
+	tk := tokenizers.New(cfg, pk, &t.Registry, m)
 	// The tokenizers kept listed with the programs, checked against the digests they were downloaded with, counted with their size in the
 	// report, and never held by a backup, as they are downloaded again
 	tokenizerspackages.Register(pk, tk)
@@ -1333,10 +1334,9 @@ func compose(ctx context.Context, end context.CancelFunc, cfg *config.Config) *p
 	// The doctor asks every online list of models the profile reads whether it answers with one, and weighs the models the settings pick
 	// that the guards warn of
 	modelsdoctor.Register(dr, m)
-	// The report of the install says what the guards of picks ask before and what they said, the audit names the models the profile uses
-	// on a tier that trains on what is sent, and the guards' warnings and answers are measured
+	// The report of the install says what the guards of picks ask before and what they said, and the guards' warnings and answers are
+	// measured
 	modelsstatus.Register(su, m)
-	modelssecurity.Register(au, m)
 	modelsmonitoring.Register(mo, m)
 	providerapp.Register(a, cn)
 	providercli.Register(c, si)

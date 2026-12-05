@@ -29,7 +29,7 @@ func Register(registries *plugins.Registries) {
 	slash.Register(registries.Slash, verbs)
 	api.Register(registries.API, batches, verbs)
 	app.Register(registries.App)
-	doctor.Register(registries.Doctor, batches, registries.Provider)
+	doctor.Register(registries.Doctor, batches, registries.Provider, registries.Models)
 	status.Register(registries.Status, batches)
 	security.Register(registries.Security)
 	monitoring.Register(registries.Monitoring, batches)

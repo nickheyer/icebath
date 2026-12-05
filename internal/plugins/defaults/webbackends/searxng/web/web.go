@@ -30,7 +30,7 @@ func (backends) Backends(*config.Config) []web.Backend {
 			Badge:  "free · self-hosted",
 			About:  "Private search across many engines, on a server that you run",
 			Key:    searxngconfig.URL,
-			Prompt: "Address of your SearXNG server, such as http://localhost:8080",
+			Prompt: "Your SearXNG server address, such as http://localhost:8080",
 			Link:   "https://searx.space/",
 		}},
 		Search: search,
@@ -39,7 +39,7 @@ func (backends) Backends(*config.Config) []web.Backend {
 	}}
 }
 
-// Address of the instance without a trailing slash, empty when unset
+// base returns the instance address without a trailing slash. It is empty when unset.
 func base(cfg *config.Config) string {
 	return strings.TrimRight(strings.TrimSpace(cfg.GetString(searxngconfig.URL)), "/")
 }
@@ -60,7 +60,7 @@ func search(ctx context.Context, cfg *config.Config, query string, limit int) (*
 	var answer struct {
 		Results []result `json:"results"`
 	}
-	// The instance is said as the settings write it, never as the address a reference in it comes to
+	// The instance is shown in its written form, never with a reference's resolved address
 	failure := web.GetJSON(ctx, cfg, "SearXNG", "SearXNG at "+shown, web.Request{
 		URL:     address + "/search",
 		Query:   url.Values{"q": {query}, "format": {"json"}, "pageno": {"1"}},

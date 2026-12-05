@@ -16,35 +16,41 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/credentials"
 	xaiconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/webbackends/xai/config"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/webbackends/xai/hosted"
 	"github.com/nickheyer/icebath/v2/internal/provider"
 	"github.com/nickheyer/icebath/v2/internal/web"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
+// Tool is the type of xAI's server-side web search tool.
+const Tool = "web_search"
+
 const (
-	// Most domains one filter may name
+	// maxDomains is the domain limit for one filter.
 	maxDomains = 5
 	// Characters of the answer before a citation kept as its description
 	lead = 200
 )
 
-// Braced block of an answer a reasoning model wrapped in prose
+// braced finds the braced block in an answer that a reasoning model wrapped in prose.
 var braced = regexp.MustCompile(`\{[\s\S]*\}`)
 
 type backends struct {
 	providers *provider.Registry
 	creds     *credentials.Registry
+	chooser   hosted.Chooser
 }
 
-func Register(registry *web.Registry, providers *provider.Registry, creds *credentials.Registry) {
-	registry.Register(backends{providers, creds})
+// Register registers the xAI web search backend. chooser chooses the xAI model each search goes to.
+func Register(registry *web.Registry, providers *provider.Registry, creds *credentials.Registry, chooser hosted.Chooser) {
+	registry.Register(backends{providers, creds, chooser})
 }
 
 func (b backends) Backends(*config.Config) []web.Backend {
 	return []web.Backend{{
 		Name:     "xai",
 		Title:    "xAI web search",
-		About:    "Web search through Grok with your xAI account",
+		About:    "Web search with your xAI account",
 		Settings: []string{xaiconfig.Model, xaiconfig.Timeout, xaiconfig.AllowedDomains, xaiconfig.ExcludedDomains},
 		Plans: []web.Plan{{
 			Title:  "Your xAI account",
@@ -60,13 +66,13 @@ func (b backends) Backends(*config.Config) []web.Backend {
 	}}
 }
 
-// Bearer of a search under the context given, the Grok sign in first
+// bearer returns the bearer for a search in the context, the Grok sign-in first.
 func (b backends) bearer(ctx context.Context, cfg *config.Config) (web.XAI, bool) {
 	return web.XAIBearer(ctx, b.providers, b.creds, cfg, false)
 }
 
-// Whether the profile has a bearer of a search, for the pages and the choices of a service that show whether xAI can search: read as it is
-// kept, nothing renewed while they wait
+// ready reports whether the profile has a bearer for a search, for the pages and service choices that show whether xAI can search. The
+// credential is read from storage, and nothing is renewed while they wait.
 func (b backends) ready(cfg *config.Config) bool {
 	_, ok := web.ViewXAIBearer(b.providers, b.creds, cfg, false)
 	return ok
@@ -94,7 +100,7 @@ type filters struct {
 	ExcludedDomains []string `json:"excluded_domains,omitempty"`
 }
 
-// Reply of the Responses API. Parts of another shape hold nothing a search reads and are left empty
+// reply is a Responses API reply. Parts with another shape do not contain anything a search reads, and are left empty.
 type reply struct {
 	Output []struct {
 		Type    string `json:"type"`
@@ -116,38 +122,48 @@ type annotation struct {
 	EndIndex   json.RawMessage `json:"end_index"`
 }
 
-// Asks Grok to search with its web_search tool and to answer with the results as JSON
+// Asks an xAI model to search with the web_search tool and to answer with the results as JSON
 func (b backends) search(ctx context.Context, cfg *config.Config, query string, limit int) (*web.Results, error) {
 	bearer, ok := b.bearer(ctx, cfg)
 	if !ok {
-		return web.Failed("No xAI credentials found. Ask the user to connect xAI or xAI Grok OAuth in /providers, or to set XAI_API_KEY."), nil
+		return web.Failed("No xAI credentials found. Ask the user to connect xAI or xAI OAuth (SuperGrok / Premium+) in /providers, or to set XAI_API_KEY."), nil
 	}
 	limit = max(1, min(limit, 100))
 	tool, ok := filtered(cfg)
 	if !ok {
 		return web.Failed("Allowed and Excluded on the /web xAI web search page cannot both be set, because xAI refuses that."), nil
 	}
-	call := web.Request{
-		Method: http.MethodPost,
-		URL:    bearer.BaseURL + "/responses",
-		Base:   bearer.BaseURL,
-		Shown:  bearer.Shown,
-		Header: map[string]string{"Authorization": "Bearer " + bearer.Key, "User-Agent": provider.UserAgent("Icebath-Agent")},
-		Body: request{
-			Model:   strings.TrimSpace(cfg.GetString(xaiconfig.Model)),
-			Input:   []message{{Role: "user", Content: prompt(query, limit)}},
-			Tools:   []webSearch{tool},
-			Include: []string{"no_inline_citations"},
-		},
-		Timeout: cfg.GetDuration(xaiconfig.Timeout),
-	}
-	response, err := web.Send(ctx, cfg, call)
-	// A Grok sign in refused once is renewed and tried again
-	if err == nil && response.Status == http.StatusUnauthorized && bearer.Source == web.XAIOAuth && web.RenewXAI(ctx, b.providers, b.creds, cfg) == nil {
-		if fresh, ok := b.bearer(ctx, cfg); ok && fresh.Key != bearer.Key {
-			call.Header["Authorization"] = "Bearer " + fresh.Key
-			response, err = web.Send(ctx, cfg, call)
+	send := func(ask hosted.Ask) (*web.Response, error) {
+		call := web.Request{
+			Method: http.MethodPost,
+			URL:    bearer.BaseURL + "/responses",
+			Base:   bearer.BaseURL,
+			Shown:  bearer.Shown,
+			Header: map[string]string{"Authorization": "Bearer " + bearer.Key, "User-Agent": provider.UserAgent("Icebath-Agent")},
+			Body: request{
+				Model:   ask.Model,
+				Input:   []message{{Role: "user", Content: prompt(query, limit)}},
+				Tools:   []webSearch{tool},
+				Include: []string{"no_inline_citations"},
+			},
+			Timeout: cfg.GetDuration(xaiconfig.Timeout),
 		}
+		response, err := web.Send(ctx, cfg, call)
+		// A Grok sign-in refused once is renewed and tried again
+		if err == nil && response.Status == http.StatusUnauthorized && bearer.Source == web.XAIOAuth &&
+			web.RenewXAI(ctx, b.providers, b.creds, cfg) == nil {
+			if fresh, ok := b.bearer(ctx, cfg); ok && fresh.Key != bearer.Key {
+				bearer = fresh
+				call.Header["Authorization"] = "Bearer " + fresh.Key
+				response, err = web.Send(ctx, cfg, call)
+			}
+		}
+		return response, err
+	}
+	response, _, err := b.chooser.Do(ctx, cfg, bearer.Source, cfg.GetString(xaiconfig.Model), "", send)
+	if errors.Is(err, hosted.ErrNoModel) {
+		return web.Failed("xAI web search needs a model because xAI did not list any for your account. Set Model on the /web xAI web " +
+			"search page."), nil
 	}
 	if err != nil {
 		return web.Failed("Could not reach xAI: " + err.Error()), nil
@@ -170,10 +186,10 @@ func (b backends) search(ctx context.Context, cfg *config.Config, query string, 
 	return web.Found(results(answer, limit)), nil
 }
 
-// web_search with the domain filters of the settings, false when both kinds are set, which xAI refuses
+// filtered returns the web_search tool with the settings' domain filters. It returns false when both kinds are set, because xAI refuses that.
 func filtered(cfg *config.Config) (webSearch, bool) {
 	allowed, excluded := domains(cfg, xaiconfig.AllowedDomains), domains(cfg, xaiconfig.ExcludedDomains)
-	tool := webSearch{Type: "web_search"}
+	tool := webSearch{Type: Tool}
 	switch {
 	case len(allowed) > 0 && len(excluded) > 0:
 		return tool, false
@@ -203,7 +219,7 @@ func prompt(query string, limit int) string {
 		`{"results": []}.` + "\n\nQuery: " + query
 }
 
-// Rows of the reply: the JSON object its text answers with, otherwise its url_citation annotations, otherwise its list of citations
+// results returns the reply's rows: the JSON object in its text, otherwise its url_citation annotations, otherwise its citation list.
 func results(answer reply, limit int) []web.Hit {
 	var texts []string
 	var annotations []annotation
@@ -232,7 +248,7 @@ func results(answer reply, limit int) []web.Hit {
 	return listed(answer.Citations, limit)
 }
 
-// Rows of the JSON object with a results list that the text is, or holds within prose
+// parsed returns the rows in the JSON results object that the text is, or that the text wraps in prose.
 func parsed(text string, limit int) []web.Hit {
 	candidates := []string{text}
 	if block := braced.FindString(text); block != "" && block != text {
@@ -246,7 +262,7 @@ func parsed(text string, limit int) []web.Hit {
 				Description web.Text `json:"description"`
 			} `json:"results"`
 		}
-		// Text of another shape holds no rows
+		// Text with another shape does not contain any rows
 		json.Unmarshal([]byte(candidate), &answer)
 		var hits []web.Hit
 		for _, row := range answer.Results[:min(limit, len(answer.Results))] {
@@ -262,7 +278,7 @@ func parsed(text string, limit int) []web.Hit {
 	return nil
 }
 
-// Rows of the url_citation annotations, each URL once, described by the text before its citation
+// cited returns a row for each url_citation annotation, each URL once, described by the text before its citation.
 func cited(annotations []annotation, text string, limit int) []web.Hit {
 	runes := []rune(text)
 	seen := map[string]bool{}
@@ -287,7 +303,7 @@ func cited(annotations []annotation, text string, limit int) []web.Hit {
 	return hits
 }
 
-// Rows of the reply's list of cited URLs, numbered by their place in it
+// listed returns a row for each cited URL in the reply, numbered by its position.
 func listed(citations []string, limit int) []web.Hit {
 	var hits []web.Hit
 	for i, url := range citations[:min(limit, len(citations))] {
@@ -298,7 +314,7 @@ func listed(citations []string, limit int) []web.Hit {
 	return hits
 }
 
-// Whole number a JSON value is, false for any other value
+// whole returns the JSON value as a whole number, and whether the value is a whole number.
 func whole(raw json.RawMessage) (int, bool) {
 	n, err := strconv.Atoi(string(raw))
 	return n, err == nil

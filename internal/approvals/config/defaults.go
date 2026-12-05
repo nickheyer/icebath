@@ -32,7 +32,7 @@ func Register(cfg *config.Config, transports func(values *config.Config) []confi
 				Options: config.Options(
 					config.Option{Value: Manual, Title: "Always", About: "Ask before every risky command"},
 					config.Option{Value: Smart, Title: "Smart", About: "A helper model approves clearly safe commands"},
-					config.Option{Value: Off, Title: "Never", About: "Run every command without asking"},
+					config.Option{Value: Off, Title: "Never", About: "Skip approval requests. Blocked commands still cannot run"},
 				)},
 			{Key: Allowlist, Title: "Allowed", About: "Commands and kinds of action that run without asking.",
 				Help: "An exact command, a pattern where * stands for anything, or a kind of risky action.", Default: []string{},
@@ -46,7 +46,7 @@ func Register(cfg *config.Config, transports func(values *config.Config) []confi
 				Default: 5 * time.Minute, Min: config.Bound(0), Max: config.Bound(maxWait)},
 			{Key: SmartPolicy, Title: "Policy", About: "Custom rules for the approval model.",
 				Help: "Added to the model's instructions.", Default: "", Advanced: true},
-			{Key: DenialBreaker, Title: "Denials", About: "Consecutive smart denials before the agent stops.", Default: 3,
+			{Key: DenialBreaker, Title: "Denials", About: "Stop the agent after the approval model denies this many requests in a row.", Default: 3,
 				Empty: true, Counts: "denials", Advanced: true},
 			{Key: CronMode, Title: "Scheduled", About: "Approval policy for risky commands in scheduled jobs.",
 				Default: Refuse, Options: unattended, Advanced: true},
@@ -58,7 +58,7 @@ func Register(cfg *config.Config, transports func(values *config.Config) []confi
 				OptionsOf: func(values *config.Config) []config.Option {
 					return append([]config.Option{{Value: Builtin, Title: "Session"}}, transports(values)...)
 				}},
-			{Key: TransportFallback, Title: "Fallback", About: "Fallback when the approval channel fails.", Default: Refuse,
+			{Key: TransportFallback, Title: "Fallback", About: "What to do if the approval channel fails.", Default: Refuse,
 				Advanced: true, Options: config.Options(
 					config.Option{Value: Refuse, Title: "Deny", About: "Block the command"},
 					config.Option{Value: Builtin, Title: "Session", About: "Ask in the session instead"},

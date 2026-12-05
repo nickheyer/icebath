@@ -51,7 +51,8 @@ var (
 )
 
 // Settings of the part a service's page shows besides those of its own section, by service
-var ownSettings = map[string][]string{"local_command": {speechconfig.LocalCommand}}
+var ownSettings = map[string][]string{"local_command": {speechconfig.LocalCommand, speechconfig.STT + ".whispercpp." + speechconfig.ModelKey,
+	speechconfig.STT + ".whispercpp.vad_model"}}
 
 // Settings of every program of yours that reads text aloud, shown on the page of each
 var everyProgram = []string{speechconfig.PluginVoice, speechconfig.PluginModel, speechconfig.OutputFormat}

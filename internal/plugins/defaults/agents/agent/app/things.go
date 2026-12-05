@@ -173,7 +173,7 @@ func (p *agentPage) addShortcut(list *cards.List) tea.Cmd {
 		ask.Done = func(picked map[string]string) tea.Cmd {
 			provider, model := plain(picked[providerconfig.AskProvider]), plain(picked[providerconfig.AskModel])
 			if model == "" {
-				return p.hub.Fail("Pick a model for " + name + " to stand for.")
+				return p.hub.Fail("Choose a model for the shortcut " + name + ".")
 			}
 			value := "{model: " + yamlText(model)
 			if provider != "" {
@@ -297,7 +297,7 @@ func (p *agentPage) personalityState(name string) string { return personaState(p
 func personaState(persona, name string) string {
 	switch {
 	case config.Referencing(persona):
-		return "New sessions use the personality " + persona + " names."
+		return "New sessions use the personality specified by " + persona + "."
 	case persona == name:
 		return "New sessions use this personality."
 	}
@@ -395,7 +395,7 @@ func (p *agentPage) personality(name string) tea.Cmd {
 			rows = append(rows, optionRows(p.options, "", everyday...)...)
 			cells, open, ok := p.options.EntryAdvanced(agentconfig.Personalities, name)
 			rows = append(rows, advancedRow(cells, open, ok, "Advanced settings.")...)
-			return append(rows, pageRow{cells: []string{"Remove", "", ""}, detail: []string{"Take the personality " + name + " out of icebath."},
+			return append(rows, pageRow{cells: []string{"Remove", "", ""}, detail: []string{"Remove the personality " + name + " from this profile."},
 				hints: []wm.Hint{{Action: "hub.use", Label: "remove"}}, use: func(l *cards.List) tea.Cmd { return p.removePersonality(l, name) }})
 		},
 	})

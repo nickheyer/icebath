@@ -14,64 +14,32 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/provider"
 )
 
-// Settings of an OpenRouter provider beside its base URL and models
+// settings returns an OpenRouter provider's settings beside its base URL and models.
 func settings() []config.Setting {
 	return []config.Setting{
-		{Key: openrouterconfig.ResponseCache, Title: "Reuse answers", About: "Let OpenRouter reuse the answer of an identical earlier request.", Default: true},
+		{Key: openrouterconfig.ResponseCache, Title: "Reuse answers", About: "Let OpenRouter reuse an identical earlier request's answer.", Default: true},
 		{Key: openrouterconfig.ResponseCacheTTL, Title: "Cache duration", About: "How long OpenRouter keeps an answer it may reuse.", Default: 300,
 			Counts: "seconds", Least: config.Num(1), Most: config.Num(86400), Advanced: true},
 		{Key: openrouterconfig.Routing, Title: "Routing", About: "Rules for which providers behind OpenRouter may serve requests.",
 			Help:    "Rules are only, ignore and order with lists of providers, sort, require_parameters, data_collection, and models with rules for one model.",
 			Default: map[string]any{}, Advanced: true, Entry: &config.Entry{Noun: "rule", Name: "Rule name"}},
-		{Key: openrouterconfig.MinCodingScore, Title: "Least coding score", About: "The lowest coding score of a model that the Pareto router may pick.",
-			Default: 0.65, Least: config.Num(0), Most: config.Num(1), Advanced: true},
+		{Key: openrouterconfig.MinCodingScore, Title: "Least coding score", About: "Lowest coding score a routing model may pick a model with.",
+			Help:    "Sent with every request while set, for OpenRouter's routing models that pick by coding score. Leave empty to send none.",
+			Default: 0.0, Nullable: true, Least: config.Num(0), Most: config.Num(1), Advanced: true},
 	}
 }
 
-// Fields of the routing setting OpenRouter takes
+// routingKeys lists the routing setting fields OpenRouter accepts.
 var routingKeys = []string{"only", "ignore", "order", "sort", "require_parameters", "data_collection"}
 
 // Sorts OpenRouter takes for its upstream providers
 var sorts = []string{"throughput", "latency", "price"}
 
-// Endpoint a model id pins: the model sent in its place and the upstream providers it may go to
-type pin struct {
-	base string
-	tags []string
-}
-
-// Ids of the OpenAI models only some upstream providers serve, with the speed tiers they come in
-var pins = func() map[string]pin {
-	out := map[string]pin{}
-	tiers := map[string][]string{"": {"openai", "azure", "azure/us"}, "-fast": {"openai/fast"}, "-flex": {"openai/flex"}}
-	for _, base := range []string{"openai/gpt-6-astra", "openai/gpt-6-astra-pro"} {
-		for suffix, tags := range tiers {
-			out[base+suffix] = pin{base, tags}
-		}
-	}
-	return out
-}()
-
-// Model id prefixes of xAI's Grok on OpenRouter, which keeps a conversation's cache by its id
-var grokPrefixes = []string{"x-ai/grok-", "xai/grok-"}
-
-// Claude models that take reasoning as an optional field. Every other Claude model always reasons
-var optionalReasoning = []string{
-	"claude-3", "claude-opus-4-0", "claude-opus-4.0", "claude-opus-4-1", "claude-opus-4.1", "claude-sonnet-4-0", "claude-sonnet-4.0",
-	"claude-opus-4-2025", "claude-sonnet-4-2025", "claude-opus-4-5", "claude-opus-4.5", "claude-sonnet-4-5", "claude-sonnet-4.5",
-	"claude-haiku-4-5", "claude-haiku-4.5",
-}
-
-// Anthropic beta that streams tool arguments as they come, which Claude on OpenRouter is asked for
+// toolStreaming is the Anthropic beta that streams tool arguments while they are written. OpenRouter passes it to Anthropic's API.
 const toolStreaming = "fine-grained-tool-streaming-2025-05-14"
 
-// Whether a Claude model reasons whatever it is asked
-func mandatory(model string) bool {
-	m := strings.ToLower(model)
-	return (strings.HasPrefix(m, "anthropic/") || strings.Contains(m, "claude")) && !provider.Contains(m, optionalReasoning...)
-}
-
-// Value of a setting of the provider, its default for a provider of another kind at OpenRouter's address, which keeps none of them
+// setting returns the provider's setting value, or its default for a provider of another kind at OpenRouter's address, which has none of
+// these settings.
 func setting(call *provider.Call, key string) any {
 	if value := call.Settings.Get(key); value != nil {
 		return value
@@ -84,7 +52,7 @@ func setting(call *provider.Call, key string) any {
 	return nil
 }
 
-// Upstream routing of the request: the routing setting with the model's own entry over it, the sort checked and the empty fields dropped
+// preferences returns the request's upstream routing: the routing setting with the model's own entry over it, the sort checked and the empty fields dropped
 func preferences(routing map[string]any, model string) map[string]any {
 	flat := map[string]any{}
 	for _, key := range routingKeys {
@@ -132,75 +100,45 @@ func preferences(routing map[string]any, model string) map[string]any {
 	return flat
 }
 
-// Session the conversation's requests stick to, the routing preferences with a pinned model's upstream providers, and the pareto router's
-// coding floor
+// extraBody returns the session the conversation's requests stick to, the routing preferences, and the coding score plugin while the
+// Least coding score setting is set.
 func extraBody(call *provider.Call) map[string]any {
 	body := map[string]any{}
 	if call.Affinity != "" {
 		body["session_id"] = call.Affinity
 	}
 	routing, _ := call.Settings.Get(openrouterconfig.Routing).(map[string]any)
-	prefs := preferences(routing, call.Model)
-	if p, ok := pins[call.Model]; ok && !(p.base == call.Model && config.Truthy(prefs["only"])) {
-		prefs["only"] = slices.Clone(p.tags)
-	}
-	if len(prefs) > 0 {
+	if prefs := preferences(routing, call.Model); len(prefs) > 0 {
 		body["provider"] = prefs
 	}
-	if score := cast.ToFloat64(setting(call, openrouterconfig.MinCodingScore)); call.Model == "openrouter/pareto-code" && score >= 0 && score <= 1 {
-		body["plugins"] = []any{map[string]any{"id": "pareto-router", "min_coding_score": score}}
+	if call.Settings.Present(openrouterconfig.MinCodingScore) {
+		if score := cast.ToFloat64(call.Settings.Get(openrouterconfig.MinCodingScore)); score >= 0 && score <= 1 {
+			body["plugins"] = []any{map[string]any{"id": "pareto-router", "min_coding_score": score}}
+		}
 	}
 	return body
 }
 
-// The model a pinned id stands for, reasoning clamped to what the catalog lists, a mandatory Claude effort as verbosity, and Grok's
-// conversation id
+// defaultReasoning asks for medium reasoning when a request asks none and a source says the model reasons.
+func defaultReasoning(call *provider.Call) provider.Ask {
+	if call.Facts.Reasoning.Takes {
+		return *provider.Effort("medium")
+	}
+	return provider.Ask{}
+}
+
+// shape returns the reasoning object the ask wants, moved onto the efforts the listing states for the model, and the conversation id that
+// upstreams keeping a conversation's cache by it read.
 func shape(call *provider.Call) (map[string]any, map[string]any) {
-	extra, top := map[string]any{}, map[string]any{}
-	if p, ok := pins[call.Model]; ok && p.base != call.Model {
-		top["model"] = p.base
+	extra := provider.NestedReasoning(call.Facts, call.Ask)
+	if call.Affinity == "" {
+		return extra, nil
 	}
-	if call.Thinking.Takes {
-		switch ask := call.Ask; {
-		case mandatory(call.Model):
-			if !ask.Off && ask.Effort != "" && ask.Effort != "none" {
-				top["verbosity"] = ask.Effort
-			}
-		case ask.Set:
-			if reasoning, ok := clamped(ask, call.Model, call.Thinking); ok {
-				extra["reasoning"] = reasoning
-			}
-		default:
-			extra["reasoning"] = map[string]any{"enabled": true, "effort": "medium"}
-		}
-	}
-	if call.Affinity != "" && provider.HasPrefix(strings.ToLower(call.Model), grokPrefixes...) {
-		top["extra_headers"] = map[string]string{"x-grok-conv-id": call.Affinity}
-	}
-	return extra, top
+	return extra, map[string]any{"extra_headers": map[string]string{"x-grok-conv-id": call.Affinity}}
 }
 
-// Reasoning object of the ask with its effort clamped to the catalog's for the model. false for turning off a model that can't be
-func clamped(ask provider.Ask, model string, thinking provider.Thinking) (map[string]any, bool) {
-	off := ask.Off || ask.Effort == "none"
-	if ask.Effort == "" && !off || !thinking.Known || !thinking.Takes {
-		return ask.Object(), true
-	}
-	if off {
-		if thinking.Mandatory || strings.HasPrefix(model, "openai/") && !slices.Contains(provider.CodexEfforts(model), "none") {
-			return nil, false
-		}
-		return ask.Object(), true
-	}
-	if level := provider.ClampEffort(ask.Effort, thinking.Efforts, nil); level != "" && level != ask.Effort {
-		log.Debug().Msgf("openrouter: clamped reasoning effort %q → %q for %s (catalog supported_efforts=%v)", ask.Effort, level, model,
-			thinking.Efforts)
-		ask.Effort = level
-	}
-	return ask.Object(), true
-}
-
-// OpenRouter's attribution and categories, its response cache as the settings ask, and the tool streaming beta for Claude
+// headers returns OpenRouter's attribution and categories, its response cache when the settings turn it on, and the tool streaming beta that
+// OpenRouter passes to Anthropic's API.
 func headers(call *provider.Call) map[string]string {
 	h := provider.Attribution()
 	h["X-OpenRouter-Categories"] = "productivity,cli-agent"
@@ -210,11 +148,9 @@ func headers(call *provider.Call) map[string]string {
 			h["X-OpenRouter-Cache-TTL"] = strconv.Itoa(ttl)
 		}
 	}
-	if strings.Contains(strings.ToLower(call.Model), "claude") {
-		beta := call.Route.Headers["x-anthropic-beta"]
-		if !strings.Contains(beta, toolStreaming) {
-			h["x-anthropic-beta"] = strings.TrimPrefix(beta+","+toolStreaming, ",")
-		}
+	beta := call.Route.Headers["x-anthropic-beta"]
+	if !strings.Contains(beta, toolStreaming) {
+		h["x-anthropic-beta"] = strings.TrimPrefix(beta+","+toolStreaming, ",")
 	}
 	return h
 }

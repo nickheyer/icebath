@@ -140,7 +140,7 @@ func (s *screen) heldPage() tea.Cmd {
 			return heldLines(held[i], s.kit.Env.Theme)
 		},
 		Empty: func() string {
-			return tui.Waiting(loaded, failed, "No changes waiting yet.")
+			return tui.Waiting(loaded, failed, "No pending changes.")
 		},
 		Free: map[string]bool{"hub.refresh": true},
 		Hints: func(_ *cards.List, i int) []wm.Hint {

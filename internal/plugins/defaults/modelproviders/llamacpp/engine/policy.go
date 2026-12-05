@@ -29,7 +29,7 @@ const (
 	// Override moving the experts' weights to the computer's memory, and the one moving the feed forward weights of recurrent blocks
 	expertSpill    = `blk\.\d+\.ffn_.*_exps\.weight=CPU`
 	recurrentSpill = `blk\.(%s)\.ffn_.*\.weight=CPU`
-	// Tokens a model that predicts several drafts ahead, unless its catalog entry says otherwise
+	// Tokens drafted ahead of the model, by heads of its own or by a draft model
 	DraftDepth = 3
 )
 
@@ -117,7 +117,7 @@ func posture(p Profile, drafts, prefill bool) Profile {
 	if drafts {
 		contexts = 2
 	}
-	p.ComputePerToken = windowCompute[p.Architecture] * ubatch * contexts
+	p.ComputePerToken = p.ComputeRate * ubatch * contexts
 	return p
 }
 
@@ -291,10 +291,10 @@ func spillOverrides(p Profile, spill int64) []string {
 
 // The server's flags of a model at the decision: its window, its batches, the drafting of its own tokens, the cache in q8_0 under flash
 // attention, and on discrete graphics the weights that spill placed on the computer's memory
-func launchArgs(p Profile, d *Decision, drafts bool, depth int, shared, prefill bool) []string {
+func launchArgs(p Profile, d *Decision, drafts bool, kind string, depth int, shared, prefill bool) []string {
 	args := []string{"-c", strconv.Itoa(d.Window)}
 	if drafts {
-		args = append(args, "--spec-type", "draft-mtp", "--spec-draft-n-max", strconv.Itoa(depth), "--backend-sampling",
+		args = append(args, "--spec-type", kind, "--spec-draft-n-max", strconv.Itoa(depth), "--backend-sampling",
 			"--spec-draft-backend-sampling")
 		if prefill {
 			args = append(args, "-b", "4096", "-ub", strconv.Itoa(prefillUbatch))

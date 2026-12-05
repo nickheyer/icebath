@@ -18,7 +18,6 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/provider"
 	"github.com/nickheyer/icebath/v2/internal/sessions"
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
-	"github.com/nickheyer/icebath/v2/pkg/httpx"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
@@ -30,10 +29,9 @@ const (
 	emptyKept = "(empty)"
 	// Results the post-tool nudge looks back over for a tool's
 	emptyLookback = 5
-	// The capability of a model of a provider whose answer may come back as its reasoning alone, alpha's, and the model of a local server
-	// that answers so
+	// The Facts.Extra key under which a listing states, or a session learns, that a model may give its whole answer as its reasoning on a
+	// clean stop
 	reasoningCapability = "answer_in_reasoning"
-	reasoningAnswerer   = "nemotron-3.5-lightning"
 	// Why a reply ended once every way to get something from the model was spent
 	emptyExhausted = "empty_response_exhausted"
 )
@@ -119,7 +117,7 @@ func (a *Agent) blank(ctx context.Context, store sessions.Store, r *run, setting
 		return blankKept, nil
 	}
 	reasoning := strings.TrimSpace(reply.GetReasoning())
-	if response.FinishReason == "stop" && reasoning != "" && a.answersInReasoning(route) {
+	if response.FinishReason == "stop" && reasoning != "" && a.answersInReasoning(ctx, settings, route, b.prefills > 0) {
 		log.Warn().Str("session", r.sessionID()).Str("model", route.Model).
 			Msgf("Reasoning-only clean stop (%d chars), returning the reasoning as the final response", len(reasoning))
 		reply.Text = reasoning
@@ -310,16 +308,25 @@ func afterTools(history []*sessionsv1.Message) bool {
 	return false
 }
 
-// Whether the route's model may give its answer as its reasoning alone on a clean stop: chat completions, not through OpenRouter, the
-// provider saying so of the model, otherwise a model of the kind that does so on a server of this computer
-func (a *Agent) answersInReasoning(route provider.Route) bool {
+// answersInReasoning reports whether the route's model gives its answer only as its reasoning on a clean stop, over chat completions and not
+// through OpenRouter. It is true when the model's facts state it, and when the model did it again right after a request to continue to
+// its answer, and the model's facts then keep it. The parameter again marks a reply that follows such a request.
+func (a *Agent) answersInReasoning(ctx context.Context, settings *config.Config, route provider.Route, again bool) bool {
 	if route.Mode != provider.ModeChatCompletions || route.Spec == "openrouter" || provider.Hostname(route.BaseURL) == "openrouter.ai" {
 		return false
 	}
-	if spec, ok := a.providers.Spec(route.Spec); ok {
-		if answers, known := spec.ModelCapabilities[route.Model][reasoningCapability].(bool); known {
-			return answers
-		}
+	if answers, known := a.facts(ctx, settings, route).Extra[reasoningCapability].(bool); known {
+		return answers
 	}
-	return strings.Contains(strings.ToLower(route.Model), reasoningAnswerer) && httpx.Loopback(provider.Hostname(route.BaseURL))
+	if !again {
+		return false
+	}
+	a.learn(settings, route, func(learned *provider.Facts) {
+		if learned.Extra == nil {
+			learned.Extra = map[string]any{}
+		}
+		learned.Extra[reasoningCapability] = true
+	})
+	log.Info().Str("model", route.Model).Str("provider", route.Provider).Msg("A model was learned to give its answer as its reasoning")
+	return true
 }

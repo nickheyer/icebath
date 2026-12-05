@@ -10,7 +10,7 @@ type Recognizer struct {
 	About string
 	// Short name the voice requirements show it by, such as Groq or command: name. The title when empty
 	Label string
-	// What the log names it by when no local engine is installed and it transcribes in their place, such as Groq Whisper API
+	// What the log names it by when no local engine is installed and it transcribes in their place, such as Groq API
 	Detected string
 	// Warning logged when stt.provider names it and neither it nor its fallback can transcribe. Empty logs its reason after the name
 	Warning string
@@ -34,10 +34,9 @@ type Recognizer struct {
 	Language func(job *Job) string
 	// Hint text its own setting gives, empty to leave it to stt.prompt
 	Prompt func(job *Job) string
-	// Byte and duration caps of one upload with the model, none for a local engine
-	Limit func(model string) Limit
-	// Of the whisper family, which reads only the last 224 tokens of a prompt, so a longer one is cut to them
-	Whisper    bool
+	// Limit returns the caps of one upload with the model, as the service states them in its listing or its schema. What the service's
+	// refusals taught wins over it. nil for a local engine, or for a service that states none
+	Limit      func(ctx context.Context, job *Job, model string) Limit
 	Transcribe func(ctx context.Context, job *Job, path string, hints Hints) Transcript
 	// Live session of the speech as it is spoken, nil for a recognizer that only transcribes whole files
 	Live func(ctx context.Context, job *Job, hints Hints, partial func(string)) (Live, error)
@@ -59,6 +58,8 @@ type Limit struct {
 	Bytes int64
 	// Seconds of audio, 0 for no cap
 	Seconds float64
+	// Prompt is the part of a prompt the model reads, in characters from its end, 0 for no cap
+	Prompt int
 }
 
 // What a transcription came back with
@@ -70,7 +71,7 @@ type Transcript struct {
 	Provider string `json:"provider,omitempty"`
 	// Nothing was said
 	NoSpeech bool `json:"no_speech,omitempty"`
-	// What was heard was a known hallucination on silence, so it reads as nothing
+	// The reply's own scores mark every piece of what was heard as silence, so it reads as nothing
 	Filtered bool `json:"filtered,omitempty"`
 	// Pieces an upload too large for one request was cut into
 	Segments int `json:"segments,omitempty"`

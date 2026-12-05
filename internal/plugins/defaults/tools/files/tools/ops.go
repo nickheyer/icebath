@@ -31,7 +31,7 @@ import (
 
 var errNotRegular = errors.New("not a regular file")
 
-// Outcome of one command a file operation ran
+// run is one command's outcome in a file operation.
 type run struct {
 	output string
 	code   int
@@ -39,15 +39,15 @@ type run struct {
 	cwdError string
 }
 
-// What one environment told of the commands it has, kept across calls
+// commands has one environment's command facts, kept across calls.
 type commands struct {
 	mu    sync.Mutex
 	env   terminal.Environment
 	found map[string]bool
 	rg    string
-	// Error the rg of each path gives for an exact modification time order, nil when it can
+	// ordered has each rg path's error for an exact modification time order, or nil when that rg supports it
 	ordered map[string]*string
-	// Home of the sandbox user, asked until it is known
+	// homeDir is the sandbox user's home, asked until it is known
 	homeDir string
 }
 
@@ -60,8 +60,8 @@ func (c *commands) home(ask func() string) string {
 	return c.homeDir
 }
 
-// The file operations of one call, run in the session's terminal environment: straight on this machine's files when the backend uses
-// them and direct access is on, through commands in the environment otherwise
+// ops runs one call's file operations in the session's terminal environment: directly on local files when the backend uses them and
+// direct access is on, otherwise through commands in the environment.
 type ops struct {
 	r     *registrant
 	ctx   context.Context
@@ -69,7 +69,7 @@ type ops struct {
 	cfg   *config.Config
 	lease *terminal.Lease
 	env   terminal.Environment
-	// The backend's files are this machine's
+	// host reports whether the backend uses local files
 	host bool
 	// Those files are read and written directly
 	native bool
@@ -77,13 +77,14 @@ type ops struct {
 	base  string
 	cache *commands
 	track *track
-	// First failure of the environment, which ends the call
+	// err is the environment's first failure, which ends the call
 	err error
 	// What the call would change, gathered while it runs with nothing written. nil while it runs for real
 	trial *trial
 }
 
-// Runs a command in the folder, the call's folder when empty. The first failure of the environment ends every later one
+// exec runs a command in the folder, or in the call's folder when the folder is empty. The environment's first failure ends every later
+// command.
 func (o *ops) exec(command, cwd string, timeout time.Duration) run {
 	return o.execStdin(command, cwd, timeout, nil)
 }
@@ -152,7 +153,8 @@ func (o *ops) has(cmd string) bool {
 	return found
 }
 
-// Path of ripgrep where commands run, the well known install folders of this machine tried on Windows, empty when there is none
+// rg returns ripgrep's path in the command environment, and tries this machine's known install folders on Windows. It returns "" when
+// ripgrep is missing.
 func (o *ops) rg() string {
 	o.cache.mu.Lock()
 	cached := o.cache.rg
@@ -202,7 +204,7 @@ func (o *ops) rg() string {
 	return ""
 }
 
-// Ripgrep the package manager installed, forward slashed for the shell, empty when it has none
+// managedRg returns the package manager's ripgrep path with forward slashes for the shell. It returns "" when ripgrep is not installed.
 func (r *registrant) managedRg() string {
 	installed, err := r.packages.Installed(filespackages.Ripgrep, false)
 	if err != nil || installed == nil || installed.Binary == "" {
@@ -227,7 +229,7 @@ func (o *ops) executable(p string) string {
 	return quote(p)
 }
 
-// Path of a relative path against the call's folder, as a direct access opens it
+// full returns a relative path joined to the call's folder, in the form that direct access opens.
 func (o *ops) full(p string) string {
 	if filepath.IsAbs(p) {
 		return p
@@ -235,12 +237,12 @@ func (o *ops) full(p string) string {
 	return filepath.Join(o.base, p)
 }
 
-// Line of a separator a command's output is split on, random so no file content can forge it
+// sentinel returns a random separator line for splitting a command's output, so file content can't forge it.
 func sentinel(prefix string) string {
 	return prefix + strs.Random(16) + "__"
 }
 
-// Echoed by a probe for a path that is there but is no regular file, and for one that is not there
+// Markers that a probe prints for an existing path that is not a regular file, and for a missing path.
 const (
 	notRegularMark = "__icebath_not_regular__"
 	missingMark    = "__icebath_missing__"
@@ -291,8 +293,8 @@ func unbase64(text string) ([]byte, bool) {
 	return data, err == nil
 }
 
-// Segments of the body's output and of each further command between sentinel lines, the body's exit status, and the reply. Fenced is
-// false when the reply did not come back in its segments
+// fenced returns the output segments for the body and each further command between sentinel lines, the body's exit status, and the
+// reply. The fenced result is false when the reply did not arrive in its segments.
 func (o *ops) fenced(body string, more ...string) (segments []string, status int, statusOK bool, reply run, fenced bool) {
 	mark := sentinel("__ICEBATH_RB_")
 	echo := "echo " + mark
@@ -313,7 +315,7 @@ func (o *ops) fenced(body string, more ...string) (segments []string, status int
 	return parts[1 : len(parts)-1], status, statusOK, reply, true
 }
 
-// Whether the data is as long as the one number the segment holds
+// sized reports whether the data length equals the number in the segment.
 func sized(data []byte, segment string) bool {
 	tokens := fields(clean(segment))
 	if len(tokens) != 1 {
@@ -332,8 +334,8 @@ func (o *ops) sample(path string, n int) ([]byte, bool) {
 	return unbase64(segments[0])
 }
 
-// Exact bytes of a file: directly on this machine, otherwise base64 through the environment checked against wc, od where base64 is missing;
-// the failure as a run when there are none
+// exactBytes returns a file's exact bytes: directly on this machine, otherwise base64 through the environment, checked against wc, with
+// od when base64 is missing. It returns the failure as a run when the bytes are unavailable.
 func (o *ops) exactBytes(path string) ([]byte, *run) {
 	if o.native {
 		if data, ok := nativeRead(o.full(path)); ok {
@@ -380,7 +382,7 @@ func (o *ops) exactBytesOd(path string) ([]byte, *run) {
 	return data, nil
 }
 
-// What the environment said of a read that failed, otherwise its exit status
+// readFailure returns the environment's message for a failed read, otherwise its exit status.
 func readFailure(path, payload string, status int) *run {
 	message := strings.TrimSpace(clean(payload))
 	if message == "" {
@@ -438,7 +440,7 @@ func (o *ops) probe(path string) (int64, string) {
 	return int64(n), "ok"
 }
 
-// Read error of a probe that failed, the folder error as it is
+// unavailable returns a failed probe's read error, with a folder error unchanged.
 func unavailable(path, status string) *readResult {
 	if status != "env_unavailable" {
 		return &readResult{Error: status}
@@ -446,13 +448,13 @@ func unavailable(path, status string) *readResult {
 	return &readResult{Error: "Terminal environment unavailable: could not stat " + path + " (the sandbox may still be starting or was removed). Retry shortly."}
 }
 
-// Error of a path that is there but would block a read
+// notRegular returns the error for an existing path that would block a read.
 func notRegular(path string) *readResult {
 	return &readResult{Error: "Cannot read '" + path + "': not a regular file (directory, dangling symlink, FIFO, socket, or device). Reading it could " +
 		"block indefinitely."}
 }
 
-// Most characters a line keeps
+// lineLimit returns the character limit for a line.
 func (o *ops) lineLimit() int { return o.cfg.GetInt(toolsconfig.OutputMaxLineLength) }
 
 // Lines of a page numbered from start, each cut to the line limit
@@ -486,8 +488,7 @@ func (o *ops) longLines(content string) bool {
 	return false
 }
 
-// Python the environment runs snippets with: this machine's own on its files, found on the search path the profile's commands get, python3
-// elsewhere
+// python returns the environment's Python for snippets: locally, the Python on the profile's command search path, and python3 elsewhere.
 func (o *ops) python() string {
 	if o.host {
 		env := o.r.terminal.ChildEnv(o.cfg, nil)
@@ -499,7 +500,7 @@ func (o *ops) python() string {
 	return "python3"
 }
 
-// Python of this machine by the search path it was found on, empty for none there
+// hostPythons maps a search path to this machine's Python on it, or to "" when the search path does not contain Python.
 var hostPythons sync.Map
 
 // First python3 or python on the search path that is not a Windows Store alias
@@ -531,7 +532,7 @@ func (o *ops) snippet(code string) run {
 	return result
 }
 
-// Python string literal of a text, every character past ASCII escaped
+// pyString returns the text as a Python string literal, with every non-ASCII character escaped.
 func pyString(s string) string {
 	var b strings.Builder
 	b.WriteByte('"')

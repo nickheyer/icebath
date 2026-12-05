@@ -3,55 +3,60 @@ package generate
 import (
 	"context"
 	"strings"
+	"time"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/credentials"
 	"github.com/nickheyer/icebath/v2/internal/generation"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/generators/openai/shaping"
 	openrouterconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/generators/openrouter/config"
 	openrouterprovider "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/openrouter/config"
 	"github.com/nickheyer/icebath/v2/internal/provider"
 )
 
-// OpenRouter's images and videos, with the catalogs they read kept per address and key: the ids of the Image API, the picker rows of
-// each live catalog, and the video models
+// pickerLimit bounds how long a picker, a setting or a tool schema waits for a model list that is read again.
+const pickerLimit = 10 * time.Second
+
+// Services makes OpenRouter's images and videos, with the models OpenRouter's own image, model and video listings give.
 type Services struct {
 	providers *provider.Registry
 	creds     *credentials.Registry
-	ids       generation.Catalogs[map[string]bool]
-	rows      generation.Catalogs[[]generation.Model]
-	videos    generation.Catalogs[[]map[string]any]
 }
 
-func Register(registry *generation.Registry, providers *provider.Registry, creds *credentials.Registry) {
-	registry.Register(&Services{providers: providers, creds: creds,
-		ids:    generation.Catalogs[map[string]bool]{Retry: generation.Retry},
-		rows:   generation.Catalogs[[]generation.Model]{Retry: generation.Retry},
-		videos: generation.Catalogs[[]map[string]any]{Retry: generation.Retry}})
+// Register adds the service and returns it, for the settings that offer what its listings and refusals state.
+func Register(registry *generation.Registry, providers *provider.Registry, creds *credentials.Registry) *Services {
+	s := &Services{providers: providers, creds: creds}
+	registry.Register(s)
+	return s
 }
 
-// Key and address of the profile's OpenRouter provider, added the first time an OpenRouter key is found for it. false when there is
-// neither
+// route returns the profile's OpenRouter provider key and address. The provider is added when an OpenRouter key is first found for it.
+// It is false without a provider and a key.
 func (s *Services) route(ctx context.Context, cfg *config.Config) (provider.Route, bool) {
 	route, ok := s.creds.Kind(ctx, s.providers, cfg, openrouterprovider.Name)
-	return s.shaped(route, ok)
+	return shaped(route), ok
 }
 
-// The profile's OpenRouter provider read as it is kept, for the lists of models: nothing renewed or added
-func (s *Services) view(cfg *config.Config) (provider.Route, bool) {
-	return s.shaped(s.creds.KindView(s.providers, cfg, openrouterprovider.Name))
+// view returns the profile's stored OpenRouter provider for the pickers, with nothing renewed or added. Without a provider it is
+// OpenRouter's own address without a key.
+func (s *Services) view(cfg *config.Config) provider.Route {
+	route, _ := s.creds.KindView(s.providers, cfg, openrouterprovider.Name)
+	return shaped(route)
 }
 
-// The route with OpenRouter's own address when it names none
-func (s *Services) shaped(route provider.Route, ok bool) (provider.Route, bool) {
-	if !ok {
-		return provider.Route{}, false
-	}
+// shaped returns the route, with OpenRouter's own address when the route has no address.
+func shaped(route provider.Route) provider.Route {
 	route.BaseURL = strings.TrimRight(strings.TrimSpace(route.BaseURL), "/")
 	if route.BaseURL == "" {
 		route.BaseURL = openrouterprovider.BaseURL
 	}
 	route.Spec = openrouterprovider.Name
-	return route, true
+	return route
+}
+
+// waiting returns a context that a picker, a setting or a tool schema reads a list under.
+func waiting() (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.Background(), pickerLimit)
 }
 
 func (s *Services) Services(*config.Config) []generation.Service {
@@ -64,20 +69,30 @@ func (s *Services) Services(*config.Config) []generation.Service {
 		Setup: generation.Setup{Badge: "paid", Prompt: "OpenRouter API key", Link: "https://openrouter.ai/keys",
 			Providers: []string{openrouterprovider.Name}},
 		Images: &generation.Images{
-			About:    "Many image models in one place, needs an OpenRouter API key",
-			Section:  openrouterconfig.Key,
-			Model:    openrouterconfig.Model,
-			Models:   s.imageModels,
-			Default:  func(context.Context, *config.Config) string { return chatDefault },
-			Takes:    imageTakes,
+			About:   "Many image models in one place, needs an OpenRouter API key",
+			Section: openrouterconfig.Key,
+			Model:   openrouterconfig.Model,
+			Models: func(ctx context.Context, cfg *config.Config) []generation.Model {
+				rows, _ := generation.Listed(ctx, cfg, s.imageList(cfg, s.view(cfg)), false)
+				return shaping.Offered(cfg, openrouterconfig.Name, rows, generation.Image)
+			},
+			Default: func(ctx context.Context, cfg *config.Config) string {
+				return generation.Default(ctx, cfg, s.imageList(cfg, s.view(cfg)), shaping.Fits(cfg, openrouterconfig.Name, generation.Image))
+			},
+			Takes:    s.imageTakes,
 			Generate: s.draw,
 		},
 		Videos: &generation.Videos{
-			About:    "Many video models in one place, needs an OpenRouter API key",
-			Section:  openrouterconfig.VideoKey,
-			Model:    openrouterconfig.VideoModel,
-			Models:   s.videoModels,
-			Default:  func(context.Context, *config.Config) string { return videoDefault },
+			About:   "Many video models in one place, needs an OpenRouter API key",
+			Section: openrouterconfig.VideoKey,
+			Model:   openrouterconfig.VideoModel,
+			Models: func(ctx context.Context, cfg *config.Config) []generation.Model {
+				rows, _ := generation.Listed(ctx, cfg, s.videoList(cfg, s.view(cfg)), false)
+				return shaping.Offered(cfg, openrouterconfig.Name, rows, generation.Video)
+			},
+			Default: func(ctx context.Context, cfg *config.Config) string {
+				return generation.Default(ctx, cfg, s.videoList(cfg, s.view(cfg)), shaping.Fits(cfg, openrouterconfig.Name, generation.Video))
+			},
 			Takes:    s.videoTakes,
 			Generate: s.makeVideo,
 		},

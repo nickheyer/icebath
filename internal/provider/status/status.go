@@ -99,7 +99,7 @@ func (r report) provider(ctx context.Context, ask status.Ask, message *providerv
 	}
 	if model := message.GetDefaultModel(); model != "" {
 		row.Rows = append(row.Rows, status.Row{Label: "Default model", Value: model})
-		if speeds, ok := r.speeds(ask.Config, instance, model); ok {
+		if speeds, ok := r.speeds(ctx, ask.Config, instance); ok {
 			row.Rows = append(row.Rows, speeds)
 		}
 	}
@@ -137,14 +137,25 @@ func (r report) provider(ctx context.Context, ask status.Ask, message *providerv
 	return row
 }
 
-// Speeds the model has on the provider beside the normal one, each with what a million tokens in and out cost at the tier that serves it,
-// as a request the tier served is billed. false where it has none
-func (r report) speeds(cfg *config.Config, instance provider.Instance, model string) (status.Row, bool) {
-	route := provider.Route{Provider: instance.ID, Spec: instance.Spec.Name, Model: model, BaseURL: instance.Spec.BaseURL}
+// speeds returns the speed tiers that a source lists for the provider's default model beside the normal one, each with what a million
+// tokens in and out cost at that tier, as a request the tier served is billed. A tier the provider refused for the model is left out. It
+// returns false when no tier is listed.
+func (r report) speeds(ctx context.Context, cfg *config.Config, instance provider.Instance) (status.Row, bool) {
+	if !instance.Known {
+		return status.Row{}, false
+	}
+	model := r.models.DefaultModel(cfg, instance)
+	if model == "" {
+		return status.Row{}, false
+	}
+	spec := instance.Spec
+	route := provider.Route{Provider: instance.ID, Spec: spec.Name, Model: model, BaseURL: spec.BaseURL, Address: instance.Address, Mode: spec.Mode,
+		Auth: spec.Auth, Local: spec.Local, Resolved: &spec}
+	facts := r.models.Facts(ctx, cfg, route)
 	var said []string
 	mark := status.Good
-	for _, tier := range []string{"priority", "ultrafast", "flex"} {
-		if len(provider.TierFields(model, instance.Spec.Name, instance.Spec.BaseURL, tier)) == 0 {
+	for _, tier := range facts.Tiers() {
+		if facts.TierRefused(spec.Mode, tier) {
 			continue
 		}
 		price, known := r.models.TierPrice(cfg, route, tier)
@@ -238,7 +249,7 @@ func (r report) answers(ctx context.Context, ask status.Ask, instance provider.I
 	}
 	catalog := r.models.Catalog(ctx, ask.Config, viewed.Route, true)
 	switch unlisted := catalog.Unlisted; {
-	case len(catalog.IDs) > 0 && !catalog.Fallback:
+	case len(catalog.IDs) > 0 && !catalog.StandIn:
 		return status.Row{Label: "Connectivity", Value: "Connected; lists " + strs.Count(len(catalog.IDs), "model"), Mark: status.Good}
 	case unlisted != nil && unlisted.Status != 0:
 		return status.Row{Label: "Connectivity", Value: fmt.Sprintf("Model listing failed: HTTP %d", unlisted.Status),
@@ -246,5 +257,5 @@ func (r report) answers(ctx context.Context, ask status.Ask, instance provider.I
 	case unlisted != nil && unlisted.Err != nil:
 		return status.Row{Label: "Connectivity", Value: "Unreachable", Mark: status.Bad, Notes: []string{strs.Full(unlisted.Err.Error())}}
 	}
-	return status.Row{Label: "Connectivity", Value: "No model catalog available", Mark: status.Plain}
+	return status.Row{Label: "Connectivity", Value: "No model list available", Mark: status.Plain}
 }

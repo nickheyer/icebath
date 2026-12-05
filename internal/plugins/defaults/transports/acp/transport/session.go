@@ -432,29 +432,44 @@ func (s *session) modelOption() (acp.SessionConfigOption, bool) {
 	return acp.SessionConfigOption{}, false
 }
 
-// The models the program offers the account it is signed in with, those turned off for it left out
-func (s *session) models() []string {
-	var ids []string
-	add := func(id string, meta acp.Meta) {
-		if id = strings.TrimSpace(id); id != "" && !off(meta) && !slices.Contains(ids, id) {
-			ids = append(ids, id)
+// listed returns the models the program offers the account it is signed in with, in its order, those turned off for it left out: each with
+// the name the program shows and whether it is the one the session starts with.
+func (s *session) listed() []provider.Facts {
+	var rows []provider.Facts
+	current := ""
+	add := func(id, name string, meta acp.Meta) {
+		id = strings.TrimSpace(id)
+		if id == "" || off(meta) || slices.ContainsFunc(rows, func(row provider.Facts) bool { return row.ID == id }) {
+			return
 		}
+		rows = append(rows, provider.Facts{ID: id, Title: strings.TrimSpace(name), Kind: "chat", Rank: len(rows) + 1, Default: id == current})
 	}
 	if option, ok := s.modelOption(); ok {
+		current = strings.TrimSpace(option.Value)
 		for _, choice := range option.Choices {
-			add(choice.Value, choice.Meta)
+			add(choice.Value, choice.Name, choice.Meta)
 		}
 		for _, group := range option.Groups {
 			for _, choice := range group.Options {
-				add(choice.Value, choice.Meta)
+				add(choice.Value, choice.Name, choice.Meta)
 			}
 		}
-		return ids
+		return rows
 	}
 	if s.state.Models != nil {
+		current = strings.TrimSpace(s.state.Models.CurrentModelID)
 		for _, model := range s.state.Models.AvailableModels {
-			add(model.ModelID, model.Meta)
+			add(model.ModelID, model.Name, model.Meta)
 		}
+	}
+	return rows
+}
+
+// The ids of the models the program offers the account it is signed in with, those turned off for it left out
+func (s *session) models() []string {
+	var ids []string
+	for _, row := range s.listed() {
+		ids = append(ids, row.ID)
 	}
 	return ids
 }

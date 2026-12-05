@@ -23,7 +23,7 @@ type Picked struct {
 }
 
 // Models the settings of the profile pick, each with the route it lands on: every setting that declares it picks a model, one by one in
-// a list of them, and every field of the entries of a table that declares it does. Models not asked about names models, and uses none
+// a list of them, and every field of the entries of a table that declares it does. Approved models lists models but uses none of them.
 func (m *Models) Picked(cfg *config.Config) []Picked {
 	var out []Picked
 	for _, section := range cfg.Sections() {

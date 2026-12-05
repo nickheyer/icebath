@@ -22,7 +22,7 @@ import (
 type kinds struct{}
 
 func (kinds) Specs() []provider.Spec {
-	return []provider.Spec{{Name: "acme", DisplayName: "Acme", BaseURL: "https://acme.test/v1", DefaultModel: "a1", Mode: provider.ModeChatCompletions,
+	return []provider.Spec{{Name: "acme", DisplayName: "Acme", BaseURL: "https://acme.test/v1", Mode: provider.ModeChatCompletions,
 		Auth: provider.AuthAPIKey}}
 }
 
@@ -105,14 +105,10 @@ const written = `providers:
         title: ${ACME_TEAM} work
         key_env: ${ACME_SOURCE}
 models:
-  catalog:
-    providers:
-      acme:
-        url: https://${ACME_HOST}/catalog.json
   overrides:
     acme:
       _default:
-        model_family: ${ACME_FAMILY}
+        supports_tools: true
 `
 
 // The variables the provider's settings reference, each set to a value that is never to be shown
@@ -122,7 +118,6 @@ func referenced(t *testing.T) {
 	t.Setenv("ACME_MODEL", "a2")
 	t.Setenv("ACME_EXHAUSTED", "rotate")
 	t.Setenv("ACME_SOURCE", "ACME_SECRET_SOURCE")
-	t.Setenv("ACME_FAMILY", "claude-sonnet")
 }
 
 func TestListedAsWritten(t *testing.T) {
@@ -164,20 +159,13 @@ func TestListedAsWritten(t *testing.T) {
 			t.Fatalf("the listing tells %q:\n%s", value, text)
 		}
 	}
-	// Nor do the limits and the catalogs of single kinds
+	// Nor do the limits
 	limits, err := s.Limits(ctx, &providerv1.LimitsRequest{Profile: "default"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(limits.GetLimits()) != 1 || limits.GetLimits()[0].GetFamily() != "${ACME_FAMILY}" || limits.GetLimits()[0].GetProviderTitle() != "${ACME_TEAM} models" {
+	if len(limits.GetLimits()) != 1 || !limits.GetLimits()[0].GetTools() || limits.GetLimits()[0].GetProviderTitle() != "${ACME_TEAM} models" {
 		t.Fatalf("the limits are shown as %v", limits.GetLimits())
-	}
-	catalogs, err := s.Catalogs(ctx, &providerv1.CatalogsRequest{Profile: "default"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(catalogs.GetCatalogs()) != 1 || catalogs.GetCatalogs()[0].GetAddress() != "https://${ACME_HOST}/catalog.json" {
-		t.Fatalf("the catalogs are shown as %v", catalogs.GetCatalogs())
 	}
 }
 
@@ -267,7 +255,7 @@ models:
     # limits of the main one
     acme:
       _default:
-        model_family: ${ACME_FAMILY} # read from the environment
+        supports_tools: true # set by hand
 `)
 	// A provider renamed through the settings is kept under the new key in place, its title as it is, what named it following it
 	if err := cfg.Rename("providers.acme", "team"); err != nil {

@@ -24,33 +24,32 @@ const (
 	interruptedTurn = "[The previous response was interrupted before it completed.]"
 	// Signature of a replayed tool call made by another provider, which Gemini then doesn't check
 	skipSignature = "skip_thought_signature_validator"
-	// Output cap of a request that asks none, and of one whose thinking needs room
-	defaultMaxOutput = provider.GeminiMaxOutput
 )
+
+// Fields of a generateContent request whose refusal the wire reads itself, kept in Facts.Refused under these paths: the ids of replayed
+// function calls and of their responses, the pictures of a function response, and a JSON response format beside tools
+const (
+	fieldCallIDs       = "contents.parts.functionCall.id"
+	fieldResponseIDs   = "contents.parts.functionResponse.id"
+	fieldResponseParts = "contents.parts.functionResponse.parts"
+	fieldJSONWithTools = "generationConfig.responseMimeType+tools"
+)
+
+// shape says which of the fields a model may refuse a generateContent request carries.
+type shape struct {
+	callIDs, responseIDs, responseParts, jsonWithTools bool
+}
+
+// shapeOf returns which of those fields a request for the model carries: each one until the provider refused it for the model.
+func shapeOf(facts provider.Facts) shape {
+	return shape{callIDs: facts.Sends(fieldCallIDs), responseIDs: facts.Sends(fieldResponseIDs), responseParts: facts.Sends(fieldResponseParts),
+		jsonWithTools: facts.Sends(fieldJSONWithTools)}
+}
 
 var toolChoiceModes = map[string]string{"auto": "AUTO", "required": "ANY", "none": "NONE"}
 
 var finishReasons = map[string]string{"STOP": "stop", "MAX_TOKENS": "length", "SAFETY": "content_filter", "RECITATION": "content_filter",
 	"OTHER": "stop", "CONTINUATION": "length"}
-
-// Model id without the google/ or gemini/ an aggregator puts before it
-func bareModel(model string) string {
-	name := strings.TrimSpace(model)
-	for _, prefix := range []string{"google/", "gemini/"} {
-		if strings.HasPrefix(strings.ToLower(name), prefix) {
-			if rest := strings.TrimSpace(name[len(prefix):]); rest != "" {
-				return rest
-			}
-		}
-	}
-	return name
-}
-
-// Gemini 3 and later take ids on function calls and responses, which 2.x refuses
-func takesIDs(model string) bool {
-	major, _ := provider.GeminiVersion(bareModel(model))
-	return major >= 3
-}
 
 // Text of OpenAI content: a string, or the text parts of a list joined by lines
 func contentText(content any) string {
@@ -194,8 +193,9 @@ func schemaLike(node any) bool {
 	return false
 }
 
-// functionResponse part of a tool result, a result that isn't an object, or reads as a schema, sent as text. Gemini 3 gets its pictures
-func functionResponse(message map[string]any, names map[string]string, ids, gemini3 bool) map[string]any {
+// functionResponse part of a tool result, a result that isn't an object, or reads as a schema, sent as text. Its pictures go inside it until
+// the provider refuses them there
+func functionResponse(message map[string]any, names map[string]string, ids, pictures bool) map[string]any {
 	id := transport.Text(message["tool_call_id"])
 	name := names[id]
 	for _, fallback := range []string{transport.Text(message["name"]), id, "tool"} {
@@ -212,7 +212,7 @@ func functionResponse(message map[string]any, names map[string]string, ids, gemi
 	if ids && id != "" {
 		response["id"] = id
 	}
-	if gemini3 {
+	if pictures {
 		var images []any
 		for _, p := range parts(message["content"]) {
 			if part, _ := p.(map[string]any); part["inlineData"] != nil {
@@ -250,7 +250,7 @@ func alternate(contents []map[string]any) []map[string]any {
 }
 
 // Contents and system instruction of OpenAI messages
-func contents(messages []any, ids, gemini3 bool) ([]map[string]any, map[string]any) {
+func contents(messages []any, shaped shape) ([]map[string]any, map[string]any) {
 	var system []string
 	var out []map[string]any
 	names := map[string]string{}
@@ -267,7 +267,7 @@ func contents(messages []any, ids, gemini3 bool) ([]map[string]any, map[string]a
 			}
 			continue
 		case "tool", "function":
-			out = append(out, map[string]any{"role": "user", "parts": []any{functionResponse(message, names, ids, gemini3)}})
+			out = append(out, map[string]any{"role": "user", "parts": []any{functionResponse(message, names, shaped.responseIDs, shaped.responseParts)}})
 			continue
 		}
 		list := parts(message["content"])
@@ -281,7 +281,7 @@ func contents(messages []any, ids, gemini3 bool) ([]map[string]any, map[string]a
 			if id, name := callID(call), transport.Text(function["name"]); id != "" && name != "" {
 				names[id] = name
 			}
-			list = append(list, functionCall(call, ids))
+			list = append(list, functionCall(call, shaped.callIDs))
 		}
 		if role == "assistant" && len(list) > 0 {
 			if last, _ := list[len(list)-1].(map[string]any); last["functionCall"] == nil {
@@ -426,11 +426,12 @@ func roomForThinking(raw any) bool {
 	return len(config) > 0 && !(budgeted && budget <= 0 && !level)
 }
 
-// Output cap of the request: the published ceiling for none, or when thinking needs room above what it asks
-func maxOutput(requested any, thinking any) int {
+// Output cap of the request: the one it asks, the most the model writes when it asks none or when its thinking needs room above what it
+// asks, 0 to send none when no source states that most
+func maxOutput(requested any, thinking any, most int) int {
 	n, _ := whole(requested)
 	if n <= 0 || roomForThinking(thinking) {
-		return max(n, defaultMaxOutput)
+		return max(n, most)
 	}
 	return n
 }
@@ -455,16 +456,16 @@ func jsonOutput(format any, jsonSchema bool) map[string]any {
 	return map[string]any{"responseMimeType": "application/json", "responseSchema": schema.Gemini(shape)}
 }
 
-// generateContent body of a chat completions body
-func generateBody(body map[string]any, model string, jsonSchema bool) map[string]any {
-	gemini3 := takesIDs(model)
+// generateContent body of a chat completions body for the model, with what the provider refused for it left out
+func generateBody(body map[string]any, facts provider.Facts, jsonSchema bool) map[string]any {
+	shaped := shapeOf(facts)
 	messages, _ := body["messages"].([]any)
 	if typed, ok := body["messages"].([]map[string]any); ok {
 		for _, m := range typed {
 			messages = append(messages, m)
 		}
 	}
-	turns, system := contents(messages, gemini3, gemini3)
+	turns, system := contents(messages, shaped)
 	tools := declarations(body["tools"], jsonSchema)
 	config := toolConfig(body["tool_choice"])
 	out := map[string]any{"contents": turns}
@@ -494,7 +495,10 @@ func generateBody(body map[string]any, model string, jsonSchema bool) map[string
 			requested = budget
 		}
 	}
-	generation := map[string]any{"maxOutputTokens": maxOutput(requested, thinking)}
+	generation := map[string]any{}
+	if most := maxOutput(requested, thinking, facts.MaxOutput); most > 0 {
+		generation["maxOutputTokens"] = most
+	}
 	if t, ok := body["temperature"]; ok {
 		generation["temperature"] = t
 	}
@@ -517,11 +521,11 @@ func generateBody(body map[string]any, model string, jsonSchema bool) map[string
 	output := jsonOutput(body["response_format"], jsonSchema)
 	calling, _ := config["functionCallingConfig"].(map[string]any)
 	forced := calling["mode"] == "ANY"
-	if len(output) > 0 && (forced || len(tools) > 0 && !gemini3) {
+	if len(output) > 0 && (forced || len(tools) > 0 && !shaped.jsonWithTools) {
 		if forced {
-			log.Debug().Msg("Gemini: dropping JSON response_format — tool_choice forces function calling (mode ANY)")
+			log.Debug().Msg("A JSON response format was left out, because the tool choice forces a function call")
 		} else {
-			log.Debug().Msg("Gemini: dropping JSON response_format — pre-Gemini-3 model with tools")
+			log.Debug().Msg("A JSON response format was left out, because the provider refuses it beside tools for the model")
 		}
 		output = map[string]any{}
 	}

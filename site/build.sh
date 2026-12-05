@@ -189,7 +189,7 @@ rm -f "$out"/apt/pool/*.deb "$out"/rpm/*.rpm "$out"/apk/*/*.apk
 
 echo "What the site serves"
 for name in index.html robots.txt install.sh install.ps1 install.cmd art.webp art-900.webp wordmark-light.webp wordmark-dark.webp \
-  icon.png apple-touch-icon.png favicon.ico og.png api/model-catalog.json api/extension-catalog.json api/local-runtime-catalog.json \
+  icon.png apple-touch-icon.png favicon.ico og.png api/extension-catalog.json \
   api/skills-index.json.gz api/optional-skills.tar.zst oauth/client-metadata.json keys/icebath.asc keys/icebath.gpg keys/icebath.rsa.pub rpm/icebath.repo \
   rpm/repodata/repomd.xml rpm/repodata/repomd.xml.asc apt/dists/stable/InRelease apt/dists/stable/Release.gpg \
   apt/dists/stable/main/binary-amd64/Packages.gz apt/dists/stable/main/binary-arm64/Packages.gz apk/x86_64/APKINDEX.tar.gz \

@@ -15,7 +15,6 @@ const (
 	UnloadIdle    = Key + ".unload_after_idle_seconds"
 	VAD           = Key + ".vad"
 	VADMinSilence = Key + ".vad_min_silence_ms"
-	DefaultModel  = "base"
 	// Python set the engine runs in
 	Extra = "stt-whisper"
 )

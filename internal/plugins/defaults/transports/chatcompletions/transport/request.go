@@ -34,6 +34,8 @@ type prepared struct {
 	aliases map[string]string
 	limits  transport.Limits
 	refused transport.Refused
+	// What is known of the model, and where the request's replies and refusals teach about it
+	known *transport.Model
 	// Fields the kinds declare their replies carry beside the text, opaque ones and those holding reasoning
 	opaque, texts []string
 	llamacpp      bool
@@ -53,8 +55,13 @@ func (c *client) kind(cfg *config.Config) provider.Spec {
 // Names a llama.cpp server goes by as a provider
 var llamacppNames = []string{"llamacpp", "llama.cpp", "llama-cpp"}
 
-func (c *client) prepare(ctx context.Context, request *provider.Request) (*prepared, error) {
+// prepare shapes the request for the wire from what is known of its model: known when the request is built again after a refusal taught
+// something, otherwise what the models host knows now.
+func (c *client) prepare(ctx context.Context, request *provider.Request, known *transport.Model) (*prepared, error) {
 	cfg := cmp.Or(request.Config, c.r.config)
+	if known == nil {
+		known = transport.Know(ctx, c.r.models, cfg, c.route, request.Model)
+	}
 	spec := c.kind(cfg)
 	settings := cfg.View(providerconfig.Key).View(c.route.Provider)
 	hosted := spec
@@ -62,28 +69,20 @@ func (c *client) prepare(ctx context.Context, request *provider.Request) (*prepa
 		hosted, _ = c.r.providers.Spec(claimed)
 	}
 	local := c.route.Local || models.Local(c.route.BaseURL)
-	p := &prepared{request: request, spec: spec, hosted: hosted, nativeGemini: provider.NativeGemini(c.route.BaseURL), settings: settings}
+	p := &prepared{request: request, spec: spec, hosted: hosted, nativeGemini: provider.NativeGemini(c.route.BaseURL), settings: settings,
+		known: known}
 	p.llamacpp = slices.Contains(llamacppNames, strings.ToLower(c.route.Provider)) ||
 		slices.Contains(llamacppNames, strings.ToLower(c.route.Spec)) ||
 		local && c.r.models.ServerType(ctx, cfg, c.route.BaseURL, c.route.APIKey) == "llamacpp"
 	call := &provider.Call{Context: ctx, Route: c.route, Model: request.Model, Settings: settings, Config: cfg, SessionID: request.SessionID, Source: request.Source,
 		Scope: transport.Scope(request), Affinity: transport.Affinity(ctx, request), Images: images(request.Messages), UserTurn: request.UserTurn,
-		Kind: c.r.providers.Spec}
-	call.OllamaThinks = func() bool {
-		thinks, _ := c.r.models.OllamaThinks(ctx, cfg, request.Model, c.route.BaseURL, c.route.APIKey)
-		return thinks
-	}
+		Kind: c.r.providers.Spec, Facts: known.Facts}
 	call.Window = func() int {
-		if !local {
+		window := known.Facts.Window
+		if !local || window <= 0 {
 			return 0
 		}
-		window, ok := c.r.models.OllamaWindow(ctx, cfg, request.Model, c.route.BaseURL, c.route.APIKey)
-		if !ok {
-			return 0
-		}
-		asked := c.route
-		asked.Model = request.Model
-		if limit, set := c.r.models.WindowSet(cfg, asked); set && limit > 0 && window > limit {
+		if limit, set := c.r.models.WindowSet(cfg, known.Route()); set && limit > 0 && window > limit {
 			window = limit
 		}
 		return window
@@ -91,10 +90,9 @@ func (c *client) prepare(ctx context.Context, request *provider.Request) (*prepa
 	p.call = call
 	call.Ask = request.Reasoning.Ask()
 	if !call.Ask.Set {
-		call.Ask = c.defaulted(cfg, spec, call)
+		call.Ask = c.defaulted(spec, call)
 	}
 	call.Ask = call.Ask.Clamped(provider.Efforts)
-	call.Thinking, _ = c.r.models.Thinking(ctx, cfg, c.route)
 	for _, s := range c.r.providers.Specs() {
 		if s.MessageCarrierOpaque != "" && !slices.Contains(p.opaque, s.MessageCarrierOpaque) {
 			p.opaque = append(p.opaque, s.MessageCarrierOpaque)
@@ -104,19 +102,20 @@ func (c *client) prepare(ctx context.Context, request *provider.Request) (*prepa
 		}
 	}
 
-	caching := c.r.registry.Caching(cfg, request, c.route, spec)
+	caching := c.r.registry.Caching(cfg, request, c.route, known.Facts)
 	messages, planned := caching.Plan(c.messages(p, cfg), request.Tools)
 	if spec.Messages != nil {
 		messages = spec.Messages(call, messages)
 	}
-	developer(messages, request.Model)
+	messages = transport.Roles(messages, known.Facts)
+	known.Marked = caching.On
 	tools, aliases := c.tools(p, planned)
 	p.aliases = aliases
 	body := map[string]any{"model": request.Model, "messages": messages}
-	if temperature := spec.Temperature(request.Model, request.Temperature); temperature != nil {
+	if temperature := spec.Temperature(known.Facts, request.Temperature); temperature != nil {
 		body["temperature"] = *temperature
 	}
-	if len(tools) > 0 {
+	if len(tools) > 0 && known.Facts.Tools != provider.No {
 		body["tools"] = tools
 	}
 	limit := request.MaxTokens
@@ -125,8 +124,9 @@ func (c *client) prepare(ctx context.Context, request *provider.Request) (*prepa
 	} else if limit <= 0 {
 		limit = spec.DefaultMaxTokens
 	}
+	capField := c.capField()
 	if limit > 0 {
-		body[c.capField(spec, request.Model)] = raised(request.Model, call.Ask, limit)
+		body[capField] = known.OutputCap(limit, 0)
 	}
 	extra, top := map[string]any{}, map[string]any{}
 	if spec.ExtraBody != nil {
@@ -158,6 +158,9 @@ func (c *client) prepare(ctx context.Context, request *provider.Request) (*prepa
 			body[key] = value
 		}
 	}
+	if sent, ok := body[capField].(int); ok && thinks(body) && known.Facts.MaxOutput > sent {
+		body[capField] = known.Facts.MaxOutput
+	}
 	if key, ok := body["prompt_cache_key"]; ok {
 		if b := transport.BoundedKey(cast.ToString(key)); b != "" {
 			body["prompt_cache_key"] = b
@@ -172,6 +175,7 @@ func (c *client) prepare(ctx context.Context, request *provider.Request) (*prepa
 	if _, plain := c.r.grammarless.Load(c.base()); plain && p.llamacpp {
 		body, _ = grammarless(body)
 	}
+	body = known.Facts.ApplyRefused(body)
 	p.body = body
 	p.tokens = transport.Tokens(body)
 
@@ -185,23 +189,55 @@ func (c *client) prepare(ctx context.Context, request *provider.Request) (*prepa
 		return nil, err
 	}
 	p.header = header
-	p.limits = transport.Limits{Config: cfg, Settings: settings, Model: request.Model, Local: local, Tokens: p.tokens, Deadline: request.Deadline}
-	p.refused = transport.Refused{Route: c.route, Model: request.Model, Spec: spec, Classify: request.Classify}
+	p.limits = transport.Limits{Config: cfg, Settings: settings, Model: request.Model, Local: local, Tokens: p.tokens, Deadline: request.Deadline,
+		Floor: known.Floor()}
+	p.refused = transport.Refused{Route: c.route, Model: request.Model, Spec: spec, Classify: request.Classify, Sent: body}
 	return p, nil
 }
 
-// Output cap of a Gemini model raised to its published ceiling when its thinking counts against the cap
-func raised(model string, ask provider.Ask, limit int) int {
-	thinking := provider.GeminiThinking(model, ask)
-	budget, budgeted := thinking["thinkingBudget"].(int)
-	if _, level := thinking["thinkingLevel"]; len(thinking) == 0 || budgeted && budget <= 0 && !level {
-		return limit
+// thinks reports whether the body asks for thoughts that count against its output cap, as a thinking config that turns them on does, so the
+// cap is raised to the most the model writes.
+func thinks(body map[string]any) bool {
+	configs := []any{body["thinking_config"], body["thinkingConfig"]}
+	if google, ok := body["google"].(map[string]any); ok {
+		configs = append(configs, google["thinking_config"], google["thinkingConfig"])
 	}
-	return max(limit, provider.GeminiMaxOutput)
+	if nested, ok := body["extra_body"].(map[string]any); ok {
+		if google, ok := nested["google"].(map[string]any); ok {
+			configs = append(configs, google["thinking_config"], google["thinkingConfig"])
+		}
+	}
+	for _, config := range configs {
+		thinking, ok := config.(map[string]any)
+		if !ok || len(thinking) == 0 {
+			continue
+		}
+		level := strings.ToLower(cmp.Or(transport.Text(thinking["thinking_level"]), transport.Text(thinking["thinkingLevel"])))
+		budget, budgeted := thinking["thinking_budget"], true
+		if budget == nil {
+			budget, budgeted = thinking["thinkingBudget"], thinking["thinkingBudget"] != nil
+		}
+		switch {
+		case level != "":
+			if level != "none" {
+				return true
+			}
+		case budgeted:
+			if n, ok := budget.(int); ok && n != 0 {
+				return true
+			}
+			if n, ok := budget.(float64); ok && n != 0 {
+				return true
+			}
+		case thinking["include_thoughts"] != false && thinking["includeThoughts"] != false:
+			return true
+		}
+	}
+	return false
 }
 
-// Reasoning a request that asks none is sent with: the kind's default, unless models.dev knows the model doesn't reason
-func (c *client) defaulted(cfg *config.Config, spec provider.Spec, call *provider.Call) provider.Ask {
+// Reasoning a request that asks none is sent with: the kind's default, unless a source says the model doesn't reason
+func (c *client) defaulted(spec provider.Spec, call *provider.Call) provider.Ask {
 	if spec.DefaultReasoning == nil {
 		return provider.Ask{}
 	}
@@ -209,7 +245,7 @@ func (c *client) defaulted(cfg *config.Config, spec provider.Spec, call *provide
 	if !ask.Set {
 		return ask
 	}
-	if caps, ok := c.r.models.Capabilities(cfg, c.route, false); ok && caps.Reasoning != nil && !*caps.Reasoning {
+	if call.Facts.Reasoning.Known && !call.Facts.Reasoning.Takes {
 		return provider.Ask{}
 	}
 	return ask
@@ -220,19 +256,6 @@ func images(messages []*sessionsv1.Message) bool {
 	return slices.ContainsFunc(messages, func(m *sessionsv1.Message) bool {
 		return slices.ContainsFunc(m.GetMedia(), func(media *sessionsv1.Media) bool { return strings.HasPrefix(media.GetMimeType(), "image/") })
 	})
-}
-
-// Model names whose system prompt goes under the developer role
-var developerModels = []string{"gpt-5", "codex"}
-
-// The first message as the developer's rather than the system's, for the models that take it so
-func developer(messages []map[string]any, model string) {
-	if len(messages) == 0 || messages[0]["role"] != "system" || !provider.Contains(strings.ToLower(model), developerModels...) {
-		return
-	}
-	first := maps.Clone(messages[0])
-	first["role"] = "developer"
-	messages[0] = first
 }
 
 // Text of the leading system or developer message, which prompt caches are keyed on
@@ -247,21 +270,10 @@ func instructions(messages []map[string]any) string {
 	return string(raw)
 }
 
-// Families of OpenAI models that refuse max_tokens and take max_completion_tokens
-var completionCapModels = []string{"gpt-4o", "gpt-4.1", "gpt-5", "o1", "o3", "o4"}
-
-// Field the output cap goes in: max_completion_tokens on OpenAI's and Azure's own APIs, otherwise the kind's choice, otherwise by the
-// model's family
-func (c *client) capField(spec provider.Spec, model string) string {
+// Field the output cap goes in: max_completion_tokens on OpenAI's and Azure's own APIs, which take it for every model, otherwise the plain
+// max_tokens, which a refusal that names the other field renames
+func (c *client) capField() string {
 	if provider.BaseHost(c.route.BaseURL) == "api.openai.com" || provider.BaseHostMatches(c.route.BaseURL, "openai.azure.com") {
-		return "max_completion_tokens"
-	}
-	if spec.OutputField != nil {
-		if field := spec.OutputField(c.route.BaseURL, model); field != "" {
-			return field
-		}
-	}
-	if provider.HasPrefix(provider.BareModel(model), completionCapModels...) {
 		return "max_completion_tokens"
 	}
 	return "max_tokens"

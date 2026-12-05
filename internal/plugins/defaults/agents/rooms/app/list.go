@@ -168,7 +168,7 @@ func (l *lobby) with(do func(found *roomsv1.Room) tea.Cmd) func(*cards.List, int
 func (l *lobby) live(do func(found *roomsv1.Room) tea.Cmd) func(found *roomsv1.Room) tea.Cmd {
 	return func(found *roomsv1.Room) tea.Cmd {
 		if found.GetDisbanded() != nil {
-			return l.hub.Fail(cmp.Or(found.GetName(), found.GetId()) + " was disbanded, so it takes nothing more.")
+			return l.hub.Fail(cmp.Or(found.GetName(), found.GetId()) + " has been disbanded and can't be changed.")
 		}
 		return do(found)
 	}
@@ -487,13 +487,13 @@ func (l *lobby) find(words string) tea.Cmd {
 			return l.d.service.State(l.d.kit.Env.Ctx, &roomsv1.StateRequest{Room: words, Disbanded: true})
 		}, func(read *roomsv1.StateResponse) tea.Cmd {
 			if read.GetRoom().GetId() == "" {
-				return l.hub.Fail("No room is called " + words + ".")
+				return l.hub.Fail("Couldn't find a room named " + words + ".")
 			}
 			l.hub.Quiet()
 			return l.enter(read.GetRoom())
 		})
 	}
-	return l.hub.Fail(strs.Count(len(named), "room") + " are called " + words + ". Open the one you mean from the list.")
+	return l.hub.Fail(strs.Count(len(named), "room") + " share the name " + words + ". Choose a room from the list.")
 }
 
 // command runs /rooms arguments and reads the list again. Output shows on its own page over the list. A command that fails with a one-line

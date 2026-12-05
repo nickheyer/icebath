@@ -38,7 +38,7 @@ var (
 	usageGet = usage{"Usage: icebath config get <key> [--json] [--raw]",
 		[]string{"icebath config get agent.model", "icebath config get terminal.backend", "icebath config get skills.config --json"}}
 	usageSet = usage{"Usage: icebath config set <key> <value>",
-		[]string{"icebath config set agent.model anthropic/claude-sonnet-4", "icebath config set terminal.backend docker",
+		[]string{"icebath config set agent.model vendor/model-a", "icebath config set terminal.backend docker",
 			"icebath config set OPENROUTER_API_KEY sk-or-..."}}
 	usageUnset = usage{"Usage: icebath config unset <key>",
 		[]string{"icebath config unset agent.model", "icebath config unset terminal.backend", "icebath config unset OPENROUTER_API_KEY"}}

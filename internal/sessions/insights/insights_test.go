@@ -27,15 +27,15 @@ func stretch(days int, source string, sessions []Session, rows []Row, calls []Ca
 
 // Alpha's populated store: four sessions in the last 30 days and one 45 days old, listed newest first as the store lists them
 func populated() ([]Session, []Call) {
-	s1 := ran("s1", "cli", "anthropic/claude-sonnet-4-20250514", 2*day, time.Hour, 50000, 15000)
+	s1 := ran("s1", "cli", "vendor/model-a", 2*day, time.Hour, 50000, 15000)
 	s1.Messages, s1.ToolCalls = 11, 4
-	s2 := ran("s2", "telegram", "gpt-4o", 5*day, 30*time.Minute, 20000, 8000)
+	s2 := ran("s2", "telegram", "model-b", 5*day, 30*time.Minute, 20000, 8000)
 	s2.Messages, s2.ToolCalls = 4, 1
-	s3 := ran("s3", "cli", "deepseek-chat", 10*day, 2*time.Hour, 100000, 40000)
+	s3 := ran("s3", "cli", "model-c", 10*day, 2*time.Hour, 100000, 40000)
 	s3.Messages, s3.ToolCalls = 8, 4
-	s4 := ran("s4", "discord", "anthropic/claude-sonnet-4-20250514", day, 15*time.Minute, 10000, 5000)
+	s4 := ran("s4", "discord", "vendor/model-a", day, 15*time.Minute, 10000, 5000)
 	s4.Messages, s4.ToolCalls = 3, 2
-	old := ran("s_old", "cli", "gpt-4o-mini", 45*day, 10*time.Minute, 5000, 2000)
+	old := ran("s_old", "cli", "model-d", 45*day, 10*time.Minute, 5000, 2000)
 	calls := []Call{
 		{Session: "s1", Skill: "github-pr-workflow", At: s1.Started.Add(time.Minute)},
 		{Session: "s3", Skill: "systematic-debugging", At: s3.Started.Add(time.Minute)},
@@ -128,19 +128,19 @@ func TestASourceTakesTheSurfaceThatMadeTheSession(t *testing.T) {
 }
 
 func TestAModelSwitchedMidSession(t *testing.T) {
-	sw := ran("sw", "cli", "anthropic/claude-opus-4.8", time.Hour, time.Minute, 90000, 12000)
+	sw := ran("sw", "cli", "vendor/model-e", time.Hour, time.Minute, 90000, 12000)
 	sw.Usage.Calls = 5
 	rows := []Row{
-		{Session: "sw", Model: "deepseek/deepseek-v4-pro", Provider: "deepseek", Usage: Usage{Calls: 2, Input: 40000, Output: 8000}},
-		{Session: "sw", Model: "anthropic/claude-opus-4.8", Provider: "openrouter", Usage: Usage{Calls: 3, Input: 50000, Output: 4000}},
+		{Session: "sw", Model: "vendor/model-f", Provider: "provider-f", Usage: Usage{Calls: 2, Input: 40000, Output: 8000}},
+		{Session: "sw", Model: "vendor/model-e", Provider: "openrouter", Usage: Usage{Calls: 3, Input: 50000, Output: 4000}},
 	}
 	r := Aggregate(stretch(30, "", []Session{sw}, rows, nil))
 	m := models(r)
-	ds, op := m["deepseek/deepseek-v4-pro"], m["anthropic/claude-opus-4.8"]
+	ds, op := m["vendor/model-f"], m["vendor/model-e"]
 	if len(r.Models) != 2 || ds.Input != 40000 || ds.Tokens() != 48000 || op.Input != 50000 || op.Calls != 3 || op.Tokens() != 54000 {
 		t.Fatalf("models %+v", r.Models)
 	}
-	if ds.Provider != "deepseek" || op.Provider != "openrouter" || ds.Sessions != 1 || op.Sessions != 1 {
+	if ds.Provider != "provider-f" || op.Provider != "openrouter" || ds.Sessions != 1 || op.Sessions != 1 {
 		t.Fatalf("models %+v", r.Models)
 	}
 }
@@ -167,15 +167,15 @@ func TestHelperTasksCountUnderTheirOwnModel(t *testing.T) {
 	s.Usage.Calls = 2
 	rows := []Row{
 		{Session: "s1", Model: "main-model", Provider: "anthropic", Usage: Usage{Calls: 1, Input: 1000, Output: 100}},
-		{Session: "s1", Model: "glm-5", Provider: "openrouter", Task: "compression", Usage: Usage{Calls: 1, Input: 5000, Output: 500}},
+		{Session: "s1", Model: "model-g", Provider: "openrouter", Task: "compression", Usage: Usage{Calls: 1, Input: 5000, Output: 500}},
 	}
 	r := Aggregate(stretch(30, "", []Session{s}, rows, nil))
 	m := models(r)
 	if r.Usage.Input != 6000 || r.Usage.Output != 600 || len(r.Models) != 2 {
 		t.Fatalf("overview %+v, models %+v", r.Usage, r.Models)
 	}
-	if glm, ok := m["glm-5"]; !ok || !slices.Equal(glm.Tasks, []string{"compression"}) {
-		t.Fatalf("glm-5 %+v", glm)
+	if row, ok := m["model-g"]; !ok || !slices.Equal(row.Tasks, []string{"compression"}) {
+		t.Fatalf("model-g %+v", row)
 	}
 	if _, ok := m["main-model"]; !ok {
 		t.Fatalf("models %+v", r.Models)
@@ -190,21 +190,21 @@ func TestASessionWithNoModel(t *testing.T) {
 }
 
 func TestPricedAndUnpricedModelsTogether(t *testing.T) {
-	claude := ran("s1", "cli", "anthropic/claude-sonnet-4-20250514", time.Hour, time.Minute, 10000, 5000)
-	claude.Usage.Cost, claude.Status = 0.105, Estimated
-	llama := ran("s2", "cli", "my-local-llama", time.Hour, time.Minute, 10000, 5000)
-	llama.Status = Unpriced
+	estimated := ran("s1", "cli", "vendor/model-a", time.Hour, time.Minute, 10000, 5000)
+	estimated.Usage.Cost, estimated.Status = 0.105, Estimated
+	local := ran("s2", "cli", "model-local", time.Hour, time.Minute, 10000, 5000)
+	local.Status = Unpriced
 	rows := []Row{
-		{Session: "s1", Model: claude.Model, Provider: "anthropic", Usage: Usage{Calls: 1, Input: 10000, Output: 5000, Cost: 0.105}},
-		{Session: "s2", Model: llama.Model, Provider: "custom", Usage: Usage{Calls: 1, Input: 10000, Output: 5000, Unpriced: 1}},
+		{Session: "s1", Model: estimated.Model, Provider: "anthropic", Usage: Usage{Calls: 1, Input: 10000, Output: 5000, Cost: 0.105}},
+		{Session: "s2", Model: local.Model, Provider: "custom", Usage: Usage{Calls: 1, Input: 10000, Output: 5000, Unpriced: 1}},
 	}
-	r := Aggregate(stretch(30, "", []Session{claude, llama}, rows, nil))
+	r := Aggregate(stretch(30, "", []Session{estimated, local}, rows, nil))
 	m := models(r)
-	if c := m[claude.Model]; c.Cost <= 0 || c.Unpriced != 0 {
-		t.Fatalf("claude %+v", c)
+	if c := m[estimated.Model]; c.Cost <= 0 || c.Unpriced != 0 {
+		t.Fatalf("priced %+v", c)
 	}
-	if l := m["my-local-llama"]; l.Unpriced != 1 || l.Cost != 0 {
-		t.Fatalf("llama %+v", l)
+	if l := m["model-local"]; l.Unpriced != 1 || l.Cost != 0 {
+		t.Fatalf("unpriced %+v", l)
 	}
 	if r.Usage.Unpriced != 1 || r.UnpricedSessions != 1 || !near(r.Usage.Cost, 0.105) {
 		t.Fatalf("overview %+v, %d sessions unpriced", r.Usage, r.UnpricedSessions)
@@ -214,10 +214,10 @@ func TestPricedAndUnpricedModelsTogether(t *testing.T) {
 func TestTheCostBuckets(t *testing.T) {
 	est := ran("est", "cli", "model-a", time.Hour, time.Minute, 100, 0)
 	est.Usage.Cost, est.Usage.Actual = 1.5, 1.0
-	inc := ran("inc", "cli", "gpt-5.4-mini", time.Hour, time.Minute, 200, 0)
+	inc := ran("inc", "cli", "model-h", time.Hour, time.Minute, 200, 0)
 	rows := []Row{
 		{Session: "est", Model: "model-a", Provider: "custom", Usage: Usage{Calls: 1, Input: 100, Cost: 1.5, Actual: 1.0}},
-		{Session: "inc", Model: "gpt-5.4-mini", Provider: "openai-codex", Usage: Usage{Calls: 1, Input: 200, Included: 1}},
+		{Session: "inc", Model: "model-h", Provider: "openai-codex", Usage: Usage{Calls: 1, Input: 200, Included: 1}},
 	}
 	r := Aggregate(stretch(30, "", []Session{est, inc}, rows, nil))
 	if !near(r.Usage.Cost, 1.5) || r.Usage.Included != 1 || r.IncludedSessions != 1 || r.UnpricedSessions != 0 {
@@ -226,14 +226,14 @@ func TestTheCostBuckets(t *testing.T) {
 }
 
 func TestWhatASessionCarriesOfItsSubagentsIsCountedOnce(t *testing.T) {
-	parent := ran("parent", "tui", "claude", time.Hour, time.Minute, 1000, 200)
+	parent := ran("parent", "tui", "model-i", time.Hour, time.Minute, 1000, 200)
 	parent.Usage = Usage{Calls: 2, Input: 1000, Output: 200, Cost: 0.8}
-	child := ran("child", "subagent", "claude", time.Hour, time.Minute, 300, 0)
+	child := ran("child", "subagent", "model-i", time.Hour, time.Minute, 300, 0)
 	child.Usage.Cost = 0.3
 	rows := []Row{
-		{Session: "parent", Model: "claude", Provider: "anthropic", Usage: Usage{Calls: 2, Input: 1000, Output: 200, Cost: 0.5}},
+		{Session: "parent", Model: "model-i", Provider: "anthropic", Usage: Usage{Calls: 2, Input: 1000, Output: 200, Cost: 0.5}},
 		{Session: "parent", Task: "subagent", Usage: Usage{Cost: 0.3}},
-		{Session: "child", Model: "claude", Provider: "anthropic", Usage: Usage{Calls: 1, Input: 300, Cost: 0.3}},
+		{Session: "child", Model: "model-i", Provider: "anthropic", Usage: Usage{Calls: 1, Input: 300, Cost: 0.3}},
 	}
 	r := Aggregate(stretch(30, "", []Session{parent, child}, rows, nil))
 	if !near(r.Usage.Cost, 0.8) || len(r.Models) != 1 || r.Models[0].Sessions != 2 {
@@ -242,21 +242,21 @@ func TestWhatASessionCarriesOfItsSubagentsIsCountedOnce(t *testing.T) {
 }
 
 func TestWhatARecordHoldsBeyondItsRows(t *testing.T) {
-	priced := ran("imported", "claude-code", "sonnet", time.Hour, time.Minute, 500, 50)
+	priced := ran("imported", "claude-code", "model-j", time.Hour, time.Minute, 500, 50)
 	priced.Usage.Cost, priced.Status = 0.2, Estimated
 	free := ran("free", "cli", "free-model", time.Hour, time.Minute, 500, 50)
 	free.Status = Estimated
-	covered := ran("covered", "cli", "gpt-5.4", time.Hour, time.Minute, 500, 50)
+	covered := ran("covered", "cli", "model-k", time.Hour, time.Minute, 500, 50)
 	covered.Status = Included
 	r := Aggregate(stretch(30, "", []Session{priced, free, covered}, nil, nil))
 	m := models(r)
-	if s := m["sonnet"]; !near(s.Cost, 0.2) || s.Unpriced != 0 || s.Calls != 1 {
-		t.Fatalf("sonnet %+v", s)
+	if s := m["model-j"]; !near(s.Cost, 0.2) || s.Unpriced != 0 || s.Calls != 1 {
+		t.Fatalf("model-j %+v", s)
 	}
 	if f := m["free-model"]; f.Unpriced != 0 || f.Cost != 0 {
 		t.Fatalf("free model %+v", f)
 	}
-	if c := m["gpt-5.4"]; c.Included != 1 || c.Unpriced != 0 {
+	if c := m["model-k"]; c.Included != 1 || c.Unpriced != 0 {
 		t.Fatalf("covered %+v", c)
 	}
 }
