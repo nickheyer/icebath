@@ -26,13 +26,16 @@ func (d *desk) openNewest() tea.Cmd {
 		var newest *sessionsv1.Session
 		if err == nil {
 			for _, session := range listed.GetSessions() {
+				if o := session.GetOwner(); o != nil && o.GetProcess() != "" && !o.GetHere() {
+					continue
+				}
 				if newest == nil || session.GetUpdated().AsTime().After(newest.GetUpdated().AsTime()) {
 					newest = session
 				}
 			}
 		}
 		return func() tea.Cmd {
-			if newest == nil {
+			if newest == nil || d.runByOf(newest.GetId(), newest.GetOwner()) != "" {
 				return d.kit.WM.OpenHere(d.start(nil, ""))
 			}
 			return d.show(newest)

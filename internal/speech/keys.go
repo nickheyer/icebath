@@ -5,16 +5,22 @@ import (
 	"strings"
 
 	"github.com/nickheyer/icebath/v2/internal/credentials"
+	"github.com/nickheyer/icebath/v2/internal/provider"
 	"github.com/nickheyer/icebath/v2/internal/web"
 )
 
 // Key of a service: the variable of the profile's environment, otherwise the account of a provider of a kind the profile connected
 func (j *Job) Key(variable string, kinds ...string) string {
+	return j.KeyAuth(variable, "", kinds...)
+}
+
+// KeyAuth behaves like Key, restricting account credentials to auth when non-empty.
+func (j *Job) KeyAuth(variable string, auth provider.AuthKind, kinds ...string) string {
 	if key := j.Getenv(variable); key != "" {
 		return key
 	}
 	for _, kind := range kinds {
-		if credential, ok := j.credential(kind); ok {
+		if credential, ok := j.credentialAuth(kind, auth); ok {
 			return strings.TrimSpace(credential.APIKey)
 		}
 	}
@@ -31,14 +37,19 @@ type glanced struct {
 // check that asks, as it is kept, nothing renewed or probed while its page waits. Any other job takes it as a call about to use it does,
 // its sign-in renewed when due under the context of the request the job is for
 func (j *Job) credential(kind string) (credentials.Credential, bool) {
+	return j.credentialAuth(kind, "")
+}
+
+func (j *Job) credentialAuth(kind string, auth provider.AuthKind) (credentials.Credential, bool) {
 	if j.survey != nil {
-		found := j.survey.credentials.get(kind, func() glanced {
-			credential, ok := web.ViewCredential(j.Speech.providers, j.Speech.credentials, j.Config, kind)
+		key := kind + ":" + string(auth)
+		found := j.survey.credentials.get(key, func() glanced {
+			credential, ok := web.ViewCredentialAuth(j.Speech.providers, j.Speech.credentials, j.Config, kind, auth)
 			return glanced{credential: credential, ok: ok}
 		})
 		return found.credential, found.ok
 	}
-	return web.Credential(j.context(), j.Speech.providers, j.Speech.credentials, j.Config, kind)
+	return web.CredentialAuth(j.context(), j.Speech.providers, j.Speech.credentials, j.Config, kind, auth)
 }
 
 // Context of the request the job is for, the background for a job of no request
@@ -79,14 +90,14 @@ func (j *Job) OpenAIKey() string {
 	if key := j.Getenv(OpenAIAudioKey); key != "" {
 		return key
 	}
-	return j.Key("OPENAI_API_KEY", "openai-api")
+	return j.KeyAuth("OPENAI_API_KEY", provider.AuthAPIKey, "openai")
 }
 
 // Bearer of direct calls to xAI and where they go: the API key first when preferred, otherwise the Grok sign in first. A reading glances at
 // each kind's credential as credential does. Any other job renews the sign-in when due
 func (j *Job) XAI(preferKey bool) (web.XAI, bool) {
 	if j.survey != nil {
-		return web.XAIBearerFrom(j.Config, preferKey, j.credential)
+		return web.ViewXAIBearer(j.Speech.providers, j.Speech.credentials, j.Config, preferKey)
 	}
 	return web.XAIBearer(j.context(), j.Speech.providers, j.Speech.credentials, j.Config, preferKey)
 }

@@ -37,34 +37,20 @@ func (c *catalog) searchCells() []string {
 	return []string{searchTitle, "", state}
 }
 
-// Lines under the row of tool search: how it stands and why, and how to try it
+// searchDetail summarizes tool search status concisely.
 func (c *catalog) searchDetail() []string {
-	lines := []string{c.searching.GetAbout()}
-	if c.searching.GetFound() > 0 {
-		// Whether the agent is told the names of what search finds, as Listing says
-		switch c.searching.GetListing() {
-		case toolsconfig.SearchOn:
-			lines = append(lines, "Lists searchable tools for the agent, using server names when space is limited.")
-		case toolsconfig.SearchOff:
-			lines = append(lines, "The agent discovers tools through search without a tool list.")
-		default:
-			lines = append(lines, "Lists searchable tools when they fit within the size limit.")
-		}
-		lines = append(lines, "Use /tools search <query> to preview results.")
+	if about := strs.Full(c.searching.GetAbout()); about != "" {
+		return []string{about}
 	}
-	return lines
+	return nil
 }
 
-// Line under a tool about how tool search reaches it, empty for a tool sent with every message
+// reached explains when tool search hides a tool from the active catalog.
 func (c *catalog) reached(tool *toolsv1.Tool) string {
-	why := tool.GetSearch()
-	switch {
-	case why == "":
+	if !c.searching.GetOn() || tool.GetSearch() == "" {
 		return ""
-	case c.searching.GetOn():
-		return "Found by search, not sent with every message. " + why + "."
 	}
-	return "Found by search once tool search is on. " + why + "."
+	return "Loaded on demand via tool search."
 }
 
 // Opens the settings of tool search
@@ -101,10 +87,7 @@ func (c *catalog) results(words string, found []*toolsv1.Found, total int) *card
 		Key:     Screen + "-found",
 		Context: cards.HubContext,
 		Columns: configapp.Columns,
-		Intro: func() []string {
-			return []string{"Tool search results for “" + words + "”, best match first."}
-		},
-		Status: func() string { return "Searched " + strs.Count(total, "tool") },
+		Status:  func() string { return "Searched " + strs.Count(total, "tool") },
 		Rows:   func() [][]string { return cells },
 		Detail: func(i int) []string {
 			return []string{strs.Full(strings.Join(strings.Fields(found[i].GetDescription()), " "))}

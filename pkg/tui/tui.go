@@ -362,6 +362,9 @@ func (k *Kit) Changed(key, value string) tea.Cmd {
 
 // Tells every screen that follows the setting the value in use, as YAML, and every card that it changed
 func (k *Kit) changed(key, value string) tea.Cmd {
+	if prev, ok := k.values[key]; ok && prev == value {
+		return nil
+	}
 	k.values[key] = value
 	var cmds []tea.Cmd
 	for _, screen := range k.screens {
@@ -1197,6 +1200,7 @@ func newModel(ctx context.Context, screens []Screen, options Options) (*model, e
 		},
 		WM: wm.New(wm.WithTheme(look), wm.WithKeys(bindings), wm.WithWindowTitle("icebath"), wm.WithMouse(options.Mouse)),
 	}}
+	m.kit.WM.SetDirect(true)
 	m.kit.Env.Settings = func() map[string]string { return maps.Clone(m.kit.settings) }
 	m.kit.Env.Screen = m.kit.WM.Size
 	// The first frame is worn for the background this terminal had the run before, until it answers what it has now
@@ -1375,6 +1379,11 @@ func (m *model) View() tea.View {
 	// The pictures placed by position are found where the frame composed them (pictures.go)
 	m.pictures.frame(m.kit.WM.Composed())
 	return view
+}
+
+// DirectLines hands the composed ultraviolet cell grid to tty.Program without ANSI text serialization.
+func (m *model) DirectLines() ([]uv.Line, uint64) {
+	return m.kit.WM.Composed()
 }
 
 // Adds an empty space and shows it

@@ -121,6 +121,7 @@ type Setup struct {
 func New(cfg *config.Config) *Setup {
 	setupconfig.Register(cfg)
 	s := &Setup{config: cfg}
+	s.Registry.host = s
 	s.Registry.Register(blankSlate{setup: s})
 	return s
 }

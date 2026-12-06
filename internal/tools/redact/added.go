@@ -82,6 +82,7 @@ type Redaction struct {
 // The host, the patterns the redaction carries its first registrant
 func New() *Redaction {
 	r := &Redaction{}
+	r.Registry.host = r
 	r.Register(carried{})
 	return r
 }

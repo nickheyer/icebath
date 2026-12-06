@@ -5,4 +5,3 @@ pkg/lang: {domain: lang, whole: true}
 pkg/ui: {domain: kit}
 pkg/tui: {domain: kit}
 internal/languages: {domain: languages, whole: true}
-internal/plugins/defaults/examples/apluginexample: {domain: apluginexample, whole: true}

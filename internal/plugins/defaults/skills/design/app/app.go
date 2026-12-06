@@ -226,13 +226,12 @@ func (p *page) cells(r row) []string {
 	t := p.kit.Env.Theme
 	switch {
 	case r.pack != nil:
-		version := render.Dim(r.pack.GetVersion(), t)
-		return []string{r.pack.GetTitle(), p.kit.Mark(true, r.pack.GetOn()), version}
+		return []string{r.pack.GetTitle(), p.kit.Mark(true, r.pack.GetOn()), ""}
 	case r.engine:
 		e := p.status.GetEngine()
 		state := render.Warm("Not on this computer", t)
 		if e.GetProgram() != "" {
-			state = "Engine " + cmp.Or(e.GetVersion(), e.GetPinned())
+			state = "Installed"
 		}
 		return []string{"Impeccable engine", "", state}
 	case r.setting != nil:

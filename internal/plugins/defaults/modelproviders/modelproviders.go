@@ -18,7 +18,6 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/deepseek"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/fireworks"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/gemini"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/geminicli"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/githubcopilot"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/gmi"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/huggingface"
@@ -32,8 +31,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/novita"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/nvidia"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/ollamacloud"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/openaiapi"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/openaicodex"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/openai"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/opencodezen"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/openrouter"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/qwenoauth"
@@ -48,8 +46,7 @@ import (
 )
 
 func Register(registries *plugins.Registries) {
-	openaicodex.Register(registries)
-	openaiapi.Register(registries)
+	openai.Register(registries)
 	xai.Register(registries)
 	qwenoauth.Register(registries)
 	lmstudio.Register(registries)
@@ -57,7 +54,6 @@ func Register(registries *plugins.Registries) {
 	githubcopilot.Register(registries)
 	acpagent.Register(registries)
 	gemini.Register(registries)
-	geminicli.Register(registries)
 	antigravity.Register(registries)
 	zai.Register(registries)
 	kimicoding.Register(registries)

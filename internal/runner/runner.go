@@ -369,6 +369,7 @@ func New(cfg *config.Config, toolset *tools.Registry, stores *sessions.Registry,
 		waived: map[string]time.Time{}, services: supervisor{id: strs.Random(12), wake: make(chan struct{})}, batches: map[string]*batch{},
 		woken: make(chan struct{}, 1), pruned: map[string]time.Time{}}
 	r.ctx, r.stop = context.WithCancel(context.Background())
+	r.Registry.host = r
 	runnerconfig.Register(cfg)
 	stores.OnRelease(r.release)
 	stores.OnStart(r.Start)

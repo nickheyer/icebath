@@ -44,7 +44,7 @@ func (s *switches) screens() []tui.Screen {
 			Open:    s.turnMouse,
 			Follows: map[string]func(*tui.Kit, string) tea.Cmd{
 				appconfig.Tracking: func(kit *tui.Kit, value string) tea.Cmd {
-					s.mouse = cmp.Or(scalar(value), wm.MouseAll)
+					s.mouse = cmp.Or(scalar(value), wm.MouseClicks)
 					return s.track(kit)
 				},
 				appconfig.TermuxLayout: func(kit *tui.Kit, value string) tea.Cmd {
@@ -91,7 +91,7 @@ func (s *switches) track(kit *tui.Kit) tea.Cmd {
 
 // /mouse: the tracking the word asks for, as alpha's takes it, saved for every window and said in one line
 func (s *switches) turnMouse(kit *tui.Kit, argument string) tea.Cmd {
-	next, ok := toggle.Mouse(argument, cmp.Or(s.mouse, wm.MouseAll))
+	next, ok := toggle.Mouse(argument, cmp.Or(s.mouse, wm.MouseClicks))
 	if !ok {
 		return kit.WM.Toast(strings.TrimSpace(argument)+" is not a mouse mode. Give "+strs.Or(toggle.MouseWords)+".", wm.Warn,
 			wm.DefaultToastTTL)

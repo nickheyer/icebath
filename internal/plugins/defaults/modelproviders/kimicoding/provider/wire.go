@@ -39,11 +39,9 @@ const codingKey = "sk-kimi-"
 const codingEndpoint = "https://api.kimi.com/coding"
 
 // A coding plan key goes to the coding endpoint over the Anthropic Messages API, unless the provider is set to its own address
-func codingRoute(defaultBase string) func(provider.Route, config.View) provider.Route {
-	return func(r provider.Route, _ config.View) provider.Route {
-		if strings.HasPrefix(strings.TrimSpace(r.APIKey), codingKey) && strings.TrimRight(r.BaseURL, "/") == strings.TrimRight(defaultBase, "/") {
-			r.BaseURL, r.Mode = codingEndpoint, provider.ModeAnthropicMessages
-		}
-		return r
+func codingRoute(r provider.Route, _ config.View) provider.Route {
+	if !r.Address.Set && strings.HasPrefix(strings.TrimSpace(r.APIKey), codingKey) {
+		r.BaseURL, r.Mode = codingEndpoint, provider.ModeAnthropicMessages
 	}
+	return r
 }

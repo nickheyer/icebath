@@ -13,6 +13,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/lang"
 	"github.com/nickheyer/icebath/v2/pkg/ui/render"
 	"github.com/nickheyer/icebath/v2/pkg/ui/space"
+	"github.com/nickheyer/icebath/v2/pkg/ui/wheel"
 )
 
 // leaderState is the leader key's state: whether the keys after it wait to be pressed, the count of the leaders pressed, which tells the
@@ -27,9 +28,10 @@ type leaderState struct {
 	key tea.KeyPressMsg
 	// top is the first visible row of keys on a screen too short for every row, grip is the sheet's scrollbar pointer state, and rail
 	// caches the scrollbar's cells.
-	top  int
-	grip render.Grip
-	rail railCells
+	top   int
+	grip  render.Grip
+	rail  railCells
+	turns *wheel.Wheel
 }
 
 // The wait of the leader of the count ran out
@@ -492,15 +494,12 @@ func (m *Model) leaderMouse(msg tea.MouseMsg) (tea.Cmd, bool) {
 			m.unmoved = true
 			return nil, true
 		}
-		switch msg.Button {
-		case tea.MouseWheelUp:
-			lead.top--
-		case tea.MouseWheelDown:
-			lead.top++
-		default:
+		step := wheelStep(&lead.turns, msg, m.now())
+		if step == 0 {
 			m.unmoved = true
 			return nil, true
 		}
+		lead.top += step
 		return stay(), true
 	case tea.MouseClickMsg:
 		if !onBar || msg.Button != tea.MouseLeft {

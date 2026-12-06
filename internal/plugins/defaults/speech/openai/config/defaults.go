@@ -2,7 +2,7 @@ package config
 
 import (
 	"github.com/nickheyer/icebath/v2/internal/config"
-	openaiconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/openaiapi/config"
+	openaiconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/openai/config"
 	speechconfig "github.com/nickheyer/icebath/v2/internal/speech/config"
 )
 

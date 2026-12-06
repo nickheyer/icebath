@@ -37,7 +37,7 @@ const (
 type oauth struct{}
 
 func (oauth) Credential(account credentials.Account) (credentials.Credential, bool) {
-	if account.Spec() != xaiconfig.OAuthName || account.Name == "" {
+	if account.Spec() != xaiconfig.Name || account.Name == "" {
 		return credentials.Credential{}, false
 	}
 	token := strings.TrimSpace(account.Fields.GetString(xaiconfig.AccessToken))
@@ -98,7 +98,7 @@ func skew(token string) time.Duration {
 }
 
 func (oauth) Due(account credentials.Account) bool {
-	if account.Spec() != xaiconfig.OAuthName || account.Name == "" || account.Fields.GetString(xaiconfig.RefreshToken) == "" {
+	if account.Spec() != xaiconfig.Name || account.Name == "" || account.Fields.GetString(xaiconfig.RefreshToken) == "" {
 		return false
 	}
 	token := account.Fields.GetString(xaiconfig.AccessToken)
@@ -108,11 +108,11 @@ func (oauth) Due(account credentials.Account) bool {
 
 // Whether the account holds an xAI sign-in, whose refresh token renews it once, so a copy in another profile can't share it
 func (oauth) Rotates(account credentials.Account) bool {
-	return account.Spec() == xaiconfig.OAuthName && account.Name != "" && account.Fields.GetString(xaiconfig.RefreshToken) != ""
+	return account.Spec() == xaiconfig.Name && account.Name != "" && account.Fields.GetString(xaiconfig.RefreshToken) != ""
 }
 
 func (oauth) Renew(ctx context.Context, account credentials.Account) (bool, error) {
-	if account.Spec() != xaiconfig.OAuthName || account.Name == "" {
+	if account.Spec() != xaiconfig.Name || account.Name == "" {
 		return false, nil
 	}
 	refresh := strings.TrimSpace(account.Fields.GetString(xaiconfig.RefreshToken))
@@ -140,7 +140,7 @@ func (t Tokens) fields() map[string]any {
 }
 
 func failed(message, code string, relogin bool) *credentials.AuthError {
-	return credentials.Failed(xaiconfig.OAuthName, code, message, relogin, nil)
+	return credentials.Failed(xaiconfig.Name, code, message, relogin, nil)
 }
 
 // Endpoints of xAI's OIDC discovery, each HTTPS on x.ai, asked through the proxy of the environment
@@ -235,7 +235,7 @@ func issued(payload map[string]any, refresh, tokenEndpoint string) Tokens {
 }
 
 // SignIn signs in to an xAI account with SuperGrok or Premium+ by device code.
-var SignIn = credentials.SignIn{Spec: xaiconfig.OAuthName, Title: "Grok account with SuperGrok or Premium+", Type: credentials.OAuth, Run: signIn}
+var SignIn = credentials.SignIn{Spec: xaiconfig.Name, Title: "Grok account with SuperGrok or Premium+", Type: credentials.OAuth, Run: signIn}
 
 func signIn(p *credentials.Prompter) (credentials.Signed, error) {
 	p.Say("")
@@ -286,7 +286,7 @@ func signIn(p *credentials.Prompter) (credentials.Signed, error) {
 	p.Pending("Waiting for you to approve the sign-in.")
 	code := credentials.Text(device["device_code"])
 	payload, err := credentials.Poll{
-		Provider: xaiconfig.OAuthName,
+		Provider: xaiconfig.Name,
 		Post: func() (*credentials.Reply, error) {
 			return credentials.PostForm(p.Ctx, client, tokenEndpoint, url.Values{"grant_type": {grant}, "client_id": {ClientID}, "device_code": {code}}, header)
 		},

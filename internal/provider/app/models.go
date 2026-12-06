@@ -147,13 +147,19 @@ func (p *providers) models(name string) tea.Cmd {
 				l.read++
 				list.Refresh()
 				p.hub.Over(note)
+				var reload tea.Cmd
+				if err == nil && len(l.listed) > 0 {
+					if standard := current().GetDefaultModel(); standard == "" || !slices.Contains(l.listed, standard) {
+						reload = p.load(name)
+					}
+				}
 				switch {
 				case err != nil:
-					return p.hub.Fail("Couldn't load the model list. " + strs.Full(tui.Reason(err)))
+					return tea.Batch(reload, p.hub.Fail("Couldn't load the model list. "+strs.Full(tui.Reason(err))))
 				case refresh:
-					return p.hub.Done("Fetched " + strs.Count(len(l.listed), "model") + ".")
+					return tea.Batch(reload, p.hub.Done("Fetched "+strs.Count(len(l.listed), "model")+"."))
 				}
-				return nil
+				return reload
 			}
 		})
 	}

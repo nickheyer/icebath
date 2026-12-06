@@ -199,6 +199,10 @@ func (h *host) View() tea.View {
 	return tea.View{}
 }
 
+type cellView interface {
+	DirectLines() ([]uv.Line, uint64)
+}
+
 // Composes the view of the model and hands it to the renderer
 func (h *host) compose() {
 	defer h.p.caught()
@@ -206,6 +210,12 @@ func (h *host) compose() {
 	v := h.inner.View()
 	h.stale, h.composed = false, began
 	h.p.last.Store(&v)
+	if cv, ok := h.inner.(cellView); ok {
+		if lines, seq := cv.DirectLines(); lines != nil {
+			h.p.r.renderCells(v, lines, seq, time.Since(began))
+			return
+		}
+	}
 	h.p.r.render(v, time.Since(began))
 }
 

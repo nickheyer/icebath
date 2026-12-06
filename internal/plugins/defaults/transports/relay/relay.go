@@ -3,7 +3,6 @@ package relay
 import (
 	"github.com/nickheyer/icebath/v2/internal/plugins"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/transports/relay/app"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/transports/relay/backup"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/transports/relay/config"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/transports/relay/doctor"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/transports/relay/monitoring"
@@ -25,5 +24,5 @@ func Register(registries *plugins.Registries) {
 	status.Register(registries.Status, relay)
 	security.Register(registries.Security, relay)
 	monitoring.Register(registries.Monitoring, relay)
-	backup.Register(registries.Backup)
+	registerBackup(registries.Backup)
 }

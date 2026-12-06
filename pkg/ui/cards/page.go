@@ -11,6 +11,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/keys"
 	"github.com/nickheyer/icebath/v2/pkg/ui/render"
 	"github.com/nickheyer/icebath/v2/pkg/ui/space"
+	"github.com/nickheyer/icebath/v2/pkg/ui/wheel"
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
@@ -109,8 +110,9 @@ type Page struct {
 	text  []string
 	rows  []string
 	// shot is the last drawing, and side has the window's rows laid beside the scrollbar at the last paint
-	shot pageShot
-	side render.Scrolled
+	shot  pageShot
+	side  render.Scrolled
+	turns *wheel.Wheel
 }
 
 // PageChange is a change to a page's content, run on the UI loop by its addressee page, so only that page draws again.
@@ -338,12 +340,11 @@ func (p *Page) Update(msg tea.Msg) (wm.Card, tea.Cmd) {
 		}
 		p.scroll(msg.ID)
 	case tea.MouseWheelMsg:
-		switch {
-		case msg.Y >= p.sight:
-		case msg.Button == tea.MouseWheelUp:
-			p.scroll("list.up")
-		default:
-			p.scroll("list.down")
+		if msg.Y >= p.sight {
+			return p, nil
+		}
+		if step := wheelStep(&p.turns, msg); step != 0 {
+			p.moveTo(p.top + step)
 		}
 	}
 	return p, nil

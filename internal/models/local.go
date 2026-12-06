@@ -78,20 +78,19 @@ func ipv4(address string) string {
 	return localhost.ReplaceAllString(address, "${1}127.0.0.1${2}")
 }
 
+// IPv4 rewrites localhost to 127.0.0.1 to avoid IPv6 loopback timeouts on local endpoints.
+func IPv4(address string) string {
+	return ipv4(address)
+}
+
 // serverRoot returns the root of a local server, without its v1 path.
 func serverRoot(base string) string {
 	return strings.TrimSuffix(ipv4(strings.TrimRight(base, "/")), "/v1")
 }
 
-// LMStudioRoot returns the root of an LM Studio server for its own API, with its /api/v1, /api or /v1 path removed.
-func LMStudioRoot(base string) string {
-	root := strings.TrimRight(strings.TrimSpace(base), "/")
-	for _, suffix := range []string{"/api/v1", "/api", "/v1"} {
-		if strings.HasSuffix(root, suffix) {
-			return strings.TrimRight(strings.TrimSuffix(root, suffix), "/")
-		}
-	}
-	return root
+// ServerRoot returns the root URL of a local server without its /v1 suffix.
+func ServerRoot(base string) string {
+	return serverRoot(base)
 }
 
 // hostKey returns the host and port of an address, so every probe of one server counts as one.
@@ -161,8 +160,8 @@ type verdict struct {
 	at   time.Time
 }
 
-// ServerType returns the kind of server at an address that no provider kind claims, found by the endpoints only that kind answers:
-// lm-studio, ollama, llamacpp or vllm. It is empty for a claimed address and when no server answers.
+// ServerType identifies an unclaimed local server using registered ServerProber plugins first,
+// falling back to standard OpenAI-compatible runtime checks (ollama, vllm).
 func (m *Models) ServerType(ctx context.Context, cfg *config.Config, base, key string) string {
 	normalized := ipv4(strings.TrimRight(strings.TrimSpace(base), "/"))
 	if normalized == "" || m.Kind(normalized) != "" {
@@ -185,37 +184,50 @@ func (m *Models) ServerType(ctx context.Context, cfg *config.Config, base, key s
 		s.mu.Unlock()
 		return found
 	}
-	legs := []struct {
-		kind    string
-		targets []string
-		check   func(*answer) bool
-	}{
-		{"lm-studio", []string{LMStudioRoot(normalized) + "/api/v1/models"}, func(*answer) bool { return true }},
-		{"ollama", []string{root + "/api/tags"}, func(a *answer) bool { _, ok := a.object()["models"]; return ok }},
-		{"llamacpp", []string{root + "/v1/props", root + "/props"}, func(a *answer) bool { return strings.Contains(string(a.body), "default_generation_settings") }},
-		{"vllm", []string{root + "/version"}, func(a *answer) bool { _, ok := a.object()["version"]; return ok }},
-	}
 	found := ""
-probing:
-	for _, leg := range legs {
-		var last *answer
-		for _, target := range leg.targets {
-			reply, err := send(ctx, cfg.Getenv, "GET", target, bearer(key), nil, 2*time.Second, false)
-			if err != nil {
-				if connectTimeout(err) {
-					s.blackhole(root)
-					break probing
-				}
-				last = nil
-				break
-			}
-			if last = reply; reply.status == 200 {
-				break
-			}
-		}
-		if last != nil && last.status == 200 && leg.check(last) {
-			found = leg.kind
+	timedOut := false
+	for _, prober := range m.Registry.serverProbers() {
+		kind, hit, to := prober.ProbeServer(ctx, cfg, normalized, key)
+		if to {
+			s.blackhole(root)
+			timedOut = true
 			break
+		}
+		if hit {
+			found = kind
+			break
+		}
+	}
+	if found == "" && !timedOut {
+		legs := []struct {
+			kind    string
+			targets []string
+			check   func(*answer) bool
+		}{
+			{"ollama", []string{root + "/api/tags"}, func(a *answer) bool { _, ok := a.object()["models"]; return ok }},
+			{"vllm", []string{root + "/version"}, func(a *answer) bool { _, ok := a.object()["version"]; return ok }},
+		}
+	probing:
+		for _, leg := range legs {
+			var last *answer
+			for _, target := range leg.targets {
+				reply, err := send(ctx, cfg.Getenv, "GET", target, bearer(key), nil, 2*time.Second, false)
+				if err != nil {
+					if connectTimeout(err) {
+						s.blackhole(root)
+						break probing
+					}
+					last = nil
+					break
+				}
+				if last = reply; reply.status == 200 {
+					break
+				}
+			}
+			if last != nil && last.status == 200 && leg.check(last) {
+				found = leg.kind
+				break
+			}
 		}
 	}
 	s.mu.Lock()

@@ -77,6 +77,21 @@ type Former interface {
 	Format() provider.APIMode
 }
 
+// ServerProber identifies an inference server at an unclaimed local endpoint.
+type ServerProber interface {
+	ProbeServer(ctx context.Context, cfg *config.Config, base, key string) (kind string, hit bool, timedOut bool)
+}
+
+// EndpointLister handles model listing for a specific detected server kind before standard /models probing.
+type EndpointLister interface {
+	ListEndpoint(ctx context.Context, cfg *config.Config, normalized string, headers map[string]string, serverKind string) (rows []provider.Facts, handled bool, err error)
+}
+
+// EndpointEnricher augments standard /models listing rows with server-specific metadata.
+type EndpointEnricher interface {
+	EnrichEndpoint(ctx context.Context, cfg *config.Config, rows []provider.Facts, root string, headers map[string]string, items []any, serverKind string)
+}
+
 // list returns the listing of the route: from the Former of its request format that answers, otherwise from the first other Lister that
 // answers for its kind.
 func (r *Registry) list(ctx context.Context, env *Env) ([]provider.Facts, bool) {
@@ -99,6 +114,36 @@ func (r *Registry) list(ctx context.Context, env *Env) ([]provider.Facts, bool) 
 		}
 	}
 	return nil, false
+}
+
+func (r *Registry) serverProbers() []ServerProber {
+	var out []ServerProber
+	for _, registrant := range r.root().registrants {
+		if prober, ok := registrant.(ServerProber); ok {
+			out = append(out, prober)
+		}
+	}
+	return out
+}
+
+func (r *Registry) endpointListers() []EndpointLister {
+	var out []EndpointLister
+	for _, registrant := range r.root().registrants {
+		if lister, ok := registrant.(EndpointLister); ok {
+			out = append(out, lister)
+		}
+	}
+	return out
+}
+
+func (r *Registry) endpointEnrichers() []EndpointEnricher {
+	var out []EndpointEnricher
+	for _, registrant := range r.root().registrants {
+		if enricher, ok := registrant.(EndpointEnricher); ok {
+			out = append(out, enricher)
+		}
+	}
+	return out
 }
 
 // Models is the host's knowledge of the models of every provider: their listings and facts, the models.dev registry, the windows and

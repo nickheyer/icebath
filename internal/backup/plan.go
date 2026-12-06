@@ -12,7 +12,6 @@ import (
 	"strings"
 
 	backupconfig "github.com/nickheyer/icebath/v2/internal/backup/config"
-	"github.com/nickheyer/icebath/v2/internal/profile"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	"github.com/nickheyer/icebath/v2/pkg/sqlitex"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
@@ -226,7 +225,7 @@ func (b *Backup) named(asked []string) ([]string, error) {
 	if len(asked) > 0 {
 		return strs.Unique(asked), nil
 	}
-	return profile.Names(b.config)
+	return b.profiles.Names()
 }
 
 // The profiles of the names this installation has

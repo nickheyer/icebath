@@ -256,14 +256,13 @@ func (r *Registry) Assemble(env *Env, offered []Def) Assembly {
 	return out
 }
 
-// How tool search stands for the assembly, a sentence a user reads
+// About describes tool search status in a short phrase.
 func (a Assembly) About() string {
 	switch {
 	case a.Found == 0:
-		return "No tool is one that search finds, so every tool is sent with every message."
+		return "All tools included directly."
 	case a.On:
-		return fmt.Sprintf("Search finds %s, about %s, which are not sent with every message.", strs.Count(a.Found, "tool"),
-			strs.Count(a.Tokens, "token"))
+		return fmt.Sprintf("Indexes %s (~%s).", strs.Count(a.Found, "tool"), strs.Count(a.Tokens, "token"))
 	}
 	return a.Off
 }

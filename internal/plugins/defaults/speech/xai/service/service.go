@@ -240,7 +240,7 @@ func speakBase(job *speech.Job) string {
 	bearer, _ := job.XAI(true)
 	var base string
 	switch {
-	case bearer.Source == web.XAIOAuth:
+	case bearer.OAuth:
 		base = bearer.BaseURL
 	case job.Text(config.TTSBaseURL, "") != "":
 		base = job.Text(config.TTSBaseURL, "")
@@ -327,7 +327,7 @@ func listener(job *speech.Job) (web.XAI, string, bool) {
 // the xAI default.
 func address(job *speech.Job, bearer web.XAI) string {
 	base := bearer.BaseURL
-	if bearer.Source != web.XAIOAuth {
+	if !bearer.OAuth {
 		base = strs.Filled(job.Text(config.STTBaseURL, ""), base)
 	}
 	return strings.TrimRight(strs.Filled(strings.TrimSpace(base), config.DefaultBase), "/")
@@ -360,7 +360,7 @@ func transcribe(ctx context.Context, job *speech.Job, path string, hints speech.
 		return speech.Upload(ctx, job.Config.Getenv, address(job, b)+"/stt", parts, map[string]string{"Authorization": "Bearer " + b.Key, "User-Agent": agent}, 120*time.Second)
 	}
 	response, err := send(bearer)
-	if err == nil && (response.StatusCode == 401 || response.StatusCode == 403) && bearer.Source == web.XAIOAuth {
+	if err == nil && (response.StatusCode == 401 || response.StatusCode == 403) && bearer.OAuth {
 		status := response.StatusCode
 		log.Info().Msgf("xAI STT got HTTP %d, so the OAuth credentials are renewed and the request is tried once more", status)
 		if rerr := job.RenewXAI(ctx); rerr != nil {

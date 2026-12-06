@@ -14,11 +14,9 @@ import (
 type checks struct{}
 
 // Registers the checks of the terminal app: its saved shortcuts, the leader key among them, the notifications of the desktop its terminal
-// shows, the images its terminals draw, and the keys its terminal gives it
+// shows, and the images its terminals draw. Host terminal configs are never checked or modified proactively.
 func Register(host *doctor.Doctor) {
 	host.Register(checks{})
-	// The terminal icebath runs in, which /terminal-setup sets up (terminal.go)
-	host.Register(terminals{})
 }
 
 func (checks) Checks(*config.Config) []doctor.Check {

@@ -14,8 +14,8 @@ import (
 
 // Kinds of icebath of the providers Codex has of its own
 const (
-	chatGPT   = "openai-codex"
-	openAIAPI = "openai-api"
+	chatGPT   = "openai"
+	openAIAPI = "openai"
 )
 
 // Address of the Ollama of this computer, which Codex's oss and ollama providers reach
@@ -95,11 +95,11 @@ func (r *reading) model() {
 // Its OpenAI API key, and an account of ChatGPT that uses the sign-in it keeps
 func (r *reading) keys() {
 	if key := migrate.Text(r.auth["OPENAI_API_KEY"]); key != "" {
-		r.add(migrate.Thing{Key: "provider/openai-api/key", Title: "Your OpenAI API key", From: fsx.Tilde(r.authPath) + ", OPENAI_API_KEY",
+		r.add(migrate.Thing{Key: "provider/openai/key", Title: "Your OpenAI API key", From: fsx.Tilde(r.authPath) + ", OPENAI_API_KEY",
 			Option: optKeys, Secret: true, Value: migrate.Provider{Name: openAIAPI, Variable: "OPENAI_API_KEY", Key: key}})
 	}
 	if token(r.auth, "access_token") != "" {
-		r.add(migrate.Thing{Key: "provider/openai-codex/codex", Title: "ChatGPT sign-in of Codex", From: fsx.Tilde(r.authPath) + ", tokens",
+		r.add(migrate.Thing{Key: "provider/openai/codex", Title: "ChatGPT sign-in of Codex", From: fsx.Tilde(r.authPath) + ", tokens",
 			Option: optSignIn, Value: migrate.Provider{Name: chatGPT, Title: "Codex CLI sign-in", SignIn: title},
 			Note: "The account uses the sign-in where Codex keeps it, and renews it there, so Codex and icebath share it; nothing of it is copied."})
 	} else if store := migrate.Text(r.raw["cli_auth_credentials_store"]); store == "keyring" {

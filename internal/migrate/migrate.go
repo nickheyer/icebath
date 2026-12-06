@@ -313,6 +313,7 @@ type Migrate struct {
 func New(cfg *config.Config, pr *profile.Profiles, bk *backup.Backup) *Migrate {
 	migrateconfig.Register(cfg)
 	m := &Migrate{config: cfg, profiles: pr, backup: bk, busy: map[string]bool{}}
+	m.Registry.host = m
 	m.Register(Landers{{Kind: File{}.Kind(), Plan: m.planFile, Land: m.landFile, Undo: m.undoFile}})
 	return m
 }

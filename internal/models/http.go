@@ -307,6 +307,25 @@ func connectTimeout(err error) bool {
 	return false
 }
 
+// ConnectTimeout reports whether err represents a TCP dial timeout.
+func ConnectTimeout(err error) bool {
+	return connectTimeout(err)
+}
+
+// ProbeGet performs an HTTP GET request for endpoint discovery and returns status, body, 2xx flag, and error.
+func ProbeGet(ctx context.Context, cfg *config.Config, target string, headers map[string]string, timeout time.Duration, follow bool) (status int, body []byte, ok bool, err error) {
+	reply, err := send(ctx, cfg.Getenv, http.MethodGet, target, headers, nil, timeout, follow)
+	if err != nil {
+		return 0, nil, false, err
+	}
+	return reply.status, reply.body, reply.ok(), nil
+}
+
+// Bearer returns an Authorization header map for key, or an empty map when key is blank.
+func Bearer(key string) map[string]string {
+	return bearer(key)
+}
+
 // Bearer header of a key, none without one
 func bearer(key string) map[string]string {
 	if key = strings.TrimSpace(key); key == "" {

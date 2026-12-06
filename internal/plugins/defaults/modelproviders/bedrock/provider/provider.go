@@ -27,7 +27,6 @@ func (specs) Specs() []provider.Spec {
 		ModelsDevID:        "amazon-bedrock",
 		PriceSource:        priceSource,
 		TierShares:         tierShares,
-		AutoLast:           true,
 		Route:              route,
 		RequestHeaders:     guardrailHeaders,
 		Shape:              guardrail,

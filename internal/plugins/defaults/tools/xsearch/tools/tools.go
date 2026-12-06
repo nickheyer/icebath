@@ -229,7 +229,7 @@ func (r registrant) search(ctx context.Context, call *tools.Call, args arguments
 		response, err := once()
 		// A Grok sign-in that xAI refused is renewed, and the search is sent again with the renewed token
 		if refused, ok := errors.AsType[*statusError](err); ok && refused.response.Status == http.StatusUnauthorized &&
-			bearer.Source == web.XAIOAuth && web.RenewXAI(ctx, r.providers, r.creds, cfg) == nil {
+			bearer.OAuth && web.RenewXAI(ctx, r.providers, r.creds, cfg) == nil {
 			if renewed, ok := r.bearer(ctx, cfg); ok {
 				bearer = renewed
 				response, err = once()

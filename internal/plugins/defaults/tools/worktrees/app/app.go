@@ -12,7 +12,6 @@ import (
 	"connectrpc.com/connect/v2"
 
 	"github.com/nickheyer/icebath/v2/internal/app"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/worktrees/launch"
 	worktreesv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/worktrees/v1"
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/worktrees/v1/worktreesv1connect"
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
@@ -34,11 +33,17 @@ var worktreeKeys = []keys.Action{
 	{ID: "worktree.prune", Context: worktreeContext, Label: "prune", Doc: "Delete the worktrees and merged branches without unsaved work", Default: []string{"p"}},
 }
 
-type screens struct {
-	trees *launch.Trees
+// ActiveTrees tracks worktrees opened or created for the current terminal session.
+type ActiveTrees interface {
+	Made(*worktreesv1.Tree)
+	Active() *worktreesv1.Tree
 }
 
-func Register(registry *app.Registry, trees *launch.Trees) {
+type screens struct {
+	trees ActiveTrees
+}
+
+func Register(registry *app.Registry, trees ActiveTrees) {
 	registry.Register(screens{trees: trees})
 }
 
@@ -74,7 +79,7 @@ type worktree struct {
 	kit      *tui.Kit
 	service  worktreesv1connect.WorktreeServiceClient
 	sessions sessionsv1connect.SessionServiceClient
-	trees    *launch.Trees
+	trees    ActiveTrees
 	session  string
 	// Profile the session runs on, which requests about it name
 	profile string

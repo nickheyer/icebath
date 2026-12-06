@@ -5,14 +5,39 @@ package uninstall
 
 import (
 	"context"
+	"errors"
 	"os"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/profile"
 	uninstallconfig "github.com/nickheyer/icebath/v2/internal/uninstall/config"
 )
+
+// DefaultProfile is the built-in profile name that cannot be deleted.
+const DefaultProfile = "default"
+
+// NormalizeProfile returns the canonical lower-case profile name.
+func NormalizeProfile(name string) (string, error) {
+	trimmed := strings.TrimSpace(name)
+	if trimmed == "" {
+		return "", errors.New("Give the profile a name.")
+	}
+	if strings.EqualFold(trimmed, DefaultProfile) {
+		return DefaultProfile, nil
+	}
+	return strings.ToLower(trimmed), nil
+}
+
+// ProfileStore supplies profile listing, stopping, and deletion for Uninstall.
+type ProfileStore interface {
+	List() ([]string, error)
+	Dir(name string) string
+	Stop(name string) error
+	DeleteData(name string) error
+	Delete(name, window string) (failure string, failed []string, err error)
+}
 
 // Part is the part of icebath a leftover belongs to, which decides the uninstalls that remove it. A leftover can belong to both parts.
 type Part uint8
@@ -162,7 +187,7 @@ type review struct {
 type Uninstall struct {
 	Registry
 	config   *config.Config
-	profiles *profile.Profiles
+	profiles ProfileStore
 
 	mu sync.Mutex
 	// running is true while an uninstall runs in this process.
@@ -175,9 +200,11 @@ type Uninstall struct {
 	held []*os.File
 }
 
-func New(cfg *config.Config, profiles *profile.Profiles) *Uninstall {
+func New(cfg *config.Config, profiles ProfileStore) *Uninstall {
 	uninstallconfig.Register(cfg)
-	return &Uninstall{config: cfg, profiles: profiles, reviews: map[string]review{}}
+	u := &Uninstall{config: cfg, profiles: profiles, reviews: map[string]review{}}
+	u.Registry.host = u
+	return u
 }
 
 // Register adds a registrant. A registry nested in the host reaches the host through Host.

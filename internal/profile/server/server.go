@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"context"
 	"errors"
-	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -13,39 +12,20 @@ import (
 	"connectrpc.com/connect/v2"
 	"go.yaml.in/yaml/v3"
 
-	"github.com/nickheyer/icebath/v2/internal/auxiliary"
-	"github.com/nickheyer/icebath/v2/internal/credentials"
 	"github.com/nickheyer/icebath/v2/internal/profile"
-	"github.com/nickheyer/icebath/v2/internal/provider"
 	"github.com/nickheyer/icebath/v2/internal/server"
-	"github.com/nickheyer/icebath/v2/internal/transport"
 	profilev1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/profile/v1"
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/profile/v1/profilev1connect"
 )
 
-// Helper task that writes what a profile is good at, which the kanban board's orchestrator routes work by
-const DescribeTask = "profile_describer"
-
-// Helper task of profile descriptions, registered with the helper models
-type Describer struct{}
-
-func (Describer) Tasks() []auxiliary.Task {
-	return []auxiliary.Task{{Name: DescribeTask, Title: "Profile summaries", About: "The model that writes profile descriptions", Order: 90,
-		Timeout: 60}}
-}
-
 type service struct {
-	host        *server.Server
-	profiles    *profile.Profiles
-	tasks       *auxiliary.Registry
-	providers   *provider.Registry
-	transports  *transport.Registry
-	credentials *credentials.Registry
+	profilev1connect.UnimplementedProfileServiceHandler
+	host     *server.Server
+	profiles *profile.Profiles
 }
 
-func Register(host *server.Server, p *profile.Profiles, tasks *auxiliary.Registry, providers *provider.Registry, transports *transport.Registry,
-	creds *credentials.Registry) {
-	host.Register(&service{host: host, profiles: p, tasks: tasks, providers: providers, transports: transports, credentials: creds})
+func Register(host *server.Server, p *profile.Profiles) {
+	host.Register(&service{host: host, profiles: p})
 }
 
 func (s *service) Mount(services *connect.Server) {
@@ -219,83 +199,6 @@ func (s *service) Attend(ctx context.Context, request *profilev1.AttendRequest, 
 			}
 		}
 	}
-}
-
-// Text the profile's helper model writes for the prompt, on the models of that profile
-func (s *service) complete(name string) func(ctx context.Context, system, user string) (string, error) {
-	return func(ctx context.Context, system, user string) (string, error) {
-		// Asked once the profile is known to be there, under its canonical name
-		canon, err := profile.Canon(name)
-		if err != nil {
-			return "", err
-		}
-		settings, err := s.profiles.Config().Of(canon)
-		if err != nil {
-			return "", err
-		}
-		temperature := 0.3
-		client := &auxiliary.Client{Tasks: s.tasks, Config: settings, Providers: s.providers, Transports: s.transports,
-			Credentials: s.credentials}
-		return client.Complete(ctx, auxiliary.Request{Task: DescribeTask, Messages: auxiliary.Prompt(system, user), MaxTokens: 400,
-			Temperature: &temperature})
-	}
-}
-
-func (s *service) Describe(ctx context.Context, request *profilev1.DescribeRequest) (*profilev1.DescribeResponse, error) {
-	name := request.GetName()
-	switch {
-	case request.GetAll() && !request.GetAuto():
-		return nil, connect.NewError(connect.CodeInvalidArgument, "Every profile at once is described by the helper model. A description you "+
-			"write is for one profile.")
-	case request.GetAll() && (request.GetText() != "" || name != ""):
-		return nil, connect.NewError(connect.CodeInvalidArgument, "Describe every profile or one of them, not both.")
-	case !request.GetAll() && name == "":
-		return nil, connect.NewError(connect.CodeInvalidArgument, "Give a profile to describe.")
-	case request.GetText() != "" && request.GetAuto():
-		return nil, connect.NewError(connect.CodeInvalidArgument, "Write the description, or have the helper model write it, not both.")
-	}
-	// A description replaced by no text is taken away
-	if !request.GetAuto() && request.GetText() == "" && request.GetOverwrite() {
-		if err := s.profiles.SetDescription(name, ""); err != nil {
-			return nil, refusal(err)
-		}
-		return &profilev1.DescribeResponse{Outcomes: []*profilev1.Outcome{{Name: name, Ok: true, Reason: "cleared"}}}, nil
-	}
-	if !request.GetAuto() && request.GetText() == "" {
-		canon, err := profile.Canon(name)
-		if err != nil {
-			return nil, refusal(err)
-		}
-		if !s.profiles.Exists(canon) {
-			return nil, connect.NewError(connect.CodeNotFound, fmt.Sprintf("There is no profile named %s. Your profiles are in /profiles.", canon))
-		}
-		meta := profile.ReadMeta(s.profiles.Dir(canon))
-		return &profilev1.DescribeResponse{Description: meta.Description, DescriptionAuto: meta.DescriptionAuto}, nil
-	}
-	if text := request.GetText(); text != "" {
-		if err := s.profiles.SetDescription(name, text); err != nil {
-			return nil, refusal(err)
-		}
-		return &profilev1.DescribeResponse{Outcomes: []*profilev1.Outcome{{Name: name, Ok: true, Reason: "described", Description: text}}}, nil
-	}
-	targets := []string{name}
-	if request.GetAll() {
-		missing, err := s.profiles.Describable(true)
-		if err != nil {
-			return nil, err
-		}
-		targets = missing
-	}
-	response := &profilev1.DescribeResponse{}
-	for _, target := range targets {
-		outcome, err := s.profiles.Describe(ctx, target, request.GetOverwrite(), s.complete(target))
-		if err != nil {
-			return nil, refusal(err)
-		}
-		response.Outcomes = append(response.Outcomes, &profilev1.Outcome{Name: outcome.Name, Ok: outcome.OK, Reason: outcome.Reason,
-			Description: outcome.Description})
-	}
-	return response, nil
 }
 
 func (s *service) Export(ctx context.Context, request *profilev1.ExportRequest) (*profilev1.ExportResponse, error) {

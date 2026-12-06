@@ -45,7 +45,7 @@ func (s *Services) Services(*config.Config) []generation.Service {
 		Name:  xaiconfig.Name,
 		Title: "xAI",
 		Ready: s.Ready,
-		Setup: generation.Setup{Badge: "paid", Providers: []string{xaiprovider.OAuthName, xaiprovider.XAIName}, Link: "https://console.x.ai/"},
+		Setup: generation.Setup{Badge: "paid", Providers: []string{xaiprovider.Name}, Link: "https://console.x.ai/"},
 		Images: &generation.Images{
 			About:   "Images and edits from xAI, needs an xAI API key or a Grok sign-in",
 			Section: xaiconfig.ImageKey,

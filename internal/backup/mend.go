@@ -11,7 +11,6 @@ import (
 	"github.com/rs/zerolog/log"
 
 	backupconfig "github.com/nickheyer/icebath/v2/internal/backup/config"
-	"github.com/nickheyer/icebath/v2/internal/profile"
 	"github.com/nickheyer/icebath/v2/pkg/sqlitex"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
@@ -186,14 +185,14 @@ func (b *Backup) mendOne(ctx context.Context, db member, snapshots []Snapshot, d
 	scope := Scope{Shared: d.Profile == ""}
 	held := []string{d.Profile}
 	if d.Profile == "" {
-		if held, err = profile.Names(b.config); err != nil {
+		if held, err = b.profiles.Names(); err != nil {
 			return err
 		}
 	} else {
 		scope.Profiles = held
 	}
 	return b.exclusive(ctx, time.Minute, func() error {
-		_, err := b.profiles.Hold(held, profile.Asking{Others: true}, func() error {
+		_, err := b.profiles.Hold(held, "", true, func() error {
 			// What SQLite can still read of the damaged file is kept beside it, for a user who wants to look into what was lost
 			aside := db.path + ".damaged-" + time.Now().UTC().Format(stamp) + ".bak"
 			if err := sqlitex.Copy(ctx, db.path, aside, copyWait); err != nil {

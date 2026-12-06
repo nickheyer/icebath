@@ -11,6 +11,7 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/client"
 	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/kernel"
 	"github.com/nickheyer/icebath/v2/internal/profile"
 	"github.com/nickheyer/icebath/v2/pkg/tui"
 )
@@ -36,7 +37,7 @@ func TestIcebathIsMadeWhole(t *testing.T) {
 	ctx, end := context.WithCancel(t.Context())
 	defer end()
 	cfg := config.New(filepath.Join(root, "icebath"))
-	made := compose(ctx, end, cfg)
+	made := kernel.Compose(ctx, end, cfg)
 	if err := cfg.Load(); err != nil {
 		t.Fatal(err)
 	}
@@ -51,14 +52,14 @@ func TestIcebathIsMadeWhole(t *testing.T) {
 		}
 	}
 	// The screens as a window of this process's own server gets them, readied in the keymap as the app readies them, on no terminal
-	screens := made.app.Screens(client.InProcess(made.server.Services, nil))
+	screens := made.App.Screens(client.InProcess(made.Server.Services, nil))
 	if _, err := tui.New(ctx, screens, tui.Options{}); err != nil {
 		t.Errorf("no window is made of the screens the features registered: %v", err)
 	}
-	if err := made.app.Close(); err != nil {
+	if err := made.App.Close(); err != nil {
 		t.Errorf("the screens did not let go: %v", err)
 	}
-	if err := made.stop(); err != nil {
+	if err := made.Stop(); err != nil {
 		t.Errorf("an icebath never started did not let go: %v", err)
 	}
 }
@@ -87,7 +88,7 @@ func TestAFailureIsSaidInItsOwnWords(t *testing.T) {
 		"nothing and an unclosed":   {errors.Join(silent{}, left), []string{"the store did not close"}},
 	} {
 		t.Run(name, func(t *testing.T) {
-			if got := worded(c.err); !slices.Equal(got, c.want) {
+			if got := kernel.FormatErrors(c.err); !slices.Equal(got, c.want) {
 				t.Errorf("said %q, not %q", got, c.want)
 			}
 		})

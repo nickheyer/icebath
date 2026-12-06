@@ -170,7 +170,7 @@ var _ interface {
 
 // NewList builds the table from the spec, and each action receives the list and the cursor's row.
 func NewList(env *Env, spec ListSpec) *List {
-	l := &List{lister: &lister{env: env, title: spec.Title, glyph: spec.Glyph, id: spec.Key, ctx: spec.Context, primary: spec.Primary, cols: spec.Columns, rows: spec.Rows, detail: spec.Detail, free: spec.Free, empty: spec.Empty, follow: spec.Follow},
+	l := &List{lister: &lister{env: env, title: spec.Title, glyph: spec.Glyph, id: spec.Key, ctx: spec.Context, primary: spec.Primary, cols: spec.Columns, rows: spec.Rows, detail: spec.Detail, free: spec.Free, empty: spec.Empty, follow: spec.Follow, reveal: true},
 		pick: spec.Pick}
 	l.bar.pinned = spec.Pick
 	if spec.Facts != nil {
@@ -379,6 +379,7 @@ func (l *List) selectBest(q string) {
 	}
 	if best >= 0 && rank < 3 {
 		l.sel = best
+		l.reveal = true
 		l.rev++
 	}
 }
@@ -438,6 +439,7 @@ func (l *List) Select(i int) bool { return l.selectRow(i) }
 // Move moves the cursor by d rows within the filter's shown rows.
 func (l *List) Move(d int) {
 	l.sel = min(max(l.sel+d, 0), max(len(l.shown)-1, 0))
+	l.reveal = true
 	l.rev++
 }
 

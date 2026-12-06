@@ -166,6 +166,7 @@ func New(cfg *config.Config, helpers *auxiliary.Auxiliary, points *hooks.Hooks) 
 		denials:  map[string]int{},
 		hooks:    points,
 	}
+	a.Registry.host = a
 	a.declare(cfg)
 	helpers.Register(tasks{})
 	return a

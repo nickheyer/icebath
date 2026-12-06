@@ -257,6 +257,7 @@ func New(cfg *config.Config, hk *hooks.Hooks) *Terminal {
 		probes:     map[string]string{},
 	}
 	t.ctx, t.cancel = context.WithCancel(context.Background())
+	t.Registry.host = t
 	t.live.cond = sync.NewCond(&t.live.mu)
 	t.live.procs = map[Proc]Runner{}
 	t.Jobs = newJobs(t)

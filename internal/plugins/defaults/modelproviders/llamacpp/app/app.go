@@ -381,10 +381,8 @@ func (p *page) engine(o *llamacppv1.OverviewResponse) []row {
 	t := p.kit.Env.Theme
 	var engine row
 	if o.GetEngine() == "" {
-		engine = row{group: engineGroup, title: "Engine", about: "Install the build of llama.cpp for this computer",
+		engine = row{group: engineGroup, title: "Engine", about: "Install llama.cpp runtime",
 			verb: "install", run: func(*cards.List) tea.Cmd { return p.install() }}
-		engine.detail = []string{"llama.cpp runs the local models. Install picks the build this computer's graphics run best, and the next " +
-			"one down where it does not start."}
 	} else {
 		title := o.GetEngine()
 		for _, rung := range o.GetLadder() {
@@ -392,18 +390,16 @@ func (p *page) engine(o *llamacppv1.OverviewResponse) []row {
 				title = rung.GetTitle()
 			}
 		}
-		engine = row{group: engineGroup, title: "Engine", value: title, about: "llama.cpp build " + o.GetEngineVersion(), verb: "open",
+		engine = row{group: engineGroup, title: "Engine", value: title, about: title + " runtime", verb: "open",
 			run: func(*cards.List) tea.Cmd { return p.engines() }}
-		engine.detail = []string{fmt.Sprintf("The %s build of llama.cpp, %s, runs the local models.", title, o.GetEngineVersion())}
 	}
 	for _, rung := range o.GetLadder() {
 		engine.facts = append(engine.facts, rungFact(rung, t))
 	}
 	server := p.serverRow(o)
 	folder := row{group: engineGroup, title: "Folder", value: render.Bytes(o.GetFolderSize()),
-		about: fmt.Sprintf("%s, %s free", o.GetFolder(), render.Bytes(o.GetFree())), verb: "change",
-		detail: []string{"The folder where the models are kept. All profiles on this computer share it.",
-			fmt.Sprintf("The models in it take %s, and its disk has %s free.", render.Bytes(o.GetFolderSize()), render.Bytes(o.GetFree()))}}
+		about: fmt.Sprintf("%s, %s free", o.GetFolder(), render.Bytes(o.GetFree())),
+		verb:  "change"}
 	folder.run = func(*cards.List) tea.Cmd {
 		everyday, rare := p.options.Own(llamacppconfig.Key)
 		for _, setting := range slices.Concat(everyday, rare) {

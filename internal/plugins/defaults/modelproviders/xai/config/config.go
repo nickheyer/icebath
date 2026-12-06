@@ -1,15 +1,13 @@
 package config
 
 const (
-	XAIName    = "xai"
-	XAITitle   = "xAI"
-	XAIBaseURL = "https://api.x.ai/v1"
-)
-
-const (
-	OAuthName    = "xai-oauth"
-	OAuthTitle   = "xAI OAuth (SuperGrok / Premium+)"
-	OAuthBaseURL = "https://api.x.ai/v1"
+	Name         = "xai"
+	XAIName      = Name
+	Title        = "xAI"
+	XAITitle     = Title
+	BaseURL      = "https://api.x.ai/v1"
+	XAIBaseURL   = BaseURL
+	OAuthBaseURL = BaseURL
 )
 
 const (

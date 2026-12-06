@@ -507,6 +507,8 @@ func (s *service) Connect(ctx context.Context, request *providerv1.ConnectReques
 			}
 			return nil, connect.NewError(connect.CodePermissionDenied, refused)
 		}
+	} else if route, err := s.credentials.Route(ctx, instance, "", credentials.NewSeat("", map[string]string{instance.ID: name}, nil)); err == nil {
+		s.models.Catalog(ctx, cfg, route, true)
 	}
 	return &providerv1.ConnectResponse{Account: s.account(instance, name, s.inUse(instance, look), look)}, nil
 }

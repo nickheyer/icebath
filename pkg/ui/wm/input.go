@@ -97,14 +97,28 @@ func regionOf(f Box, x, y int) region {
 	return rContent
 }
 
+func isCopyShortcut(msg tea.KeyPressMsg) bool {
+	return msg.Mod&tea.ModSuper != 0 && msg.Mod&(tea.ModCtrl|tea.ModAlt) == 0 && (msg.Code == 'c' || msg.Code == 'C')
+}
+
 // handleKey fires the action the keymap binds to the key in the overlay's or the focused card's contexts, and otherwise sends the key on
 // as text.
 func (m *Model) handleKey(msg tea.KeyPressMsg) tea.Cmd {
-	// The interrupt key copies a mouse sweep still held, like any other selection.
-	if m.sel != nil && m.sel.moved && slices.Contains(m.keys.Lookup([]string{keys.Global}, msg), "interrupt") {
+	// Copying via interrupt or Cmd+C preserves and copies an active mouse sweep without wiping it on bare modifier presses.
+	if keys.IsModifier(msg) {
+		m.unmoved = true
+		return nil
+	}
+	if m.sel != nil && m.sel.moved && (isCopyShortcut(msg) || slices.Contains(m.keys.Lookup([]string{keys.Global}, msg), "interrupt")) {
 		return m.endSelection()
 	}
 	m.sel = nil
+	if isCopyShortcut(msg) {
+		if cmd, copied := m.CopySelection(); copied {
+			return cmd
+		}
+		return nil
+	}
 	target := m.overlay
 	if target == nil {
 		target = m.focused()

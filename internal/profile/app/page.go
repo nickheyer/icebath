@@ -19,34 +19,28 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// What the description of a profile is for, under its field
-const describeHelp = "Describe when to use this profile. icebath uses this to match profiles to tasks."
-
 // Rows of a profile's page
 const (
-	rowSwitch   = "switch"
-	rowStartup  = "startup"
-	rowDescribe = "describe"
-	rowWrite    = "write"
-	rowRename   = "rename"
-	rowExport   = "export"
-	rowShell    = "shell"
-	rowBundled  = "bundled"
-	rowSync     = "sync"
-	rowDetails  = "details"
-	rowDist     = "distribution"
-	rowUpdate   = "update"
-	rowDelete   = "delete"
+	rowSwitch  = "switch"
+	rowStartup = "startup"
+	rowRename  = "rename"
+	rowExport  = "export"
+	rowShell   = "shell"
+	rowBundled = "bundled"
+	rowSync    = "sync"
+	rowDetails = "details"
+	rowDist    = "distribution"
+	rowUpdate  = "update"
+	rowDelete  = "delete"
 )
 
-// Rows of the page of the profile: switching this terminal to it, whether new terminals start with it, what it is for, renaming and
-// exporting it, its switches, its details, its distribution and deleting it
+// pageRows returns the ordered row kinds shown for a profile.
 func pageRows(row *profilev1.Profile) []string {
 	var rows []string
 	if !row.GetActive() {
 		rows = append(rows, rowSwitch)
 	}
-	rows = append(rows, rowStartup, rowDescribe, rowWrite, rowRename, rowExport, rowShell, rowBundled, rowSync, rowDetails)
+	rows = append(rows, rowStartup, rowRename, rowExport, rowShell, rowBundled, rowSync, rowDetails)
 	if row.GetDistribution() != "" {
 		rows = append(rows, rowDist, rowUpdate)
 	}
@@ -165,11 +159,6 @@ func (p *profiles) pageCells(row *profilev1.Profile, kind string, t theme.Theme)
 		return []string{"Switch", "", ""}
 	case rowStartup:
 		return []string{"Startup profile", "", strs.OnOff(row.GetSticky())}
-	case rowDescribe:
-		description := strings.ReplaceAll(strings.TrimSpace(row.GetDescription()), "\n", " ")
-		return []string{"Description", "", description}
-	case rowWrite:
-		return []string{"Generate", "", ""}
 	case rowRename:
 		return []string{"Rename", "", ""}
 	case rowExport:
@@ -199,14 +188,6 @@ func (p *profiles) pageDetail(row *profilev1.Profile, kind string) []string {
 		return []string{"Switch this terminal to " + name + ". Other terminals keep their profile."}
 	case rowStartup:
 		return []string{"Use " + name + " by default in new terminals. Terminals already open keep their current profile."}
-	case rowDescribe:
-		lines := []string{"Describe when to use this profile. icebath uses this to match profiles to tasks."}
-		if row.GetDescription() != "" && row.GetDescriptionAuto() {
-			lines = append(lines, render.Dim("The helper model wrote it.", t))
-		}
-		return lines
-	case rowWrite:
-		return []string{"The helper model reads the skills and settings in " + name + " and writes a description."}
 	case rowRename:
 		if row.GetDefault() {
 			return []string{"Set or clear the default profile's display name. Its folder remains default."}
@@ -282,10 +263,6 @@ func (p *profiles) pageHints(row *profilev1.Profile, kind string) []wm.Hint {
 			return nil
 		}
 		return []wm.Hint{{Action: "hub.use", Label: turn(row.GetSticky())}}
-	case rowDescribe:
-		return []wm.Hint{{Action: "hub.use", Label: "change"}}
-	case rowWrite:
-		return []wm.Hint{{Action: "hub.use", Label: "write"}}
 	case rowRename:
 		return []wm.Hint{{Action: "hub.use", Label: "rename"}}
 	case rowExport, rowDist:
@@ -319,10 +296,6 @@ func (p *profiles) act(l *cards.List, row *profilev1.Profile, kind string) tea.C
 		return p.use(row.GetName())
 	case rowStartup:
 		return p.startup(row)
-	case rowDescribe:
-		return p.describe(row)
-	case rowWrite:
-		return p.describeAuto(l, row)
 	case rowRename:
 		return p.rename(row, l)
 	case rowExport:
@@ -340,50 +313,6 @@ func (p *profiles) act(l *cards.List, row *profilev1.Profile, kind string) tea.C
 	case rowDelete:
 		return p.remove(l, row, l)
 	}
-	return nil
-}
-
-// Asks for a profile's description, saved at once. Left empty, the description is taken away
-func (p *profiles) describe(row *profilev1.Profile) tea.Cmd {
-	field := cards.Field{Label: "Description", Value: row.GetDescription(), Help: describeHelp, Select: true}
-	return p.kit.AskAny(p.hub, "Describe "+row.GetName(), field, "Save", func(text string) tea.Cmd {
-		if text == "" && row.GetDescription() == "" {
-			return nil
-		}
-		p.hub.Busy("Saving...")
-		return tui.Call(p.hub, func() (*profilev1.DescribeResponse, error) {
-			// The text typed replaces the description there, and no text takes it away
-			return p.service.Describe(p.kit.Env.Ctx, &profilev1.DescribeRequest{Name: row.GetName(), Text: text, Overwrite: true})
-		}, func(*profilev1.DescribeResponse) tea.Cmd {
-			told := "Saved the description of " + row.GetName() + "."
-			if text == "" {
-				told = row.GetName() + " has no description now."
-			}
-			return tea.Batch(p.load(nil), p.hub.Done(told))
-		})
-	})
-}
-
-// Has the helper model write a profile's description from its skills and settings, asking first when it replaces one the user wrote
-func (p *profiles) describeAuto(l *cards.List, row *profilev1.Profile) tea.Cmd {
-	write := func() tea.Cmd {
-		p.hub.Busy("The helper model is writing a description of " + row.GetName() + "...")
-		return tui.Call(p.hub, func() (*profilev1.DescribeResponse, error) {
-			return p.service.Describe(p.kit.Env.Ctx, &profilev1.DescribeRequest{Name: row.GetName(), Auto: true, Overwrite: true})
-		}, func(response *profilev1.DescribeResponse) tea.Cmd {
-			for _, outcome := range response.GetOutcomes() {
-				if !outcome.GetOk() {
-					return p.hub.Fail("No description was written. " + strs.Full(outcome.GetReason()))
-				}
-			}
-			return tea.Batch(p.load(nil), p.hub.Done("The helper model described "+row.GetName()+"."))
-		})
-	}
-	if strings.TrimSpace(row.GetDescription()) == "" || row.GetDescriptionAuto() {
-		return write()
-	}
-	l.Confirm(cards.Question{Text: "Replace your description of " + row.GetName() + "? The helper model writes a new description.", Verb: "Replace"},
-		write)
 	return nil
 }
 

@@ -21,7 +21,6 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/credentials"
 	zaiconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/zai/config"
-	providerconfig "github.com/nickheyer/icebath/v2/internal/provider/config"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	"github.com/nickheyer/icebath/v2/pkg/httpx"
 )
@@ -59,7 +58,7 @@ func (s *source) key(account credentials.Account) (credential credentials.Creden
 	if !ok {
 		return credential, "", false
 	}
-	if base := strings.TrimSpace(account.Provider.Settings.GetString(providerconfig.BaseURL)); base != "" && base != zaiconfig.BaseURL {
+	if account.Provider.Address.Set {
 		return credential, "", true
 	}
 	sum := sha256.Sum256([]byte(credential.APIKey))

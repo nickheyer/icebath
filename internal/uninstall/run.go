@@ -9,7 +9,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nickheyer/icebath/v2/internal/profile"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
@@ -325,7 +324,7 @@ func (r *run) wipe() {
 		r.doing("Removing data for every profile")
 		broken := map[string]string{}
 		for _, name := range r.plan.Profiles {
-			if err := r.u.profiles.Registry.Delete(name); err != nil {
+			if err := r.u.profiles.DeleteData(name); err != nil {
 				broken[name] = "Its data stored elsewhere could not be removed: " + sentence(err)
 			}
 			r.u.config.Forget(name)
@@ -339,18 +338,18 @@ func (r *run) wipe() {
 	for _, name := range scope.Profiles {
 		r.doing("Removing data for profile " + name)
 		it := folders[name]
-		if name == profile.Default {
+		if name == DefaultProfile {
 			r.empty(it)
 			continue
 		}
-		done, err := r.u.profiles.Delete(name, profile.Asking{Window: r.asker.Window, Others: true})
+		failure, failed, err := r.u.profiles.Delete(name, r.asker.Window)
 		switch {
 		case err != nil:
 			r.settle(it, Failed, sentence(err))
-		case done.Failure != "":
-			r.settle(it, Failed, done.Failure)
-		case len(done.Failed) > 0:
-			r.settle(it, Failed, strings.Join(done.Failed, " "))
+		case failure != "":
+			r.settle(it, Failed, failure)
+		case len(failed) > 0:
+			r.settle(it, Failed, strings.Join(failed, " "))
 		default:
 			r.settle(it, Removed, "")
 		}
@@ -361,12 +360,12 @@ func (r *run) wipe() {
 // removed and recreated empty, and its settings are read again.
 func (r *run) empty(it Item) {
 	var errs []error
-	if err := r.u.profiles.Registry.Delete(profile.Default); err != nil {
+	if err := r.u.profiles.DeleteData(DefaultProfile); err != nil {
 		errs = append(errs, err)
 	}
-	dir := r.u.profiles.Dir(profile.Default)
+	dir := r.u.profiles.Dir(DefaultProfile)
 	err := removePath(dir)
-	r.u.config.Forget(profile.Default)
+	r.u.config.Forget(DefaultProfile)
 	if mkErr := os.MkdirAll(dir, 0o700); mkErr != nil {
 		errs = append(errs, mkErr)
 	}

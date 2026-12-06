@@ -4,21 +4,14 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/plugins"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/googlemeet/api"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/googlemeet/app"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/googlemeet/auxiliary"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/googlemeet/backup"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/googlemeet/config"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/googlemeet/doctor"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/googlemeet/meet"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/googlemeet/monitoring"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/googlemeet/pause"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/googlemeet/peers"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/googlemeet/runner"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/googlemeet/security"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/googlemeet/server"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/googlemeet/slash"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/googlemeet/status"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/googlemeet/tools"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/googlemeet/uninstall"
 )
 
 // Google Meet: a bot that joins a call by its address, as a guest or as the Google account signed in to its own browser, waits to be let
@@ -32,19 +25,19 @@ func Register(registries *plugins.Registries) {
 		registries.Peers.Host(), meet.Helpers{Tasks: registries.Auxiliary, Providers: registries.Provider, Transports: registries.Transport,
 			Credentials: registries.Credentials})
 	calls.Hears(registries.Gateway)
-	auxiliary.Register(registries.Auxiliary)
-	runner.Register(registries.Runner, calls)
+	registerAuxiliary(registries.Auxiliary)
+	registerRunner(registries.Runner, calls)
 	tools.Register(registries.Tools, calls)
 	api.Register(registries.API, calls)
-	peers.Register(registries.Peers, calls)
+	registerPeers(registries.Peers, calls)
 	server.Register(registries.Server, registries.Config, calls)
-	slash.Register(registries.Slash, registries.Config, calls)
+	registerSlash(registries.Slash, registries.Config, calls)
 	app.Register(registries.App)
 	doctor.Register(registries.Doctor, calls)
 	status.Register(registries.Status, calls)
 	security.Register(registries.Security)
 	monitoring.Register(registries.Monitoring, calls)
-	backup.Register(registries.Backup)
-	uninstall.Register(registries.Uninstall)
-	pause.Register(registries.Pause, registries.Config, calls)
+	registerBackup(registries.Backup)
+	registerUninstall(registries.Uninstall)
+	registerPause(registries.Pause, registries.Config, calls)
 }

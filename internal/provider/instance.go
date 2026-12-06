@@ -131,7 +131,9 @@ func (r *Registry) First(cfg *config.Config, kind string) (Instance, bool) {
 	for _, id := range providers(reading).Names() {
 		// A provider is of the kind its plugin gives by the name it keeps, which resolving its settings leaves as it is
 		if stored, _ := providers(reading).View(id).Stored(providerconfig.Type).(string); stored != kind {
-			continue
+			if resolved, ok := r.Spec(stored); !ok || resolved.Name != kind {
+				continue
+			}
 		}
 		if instance := r.instance(cfg, reading, id); instance.Known && instance.Spec.Name == kind {
 			found = append(found, instance)
@@ -173,13 +175,17 @@ func (r *Registry) instance(cfg, reading *config.Config, id string) Instance {
 	kind, _ := read.Stored(providerconfig.Type).(string)
 	spec, known := r.named(kind)
 	if !known {
-		spec = Spec{Name: kind}
+		if resolved, ok := r.Spec(kind); ok {
+			spec, known, kind = resolved, true, resolved.Name
+		} else {
+			spec = Spec{Name: kind}
+		}
 	}
 	own := spec.Own()
 	spec.DisplayName = read.WrittenString(providerconfig.Title)
 	spec.BaseURL = read.GetString(providerconfig.BaseURL)
-	address := Written{As: read.WrittenString(providerconfig.BaseURL), Read: spec.BaseURL}
-	model := Written{As: read.WrittenString(providerconfig.DefaultModel), Read: read.GetString(providerconfig.DefaultModel)}
+	address := Written{As: read.WrittenString(providerconfig.BaseURL), Read: spec.BaseURL, Set: read.Configured(providerconfig.BaseURL)}
+	model := Written{As: read.WrittenString(providerconfig.DefaultModel), Read: read.GetString(providerconfig.DefaultModel), Set: read.Configured(providerconfig.DefaultModel)}
 	if mode := read.GetString(providerconfig.APIMode); KnownMode(mode) {
 		spec.Mode = APIMode(mode)
 	}
@@ -807,7 +813,12 @@ func (r *Registry) Kept(values *config.Config) []Kept {
 	for _, id := range all.Names() {
 		settings := all.View(id)
 		kind, _ := settings.Stored(providerconfig.Type).(string)
-		spec, _ := r.named(kind)
+		spec, known := r.named(kind)
+		if !known {
+			if resolved, ok := r.Spec(kind); ok {
+				spec, kind = resolved, resolved.Name
+			}
+		}
 		title, _ := settings.Stored(providerconfig.Title).(string)
 		model, _ := settings.Stored(providerconfig.DefaultModel).(string)
 		kept = append(kept, Kept{ID: id, Kind: kind, Label: shown(spec, id, title), Model: strings.TrimSpace(model), Spec: spec})

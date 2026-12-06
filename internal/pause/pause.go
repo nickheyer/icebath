@@ -249,6 +249,7 @@ type reading struct {
 
 func New(cfg *config.Config) *Pause {
 	p := &Pause{config: cfg, read: map[string]reading{}, acted: map[string]Stop{}}
+	p.Registry.host = p
 	pauseconfig.Register(cfg)
 	return p
 }

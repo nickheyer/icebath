@@ -93,10 +93,6 @@ type Spec struct {
 	// Route of a request once its credential and model are known, for a kind whose API or address depends on them, such as the coding
 	// endpoint a coding plan's key belongs to. With the provider's settings, whose API setting, when set, is the user's choice of API
 	Route func(route Route, settings config.View) Route
-	// Taken before any other kind when nothing names a provider and its credential is found, as an OpenRouter key is
-	AutoFirst bool
-	// Taken when nothing names a provider and no other kind has a credential, once its own is found outside icebath, as AWS's is
-	AutoLast bool
 	// SignIn is set when the kind's accounts sign in instead of storing an API key, unless the user gives a key. An account without a
 	// credential shows Not signed in instead of Not connected.
 	SignIn bool
@@ -396,6 +392,7 @@ func (r Route) Shown() string {
 type Written struct {
 	As   string
 	Read string
+	Set  bool
 }
 
 // The text as a user reads it: where it is what the setting is read as, or starts with it as an address made from it does, the setting is
@@ -734,11 +731,9 @@ type Primary interface {
 
 type Registry struct {
 	registrants []Registrant
-	// What keeps names of providers and accounts beyond the settings, told of each change of one
+	// Followers notified of provider and account renames and removals.
 	followers []Follower
-	// Registry this one was registered into, which holds what it registers. nil for the host's own
-	host *Registry
-	// Plugin that gives each kind, made by one pass over the plugins and made again once more of them are registered
+	// Cached index built from fixed specs; invalidated when registrant count changes.
 	mu    sync.Mutex
 	index *kinds
 }
@@ -750,45 +745,25 @@ type kinds struct {
 	names, aliases map[string]Registrant
 }
 
-// Adds a plugin to the host's one list. A registry registered into another hands over its plugins and followers once, and from then on
-// registers into the host and answers as the host does, so no list is nested in another
+// Register adds a registrant to the registry.
 func (r *Registry) Register(registrant Registrant) {
-	root := r.root()
-	if nested, ok := registrant.(*Registry); ok {
-		if nested.root() == root {
-			return
-		}
-		held, followers := nested.registrants, nested.followers
-		nested.registrants, nested.followers, nested.host = nil, nil, root
-		root.registrants = append(root.registrants, held...)
-		root.followers = append(root.followers, followers...)
-		return
+	if registrant != nil {
+		r.registrants = append(r.registrants, registrant)
 	}
-	root.registrants = append(root.registrants, registrant)
 }
 
-// The registry that holds every plugin: the host's own, which every registry registered into it answers through
-func (r *Registry) root() *Registry {
-	for r.host != nil {
-		r = r.host
-	}
-	return r
-}
-
-// Count of the plugins that give kinds, which moves only as one is registered, so what is made of every kind is made again then
+// Plugins returns the number of registered provider plugins.
 func (r *Registry) Plugins() int {
-	return len(r.root().registrants)
+	return len(r.registrants)
 }
 
-// Plugins that give kinds, in the order their kinds are listed
+// leaves returns all registered provider plugins in registration order.
 func (r *Registry) leaves() []Registrant {
-	return r.root().registrants
+	return r.registrants
 }
 
-// Plugin that gives each kind, made again when a plugin was registered since it was last made. A plugin's kinds are what it registers, the
-// same names and aliases each time it is asked, so a lookup of one kind asks the plugin that gives it alone
+// kinds builds or returns the cached lookup table for fixed provider specs and aliases.
 func (r *Registry) kinds() *kinds {
-	r = r.root()
 	count := len(r.registrants)
 	r.mu.Lock()
 	made := r.index

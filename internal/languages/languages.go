@@ -159,6 +159,7 @@ const fresh = 3 * time.Second
 
 func New(cfg *config.Config) *Languages {
 	l := &Languages{config: cfg, made: map[string]*made{}, read: map[string]*readLayer{}}
+	l.Registry.host = l
 	languagesconfig.Register(cfg, l.options)
 	cfg.Guard(languagesconfig.Use, config.Guard{Check: func(values *config.Config, _ string, value any) error {
 		id, _ := value.(string)

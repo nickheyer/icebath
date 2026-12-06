@@ -15,6 +15,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/render"
 	"github.com/nickheyer/icebath/v2/pkg/ui/space"
 	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
+	"github.com/nickheyer/icebath/v2/pkg/ui/wheel"
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
@@ -435,6 +436,8 @@ type lister struct {
 	railTop, railRows int
 	railGrip          Grip
 	side              render.Scrolled
+	turns             *wheel.Wheel
+	reveal            bool
 }
 
 // rail returns the scrollbar beside the visible rows, capped with the keys that page the rows and lit where the pointer is on it.
@@ -448,22 +451,10 @@ func (l *lister) onRail(x, y int) bool {
 	return l.railed && l.railRows > 0 && x >= l.w-space.Rail && y >= l.railTop && y < l.railTop+l.railRows
 }
 
-// railTo shows the rows from flow line top on, for a jump or a drag on the scrollbar, and puts the cursor on the first row that starts
-// from there, or on the row that the last lines belong to when no row starts after top.
+// railTo scrolls the viewport to flow line top without forcibly moving selection or triggering panel loads.
 func (l *lister) railTo(top int) {
-	top = min(max(top, 0), max(len(l.flowed)-l.railRows, 0))
-	for at := top; at < len(l.flowed); at++ {
-		if line := l.flowed[at]; line.row >= 0 && line.part == 0 {
-			l.top, l.sel = top, line.row
-			return
-		}
-	}
-	for at := top; at < len(l.flowed); at++ {
-		if row := l.flowed[at].row; row >= 0 {
-			l.top, l.sel = top, row
-			return
-		}
-	}
+	l.top = min(max(top, 0), max(len(l.flowed)-l.railRows, 0))
+	l.reveal = false
 }
 
 // railClick pages the rows for a click on a scrollbar cap, and grabs the thumb for a click on the track.
@@ -471,8 +462,10 @@ func (l *lister) railClick(y int) {
 	switch hit, top := l.railGrip.Press(l.rail(), y-l.railTop); hit {
 	case ScrollPageUp:
 		l.sel = listMove("list.page.up", l.sel, len(l.shown), l.railRows)
+		l.reveal = true
 	case ScrollPageDown:
 		l.sel = listMove("list.page.down", l.sel, len(l.shown), l.railRows)
+		l.reveal = true
 	case ScrollJump:
 		l.railTo(top)
 	}
@@ -624,6 +617,7 @@ func (l *lister) selectRow(i int) bool {
 		return false
 	}
 	l.sel = at
+	l.reveal = true
 	l.rev++
 	return true
 }
@@ -703,11 +697,11 @@ func (l *lister) refresh() {
 	sel := l.sel
 	switch {
 	case narrowed && !l.narrowed:
-		l.before, l.sel, last = l.sel, 0, false
+		l.before, l.sel, last, l.reveal = l.sel, 0, false, true
 	case !narrowed && l.narrowed:
-		l.sel, last = l.before, false
+		l.sel, last, l.reveal = l.before, false, true
 	case narrowed && asked != l.asked:
-		l.sel, last = 0, false
+		l.sel, last, l.reveal = 0, false, true
 	}
 	l.narrowed, l.asked = narrowed, asked
 	if (drift != rowsSame || query != l.sifted || l.resift || !l.siftOK) && l.sift(terms) {
@@ -719,6 +713,7 @@ func (l *lister) refresh() {
 	l.sifted, l.resift = query, false
 	if l.follow && last {
 		l.sel = len(l.shown) - 1
+		l.reveal = true
 	}
 	l.sel = min(max(l.sel, 0), max(0, len(l.shown)-1))
 	if changed || l.sel != sel {
@@ -948,6 +943,7 @@ func (l *lister) Update(msg tea.Msg) (wm.Card, tea.Cmd) {
 			return l, l.act(l.primary)
 		}
 		l.sel = row
+		l.reveal = true
 	case tea.MouseMotionMsg:
 		pressed := msg.Button == tea.MouseLeft
 		if top, held := l.railGrip.Drag(l.rail(), msg.Y-l.railTop, pressed); held {
@@ -962,14 +958,23 @@ func (l *lister) Update(msg tea.Msg) (wm.Card, tea.Cmd) {
 		if msg.Y >= l.sight {
 			return l, nil
 		}
-		step := 1
-		if msg.Button == tea.MouseWheelUp {
-			step = -1
+		step := wheelStep(&l.turns, msg)
+		if step == 0 {
+			return l, nil
 		}
 		if l.detailShown() && l.pane.wheel(msg.Y, step) {
 			return l, nil
 		}
-		l.sel = min(max(l.sel+step, 0), max(0, len(l.shown)-1))
+		if l.railed {
+			l.railTo(l.top + step)
+		} else {
+			d := -1
+			if step > 0 {
+				d = 1
+			}
+			l.sel = min(max(l.sel+d, 0), max(0, len(l.shown)-1))
+			l.reveal = true
+		}
 	}
 	return l, nil
 }
@@ -1047,9 +1052,11 @@ func (l *lister) act(id string) tea.Cmd {
 		return nil
 	case "search.next":
 		l.sel = listMove("list.down", l.sel, len(l.shown), 1)
+		l.reveal = true
 		return nil
 	case "search.prev":
 		l.sel = listMove("list.up", l.sel, len(l.shown), 1)
+		l.reveal = true
 		return nil
 	case "filter.toggle":
 		l.bar.Toggle()
@@ -1057,6 +1064,7 @@ func (l *lister) act(id string) tea.Cmd {
 		return nil
 	case "list.down", "list.up", "list.top", "list.bottom", "list.page.down", "list.page.up":
 		l.sel = listMove(id, l.sel, len(l.shown), l.railRows)
+		l.reveal = true
 		return nil
 	}
 	// Scrolling the detail leaves the rows unchanged, so they are not read again
@@ -1069,6 +1077,7 @@ func (l *lister) act(id string) tea.Cmd {
 		if in == l.bar.input() && in.Empty() && (id == "text.line.start" || id == "text.line.end") {
 			move := map[string]string{"text.line.start": "list.top", "text.line.end": "list.bottom"}[id]
 			l.sel = listMove(move, l.sel, len(l.shown), l.railRows)
+			l.reveal = true
 			return nil
 		}
 		before := in.Value()
@@ -1248,18 +1257,26 @@ func (l *lister) flowOf(tw int, tall func(i int) int) []flowLine {
 	return lines
 }
 
-// scroll returns the first flow line to show in body lines, so every line of the cursor's row is visible, or its first lines when the row
-// is taller than the body, with its group's heading when it is the group's first row.
+// scroll returns the first flow line to show in body lines, revealing the cursor row only when selection moved via keyboard/filter/click.
 func (l *lister) scroll(flow []flowLine, body int) int {
-	at := slices.IndexFunc(flow, func(line flowLine) bool { return line.row == l.sel })
-	if at < 0 || body <= 0 || len(flow) <= body {
+	if body <= 0 || len(flow) <= body {
+		l.reveal = false
 		return 0
+	}
+	last := len(flow) - body
+	top := min(max(l.top, 0), last)
+	if !l.reveal {
+		return top
+	}
+	l.reveal = false
+	at := slices.IndexFunc(flow, func(line flowLine) bool { return line.row == l.sel })
+	if at < 0 {
+		return top
 	}
 	end := at
 	for end+1 < len(flow) && flow[end+1].row == l.sel {
 		end++
 	}
-	top := min(l.top, len(flow)-body)
 	if end >= top+body {
 		top = end - body + 1
 	}
@@ -1270,7 +1287,7 @@ func (l *lister) scroll(flow []flowLine, body int) int {
 	for lead := at; lead > 0 && flow[lead-1].row < 0 && end-(lead-1) < body; lead-- {
 		top = min(top, lead-1)
 	}
-	return max(top, 0)
+	return min(max(top, 0), last)
 }
 
 // layoutAt returns the spec's visible columns fitted to cells w columns wide over every shown row, from the cell widths measured when the

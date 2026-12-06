@@ -51,7 +51,7 @@ const (
 )
 
 // Feature the backends are listed under
-const Feature = "Local models"
+const Feature = "llama.cpp"
 
 // Declares every backend to the package manager, each pinned as the lock pins it
 func Register(registry *packages.Registry) {

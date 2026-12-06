@@ -315,7 +315,7 @@ func (s *Services) submit(ctx context.Context, job *generation.Job, bearer web.X
 		}
 		var status int
 		status, raw, err = send(ctx, cfg.Getenv, http.MethodPost, bearer.BaseURL+"/videos/"+endpoint, bearer.Key, body, 60*time.Second)
-		if err == nil && status == 401 && bearer.Source == web.XAIOAuth && web.RenewXAI(ctx, s.providers, s.creds, cfg) == nil {
+		if err == nil && status == 401 && bearer.OAuth && web.RenewXAI(ctx, s.providers, s.creds, cfg) == nil {
 			if renewed, ok := s.bearer(ctx, cfg); ok {
 				bearer = renewed
 				status, raw, err = send(ctx, cfg.Getenv, http.MethodPost, bearer.BaseURL+"/videos/"+endpoint, bearer.Key, body, 60*time.Second)

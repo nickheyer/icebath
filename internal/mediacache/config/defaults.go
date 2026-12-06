@@ -4,6 +4,7 @@ import (
 	"time"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
+	sessionsconfig "github.com/nickheyer/icebath/v2/internal/sessions/config"
 )
 
 func Register(cfg *config.Config) {
@@ -11,11 +12,10 @@ func Register(cfg *config.Config) {
 		Key:   Key,
 		Title: "Media files",
 		About: "Received files and agent screenshots",
-		Group: config.GroupMedia,
-		Order: 30,
+		Into:  sessionsconfig.Key,
 		Settings: []config.Setting{
-			{Key: Retention, Title: "Retention", About: "How long to keep unused media files.",
-				Help:    "Hourly cleanup deletes images, recordings, videos, documents, and screenshots not accessed within this period.",
+			{Key: Retention, Title: "Media file retention", About: "How long to keep unused media files.",
+				Help:    "Hourly cleanup deletes unused media not accessed within this period.",
 				Default: 24 * time.Hour, Empty: true, Min: config.Bound(0), Advanced: true},
 		},
 	}})

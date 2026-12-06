@@ -1,17 +1,19 @@
 package config
 
-import "github.com/nickheyer/icebath/v2/internal/config"
+import (
+	"github.com/nickheyer/icebath/v2/internal/config"
+	sessionsconfig "github.com/nickheyer/icebath/v2/internal/sessions/config"
+)
 
 func Register(cfg *config.Config, names func() []config.Option) {
 	cfg.Register(config.Sections{{
 		Key:   Key,
 		Title: "Projects",
 		About: "Named workspaces for sessions",
-		Group: config.GroupSessions,
-		Order: 15,
+		Into:  sessionsconfig.Key,
 		Settings: []config.Setting{
-			{Key: Active, Title: "Default project", About: "Project for new sessions without an explicit working folder.",
-				Help:    "Applies to chats, jobs, API requests, and icebath launched from your home folder. You can also select the default in /projects.",
+			{Key: Active, Title: "Default project", About: "Default workspace for sessions without an explicit folder.",
+				Help:    "Also selectable in /projects.",
 				Default: "", Empty: true, Names: names, Picks: PickProject, Apply: config.NewSessions},
 		},
 	}})

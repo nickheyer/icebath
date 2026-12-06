@@ -6,6 +6,7 @@ import (
 	"image/color"
 	"strings"
 	"sync/atomic"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
@@ -18,7 +19,25 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/render"
 	"github.com/nickheyer/icebath/v2/pkg/ui/space"
 	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
+	"github.com/nickheyer/icebath/v2/pkg/ui/wheel"
 )
+
+// wheelStep turns a vertical MouseWheelMsg into a signed row delta through w.
+func wheelStep(w **wheel.Wheel, msg tea.MouseWheelMsg) int {
+	dir := 0
+	switch msg.Button {
+	case tea.MouseWheelUp:
+		dir = -1
+	case tea.MouseWheelDown:
+		dir = 1
+	default:
+		return 0
+	}
+	if *w == nil {
+		*w = wheel.New()
+	}
+	return (*w).Step(dir, msg.Mod != 0, time.Now())
+}
 
 // DefaultScrollback is the number of scrollback rows a terminal window keeps when no setting gives a count.
 const DefaultScrollback = 10000

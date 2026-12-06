@@ -257,9 +257,9 @@ func (p *page) cells(r row, advanced []string) []string {
 		case p.status.GetProblem() != "" && p.status.GetProgram() == "":
 			return []string{"Program", "", render.Bad("Not installed", t)}
 		case p.status.GetProblem() != "":
-			return []string{"Program", "", render.Bad("Codex "+p.status.GetVersion()+", too old", t)}
+			return []string{"Program", "", render.Bad("Outdated", t)}
 		}
-		return []string{"Program", "", "Codex " + p.status.GetVersion()}
+		return []string{"Program", "", "Installed"}
 	case r.provider != nil:
 		if r.provider.GetOn() {
 			return []string{r.provider.GetTitle(), "", render.Good("On", t)}
@@ -292,36 +292,21 @@ func (p *page) detail(r row) []string {
 	t := p.kit.Env.Theme
 	switch {
 	case r.program:
-		var lines []string
+		var problems, paths []string
 		if problem := p.status.GetProblem(); problem != "" {
-			lines = append(lines, render.Bad(strs.Full(problem), t))
+			problems = append(problems, render.Bad(strs.Full(problem), t))
 		}
 		if program := p.status.GetProgram(); program != "" {
-			where := "Runs from " + program + "."
-			if p.status.GetManaged() {
-				where = "Runs from " + program + ", which icebath installed."
-			}
-			lines = append(lines, where)
+			paths = append(paths, program)
 		}
-		lines = append(lines, render.Dim("Requires Codex "+p.status.GetLeast()+" or later. Choose Install to get the version icebath was built with.", t),
-			render.Dim("Codex keeps its threads in "+p.status.GetFolder()+".", t))
-		return lines
+		return render.Blocks(problems, paths)
 	case r.provider != nil:
 		if r.provider.GetOn() {
-			return []string{"Codex handles " + r.provider.GetTitle() + " in all sessions for this profile.",
-				render.Dim("Turn this off to switch back to the icebath agent on the next message.", t)}
+			return []string{"Handled by Codex in this profile."}
 		}
-		return []string{"The icebath agent handles " + r.provider.GetTitle() + ".",
-			render.Dim("Turn this on to use Codex from the next message. Codex connects to the model through the OpenAI Responses API.", t)}
+		return []string{"Handled by icebath agent."}
 	case r.account:
 		return p.accountLines()
-	case r.act != nil:
-		return []string{r.act.about}
-	case r.live:
-		return []string{"The Codex app servers running for the profile's sessions, one for each session.",
-			render.Dim("Idle stop sets how long an inactive server waits before shutting down.", t)}
-	case r.extras:
-		return []string{"Plugins and MCP servers available through Codex."}
 	case r.setting != nil:
 		return p.options.Detail(r.setting)
 	}

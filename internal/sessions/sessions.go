@@ -554,7 +554,7 @@ type Registry struct {
 
 // This process's record among the processes of the settings folder, nil when it has none: then it runs no session
 func (r *Registry) Self() *running.Self {
-	if r.host != nil {
+	if r.host != nil && &r.host.Registry != r {
 		return r.host.Registry.Self()
 	}
 	return r.self.Load()
@@ -577,7 +577,7 @@ func (r *Registry) Tell(text string) {
 // Tells the user on the profile something once, such as the result of a scheduled job: only the windows and commands of that profile
 // are shown it, so no profile hears of another's
 func (r *Registry) TellIn(profile, text string) {
-	if r.host != nil {
+	if r.host != nil && &r.host.Registry != r {
 		r.host.Registry.TellIn(profile, text)
 		return
 	}
@@ -589,7 +589,7 @@ func (r *Registry) TellIn(profile, text string) {
 // What the reader, a window by its id, has not read yet of what there is to tell the user on the profile, oldest first: what every
 // profile is told and what the profile is. A reader that names none, such as a command, reads them all
 func (r *Registry) Read(profile, reader string) []string {
-	if r.host != nil {
+	if r.host != nil && &r.host.Registry != r {
 		return r.host.Registry.Read(profile, reader)
 	}
 	if n := r.notices.Load(); n != nil {
@@ -601,7 +601,7 @@ func (r *Registry) Read(profile, reader string) []string {
 // Tells the session hooks of sessions taken out of the store by a delete, a prune, an archive or a sweep: the profile of the settings they
 // were of, every one taken, why, and the one asked for when there was one
 func (r *Registry) Deleted(ctx context.Context, cfg *config.Config, ids []string, reason, primary string) {
-	if r.host != nil {
+	if r.host != nil && &r.host.Registry != r {
 		r.host.Registry.Deleted(ctx, cfg, ids, reason, primary)
 		return
 	}
@@ -637,7 +637,7 @@ func (r *Registry) OnRelease(release func(ctx context.Context, session string)) 
 // Has the function called each time this process takes a session to run or lets one go, such as the profiles finding again the ones its
 // sessions run on. It returns at once and waits on nothing
 func (r *Registry) OnOwning(owning func()) {
-	if r.host != nil {
+	if r.host != nil && &r.host.Registry != r {
 		r.host.Registry.OnOwning(owning)
 		return
 	}
@@ -646,7 +646,7 @@ func (r *Registry) OnOwning(owning func()) {
 
 // Tells every function given to OnOwning that this process took a session to run or let one go, as a store does once that is written
 func (r *Registry) Owning() {
-	if r.host != nil {
+	if r.host != nil && &r.host.Registry != r {
 		r.host.Registry.Owning()
 		return
 	}
@@ -658,7 +658,7 @@ func (r *Registry) Owning() {
 // Has the function refuse a write of a session by the window of a request, such as the agent's gate for a session another window of this
 // server holds
 func (r *Registry) Guarding(guard func(ctx context.Context, session string) error) {
-	if r.host != nil {
+	if r.host != nil && &r.host.Registry != r {
 		r.host.Registry.Guarding(guard)
 		return
 	}
@@ -667,7 +667,7 @@ func (r *Registry) Guarding(guard func(ctx context.Context, session string) erro
 
 // Why the window of the request may not write the session, nil when it may: the first refusal of a function given to Guarding
 func (r *Registry) Guard(ctx context.Context, session string) error {
-	if r.host != nil {
+	if r.host != nil && &r.host.Registry != r {
 		return r.host.Registry.Guard(ctx, session)
 	}
 	for _, guard := range r.guards {
@@ -681,7 +681,7 @@ func (r *Registry) Guard(ctx context.Context, session string) error {
 // Placing registers a function that chooses a profile's default folder for new sessions, such as the main folder of the profile's
 // project. The first function that returns a folder wins
 func (r *Registry) Placing(place func(cfg *config.Config) string) {
-	if r.host != nil {
+	if r.host != nil && &r.host.Registry != r {
 		r.host.Registry.Placing(place)
 		return
 	}
@@ -691,7 +691,7 @@ func (r *Registry) Placing(place func(cfg *config.Config) string) {
 // Folder returns the settings profile's default folder for new sessions: the first folder from a Placing function, otherwise the home
 // folder
 func (r *Registry) Folder(cfg *config.Config) (string, error) {
-	if r.host != nil {
+	if r.host != nil && &r.host.Registry != r {
 		return r.host.Registry.Folder(cfg)
 	}
 	for _, place := range r.places {
@@ -705,7 +705,7 @@ func (r *Registry) Folder(cfg *config.Config) (string, error) {
 // Lets go of what the session holds outside the store, it being closed or deleted: every function given to OnRelease, of this registry,
 // the one it is nested in and those nested in that
 func (r *Registry) Release(ctx context.Context, session string) {
-	if r.host != nil {
+	if r.host != nil && &r.host.Registry != r {
 		r.host.Registry.Release(ctx, session)
 		return
 	}

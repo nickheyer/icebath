@@ -176,6 +176,7 @@ type Browser struct {
 
 func New(cfg *config.Config, pm *packages.Packages) *Browser {
 	b := &Browser{config: cfg, packages: pm}
+	b.Registry.host = b
 	browserconfig.Register(cfg, b.options)
 	return b
 }

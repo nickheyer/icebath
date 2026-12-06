@@ -28,13 +28,14 @@ type Follower interface {
 }
 
 func (r *Registry) Follow(follower Follower) {
-	root := r.root()
-	root.followers = append(root.followers, follower)
+	if follower != nil {
+		r.followers = append(r.followers, follower)
+	}
 }
 
-// Followers of the host's registry, those registered through any registry registered into it among them
+// followed returns a snapshot of registered provider change followers.
 func (r *Registry) followed() []Follower {
-	return slices.Clone(r.root().followers)
+	return slices.Clone(r.followers)
 }
 
 // follow notifies everything that refers to providers and accounts about a change: first the settings that pick a provider or account,

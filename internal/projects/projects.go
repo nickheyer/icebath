@@ -237,6 +237,7 @@ func (p *Projects) Guarding(unreadable func(cfg *config.Config, path string) str
 // Registers the setting of the project each profile works in, owned by the host
 func New(cfg *config.Config, stores *sessions.Sessions, host *terminal.Terminal) *Projects {
 	p := &Projects{config: cfg, sessions: stores, terminal: host}
+	p.Registry.host = p
 	projectsconfig.Register(cfg, p.options)
 	cfg.Guard(projectsconfig.Active, config.Guard{Check: p.checkActive, Write: p.writeActive})
 	return p

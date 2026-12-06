@@ -84,6 +84,7 @@ type Debug struct {
 
 func New(cfg *config.Config, su *status.Status) *Debug {
 	d := &Debug{config: cfg, status: su, bundles: map[string]Bundle{}}
+	d.Registry.host = d
 	debugconfig.Register(cfg, d.options)
 	return d
 }

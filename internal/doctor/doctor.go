@@ -219,6 +219,7 @@ type Doctor struct {
 func New(cfg *config.Config) *Doctor {
 	doctorconfig.Register(cfg)
 	d := &Doctor{}
+	d.Registry.host = d
 	d.Register(system{})
 	return d
 }

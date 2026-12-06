@@ -49,6 +49,7 @@ func (a *Agent) view(ctx context.Context, session *sessionsv1.Session, client st
 		profile = settings.Profile()
 	}
 	id := session.GetId()
+	foreign := session.GetOwner() != nil && session.GetOwner().GetProcess() != "" && !session.GetOwner().GetHere()
 	var shown []*sessionsv1.Message
 	// Notices shown so far, the first of those the store keeps for the session in its order
 	noted := 0
@@ -58,7 +59,8 @@ func (a *Agent) view(ctx context.Context, session *sessionsv1.Session, client st
 		state := a.state(a.detached(session)).GetState()
 		state.ProfileInUse = state.GetProfile() == profile
 		state.Owner = session.GetOwner()
-		state.Mine = state.GetOwner() == nil || state.GetOwner().GetHere()
+		state.Mine = !foreign && (state.GetOwner() == nil || state.GetOwner().GetHere()) &&
+			leftBehind(surfaceOf(session)) && session.GetRelation() != sessions.RelationSubagent && session.GetEnded() == nil
 		if told != nil && proto.Equal(told, state) {
 			return nil
 		}
@@ -117,7 +119,7 @@ func (a *Agent) view(ctx context.Context, session *sessionsv1.Session, client st
 	// reports whether the window joined, and the error that ended its watch
 	join := func(read *sessionsv1.Session) (bool, error) {
 		r := a.here(id)
-		if r == nil && scoped && read != nil {
+		if r == nil && scoped && !foreign && read != nil {
 			r, _ = a.shown(read, client)
 		}
 		if r == nil {
@@ -168,12 +170,13 @@ func (a *Agent) view(ctx context.Context, session *sessionsv1.Session, client st
 			return connect.NewError(connect.CodeUnavailable, "icebath is shutting down.")
 		case <-wake:
 		case <-due:
-			// The owner's lock is tested once. Once that process is gone, the session is read again, and the window takes it up or gets its new
-			// state
+			// Refresh state when the owning process exits; never auto-claim a foreign session as writable (user must explicitly clone it).
 			if owner := told.GetOwner(); owner != nil && !owner.GetHere() && !running.Live(a.config.Dir(), owner.GetProcess()) {
 				if read, err := store.Get(ctx, id); err == nil {
-					if joined, err := join(read); joined {
-						return err
+					if !foreign {
+						if joined, err := join(read); joined {
+							return err
+						}
 					}
 					if err := tellState(read); err != nil {
 						return err

@@ -42,9 +42,12 @@ func Carry(lines []string) []string {
 				continue
 			}
 			if seq := line[at : at+n]; strings.HasPrefix(seq, "\x1b[") && strings.HasSuffix(seq, "m") {
-				if params := seq[2 : len(seq)-1]; params == "" || params == "0" {
+				switch params := seq[2 : len(seq)-1]; {
+				case params == "", params == "0":
 					active = ""
-				} else {
+				case strings.HasPrefix(params, "0;"):
+					active = "\x1b[" + params[2:] + "m"
+				default:
 					active += seq
 				}
 			}
@@ -89,31 +92,46 @@ var wraps sync.Map
 // tinted returns text in the foreground color, bold when asked, exactly the way a style with that color and weight renders it.
 func tinted(text string, fg color.Color, bold bool) string { return tintedOn(text, fg, nil, bold) }
 
-// tintedOn returns text in the foreground color on the ground color, bold when asked, exactly the way a style with them renders it. A nil
-// ground leaves the ground under the text. One line of text, which nearly every caller passes, goes between the sequences that open and
-// close a line in the style, learned once for each color, ground and weight. The style renders text over several lines or with tabs or
-// carriage returns, because it lays such text out itself.
+// tintedOn returns text in the foreground color on the ground color, bold when asked, keeping its styling across inner resets and newlines.
 func tintedOn(text string, fg, bg color.Color, bold bool) string {
-	style := func() lipgloss.Style {
+	key := wrapKey{fg: fg, bg: bg, bold: bold}
+	var w *[2]string
+	if known, ok := wraps.Load(key); ok {
+		w = known.(*[2]string)
+	} else {
 		st := lipgloss.NewStyle().Foreground(fg).Bold(bold)
 		if bg != nil {
 			st = st.Background(bg)
 		}
-		return st
+		probe := st.Render("x")
+		if at := strings.IndexByte(probe, 'x'); at >= 0 {
+			w = &[2]string{probe[:at], probe[at+1:]}
+		} else {
+			w = &[2]string{}
+		}
+		wraps.Store(key, w)
 	}
-	if strings.ContainsAny(text, "\n\r\t") {
-		return style().Render(text)
+	if strings.ContainsRune(text, '\r') {
+		text = strings.ReplaceAll(strings.ReplaceAll(text, "\r\n", "\n"), "\r", "")
 	}
-	key := wrapKey{fg: fg, bg: bg, bold: bold}
-	if known, ok := wraps.Load(key); ok {
-		w := known.(*[2]string)
+	if strings.ContainsRune(text, '\t') {
+		text = Untab(text)
+	}
+	if w[0] != "" && strings.Contains(text, "\x1b[") {
+		text = strings.ReplaceAll(text, "\x1b[0m", "\x1b[m")
+		text = strings.ReplaceAll(text, "\x1b[m", "\x1b[m"+w[0])
+	}
+	if !strings.ContainsRune(text, '\n') {
 		return w[0] + text + w[1]
 	}
-	probe := style().Render("x")
-	at := strings.IndexByte(probe, 'x')
-	w := &[2]string{probe[:at], probe[at+1:]}
-	wraps.Store(key, w)
-	return w[0] + text + w[1]
+	lines := strings.Split(text, "\n")
+	if strings.Contains(text, "\x1b[") {
+		Carry(lines)
+	}
+	for i, line := range lines {
+		lines[i] = w[0] + line + w[1]
+	}
+	return strings.Join(lines, "\n")
 }
 
 // Clock returns a running time in whole seconds with every part it has reached: seconds, then minutes and seconds, then hours, minutes and

@@ -328,6 +328,7 @@ type live struct {
 
 func New(cfg *config.Config, toolset *tools.Registry) *Contexts {
 	c := &Contexts{config: cfg, live: map[string]live{}}
+	c.Registry.host = c
 	contextsconfig.Register(cfg, func(values *config.Config) []config.Option {
 		var options []config.Option
 		for _, kind := range c.Of(values) {

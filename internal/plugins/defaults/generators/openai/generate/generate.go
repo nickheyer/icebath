@@ -11,8 +11,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/models"
 	openaiconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/generators/openai/config"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/generators/openai/shaping"
-	openaiprovider "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/openaiapi/config"
-	codexprovider "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/openaicodex/config"
+	openaiprovider "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/openai/config"
 	"github.com/nickheyer/icebath/v2/internal/provider"
 )
 
@@ -117,9 +116,9 @@ func (s *Services) Services(*config.Config) []generation.Service {
 			Name:  openaiconfig.Codex,
 			Title: "OpenAI via ChatGPT",
 			Ready: func(cfg *config.Config) bool {
-				return s.creds.Offers(s.providers, cfg, codexprovider.Name)
+				return s.creds.OffersAuth(s.providers, cfg, openaiprovider.Name, provider.AuthOAuth)
 			},
-			Setup: generation.Setup{Badge: "free", Providers: []string{codexprovider.Name}},
+			Setup: generation.Setup{Badge: "free", Providers: []string{openaiprovider.Name}},
 			Images: &generation.Images{
 				About:    "Images from OpenAI with your ChatGPT sign-in, no API key needed",
 				Section:  openaiconfig.CodexKey,

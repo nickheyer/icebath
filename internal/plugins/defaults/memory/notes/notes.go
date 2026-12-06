@@ -5,7 +5,6 @@ package notes
 import (
 	"github.com/nickheyer/icebath/v2/internal/plugins"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/memory/notes/app"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/memory/notes/auxiliary"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/memory/notes/hooks"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/memory/notes/prompt"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/memory/notes/runner"
@@ -14,7 +13,7 @@ import (
 )
 
 func Register(registries *plugins.Registries) {
-	auxiliary.Register(registries.Auxiliary, registries.Tools)
+	registerAuxiliary(registries.Auxiliary, registries.Tools)
 	reviews := runner.Register(registries.Runner, registries.Tools, registries.Sessions, registries.Provider, registries.Models)
 	tools.Register(registries.Tools, registries.Memory, reviews)
 	app.Register(registries.Views)

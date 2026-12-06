@@ -7,6 +7,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	tea "charm.land/bubbletea/v2"
@@ -20,6 +21,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/render"
 	"github.com/nickheyer/icebath/v2/pkg/ui/space"
 	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
+	"github.com/nickheyer/icebath/v2/pkg/ui/wheel"
 )
 
 // Spring the selection highlight glides between rows with, quick enough to keep up with a held key
@@ -119,9 +121,11 @@ type Palette struct {
 	look uint64
 	// barred reports whether the matches scrolled beside a scrollbar at the last view, bar has its cells as last drawn, and grip is its
 	// pointer state
-	barred bool
-	bar    paletteBar
-	grip   render.Grip
+	barred   bool
+	bar      paletteBar
+	grip     render.Grip
+	turns    *wheel.Wheel
+	revealOn bool
 }
 
 // Cells of the scrollbar beside the matches as last drawn, with the scrollbar and the look they were drawn for
@@ -148,7 +152,7 @@ func (p *Palette) setTheme(t theme.Theme) {
 
 // Builds a palette over the items
 func NewPalette(t theme.Theme, items []Item) *Palette {
-	p := &Palette{theme: t, items: items, input: field.New(""), hl: anim.NewValueWith(0, highlightSpring)}
+	p := &Palette{theme: t, items: items, input: field.New(""), hl: anim.NewValueWith(0, highlightSpring), revealOn: true}
 	p.index()
 	p.filter()
 	return p
@@ -473,6 +477,7 @@ func (p *Palette) filter() {
 		p.sel = max(0, len(p.matches)-1)
 	}
 	p.arrange()
+	p.revealOn = true
 	p.reveal()
 }
 
@@ -561,11 +566,8 @@ func (p *Palette) Update(msg tea.Msg) (Card, tea.Cmd) {
 		p.grip.Release()
 		p.grip.Hover(p.scrollbar(), msg.Y, p.onBar(msg.X, msg.Y))
 	case tea.MouseWheelMsg:
-		switch msg.Button {
-		case tea.MouseWheelDown:
-			p.scroll(1, msg.Y)
-		case tea.MouseWheelUp:
-			p.scroll(-1, msg.Y)
+		if step := wheelStep(&p.turns, msg, time.Now()); step != 0 {
+			p.scroll(step, msg.Y)
 		}
 	}
 	return p, nil
@@ -600,6 +602,7 @@ func (p *Palette) move(d int) {
 		return
 	}
 	p.sel = min(max(p.sel+d, 0), len(p.matches)-1)
+	p.revealOn = true
 	p.reveal()
 }
 
@@ -609,34 +612,16 @@ func (p *Palette) onRow(y int) bool {
 	return y >= 0 && y < p.limit() && ok
 }
 
-// Scrolls the list by d rows under a still pointer at row y, the highlight staying on the row under it, otherwise on the nearest match in
-// view
+// Scrolls the list by d rows, leaving selection untouched unless the pointer hovers a visible row.
 func (p *Palette) scroll(d, y int) {
 	if len(p.matches) == 0 {
 		return
 	}
 	limit := p.limit()
 	p.top = min(max(p.top+d, 0), max(len(p.lines)-limit, 0))
-	if p.onRow(y) {
+	p.revealOn = false
+	if y >= 0 && p.onRow(y) {
 		p.sel, _ = p.matchAt(p.top + y)
-		return
-	}
-	at, end := p.lineOf(p.sel), min(p.top+limit, len(p.lines))
-	switch {
-	case at < p.top:
-		for at = p.top; at < end; at++ {
-			if match, ok := p.matchAt(at); ok {
-				p.sel = match
-				return
-			}
-		}
-	case at >= end:
-		for at = end - 1; at >= p.top; at-- {
-			if match, ok := p.matchAt(at); ok {
-				p.sel = match
-				return
-			}
-		}
 	}
 }
 
@@ -688,7 +673,13 @@ func (p *Palette) fit(rw, h int, listing bool) (terse bool, under int) {
 		under = p.under()
 	}
 	p.rows = h - under
-	p.reveal()
+	if p.revealOn {
+		p.revealOn = false
+		p.reveal()
+	} else {
+		limit := p.limit()
+		p.top = min(max(p.top, 0), max(len(p.lines)-limit, 0))
+	}
 	return terse, under
 }
 

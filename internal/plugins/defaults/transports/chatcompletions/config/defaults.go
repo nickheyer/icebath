@@ -11,10 +11,10 @@ func Register(cfg *config.Config) {
 		Parent: transportconfig.Key,
 		Title:  "Chat completions API",
 		About:  "Requests to providers that use OpenAI chat completions",
-		Order:  30,
+		Into:   transportconfig.Key,
 		Settings: []config.Setting{
-			{Key: ReasoningEcho, Title: "Include reasoning", About: "Include earlier model reasoning in subsequent requests.",
-				Help: "Required by some providers.", Default: false, Advanced: true},
+			{Key: ReasoningEcho, Title: "Echo chat completions reasoning", About: "Include earlier model reasoning in subsequent requests.",
+				Default: false, Advanced: true},
 		},
 	}})
 }

@@ -36,7 +36,7 @@ func Register(registry *models.Registry) {
 // language models listing, when the key can read it.
 func (lister) List(ctx context.Context, env *models.Env) ([]provider.Facts, bool) {
 	route := env.Route
-	if route.Spec != xaiconfig.XAIName && route.Spec != xaiconfig.OAuthName {
+	if route.Spec != xaiconfig.Name {
 		return nil, false
 	}
 	var rows []provider.Facts

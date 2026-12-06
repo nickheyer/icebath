@@ -5,7 +5,6 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	providerconfig "github.com/nickheyer/icebath/v2/internal/provider/config"
-	"github.com/nickheyer/icebath/v2/internal/web"
 	webconfig "github.com/nickheyer/icebath/v2/internal/web/config"
 )
 
@@ -19,7 +18,7 @@ func Register(cfg *config.Config) {
 		Settings: []config.Setting{
 			{Key: Model, Title: "Model", About: "Model for web searches.",
 				Help: "Leave empty to use the first model your xAI account lists that runs web search.", Default: "", Empty: true,
-				Picks: providerconfig.ModelOf("xai", web.XAIOAuth)},
+				Picks: providerconfig.ModelOf("xai")},
 			{Key: AllowedDomains, Title: "Allowed sites", About: "Restrict searches to these sites.",
 				Help: "Maximum five sites. Cannot be combined with Excluded sites.", Default: []string{}, Entry: &config.Entry{Noun: "site"}},
 			{Key: ExcludedDomains, Title: "Excluded sites", About: "Sites to exclude from searches.",

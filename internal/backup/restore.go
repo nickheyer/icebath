@@ -17,7 +17,6 @@ import (
 	"github.com/rs/zerolog/log"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/profile"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	"github.com/nickheyer/icebath/v2/pkg/sqlitex"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
@@ -153,13 +152,13 @@ func (b *Backup) restore(ctx context.Context, path string, r Restoring, progress
 	}
 	held := slices.Clone(scope.Profiles)
 	if scope.Shared {
-		names, err := profile.Names(b.config)
+		names, err := b.profiles.Names()
 		if err != nil {
 			return out, err
 		}
 		held = strs.Unique(append(held, names...))
 	}
-	windows, err := b.profiles.Hold(held, profile.Asking{Window: r.Window, Others: r.Others}, func() error {
+	windows, err := b.profiles.Hold(held, r.Window, r.Others, func() error {
 		return b.putBack(ctx, src, m, writes, scope, progress, &out)
 	})
 	out.Windows = windows

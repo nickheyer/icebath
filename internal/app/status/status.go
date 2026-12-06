@@ -35,8 +35,6 @@ type report struct{}
 
 func Register(host *status.Status) {
 	host.Register(report{})
-	// The terminal icebath runs in, which /terminal-setup sets up (terminal.go)
-	host.Register(terminalRow{})
 }
 
 // The keys of the terminal app in the full report: the leader key and how long the keys after it wait, and the shortcuts changed from

@@ -193,6 +193,7 @@ type Secrets struct {
 func New(cfg *config.Config) *Secrets {
 	secretsconfig.Register(cfg)
 	h := &Secrets{config: cfg, scopes: map[string]*scope{}, told: map[string]bool{}, warned: map[string]bool{}, left: map[string]bool{}}
+	h.Registry.host = h
 	cfg.UseEnvironment(h)
 	h.guard(cfg)
 	return h

@@ -1452,6 +1452,21 @@ func (c *Config) Source(setting Setting) (Source, string) {
 	return FromDefault, ""
 }
 
+// Configured reports whether the key's value comes from an administrator pin, an environment variable, or the settings file rather than
+// its default.
+func (c *Config) Configured(key string) bool {
+	if _, setting, known := c.Setting(key); known {
+		source, _ := c.Source(setting)
+		if source == FromFile {
+			if text, ok := c.stored(registered(setting.Key)).(string); ok && c.dangling(setting, text) {
+				return false
+			}
+		}
+		return source != FromDefault
+	}
+	return c.Stored(key) != nil
+}
+
 // Value kept under the key, nil when there is none, without looking at environment variables or defaults: what the file of its scope holds,
 // the administrator's pins over it, the names icebath declares in it spelled as declared. Sections that come and go read what they are made
 // of with it
@@ -2203,6 +2218,14 @@ func (v View) Get(name string) any {
 // Present reports whether the name's value in force is set.
 func (v View) Present(name string) bool {
 	return v.Get(name) != nil
+}
+
+// Configured reports whether the name's value is set by a pin, an environment variable, or the settings file rather than its default.
+func (v View) Configured(name string) bool {
+	if v.config == nil || v.bare {
+		return false
+	}
+	return v.config.Configured(v.Key(name))
 }
 
 // Raw returns the name's own value, with no Follows resolved.

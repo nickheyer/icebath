@@ -2,7 +2,6 @@ package app
 
 import (
 	"errors"
-	"fmt"
 	"strings"
 	"time"
 
@@ -148,17 +147,14 @@ func (p *page) lines(w int) []string {
 	default:
 		lines = append(lines, render.Warm(t.Glyphs.Warn+" On, "+strings.ToLower(phases[s.GetPhase()]), t))
 	}
-	version, why, said := "", "", ""
-	if s.GetRelay() != "" {
-		version = fmt.Sprintf("NeMo Relay %s on Python %s, process %d", s.GetRelay(), s.GetPython(), s.GetPid())
-	}
+	why, said := "", ""
 	if s.GetPhase() != "running" {
 		why = s.GetWhy()
 	}
 	if s.GetOn() {
 		said = s.GetPluginsSaid()
 	}
-	runtime := render.Facts([]render.Fact{{Label: "Runtime", Value: phases[s.GetPhase()]}, {Label: "Version", Value: version},
+	runtime := render.Facts([]render.Fact{{Label: "Runtime", Value: phases[s.GetPhase()]},
 		{Label: "Why", Value: why}, {Label: "Installed", Value: installed[s.GetInstalled()]}, {Label: "Plugins file", Value: s.GetPluginsFile()},
 		{Label: "Read from", Value: strings.Join(s.GetConfigPaths(), ", ")}, {Label: "Plugins", Value: said}}, w, t)
 	var plugins []render.Fact

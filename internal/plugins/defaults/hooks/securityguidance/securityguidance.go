@@ -5,13 +5,10 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/plugins"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/hooks/securityguidance/app"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/hooks/securityguidance/config"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/hooks/securityguidance/doctor"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/hooks/securityguidance/guidance"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/hooks/securityguidance/hooks"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/hooks/securityguidance/monitoring"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/hooks/securityguidance/security"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/hooks/securityguidance/server"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/hooks/securityguidance/slash"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/hooks/securityguidance/status"
 )
 
@@ -29,10 +26,10 @@ func Register(registries *plugins.Registries) {
 	g := guidance.New()
 	hooks.Register(registries.Hooks, g, registries.Tools)
 	verbs := server.Register(registries.Server, registries.Config, g)
-	slash.Register(registries.Slash, verbs)
+	registerSlash(registries.Slash, verbs)
 	app.Register(registries.App)
-	doctor.Register(registries.Doctor, g)
+	registerDoctor(registries.Doctor, g)
 	status.Register(registries.Status, g)
 	security.Register(registries.Security)
-	monitoring.Register(registries.Monitoring, g)
+	registerMonitoring(registries.Monitoring, g)
 }

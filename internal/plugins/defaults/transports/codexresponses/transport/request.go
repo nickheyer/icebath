@@ -56,6 +56,9 @@ type prepared struct {
 
 // Kind of the route as its provider has it, its settings resolved, otherwise as its plugin registers it
 func (c *client) kind(cfg *config.Config) provider.Spec {
+	if c.route.Resolved != nil {
+		return *c.route.Resolved
+	}
 	if instance, ok := c.r.providers.Instance(cfg, c.route.Provider); ok && instance.ID == c.route.Provider && instance.Spec.Name == c.route.Spec {
 		return instance.Spec
 	}

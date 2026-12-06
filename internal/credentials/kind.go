@@ -1,6 +1,7 @@
 package credentials
 
 import (
+	"cmp"
 	"context"
 	"strings"
 
@@ -10,10 +11,30 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/provider"
 )
 
-// The profile's provider of the kind. When the profile has none and a credential of the kind is found in the profile's environment or in
-// another program on this computer, the provider is added to the profile, the first time it is needed, and the sentence that says so is
-// given. false when there is neither
+func hasRoute(route provider.Route) bool {
+	return strings.TrimSpace(route.APIKey) != "" || route.Sign != nil
+}
+
+func hasAuth(credential Credential, spec provider.Spec, auth provider.AuthKind) bool {
+	if strings.TrimSpace(credential.APIKey) == "" && credential.Sign == nil {
+		return false
+	}
+	return auth == "" || cmp.Or(credential.Auth, spec.Auth) == auth
+}
+
+func routeMatches(route provider.Route, spec provider.Spec, auth provider.AuthKind) bool {
+	return hasRoute(route) && (auth == "" || cmp.Or(route.Auth, spec.Auth) == auth)
+}
+
+// Adopt returns the profile's provider of the kind, adding it when a credential
+// is found in the profile's environment or another program.
 func (r *Registry) Adopt(providers *provider.Registry, cfg *config.Config, kind string) (provider.Instance, string, bool) {
+	return r.AdoptAuth(providers, cfg, kind, "")
+}
+
+// AdoptAuth returns the profile's provider of the kind, adding it when a
+// credential matching auth (or any auth when empty) is detected on this machine.
+func (r *Registry) AdoptAuth(providers *provider.Registry, cfg *config.Config, kind string, auth provider.AuthKind) (provider.Instance, string, bool) {
 	if instance, ok := providers.First(cfg, kind); ok {
 		return instance, "", true
 	}
@@ -22,7 +43,7 @@ func (r *Registry) Adopt(providers *provider.Registry, cfg *config.Config, kind 
 		return provider.Instance{}, "", false
 	}
 	credential, found := r.Detect(cfg, spec)
-	if !found || strings.TrimSpace(credential.APIKey) == "" && credential.Sign == nil {
+	if !found || !hasAuth(credential, spec, auth) {
 		return provider.Instance{}, "", false
 	}
 	instance, err := providers.Add(cfg, spec.Name, "", "", "")
@@ -35,40 +56,103 @@ func (r *Registry) Adopt(providers *provider.Registry, cfg *config.Config, kind 
 	return instance, said, true
 }
 
-// Route of a tool's call to a kind of model provider, such as an image service that takes the OpenAI key: the profile's provider of the
-// kind, added to the profile the first time a credential of the kind is found for it, with the account its choice gives, renewed when due.
-// False when there is neither
+// Kind returns a ready route for the provider kind, adopting and renewing as needed.
 func (r *Registry) Kind(ctx context.Context, providers *provider.Registry, cfg *config.Config, kind string) (provider.Route, bool) {
-	instance, _, ok := r.Adopt(providers, cfg, kind)
+	return r.KindAuth(ctx, providers, cfg, kind, "")
+}
+
+// KindAuth returns a ready route for the provider kind matching auth (or any auth when empty).
+func (r *Registry) KindAuth(ctx context.Context, providers *provider.Registry, cfg *config.Config, kind string, auth provider.AuthKind) (provider.Route, bool) {
+	instance, _, ok := r.AdoptAuth(providers, cfg, kind, auth)
 	if !ok {
 		return provider.Route{}, false
 	}
-	route, err := r.Route(ctx, instance, "", nil)
-	return route, err == nil && (strings.TrimSpace(route.APIKey) != "" || route.Sign != nil)
+	return r.routeAuth(ctx, instance, auth, true)
 }
 
-// Route of the profile's provider of the kind read as it is kept, for a page or a list that reads what the provider offers: nothing is
-// renewed or added. false while the profile has no provider of the kind or it has no credential
+// KindView reads a stored route for the provider kind without renewing or adding.
 func (r *Registry) KindView(providers *provider.Registry, cfg *config.Config, kind string) (provider.Route, bool) {
+	return r.KindViewAuth(providers, cfg, kind, "")
+}
+
+// KindViewAuth reads a stored route matching auth without renewing or adding.
+func (r *Registry) KindViewAuth(providers *provider.Registry, cfg *config.Config, kind string, auth provider.AuthKind) (provider.Route, bool) {
 	instance, ok := providers.First(cfg, kind)
 	if !ok {
 		return provider.Route{}, false
 	}
-	viewed, err := r.View(instance, "", "", nil)
-	return viewed.Route, err == nil && (strings.TrimSpace(viewed.Route.APIKey) != "" || viewed.Route.Sign != nil)
+	return r.routeAuth(context.Background(), instance, auth, false)
 }
 
-// Whether a tool's call to the kind could go out now, for a page that shows whether the kind can be used: the profile's provider of the
-// kind read as it is kept, otherwise a credential of the kind found where Kind would add the provider from. Nothing is renewed or added
+// Offers reports whether a call to the provider kind can go out now.
 func (r *Registry) Offers(providers *provider.Registry, cfg *config.Config, kind string) bool {
+	return r.OffersAuth(providers, cfg, kind, "")
+}
+
+// OffersAuth reports whether a credential matching auth is available for kind without mutating state.
+func (r *Registry) OffersAuth(providers *provider.Registry, cfg *config.Config, kind string, auth provider.AuthKind) bool {
 	if instance, ok := providers.First(cfg, kind); ok {
-		viewed, err := r.View(instance, "", "", nil)
-		return err == nil && (strings.TrimSpace(viewed.Route.APIKey) != "" || viewed.Route.Sign != nil)
+		_, ok := r.routeAuth(context.Background(), instance, auth, false)
+		return ok
 	}
 	spec, ok := providers.Spec(kind)
 	if !ok || spec.Hidden {
 		return false
 	}
 	credential, found := r.Detect(cfg, spec)
-	return found && (strings.TrimSpace(credential.APIKey) != "" || credential.Sign != nil)
+	return found && hasAuth(credential, spec, auth)
+}
+
+func (r *Registry) routeAuth(ctx context.Context, instance provider.Instance, auth provider.AuthKind, renew bool) (provider.Route, bool) {
+	if auth == "" {
+		if renew {
+			route, err := r.Route(ctx, instance, "", nil)
+			return route, err == nil && hasRoute(route)
+		}
+		viewed, err := r.View(instance, "", "", nil)
+		return viewed.Route, err == nil && hasRoute(viewed.Route)
+	}
+	if !instance.Known {
+		return provider.Route{}, false
+	}
+	first, spare, _ := rows(instance)
+	seen := map[string]bool{}
+	candidates := make([]Account, 0, len(instance.Accounts)+1)
+	add := func(account Account) {
+		if seen[account.Name] {
+			return
+		}
+		seen[account.Name] = true
+		candidates = append(candidates, account)
+	}
+	for _, account := range first {
+		add(account)
+	}
+	for _, account := range spare {
+		add(account)
+	}
+	for _, name := range instance.Accounts {
+		add(Of(instance, name))
+	}
+	add(Outside(instance))
+
+	sole := r.sole(instance)
+	for _, account := range candidates {
+		credential, ok, _ := r.usable(ctx, account, "", sole, renew)
+		if !ok || !hasAuth(credential, instance.Spec, auth) {
+			continue
+		}
+		routeCtx := ctx
+		if !renew {
+			routeCtx = context.WithValue(context.Background(), viewing{}, true)
+		}
+		route, err := r.routed(routeCtx, instance, r.base(instance, ""), account, credential, nil, &episode{renewals: map[string]int{}})
+		if !renew {
+			route.Keeper = nil
+		}
+		if err == nil && routeMatches(route, instance.Spec, auth) {
+			return route, true
+		}
+	}
+	return provider.Route{}, false
 }

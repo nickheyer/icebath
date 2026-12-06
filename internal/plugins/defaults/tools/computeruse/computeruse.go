@@ -8,11 +8,9 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/computeruse/cua"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/computeruse/doctor"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/computeruse/packages"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/computeruse/programs"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/computeruse/security"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/computeruse/server"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/computeruse/tools"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/computeruse/uninstall"
 )
 
 func Register(registries *plugins.Registries) {
@@ -24,7 +22,7 @@ func Register(registries *plugins.Registries) {
 	doctor.Register(registries.Doctor, driver)
 	security.Register(registries.Security)
 	app.Register(registries.App, registries.Views)
-	programs.Register(registries.Programs)
+	registerPrograms(registries.Programs)
 	cli.Register(registries.CLI)
-	uninstall.Register(registries.Uninstall, registries.Packages.Host())
+	registerUninstall(registries.Uninstall, registries.Packages.Host())
 }

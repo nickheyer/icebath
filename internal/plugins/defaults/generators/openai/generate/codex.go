@@ -20,8 +20,8 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/generation"
 	openaiconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/generators/openai/config"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/generators/openai/shaping"
-	openaicodexconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/openaicodex/config"
-	codexmodels "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/openaicodex/models"
+	openaiprovider "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/openai/config"
+	openaimodels "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/openai/models"
 	"github.com/nickheyer/icebath/v2/internal/provider"
 	"github.com/nickheyer/icebath/v2/pkg/httpx"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
@@ -34,12 +34,12 @@ var codexTypes = strs.Set("image/png", "image/jpeg", "image/gif", "image/webp")
 
 // codex returns the Codex sign-in route. It is false without a sign-in that has a token.
 func (s *Services) codex(ctx context.Context, cfg *config.Config) (provider.Route, bool) {
-	route, ok := s.creds.Kind(ctx, s.providers, cfg, openaicodexconfig.Name)
+	route, ok := s.creds.KindAuth(ctx, s.providers, cfg, openaiprovider.Name, provider.AuthOAuth)
 	if !ok {
 		return provider.Route{}, false
 	}
-	if route.BaseURL == "" {
-		route.BaseURL = openaicodexconfig.BaseURL
+	if strings.TrimSpace(route.BaseURL) == "" {
+		route.BaseURL = openaiprovider.CodexBaseURL
 	}
 	return route, true
 }
@@ -231,7 +231,7 @@ func postCodex(ctx context.Context, env httpx.Env, route provider.Route, body ma
 	if err != nil {
 		return nil, "", 0, err
 	}
-	for name, value := range codexmodels.Headers(route.APIKey, base) {
+	for name, value := range openaimodels.Headers(route.APIKey, base) {
 		request.Header.Set(name, value)
 	}
 	for name, value := range route.Headers {

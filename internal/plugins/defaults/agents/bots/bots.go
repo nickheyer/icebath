@@ -8,15 +8,11 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/bots/config"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/bots/doctor"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/bots/mail"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/bots/peers"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/bots/profile"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/bots/prompt"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/bots/relay"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/bots/roster"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/bots/runner"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/bots/security"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/bots/server"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/bots/slash"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/bots/status"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/bots/tools"
 )
@@ -32,12 +28,12 @@ func Register(registries *plugins.Registries) {
 	store := mail.New(registries.Config, host)
 	bots := roster.New(registries.Config, registries.Peers.Host(), store)
 	messages := relay.New(registries.Config, store, bots, host, registries.Peers.Host(), registries.Sessions, registries.Prompt)
-	runner.Register(registries.Runner, messages)
-	peers.Register(registries.Peers, store)
+	registerRunner(registries.Runner, messages)
+	registerPeers(registries.Peers, store)
 	tools.Register(registries.Tools, messages, bots)
-	prompt.Register(registries.Prompt, bots)
+	registerPrompt(registries.Prompt, bots)
 	verbs := server.Register(registries.Server, registries.Config, store, bots, messages, host)
-	slash.Register(registries.Slash, verbs)
+	registerSlash(registries.Slash, verbs)
 	api.Register(registries.API, verbs)
 	profile.Register(registries.Profile, store, messages)
 	doctor.Register(registries.Doctor, store, bots, messages)

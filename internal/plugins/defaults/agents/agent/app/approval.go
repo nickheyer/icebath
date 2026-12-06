@@ -18,6 +18,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/render"
 	"github.com/nickheyer/icebath/v2/pkg/ui/space"
 	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
+	"github.com/nickheyer/icebath/v2/pkg/ui/wheel"
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
@@ -80,7 +81,8 @@ type sheetScroll struct {
 	scroll toolsapp.Scroller
 	// kept is the cursor's line that the sheet last made visible. The sheet follows the cursor only when the cursor moves, so the wheel and
 	// the scrollbar can move it elsewhere.
-	kept int
+	kept  int
+	turns *wheel.Wheel
 }
 
 // view returns the sheet's visible rows, h rows w columns wide: the lines from the first visible line, beside the scrollbar. When the cursor
@@ -130,11 +132,20 @@ func (s *sheetScroll) page() {
 func (s *sheetScroll) mouse(msg tea.Msg) bool {
 	switch msg := msg.(type) {
 	case tea.MouseWheelMsg:
+		dir := 0
 		switch msg.Button {
 		case tea.MouseWheelUp:
-			s.scroll.Scroll(-1)
+			dir = -1
 		case tea.MouseWheelDown:
-			s.scroll.Scroll(1)
+			dir = 1
+		}
+		if dir != 0 {
+			if s.turns == nil {
+				s.turns = wheel.New()
+			}
+			if step := s.turns.Step(dir, msg.Mod != 0, time.Now()); step != 0 {
+				s.scroll.Scroll(step)
+			}
 		}
 		return true
 	case tea.MouseClickMsg:

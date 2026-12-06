@@ -64,10 +64,14 @@ func Facts(facts []Fact, width int, t theme.Theme) []string {
 	return out
 }
 
-// wrapLines returns the text's lines wrapped to width, with every line break in the text kept.
+// wrapLines returns the text's lines wrapped to width, keeping line breaks and carrying open styles across lines.
 func wrapLines(text string, width int) []string {
+	lines := strings.Split(text, "\n")
+	if strings.Contains(text, "\x1b[") && len(lines) > 1 {
+		Carry(lines)
+	}
 	var out []string
-	for line := range strings.SplitSeq(text, "\n") {
+	for _, line := range lines {
 		out = append(out, strings.Split(Wrap(line, width), "\n")...)
 	}
 	return out

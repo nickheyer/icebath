@@ -16,7 +16,6 @@ import (
 	configapp "github.com/nickheyer/icebath/v2/internal/config/app"
 	"github.com/nickheyer/icebath/v2/internal/profile"
 	serverconfig "github.com/nickheyer/icebath/v2/internal/server/config"
-	"github.com/nickheyer/icebath/v2/internal/state"
 	configv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/config/v1"
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/config/v1/configv1connect"
 	"github.com/nickheyer/icebath/v2/pkg/tui"
@@ -29,11 +28,20 @@ import (
 // Screen of Server
 const Screen = "server"
 
-type screens struct {
-	state *state.State
+// ConnectionState exposes the client's active server attachment and profile server settings.
+type ConnectionState interface {
+	Profile() string
+	Running() string
+	Unreached() string
+	Backend(profile string) (string, error)
+	SetBackend(profile, address string) error
 }
 
-func Register(host *app.App, st *state.State) {
+type screens struct {
+	state ConnectionState
+}
+
+func Register(host *app.App, st ConnectionState) {
 	host.Register(screens{state: st})
 }
 
@@ -63,7 +71,7 @@ func (s screens) Screens(conn *connect.Client) []tui.Screen {
 
 type page struct {
 	kit      *tui.Kit
-	state    *state.State
+	state    ConnectionState
 	settings configv1connect.ConfigServiceClient
 	// Profile the page was opened with, empty for the one in use, whose settings its rows show
 	profile string
@@ -112,7 +120,7 @@ func (p *page) open() tea.Cmd {
 			switch {
 			case p.rows[i].setting != nil && p.using != "":
 				// The settings of the server this terminal uses, on its own computer
-				return "Server at " + state.Address(p.using)
+				return "Server at " + backendAddress(p.using)
 			case p.rows[i].setting != nil || p.rows[i].copy:
 				return "This computer's server"
 			}
@@ -197,7 +205,7 @@ func (p *page) intro() []string {
 	case p.using == "":
 		return []string{"This terminal uses icebath's own server."}
 	}
-	return []string{"This terminal uses the server at " + state.Address(p.using) + "."}
+	return []string{"This terminal uses the server at " + backendAddress(p.using) + "."}
 }
 
 // status returns the frame's trailer: the server that the profile's new terminals use, when it differs from this terminal's server.
@@ -218,7 +226,16 @@ func serverWords(backend string) string {
 	if backend == "" {
 		return "icebath's own server"
 	}
-	return "the server at " + state.Address(backend)
+	return "the server at " + backendAddress(backend)
+}
+
+func backendAddress(backend string) string {
+	u, err := url.Parse(backend)
+	if err != nil {
+		return "that address"
+	}
+	u.User = nil
+	return u.Redacted()
 }
 
 func (p *page) order() []row {
@@ -245,7 +262,7 @@ func (p *page) cells(r row) []string {
 		case !p.loaded:
 			shown = render.Dim("Reading...", t)
 		case p.saved != "":
-			shown = render.Dim(state.Address(p.saved), t)
+			shown = render.Dim(backendAddress(p.saved), t)
 		}
 		return []string{"Remote", "", shown}
 	case r.own:
@@ -263,7 +280,7 @@ func (p *page) detail(r row) []string {
 		return []string{"Use an icebath server on another computer for " + p.named + ". That server stores the sessions, settings and keys.",
 			render.Dim("Start it there with icebath server, then type the address and password from its Server page.", t)}
 	case r.own:
-		return []string{"Stop using " + state.Address(p.saved) + " and go back to the server built into icebath."}
+		return []string{"Stop using " + backendAddress(p.saved) + " and go back to the server built into icebath."}
 	case r.copy:
 		return []string{"Copy the address and password another computer uses to connect to this one.",
 			render.Dim("It uses Public address when set, otherwise this computer's network address. Others reach it while icebath server runs here.", t)}
@@ -323,7 +340,7 @@ func (p *page) connect() tea.Cmd {
 
 // Has new terminals of the profile use icebath's own server again
 func (p *page) disconnect(l *cards.List) tea.Cmd {
-	l.Confirm(cards.Question{Text: "Stop using " + state.Address(p.saved) + " for " + p.named + "?", Verb: "Stop"}, func() tea.Cmd {
+	l.Confirm(cards.Question{Text: "Stop using " + backendAddress(p.saved) + " for " + p.named + "?", Verb: "Stop"}, func() tea.Cmd {
 		p.hub.Busy("Saving...")
 		return tui.Call(p.hub, func() (struct{}, error) {
 			return struct{}{}, p.state.SetBackend(p.named, "")

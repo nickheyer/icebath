@@ -20,13 +20,38 @@ func otherGroup(t *testing.T) int {
 	if err != nil {
 		t.Fatal(err)
 	}
+	probe := filepath.Join(t.TempDir(), "probe")
+	if err := os.WriteFile(probe, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
 	for _, gid := range groups {
-		if gid != os.Getgid() {
+		if gid != os.Getgid() && os.Chown(probe, -1, gid) == nil {
 			return gid
 		}
 	}
 	t.Skip("The test's user is in no group besides its own, so no change of group can be driven without root.")
 	return 0
+}
+
+// trustedTempDir returns a temp dir whose user-owned ancestors down from TMPDIR/GOTMPDIR are not writable by others.
+func trustedTempDir(t *testing.T) string {
+	t.Helper()
+	root := t.TempDir()
+	uid := uint32(os.Geteuid())
+	for dir := root; dir != "" && dir != "/" && dir != "."; dir = filepath.Dir(dir) {
+		info, err := os.Lstat(dir)
+		if err != nil {
+			break
+		}
+		stat, ok := info.Sys().(*syscall.Stat_t)
+		if !ok || stat.Uid != uid {
+			break
+		}
+		if perm := info.Mode().Perm(); perm&0o022 != 0 && info.Mode()&os.ModeSticky == 0 {
+			_ = os.Chmod(dir, perm&^0o022)
+		}
+	}
+	return root
 }
 
 // Gid of the file at the path, its link not followed
@@ -63,7 +88,7 @@ func lay(t *testing.T, root string, names ...string) {
 // open as it answers a file. A file in the path is refused as no folder, a missing part as not there, and a path below a folder others can
 // change is refused. Under the sticky bit others can't, and it opens
 func TestOpenPathRefusesLinksAndFoldersOthersChange(t *testing.T) {
-	root := t.TempDir()
+	root := trustedTempDir(t)
 	lay(t, root, "real/vol/", "open/vol/", "sticky/vol/", "file")
 	if err := os.Symlink(filepath.Join(root, "real"), filepath.Join(root, "link")); err != nil {
 		t.Fatal(err)
@@ -116,8 +141,8 @@ func TestOpenPathRefusesLinksAndFoldersOthersChange(t *testing.T) {
 // changing the link's own group rather than its target's
 func TestHandGivesTheNewGroupAndStaysOutOfMounts(t *testing.T) {
 	to := otherGroup(t)
-	root := t.TempDir()
-	outside := t.TempDir()
+	root := trustedTempDir(t)
+	outside := trustedTempDir(t)
 	lay(t, root, "a.txt", "sub/b.txt", "sub/deeper/c.txt", "mounted/d.txt")
 	lay(t, outside, "target.txt")
 	if err := os.Symlink(filepath.Join(outside, "target.txt"), filepath.Join(root, "sub", "link")); err != nil {
@@ -278,7 +303,7 @@ func TestRuntimeFolderRefusals(t *testing.T) {
 			t.Errorf("runtimeOwner(user %d, root %v) = %v; want taken %v", c.uid, c.root, err, c.ok)
 		}
 	}
-	root := t.TempDir()
+	root := trustedTempDir(t)
 	uid, gid := os.Getuid(), os.Getgid()
 	mine := filepath.Join(root, "runtime")
 	if err := makeRuntime(mine, uid, gid, uid, gid, false); err != nil {

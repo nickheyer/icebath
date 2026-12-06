@@ -150,7 +150,7 @@ func (b backends) search(ctx context.Context, cfg *config.Config, query string, 
 		}
 		response, err := web.Send(ctx, cfg, call)
 		// A Grok sign-in refused once is renewed and tried again
-		if err == nil && response.Status == http.StatusUnauthorized && bearer.Source == web.XAIOAuth &&
+		if err == nil && response.Status == http.StatusUnauthorized && bearer.OAuth &&
 			web.RenewXAI(ctx, b.providers, b.creds, cfg) == nil {
 			if fresh, ok := b.bearer(ctx, cfg); ok && fresh.Key != bearer.Key {
 				bearer = fresh

@@ -752,10 +752,18 @@ func Unshifted(msg tea.KeyPressMsg) (tea.KeyPressMsg, bool) {
 	return msg, true
 }
 
-// Chord a key press is stored as when captured, an Option typed character as its alt chord and the shifted symbol over the base key
-func Captured(msg tea.KeyPressMsg) (string, bool) {
+// IsModifier reports whether the key press is a standalone modifier or lock key with no character or action key.
+func IsModifier(msg tea.KeyPressMsg) bool {
 	switch msg.Code {
 	case tea.KeyLeftShift, tea.KeyRightShift, tea.KeyLeftAlt, tea.KeyRightAlt, tea.KeyLeftCtrl, tea.KeyRightCtrl, tea.KeyLeftSuper, tea.KeyRightSuper, tea.KeyLeftMeta, tea.KeyRightMeta, tea.KeyLeftHyper, tea.KeyRightHyper, tea.KeyIsoLevel3Shift, tea.KeyIsoLevel5Shift, tea.KeyCapsLock, tea.KeyNumLock, tea.KeyScrollLock:
+		return true
+	}
+	return false
+}
+
+// Chord a key press is stored as when captured, an Option typed character as its alt chord and the shifted symbol over the base key
+func Captured(msg tea.KeyPressMsg) (string, bool) {
+	if IsModifier(msg) {
 		return "", false
 	}
 	chords := Chords(msg)

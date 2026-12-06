@@ -397,36 +397,31 @@ func (p *page) words(r row) string {
 }
 
 // Lines under the list about the row in hand, never what the row or the first line says: an option as Settings explains it, the facts
-// of a server, what the other rows do
+// Lines under the rows about the row in hand: option detail or server status.
 func (p *page) detail(r row) []string {
 	switch {
 	case r.setting != nil:
 		return p.options.Detail(r.setting)
 	case r.server != nil:
 		return p.about(r.server)
-	case r.add:
-		return []string{"Add a custom language server command."}
-	case r.act != nil:
-		return []string{r.act.about}
 	}
 	return nil
 }
 
-// about returns the lines under the list about a server: what it is, where it failed or was blocked, and whether it runs only in trusted
-// folders. Its facts follow.
+// about returns the server's concise description and active problems, separated cleanly.
 func (p *page) about(srv *lspv1.Server) []string {
 	t := p.kit.Env.Theme
-	lines := []string{strs.Full(srv.GetDescription())}
+	var about, notes []string
+	if desc := strs.Full(srv.GetDescription()); desc != "" {
+		about = []string{desc}
+	}
 	if failed := srv.GetFailed(); len(failed) > 0 {
-		lines = append(lines, render.Bad("Failed in "+strings.Join(failed, ", ")+". "+retry(srv), t))
+		notes = append(notes, render.Bad("Failed in "+strings.Join(failed, ", ")+". "+retry(srv), t))
 	}
 	for _, root := range srv.GetSkipped() {
-		lines = append(lines, render.Warm("Blocked in "+root+", because that folder is not trusted.", t))
+		notes = append(notes, render.Warm("Blocked in untrusted folder "+root+".", t))
 	}
-	if !srv.GetUntrustedSafe() {
-		lines = append(lines, render.Dim("Runs only in folders you trust, because it runs the project's own programs.", t))
-	}
-	return lines
+	return render.Blocks(about, notes)
 }
 
 // serverFacts returns a server's labeled values: the file types it checks, its command, where it runs from or how it is installed, and

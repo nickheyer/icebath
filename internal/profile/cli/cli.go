@@ -131,7 +131,7 @@ func (commands) Commands(conn *connect.Client) []*cobra.Command {
 			Long: "Makes the profile the default for new icebath terminals. Open terminals stay on their " +
 				"profile. -p picks a profile for one run only.",
 			Args: cobra.ExactArgs(1), RunE: c.use},
-		c.create(), c.delete(), c.describe(),
+		c.create(), c.delete(),
 		&cobra.Command{Use: "show <profile_name>", Short: "Show a profile's details",
 			Long: "Shows one profile's details, such as its folder and its model.", Args: cobra.ExactArgs(1), RunE: c.show},
 		c.alias(),
@@ -462,92 +462,6 @@ func (c *commandSet) delete() *cobra.Command {
 		},
 	}
 	cmd.Flags().BoolVarP(&yes, "yes", "y", false, "Delete without asking first")
-	return cmd
-}
-
-func (c *commandSet) describe() *cobra.Command {
-	var text string
-	var auto, overwrite, all, clear bool
-	cmd := &cobra.Command{
-		Use:   "describe [profile_name]",
-		Short: "Show or edit a profile description",
-		Long: "Shows the description of a profile, sets it with --text, or takes it away with --clear. --auto has the helper model write one " +
-			"from the profile's skills and model. The kanban board reads these descriptions to decide which profile takes a task.",
-		Example: "  icebath profile describe work --text \"Backend work in Go\"\n  icebath profile describe --auto --all\n" +
-			"  icebath profile describe work --clear",
-		Args: cobra.MaximumNArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			out, errw := cmd.OutOrStdout(), cmd.ErrOrStderr()
-			name := ""
-			if len(args) > 0 {
-				name = args[0]
-			}
-			// The service takes a description away when it is replaced by no text, so --overwrite never goes out alone
-			switch {
-			case clear && (text != "" || auto || all || overwrite):
-				fmt.Fprintln(errw, "✗ icebath profile describe takes --clear with a profile name and nothing else.")
-				return cli.Exit(2)
-			case overwrite && !auto && text == "":
-				fmt.Fprintln(errw, "✗ icebath profile describe needs --auto with --overwrite.")
-				return cli.Exit(2)
-			}
-			described, err := c.service.Describe(cmd.Context(), &profilev1.DescribeRequest{Name: name, Text: text, Auto: auto,
-				Overwrite: overwrite || clear, All: all})
-			if err != nil {
-				if failure, ok := errors.AsType[*connect.Error](err); ok && failure.Code() == connect.CodeInvalidArgument {
-					fmt.Fprintln(errw, "✗ "+failure.Message())
-					return cli.Exit(2)
-				}
-				fmt.Fprintln(errw, "✗ "+strs.Sentence(tui.Reason(err)))
-				return cli.Exit(1)
-			}
-			switch {
-			case clear:
-				say(out, "✓ %s has no description now.", name)
-				return nil
-			case text == "" && !auto:
-				if described.GetDescription() == "" {
-					say(out, "%s has no description yet.", name)
-				} else {
-					say(out, "%s", described.GetDescription())
-					if described.GetDescriptionAuto() {
-						say(out, "The helper model wrote this description.")
-					}
-				}
-				return nil
-			case text != "":
-				say(out, "✓ Saved the description of %s.", name)
-				return nil
-			}
-			if all && len(described.GetOutcomes()) == 0 {
-				say(out, "Every profile has a description already.")
-				return nil
-			}
-			ok := 0
-			for _, outcome := range described.GetOutcomes() {
-				if !outcome.GetOk() {
-					fmt.Fprintf(errw, "✗ No description was written for %s. %s\n", outcome.GetName(), strs.Sentence(outcome.GetReason()))
-					continue
-				}
-				ok++
-				shown := outcome.GetDescription()
-				if shown == "" {
-					shown = "No description"
-				}
-				say(out, "✓ %s: %s", outcome.GetName(), shown)
-			}
-			if all && ok > 0 || !all && ok == 1 {
-				return nil
-			}
-			return cli.Exit(1)
-		},
-	}
-	f := cmd.Flags()
-	f.StringVar(&text, "text", "", "Description to keep, as written")
-	f.BoolVar(&auto, "auto", false, "Have the helper model write the description")
-	f.BoolVar(&overwrite, "overwrite", false, "Replace a description that a user wrote")
-	f.BoolVar(&all, "all", false, "With --auto, describe every profile that has no description from a person")
-	f.BoolVar(&clear, "clear", false, "Take the description away")
 	return cmd
 }
 

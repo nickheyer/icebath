@@ -60,6 +60,9 @@ type Renderer struct {
 
 	view       *tea.View
 	content    string
+	direct     bool
+	directSeq  uint64
+	directPrev []uv.Line
 	parsed     bool
 	shown      *modes
 	w, h       int
@@ -165,8 +168,31 @@ func (r *Renderer) render(v tea.View, took time.Duration) {
 	r.viewTook = took
 	r.awaitView = false
 	r.waiting.Store(false)
-	if v.Content != r.content {
+	if r.direct || v.Content != r.content {
+		r.direct, r.directPrev, r.directSeq = false, nil, 0
 		r.content, r.parsed = v.Content, false
+	}
+	r.install()
+	r.mu.Unlock()
+	r.poke()
+}
+
+// renderCells takes a pre-composed uv.Line cell grid directly without serializing/parsing ANSI strings.
+func (r *Renderer) renderCells(v tea.View, lines []uv.Line, seq uint64, took time.Duration) {
+	r.mu.Lock()
+	r.view = &v
+	r.viewTook = took
+	r.awaitView = false
+	r.waiting.Store(false)
+	if !r.direct || !r.parsed || r.directSeq != seq || r.frame.W != r.w || r.frame.H != r.h {
+		if !r.direct {
+			r.parse.forget()
+		}
+		r.parse.fill(&r.frame, lines, &r.directPrev, r.w, r.h)
+		r.direct = true
+		r.directSeq = seq
+		r.content = ""
+		r.parsed = true
 	}
 	r.install()
 	r.mu.Unlock()

@@ -129,45 +129,15 @@ func (w *Wheel) fineStep(dir int, modifier bool, at float64) (int, bool) {
 	return 1, true
 }
 
-// Step on a native terminal: a short ramp for steps close together, and larger steps once a bouncing mechanical wheel is told
+// Step on a native terminal: responsive on reversals and smoothly ramped on rapid trackpad bursts without jumping 15 lines
 func (w *Wheel) nativeStep(dir int, at float64) int {
-	if w.mechanical && at-w.at > modeIdle {
-		w.mechanical, w.bursts, w.mult = false, 0, w.base
-	}
-	if w.turning {
-		w.turning = false
-		if dir != w.dir || at-w.at > bounceGapMost {
-			w.dir, w.at, w.mult, w.frac = dir, at, w.base, 0
-			return w.whole(w.mult)
-		}
-		w.mechanical = true
-	}
 	gap := at - w.at
-	if dir != w.dir && w.dir != 0 {
-		w.turning, w.at = true, at
-		return 0
+	if dir != w.dir || gap > accelWindow {
+		w.mult, w.frac = w.base, 0
+	} else {
+		w.mult = min(max(3.0, w.base*2), w.mult+accelStep)
 	}
 	w.dir, w.at = dir, at
-	if w.mechanical {
-		if gap < burst {
-			if w.bursts++; w.bursts < burstSteps {
-				return 1
-			}
-			w.mechanical, w.bursts, w.mult = false, 0, w.base
-		} else {
-			w.bursts = 0
-		}
-	}
-	if w.mechanical {
-		decay := math.Pow(0.5, gap/decayHalfLife)
-		w.mult = min(max(modeCap, w.base*2), 1+(w.mult-1)*decay+modeStep*decay, w.mult+modeRamp)
-		return w.whole(w.mult)
-	}
-	if gap > accelWindow {
-		w.mult = w.base
-	} else {
-		w.mult = min(max(accelMost, w.base*2), w.mult+accelStep)
-	}
 	return w.whole(w.mult)
 }
 
@@ -187,14 +157,10 @@ func (w *Wheel) xtermStep(dir int, at float64) int {
 		return 1
 	}
 	if !same || gap > decayIdle {
-		w.mult, w.frac = max(2, w.base), 0
+		w.mult, w.frac = max(1, w.base), 0
 	} else {
 		decay := math.Pow(0.5, gap/decayHalfLife)
-		most := float64(decayCapFast)
-		if gap >= decayGap {
-			most = decayCapSlow
-		}
-		w.mult = min(max(most, w.base), 1+(w.mult-1)*decay+decayStep*decay)
+		w.mult = min(max(float64(decayCapSlow), w.base), 1+(w.mult-1)*decay+accelStep*decay)
 	}
 	return w.whole(w.mult)
 }

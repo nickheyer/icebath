@@ -17,7 +17,7 @@ import (
 	"github.com/rs/zerolog/log"
 
 	configapi "github.com/nickheyer/icebath/v2/internal/config"
-	openaiapiconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/openaiapi/config"
+	openaiprovider "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/openai/config"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/speech/openai/config"
 	"github.com/nickheyer/icebath/v2/internal/provider"
 	providerconfig "github.com/nickheyer/icebath/v2/internal/provider/config"
@@ -40,7 +40,7 @@ var (
 )
 
 func Register(registry *speech.Registry) {
-	setup := speech.Setup{Keys: []string{speech.OpenAIAudioKey, "OPENAI_API_KEY"}, SignIn: "openai-api", Link: link, Badge: "paid"}
+	setup := speech.Setup{Keys: []string{speech.OpenAIAudioKey, "OPENAI_API_KEY"}, SignIn: "openai", Link: link, Badge: "paid"}
 	registry.Register(speech.Services{
 		Speakers: []speech.Voice{{
 			Name: config.Name, Title: "OpenAI TTS", About: "Natural voices, needs an OpenAI API key",
@@ -274,7 +274,7 @@ func listenRoute(job *speech.Job) (string, string, error) {
 	case private(base):
 		return keyless, base, nil
 	}
-	if key := job.Key("OPENAI_API_KEY", "openai-api"); key != "" {
+	if key := job.KeyAuth("OPENAI_API_KEY", provider.AuthAPIKey, "openai"); key != "" {
 		if _, setting, ok := job.Config.Setting(config.STTBaseURL); ok {
 			if source, _ := job.Config.Source(setting); source == configapi.FromEnvironment {
 				return key, base, nil
@@ -315,11 +315,11 @@ func Client(job *speech.Job, key, base string) (speech.OpenAI, error) {
 // settings, otherwise from OPENAI_ORG_ID and OPENAI_PROJECT_ID, plus the provider's own Headers. Other services do not get any headers. It fails
 // for a value that can't be sent, because the provider's own routes are refused with the same value.
 func attributed(job *speech.Job, base string) (map[string]string, error) {
-	if !provider.BaseHostMatches(strs.Filled(base, speech.OpenAIBase), openaiapiconfig.Host) {
+	if !provider.BaseHostMatches(strs.Filled(base, speech.OpenAIBase), openaiprovider.Host) {
 		return nil, nil
 	}
-	spec := provider.Spec{HeaderSources: openaiapiconfig.Headers}
-	additions, err := spec.Additional(job.Config.View(providerconfig.Key).View(openaiapiconfig.Name), strs.Filled(base, speech.OpenAIBase), true, false)
+	spec := provider.Spec{HeaderSources: openaiprovider.Headers}
+	additions, err := spec.Additional(job.Config.View(providerconfig.Key).View(openaiprovider.Name), strs.Filled(base, speech.OpenAIBase), true, false)
 	if err != nil {
 		return nil, err
 	}

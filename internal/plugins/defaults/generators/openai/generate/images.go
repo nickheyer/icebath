@@ -14,7 +14,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/generation"
 	openaiconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/generators/openai/config"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/generators/openai/shaping"
-	openaiapiconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/openaiapi/config"
+	openaiprovider "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/openai/config"
 	"github.com/nickheyer/icebath/v2/internal/provider"
 	providerconfig "github.com/nickheyer/icebath/v2/internal/provider/config"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
@@ -30,7 +30,7 @@ func (s *Services) endpoint(ctx context.Context, cfg *config.Config) provider.Ro
 			}
 		}
 	}
-	route, _ := s.creds.Kind(ctx, s.providers, cfg, openaiapiconfig.Name)
+	route, _ := s.creds.KindAuth(ctx, s.providers, cfg, openaiprovider.Name, provider.AuthAPIKey)
 	return openAIRoute(route)
 }
 
@@ -43,7 +43,7 @@ func (s *Services) view(cfg *config.Config) provider.Route {
 			}
 		}
 	}
-	route, _ := s.creds.KindView(s.providers, cfg, openaiapiconfig.Name)
+	route, _ := s.creds.KindViewAuth(s.providers, cfg, openaiprovider.Name, provider.AuthAPIKey)
 	return openAIRoute(route)
 }
 
@@ -56,12 +56,12 @@ func (s *Services) ready(cfg *config.Config) bool {
 			}
 		}
 	}
-	return s.creds.Offers(s.providers, cfg, openaiapiconfig.Name)
+	return s.creds.OffersAuth(s.providers, cfg, openaiprovider.Name, provider.AuthAPIKey)
 }
 
 // openAIRoute returns the route, with OpenAI's own address when the route has no address.
 func openAIRoute(route provider.Route) provider.Route {
-	route.Spec = openaiapiconfig.Name
+	route.Spec = openaiprovider.Name
 	route.BaseURL = strings.TrimRight(cmp.Or(route.BaseURL, generation.OpenAIBase), "/")
 	return route
 }
@@ -107,11 +107,11 @@ func (s *Services) draw(ctx context.Context, job *generation.Job, request genera
 	call := generation.Call{Provider: openaiconfig.Name, Model: model, Prompt: prompt, Aspect: aspect}
 	// The OpenAI provider's organization and project settings, otherwise OPENAI_ORG_ID and OPENAI_PROJECT_ID for OpenAI's own host, with
 	// the provider's own Headers, the same headers that its model requests send
-	spec := provider.Spec{HeaderSources: openaiapiconfig.Headers}
-	if found, ok := s.providers.Spec(openaiapiconfig.Name); ok {
+	spec := provider.Spec{HeaderSources: openaiprovider.Headers}
+	if found, ok := s.providers.Spec(openaiprovider.Name); ok {
 		spec = found
 	}
-	additions, failed := spec.Additional(cfg.View(providerconfig.Key).View(cmp.Or(route.Provider, openaiapiconfig.Name)), route.BaseURL, true, false)
+	additions, failed := spec.Additional(cfg.View(providerconfig.Key).View(cmp.Or(route.Provider, openaiprovider.Name)), route.BaseURL, true, false)
 	if failed != nil {
 		return call.Fail(failed.Error(), "invalid_headers")
 	}

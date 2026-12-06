@@ -19,6 +19,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/render"
 	"github.com/nickheyer/icebath/v2/pkg/ui/space"
 	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
+	"github.com/nickheyer/icebath/v2/pkg/ui/wheel"
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
@@ -201,6 +202,8 @@ type Form struct {
 	n      int
 	grip   Grip
 	side   render.Scrolled
+	turns  *wheel.Wheel
+	reveal bool
 	// pane is the help pane under the fields, which shows the focused field's help and scrolls beside its own scrollbar like a list's
 	// detail. placed counts the field changes, and need is the longest help's row count at a width for the fields at a count
 	pane   detailPane
@@ -418,7 +421,7 @@ func (f *Form) complete() tea.Cmd {
 
 // NewForm builds a form from the spec, with the cursor on its first field.
 func NewForm(env *Env, spec FormSpec) *Form {
-	f := &Form{env: env, spec: spec, errs: map[string]string{}, told: map[string]string{}, cx: -1}
+	f := &Form{env: env, spec: spec, errs: map[string]string{}, told: map[string]string{}, cx: -1, reveal: true}
 	f.place(spec.Fields)
 	f.focus = f.next(-1, 1)
 	return f
@@ -492,10 +495,11 @@ func (f *Form) leave() tea.Cmd {
 // moveTo moves the cursor to row i and saves the text of the field it leaves.
 func (f *Form) moveTo(i int) tea.Cmd {
 	if i == f.focus {
+		f.reveal = true
 		return nil
 	}
 	cmd := f.leave()
-	f.focus, f.found = i, pathOffers{}
+	f.focus, f.found, f.reveal = i, pathOffers{}, true
 	return cmd
 }
 
@@ -677,6 +681,7 @@ func (f *Form) SetError(id, text string) {
 	for i, r := range f.rows() {
 		if r.field >= 0 && f.fields[r.field].ID == id {
 			f.focus = i
+			f.reveal = true
 		}
 	}
 }
@@ -898,13 +903,19 @@ func (f *Form) Update(msg tea.Msg) (wm.Card, tea.Cmd) {
 		f.grip.Release()
 		f.pane.release()
 	case tea.MouseWheelMsg:
-		d := 1
-		if msg.Button == tea.MouseWheelUp {
-			d = -1
-		}
-		// The wheel over the help pane scrolls the help, and elsewhere it moves the cursor between fields
-		if f.pane.wheel(msg.Y, d) {
+		step := wheelStep(&f.turns, msg)
+		if step == 0 {
 			return f, nil
+		}
+		if f.pane.wheel(msg.Y, step) {
+			return f, nil
+		}
+		if f.railed {
+			return f, f.scrollTo(f.top + step)
+		}
+		d := -1
+		if step > 0 {
+			d = 1
 		}
 		return f, f.moveTo(f.next(f.focus, d))
 	}
@@ -1630,22 +1641,24 @@ func (f *Form) draw(w, h int) (string, bool) {
 	if !f.railed {
 		f.grip.Drop()
 	}
-	// The focused field's rows stay visible
-	first, last := -1, -1
-	for i, l := range lines {
-		if l.row == f.focus {
-			if first < 0 {
-				first = i
+	if f.reveal {
+		f.reveal = false
+		first, last := -1, -1
+		for i, l := range lines {
+			if l.row == f.focus {
+				if first < 0 {
+					first = i
+				}
+				last = i
 			}
-			last = i
 		}
-	}
-	if first >= 0 {
-		if first < f.top {
-			f.top = first
-		}
-		if last >= f.top+area {
-			f.top = last - area + 1
+		if first >= 0 {
+			if first < f.top {
+				f.top = first
+			}
+			if last >= f.top+area {
+				f.top = last - area + 1
+			}
 		}
 	}
 	f.top = max(min(f.top, len(lines)-area), 0)
@@ -1752,29 +1765,11 @@ func (f *Form) railClick(y int) tea.Cmd {
 	return nil
 }
 
-// scrollTo shows the lines from top on, for a click or drag on the scrollbar. When the focused field leaves the view, the cursor moves to
-// the first field that starts in the visible lines.
+// scrollTo shows the lines from top on without forcefully resetting focus.
 func (f *Form) scrollTo(top int) tea.Cmd {
 	lines := f.layout(f.w)
-	top = min(max(top, 0), max(len(lines)-f.h, 0))
-	f.top = top
-	shown := func(r int) bool {
-		for i, l := range lines {
-			if l.row == r && (i < top || i >= top+f.h) {
-				return false
-			}
-		}
-		return true
-	}
-	if shown(f.focus) {
-		return nil
-	}
-	rows := f.rows()
-	for i := top; i < min(top+f.h, len(lines)); i++ {
-		if r := lines[i].row; r >= 0 && f.focusable(rows[r]) && (i == 0 || lines[i-1].row != r) && shown(r) {
-			return f.moveTo(r)
-		}
-	}
+	f.top = min(max(top, 0), max(len(lines)-f.h, 0))
+	f.reveal = false
 	return nil
 }
 

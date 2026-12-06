@@ -3,7 +3,6 @@ package shellhooks
 import (
 	"github.com/nickheyer/icebath/v2/internal/plugins"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/hooks/shellhooks/app"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/hooks/shellhooks/backup"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/hooks/shellhooks/cli"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/hooks/shellhooks/config"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/hooks/shellhooks/doctor"
@@ -27,5 +26,5 @@ func Register(registries *plugins.Registries) {
 	cli.Register(registries.CLI)
 	launch.Register(registries.Launch)
 	app.Register(registries.App)
-	backup.Register(registries.Backup)
+	registerBackup(registries.Backup)
 }

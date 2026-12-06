@@ -13,9 +13,12 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/nickheyer/icebath/v2/internal/app"
-	"github.com/nickheyer/icebath/v2/internal/profile"
+	configapp "github.com/nickheyer/icebath/v2/internal/config/app"
 	"github.com/nickheyer/icebath/v2/internal/terminal"
 	"github.com/nickheyer/icebath/v2/internal/uninstall"
+	uninstallconfig "github.com/nickheyer/icebath/v2/internal/uninstall/config"
+	configv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/config/v1"
+	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/config/v1/configv1connect"
 	uninstallv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/uninstall/v1"
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/uninstall/v1/uninstallv1connect"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
@@ -38,6 +41,7 @@ func Register(host *app.App) {
 
 func (screens) Screens(conn *connect.Client) []tui.Screen {
 	service := uninstallv1connect.NewUninstallServiceClient(conn)
+	settings := configv1connect.NewConfigServiceClient(conn)
 	return []tui.Screen{{
 		ID:    Screen,
 		Group: tui.GroupMore,
@@ -46,8 +50,9 @@ func (screens) Screens(conn *connect.Client) []tui.Screen {
 		Short: "Uninstall icebath or delete profile data",
 		Slash: []string{"uninstall"},
 		Usage: "[program|everything|data] [@profile ...]",
+		Area:  uninstallconfig.Key,
 		Open: func(kit *tui.Kit, argument string) tea.Cmd {
-			return (&page{kit: kit, service: service, given: parse(argument)}).open()
+			return (&page{kit: kit, service: service, settings: settings, given: parse(argument)}).open()
 		},
 	}}
 }
@@ -77,7 +82,7 @@ func parse(argument string) given {
 			continue
 		}
 		if name, ok := strings.CutPrefix(word, "@"); ok && name != "" {
-			if canon, err := profile.Normalize(name); err == nil && !slices.Contains(g.profiles, canon) {
+			if canon, err := uninstall.NormalizeProfile(name); err == nil && !slices.Contains(g.profiles, canon) {
 				g.profiles = append(g.profiles, canon)
 			}
 			continue
@@ -103,11 +108,13 @@ func verb(mode uninstall.Mode) string {
 // page is the uninstall in steps on its own hub: what to remove, the profiles to delete when data goes, the review, the computer's name,
 // then the run.
 type page struct {
-	kit     *tui.Kit
-	service uninstallv1connect.UninstallServiceClient
-	given   given
-	hub     *cards.Hub
-	flow    *tui.Flow
+	kit      *tui.Kit
+	service  uninstallv1connect.UninstallServiceClient
+	settings configv1connect.ConfigServiceClient
+	given    given
+	hub      *cards.Hub
+	flow     *tui.Flow
+	options  *configapp.Rows
 	// while returns the plan reads' context, which ends when the hub leaves the screen
 	while func() context.Context
 	// opening is the hub's first view while the first plan is read, and err is that read's failure
@@ -164,10 +171,12 @@ func place(read reading) string {
 	return name
 }
 
-// open shows the hub with an empty first view and reads the first plan, with the spinner in the hub's foot. The steps take the first
-// view's place once the plan arrives.
+// open shows the uninstall actions and settings directly when no mode argument was given, or steps straight into the requested mode.
 func (p *page) open() tea.Cmd {
 	p.mode, p.marks = p.given.mode, []string{every}
+	if p.given.mode == "" && len(p.given.wrong) == 0 && len(p.given.profiles) == 0 {
+		return p.openMenu()
+	}
 	p.opening = cards.NewList(p.kit.Env, cards.ListSpec{
 		Title:   title,
 		Key:     Screen,
@@ -203,6 +212,99 @@ func (p *page) open() tea.Cmd {
 	hub, cmd := p.kit.Show(Screen, p.opening)
 	p.hub, p.flow, p.while = hub, p.kit.FlowIn(hub, title), p.kit.While(hub)
 	return tea.Batch(cmd, p.first())
+}
+
+type menuRow struct {
+	mode    uninstall.Mode
+	setting *configv1.Setting
+}
+
+// openMenu mounts the interactive Uninstall actions alongside the uninstall settings in /settings and /uninstall.
+func (p *page) openMenu() tea.Cmd {
+	t := p.kit.Env.Theme
+	opens := render.Dim(t.Glyphs.Forward, t)
+	var rows []menuRow
+	var list *cards.List
+	list = cards.NewList(p.kit.Env, cards.ListSpec{
+		Title:   title,
+		Glyph:   t.Glyphs.Warn,
+		Key:     Screen,
+		Context: cards.HubContext,
+		Primary: "hub.use",
+		Columns: configapp.Columns,
+		Rows: func() [][]string {
+			rows = nil
+			cells := make([][]string, 0, len(uninstall.Modes)+1)
+			for _, mode := range uninstall.Modes {
+				rows = append(rows, menuRow{mode: mode})
+				cells = append(cells, []string{mode.Title(), opens, mode.About()})
+			}
+			everyday, rare := p.options.Section(uninstallconfig.Key)
+			for _, setting := range append(everyday, rare...) {
+				rows = append(rows, menuRow{setting: setting})
+				cells = append(cells, p.options.Cells(setting))
+			}
+			return cells
+		},
+		Group: func(i int) string {
+			if rows[i].setting != nil {
+				return "Options"
+			}
+			return "Uninstall"
+		},
+		Detail: func(i int) []string {
+			if i < 0 || i >= len(rows) {
+				return nil
+			}
+			if rows[i].setting != nil {
+				return p.options.Detail(rows[i].setting)
+			}
+			return nil
+		},
+		Facts: func(i int) []render.Fact {
+			if i < 0 || i >= len(rows) || rows[i].setting == nil {
+				return nil
+			}
+			return p.options.Facts(rows[i].setting)
+		},
+		Hints: func(_ *cards.List, i int) []wm.Hint {
+			if i < 0 || i >= len(rows) {
+				return nil
+			}
+			if rows[i].setting != nil {
+				return p.options.Hints(rows[i].setting)
+			}
+			return []wm.Hint{{Action: "hub.use", Label: verb(rows[i].mode)}}
+		},
+		Actions: map[string]func(*cards.List, int) tea.Cmd{
+			"hub.use": func(_ *cards.List, i int) tea.Cmd {
+				if i < 0 || i >= len(rows) {
+					return nil
+				}
+				if rows[i].setting != nil {
+					return p.options.Change(rows[i].setting)
+				}
+				p.mode = rows[i].mode
+				scope := &uninstallv1.Scope{Mode: string(p.mode), EveryProfile: removesData(p.mode)}
+				return p.read(scope, func(read reading) tea.Cmd {
+					p.place, p.profiles = place(read), read.plan.GetProfiles()
+					return p.chose()
+				})
+			},
+			"hub.remove": func(l *cards.List, i int) tea.Cmd {
+				if i >= 0 && i < len(rows) && rows[i].setting != nil {
+					return p.options.Reset(l, rows[i].setting)
+				}
+				return nil
+			},
+		},
+	})
+	list.ToggleDetail()
+	hub, cmd := p.kit.Show(Screen, list)
+	p.hub, p.flow, p.while = hub, p.kit.FlowIn(hub, title), p.kit.While(hub)
+	p.options = configapp.NewRows(p.kit, p.hub, p.settings, "")
+	p.options.Watch(list)
+	return tea.Batch(cmd, p.options.Load(nil))
 }
 
 // first reads the first plan: for the argument's mode with every profile's data, or for only the program without a mode. A scope with
@@ -307,7 +409,7 @@ func (p *page) chooseProfiles() tea.Cmd {
 	choices := []tui.Choice{{ID: every, Title: "Every profile", Detail: "Deletes all profiles and the settings they share.", Every: true}}
 	for _, name := range p.profiles {
 		detail := "Deletes " + name + "'s folder and all its data."
-		if name == profile.Default {
+		if name == uninstall.DefaultProfile {
 			detail = "Deletes " + name + "'s data and leaves it empty."
 		}
 		choices = append(choices, tui.Choice{ID: name, Title: name, Detail: detail})

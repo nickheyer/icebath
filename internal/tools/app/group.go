@@ -1,8 +1,6 @@
 package app
 
 import (
-	"fmt"
-
 	tea "charm.land/bubbletea/v2"
 
 	configapp "github.com/nickheyer/icebath/v2/internal/config/app"
@@ -41,13 +39,6 @@ func (c *catalog) enter(group *toolsv1.Group, tool string) tea.Cmd {
 		Key:     Screen + ":" + title,
 		Context: cards.HubContext,
 		Primary: "hub.use",
-		// The group's state is one line over the rows, so no row moves
-		Intro: func() []string {
-			if now := c.group(title); now != nil {
-				return []string{c.stateLine(now)}
-			}
-			return nil
-		},
 		Columns: configapp.Columns,
 		Rows: func() [][]string {
 			now := c.lines(title)
@@ -111,26 +102,6 @@ func (c *catalog) enter(group *toolsv1.Group, tool string) tea.Cmd {
 	return cmd
 }
 
-// stateLine returns the number of a group's tools that are on, as a sentence.
-func (c *catalog) stateLine(group *toolsv1.Group) string {
-	var said string
-	switch total, on := group.GetTotal(), group.GetOn(); {
-	case total == 1 && on == 1:
-		said = "On, so the agent can use it."
-	case total == 1:
-		said = "Off, so the agent can't use it."
-	case total == 2 && on == 2:
-		said = "Both tools are on."
-	case on == total:
-		said = fmt.Sprintf("All %d tools are on.", total)
-	case on == 0:
-		said = "Off, so the agent can use none of these tools."
-	default:
-		said = fmt.Sprintf("%d of %d tools are on.", on, total)
-	}
-	return said
-}
-
 // Rows of a group's page as it stands now
 func (c *catalog) lines(title string) []line {
 	group := c.group(title)
@@ -192,22 +163,23 @@ func (c *catalog) lineDetail(l line) []string {
 	t := c.kit.Env.Theme
 	switch {
 	case l.tool != nil:
-		lines := []string{strs.Full(l.tool.GetAbout())}
+		var about, meta []string
+		if text := strs.Full(l.tool.GetAbout()); text != "" {
+			about = []string{text}
+		}
 		if lacks := l.tool.GetLacks(); lacks != "" && !l.tool.GetDisabled() {
-			lines = append(lines, render.Warm("It can't run now. "+lacks, t))
+			meta = append(meta, render.Warm("Unavailable: "+lacks, t))
 		}
 		if line := c.reached(l.tool); line != "" {
-			lines = append(lines, render.Dim(line, t))
+			meta = append(meta, render.Dim(line, t))
 		}
-		return lines
+		return render.Blocks(about, meta)
 	case l.setting != nil:
 		return c.options.Detail(l.setting)
-	case l.section != "":
-		return []string{strs.Full(c.options.Info(l.section).GetDescription())}
-	case l.advanced != "":
+	case l.section != "", l.advanced != "", l.area != "":
 		return nil
 	}
-	return []string{strs.Full(c.options.Info(l.area).GetDescription())}
+	return nil
 }
 
 // What enter does on a row of a group's page
@@ -245,7 +217,6 @@ func (c *catalog) sectionPage(key string) tea.Cmd {
 		Context: cards.HubContext,
 		Primary: "hub.use",
 		Pick:    true,
-		Intro:   func() []string { return []string{strs.Full(info.GetDescription())} },
 		Columns: configapp.Columns,
 		Rows: func() [][]string {
 			everyday, rare := c.options.Section(key)

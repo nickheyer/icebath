@@ -14,7 +14,6 @@ func Register(registry *provider.Registry) {
 func (specs) Specs() []provider.Spec {
 	return []provider.Spec{{
 		Name:               openrouterconfig.Name,
-		AutoFirst:          true,
 		Settings:           settings(),
 		ExtraBody:          extraBody,
 		Shape:              shape,
@@ -31,7 +30,7 @@ func (specs) Specs() []provider.Spec {
 		Mode:               provider.ModeChatCompletions,
 		Auth:               provider.AuthAPIKey,
 		KeyEnv:             []string{openrouterconfig.APIKeyEnv},
-		Aliases:            []string{"or", "openai"},
+		Aliases:            []string{"or", "open-router"},
 		Headers:            map[string]string{"HTTP-Referer": "https://github.com/nickheyer/icebath", "X-Title": "Icebath Agent"},
 		Aggregator:         true,
 		VisionToolMessages: true,

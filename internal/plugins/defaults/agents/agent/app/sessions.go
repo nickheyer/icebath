@@ -444,17 +444,15 @@ func (b *browser) detail(i int) []string {
 	t := b.desk.kit.Env.Theme
 	row := b.rows[i]
 	s := row.session
-	var lines []string
+	var top, meta []string
 	if preview := strs.Line(s.GetPreview()); preview != "" && !b.list.Shows(2) {
-		lines = append(lines, "Started with: "+preview)
+		top = append(top, "Started with: "+preview)
 	}
 	switch said := b.runBy(row); {
 	case said != "":
-		lines = append(lines, render.Warm(said+" You can view it or clone it.", t))
+		top = append(top, render.Warm(said+" Clone it to edit.", t))
 	case s.GetAutoArchived():
-		lines = append(lines, "It was archived because it was not used for a while.")
-	case i < len(b.states) && b.states[i] == "":
-		lines = append(lines, "Kept in your sessions.")
+		top = append(top, "Auto-archived after inactivity.")
 	}
 	var facts []string
 	if model := strings.TrimPrefix(s.GetProvider()+"/"+s.GetModel(), "/"); s.GetModel() != "" {
@@ -491,7 +489,7 @@ func (b *browser) detail(i int) []string {
 		facts = append(facts, "Git branch: "+s.GetGitBranch())
 	}
 	if len(facts) > 0 {
-		lines = append(lines, render.Dim(strings.Join(facts, " · "), t))
+		meta = append(meta, render.Dim(strings.Join(facts, " · "), t))
 	}
 	var size []string
 	if !b.list.Shows(3) {
@@ -510,9 +508,10 @@ func (b *browser) detail(i int) []string {
 		size = append(size, "Approvals skipped")
 	}
 	if len(size) > 0 {
-		lines = append(lines, render.Dim(strings.Join(size, " · "), t))
+		meta = append(meta, render.Dim(strings.Join(size, " · "), t))
 	}
-	return append(lines, render.Dim("Id: "+s.GetId()+", which /resume takes", t))
+	meta = append(meta, render.Dim("ID: "+s.GetId(), t))
+	return render.Blocks(top, meta)
 }
 
 func (b *browser) leave(cmd tea.Cmd) tea.Cmd {
@@ -733,7 +732,7 @@ func (b *browser) use(session *sessionsv1.Session) tea.Cmd {
 
 // Opens the session in a new window beside the windows of the space, or goes to the window that shows it
 func (b *browser) beside(session *sessionsv1.Session) tea.Cmd {
-	return b.leave(b.desk.show(session))
+	return b.leave(b.desk.openBeside(session))
 }
 
 // Opens the session in a new space of its own, or goes to the window that shows it
@@ -757,6 +756,9 @@ func (b *browser) clone(row listing) tea.Cmd {
 		return b.desk.sessions.Branch(kit.Env.Ctx, &sessionsv1.BranchRequest{Id: session.GetId(), Profile: session.GetProfile(), Source: "tui"})
 	}, func(response *sessionsv1.BranchResponse) tea.Cmd {
 		b.hub.Quiet()
+		if cloned := response.GetSession(); cloned != nil && cloned.GetId() != "" {
+			b.desk.owned[cloned.GetId()] = true
+		}
 		return b.use(response.GetSession())
 	})
 }
@@ -833,6 +835,10 @@ func (b *browser) archive(row listing) tea.Cmd {
 		}
 		if !archived {
 			done = b.name(row) + " is back from the archive."
+		} else {
+			delete(b.desk.kept, row.session.GetId())
+			delete(b.desk.owned, row.session.GetId())
+			b.desk.restatus()
 		}
 		return tea.Batch(b.hub.Done(done), b.load())
 	})
@@ -854,7 +860,12 @@ func (b *browser) remove(row listing) tea.Cmd {
 			b.hub.Busy("Closing " + name + "...")
 			return tui.Call(b.hub, func() (*agentv1.ShutResponse, error) {
 				return b.desk.agents.Shut(kit.Env.Ctx, &agentv1.ShutRequest{SessionId: id, Profile: on})
-			}, func(*agentv1.ShutResponse) tea.Cmd { return tea.Batch(b.hub.Done(name+" is now closed."), b.load()) })
+			}, func(*agentv1.ShutResponse) tea.Cmd {
+				delete(b.desk.kept, id)
+				delete(b.desk.owned, id)
+				b.desk.restatus()
+				return tea.Batch(b.hub.Done(name+" is now closed."), b.load())
+			})
 		})
 		return nil
 	}
@@ -862,7 +873,12 @@ func (b *browser) remove(row listing) tea.Cmd {
 		b.hub.Busy("Deleting " + name + "...")
 		return tui.Call(b.hub, func() (*sessionsv1.DeleteResponse, error) {
 			return b.desk.sessions.Delete(kit.Env.Ctx, &sessionsv1.DeleteRequest{Id: id, Profile: on})
-		}, func(*sessionsv1.DeleteResponse) tea.Cmd { return tea.Batch(b.hub.Done("Deleted "+name+"."), b.load()) })
+		}, func(*sessionsv1.DeleteResponse) tea.Cmd {
+			delete(b.desk.kept, id)
+			delete(b.desk.owned, id)
+			b.desk.restatus()
+			return tea.Batch(b.hub.Done("Deleted "+name+"."), b.load())
+		})
 	})
 	return nil
 }

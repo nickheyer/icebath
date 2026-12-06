@@ -237,7 +237,7 @@ func createSchema() map[string]any {
 				"(20)."),
 			"model": tools.Property("string", "Pin the dispatched worker to this model instead of the assignee profile's configured "+
 				"model. Use the target provider's exact model name. Omit to use the profile default."),
-			"provider": tools.Property("string", "Provider the 'model' belongs to (e.g. 'openrouter', 'anthropic', 'openai-codex'). Set "+
+			"provider": tools.Property("string", "Provider the 'model' belongs to (e.g. 'openrouter', 'anthropic', 'openai'). Set "+
 				"this whenever the model is not from the assignee profile's configured provider. A model name alone is resolved against "+
 				"the profile's provider and will fail if it belongs to a different one. Requires 'model'."),
 			"blocked":          tools.Property("boolean", "Start the task blocked, for work that waits on a person first."),

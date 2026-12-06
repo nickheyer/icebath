@@ -271,12 +271,6 @@ func (s *servers) explain(r row) []string {
 	switch {
 	case r.server != nil:
 		return s.detail(r.server)
-	case r.add:
-		return []string{"A catalog server, or your own server."}
-	case r.values:
-		return []string{"API keys and other values that your server settings read as ${NAME}."}
-	case r.act != nil:
-		return []string{r.act.about}
 	case r.setting != nil:
 		return s.options.Detail(r.setting)
 	}

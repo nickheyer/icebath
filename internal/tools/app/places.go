@@ -76,27 +76,22 @@ func changed(place *toolsv1.Place) bool {
 	return place.GetBase() != place.GetBundle() || len(place.GetOn()) > 0 || len(place.GetOff()) > 0
 }
 
-// placeDetail returns the lines under the list about a place: what it is, whether it accepts other toolsets, and its problems. Its facts
-// follow.
+// placeDetail returns the concise detail and problems for a place.
 func (c *catalog) placeDetail(place *toolsv1.Place) []string {
 	t := c.kit.Env.Theme
-	lines := []string{strs.Full(place.GetAbout())}
-	if !place.GetOpen() {
-		lines = append(lines, "No other toolsets are added, including plugin and server toolsets.")
+	var about, problems []string
+	if text := strs.Full(place.GetAbout()); text != "" {
+		about = []string{text}
 	}
 	for _, problem := range place.GetProblems() {
-		lines = append(lines, render.Warm(problem, t))
+		problems = append(problems, render.Warm(problem, t))
 	}
-	return lines
+	return render.Blocks(about, problems)
 }
 
 // placeFacts returns a place's labeled values: its starting toolset, and the toolsets turned on and off there.
 func placeFacts(place *toolsv1.Place) []render.Fact {
-	base := place.GetBase()
-	if base != place.GetBundle() {
-		base += ", instead of its own " + place.GetBundle()
-	}
-	return []render.Fact{{Label: "Starts from", Value: base}, {Label: "Turned on", Value: strings.Join(place.GetOn(), ", ")},
+	return []render.Fact{{Label: "Starts from", Value: place.GetBase()}, {Label: "Turned on", Value: strings.Join(place.GetOn(), ", ")},
 		{Label: "Turned off", Value: strings.Join(place.GetOff(), ", ")}}
 }
 
@@ -113,23 +108,17 @@ func (c *catalog) setCells(set *toolsv1.Set) []string {
 	return []string{set.GetName(), "", said}
 }
 
-// setDetail returns the lines under the list about a toolset: its purpose, where it is on, and its problems. Its members are a fact.
+// setDetail returns concise toolset details and problems.
 func (c *catalog) setDetail(set *toolsv1.Set) []string {
 	t := c.kit.Env.Theme
-	var lines []string
-	if about := set.GetAbout(); about != "" {
-		lines = append(lines, strs.Full(about))
-	}
-	switch {
-	case set.GetOff():
-		lines = append(lines, "Off on every place until you turn it on there.")
-	case set.GetLoose():
-		lines = append(lines, "A plugin or server toolset. Places that accept those get it automatically.")
+	var about, problems []string
+	if text := strs.Full(set.GetAbout()); text != "" {
+		about = []string{text}
 	}
 	for _, problem := range set.GetProblems() {
-		lines = append(lines, render.Warm(problem, t))
+		problems = append(problems, render.Warm(problem, t))
 	}
-	return lines
+	return render.Blocks(about, problems)
 }
 
 // Opens the settings that hold the user's own toolsets, where one is made, changed or removed
@@ -157,13 +146,6 @@ func (c *catalog) placePage(name string) tea.Cmd {
 		Context: cards.HubContext,
 		Primary: "hub.use",
 		Pick:    true,
-		// The place's description sits over the rows, so no row moves when the tools are read
-		Intro: func() []string {
-			if place := c.spot(name); place != nil {
-				return []string{strs.Full(place.GetAbout())}
-			}
-			return nil
-		},
 		Columns: configapp.Columns,
 		Rows: func() [][]string {
 			now := c.spotLines(name)
@@ -181,13 +163,10 @@ func (c *catalog) placePage(name string) tea.Cmd {
 			return "Tools"
 		},
 		Detail: func(i int) []string {
-			if i < 0 || i >= len(lines) {
+			if i < 0 || i >= len(lines) || lines[i].set == nil {
 				return nil
 			}
-			if l := lines[i]; l.set != nil {
-				return c.setDetail(l.set)
-			}
-			return []string{lines[i].tool.GetFrom() + "."}
+			return c.setDetail(lines[i].set)
 		},
 		Empty: func() string { return "There is no place " + name + "." },
 		Hints: func(_ *cards.List, i int) []wm.Hint {

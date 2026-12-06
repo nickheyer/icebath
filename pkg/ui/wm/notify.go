@@ -18,6 +18,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/render"
 	"github.com/nickheyer/icebath/v2/pkg/ui/space"
 	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
+	"github.com/nickheyer/icebath/v2/pkg/ui/wheel"
 )
 
 // noteState is how far the user has seen a notification.
@@ -255,6 +256,7 @@ type trayState struct {
 	empty   []strip[trayEmptyKey]
 	buttons strip[trayButtonsKey]
 	rail    railCells
+	turns   *wheel.Wheel
 }
 
 // trayFit is the tray's place this frame, in screen cells: its frame and content box, its mark lead, its text width, its item width with
@@ -811,13 +813,7 @@ func (m *Model) trayMouse(msg tea.MouseMsg, x, y int) (tea.Cmd, bool) {
 		if !on {
 			return nil, false
 		}
-		step := 0
-		switch msg.Button {
-		case tea.MouseWheelUp:
-			step = -1
-		case tea.MouseWheelDown:
-			step = 1
-		}
+		step := wheelStep(&tr.turns, msg, m.now())
 		cmd := m.scrollTray(f, step)
 		if m.hoverTray(x, y) {
 			m.unmoved = false

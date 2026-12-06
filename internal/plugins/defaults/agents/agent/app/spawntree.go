@@ -949,10 +949,6 @@ func (c *chat) savedTrees(every bool) tea.Cmd {
 	kit := c.kit
 	t := kit.Env.Theme
 	id, on := c.id, c.on()
-	intro := "Saved for this session, newest first."
-	if every {
-		intro = "Saved for every session in this profile, newest first."
-	}
 	// The trees as read, with how many subagents each ran and its file as the detail names it. Whether they were read, or why not
 	var trees []*agentv1.SpawnTree
 	var counts, files []string
@@ -970,7 +966,6 @@ func (c *chat) savedTrees(every bool) tea.Cmd {
 		Context: cards.HubContext,
 		Primary: "hub.use",
 		Pick:    true,
-		Intro:   func() []string { return []string{intro} },
 		Columns: []render.Column{{}, {Right: true}, {Flex: 1}},
 		Rows: func() [][]string {
 			t := kit.Env.Theme

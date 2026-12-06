@@ -176,10 +176,19 @@ func (r *registry) take(listed []*agentv1.LiveSession) tea.Cmd {
 		r.order = append(r.order, s.GetSessionId())
 	}
 	r.version++
-	// Each session that belongs to this terminal now is remembered as this terminal's (ours)
+	// Each session that belongs to this terminal now is remembered as this terminal's (ours), including descendant subagents/forks/spawns.
+	for grew := true; grew; {
+		grew = false
+		for id, s := range r.live {
+			if !r.desk.owned[id] && (r.desk.ours(s) || r.desk.spawnedHere(s)) {
+				r.desk.owned[id] = true
+				grew = true
+			}
+		}
+	}
 	for id, s := range r.live {
-		if r.desk.ours(s) {
-			r.desk.owned[id] = true
+		if r.desk.owned[id] && s.GetRelation() != relationSubagent {
+			r.desk.kept[id] = s
 		}
 	}
 	cmds := []tea.Cmd{r.desk.heard(before), r.preview(before)}
@@ -359,36 +368,93 @@ func (r *registry) subagentsOf(c *chat) []*agentv1.LiveSession {
 	return out
 }
 
-// ours reports whether the session belongs to this terminal: a window here shows it, regardless of who may write it, or this terminal may
-// write it while a terminal holds it, this terminal's own server runs it, or it belonged to this terminal before (desk.owned). A window
-// here keeps its session in this terminal while the window is open, and a session this terminal may still write stays this terminal's
-// after a server restart clears its holder, so a new holder or a new writer never takes the session's entry off the bar.
+// ours reports whether the session belongs to this terminal (writable here, or spawned under one of this terminal's sessions).
+// Read-only foreign sessions viewed here are never claimed as ours.
 func (d *desk) ours(s *agentv1.LiveSession) bool {
-	switch {
-	case d.showing(s.GetSessionId()) != nil || d.showing(s.GetConversationId()) != nil:
-		return true
-	case !s.GetMine():
+	if s == nil {
 		return false
 	}
-	return s.GetHolder() != "" || d.kit.OwnServer() || d.owned[s.GetSessionId()]
+	id := s.GetSessionId()
+	if c := d.showing(id); c != nil && !c.readOnly() {
+		return true
+	}
+	if conv := s.GetConversationId(); conv != "" {
+		if c := d.showing(conv); c != nil && !c.readOnly() {
+			return true
+		}
+	}
+	if !s.GetMine() && !d.owned[id] {
+		return false
+	}
+	return s.GetHolder() != "" || d.kit.OwnServer() || d.owned[id]
 }
 
-// mine returns this terminal's sessions: the listed sessions that belong to this terminal (ours), in the server's order, then every
-// session that a window here shows and the list leaves out, built from the window's own state (chat.live). So a window's session keeps its
-// bar entry and its row in this terminal's session list while the server's list is read again, after a read failed or the stream ended,
-// and after the server released the session's run while the window shows it (I1).
+// spawnedHere reports whether s is a child/subagent/fork/spawned session descended from a session owned by this terminal.
+func (d *desk) spawnedHere(s *agentv1.LiveSession) bool {
+	if s == nil {
+		return false
+	}
+	pid := s.GetParentId()
+	for range len(d.registry.live) + len(d.kept) + 1 {
+		if pid == "" {
+			return false
+		}
+		if d.owned[pid] || d.kept[pid] != nil {
+			return true
+		}
+		if c := d.showing(pid); c != nil && !c.readOnly() {
+			return true
+		}
+		parent := d.registry.live[pid]
+		if parent == nil {
+			return false
+		}
+		if d.ours(parent) {
+			return true
+		}
+		pid = parent.GetParentId()
+	}
+	return false
+}
+
+// mine returns this terminal's ongoing sessions: listed sessions belonging to this terminal, writable open chat windows, and
+// non-subagent sessions switched away from in shared windows so every session of this terminal stays reachable on the hotbar.
 func (d *desk) mine() []*agentv1.LiveSession {
 	var out []*agentv1.LiveSession
+	seen := map[string]bool{}
+	add := func(s *agentv1.LiveSession) {
+		if s == nil || seen[s.GetSessionId()] {
+			return
+		}
+		seen[s.GetSessionId()] = true
+		if conv := s.GetConversationId(); conv != "" {
+			seen[conv] = true
+		}
+		out = append(out, s)
+	}
 	for _, id := range d.registry.order {
-		if s := d.registry.live[id]; d.ours(s) {
-			out = append(out, s)
+		if s := d.registry.live[id]; d.ours(s) || d.spawnedHere(s) {
+			add(s)
 		}
 	}
 	for _, c := range d.chats {
-		if c.id == "" || d.registry.of(c.id) != nil || d.registry.conversation(c.conversation) != nil {
+		if c.id == "" || c.readOnly() || seen[c.id] || (c.conversation != "" && seen[c.conversation]) {
 			continue
 		}
-		out = append(out, c.live())
+		add(c.live())
+	}
+	var keptIDs []string
+	for id := range d.kept {
+		if !seen[id] {
+			keptIDs = append(keptIDs, id)
+		}
+	}
+	slices.Sort(keptIDs)
+	for _, id := range keptIDs {
+		k := d.kept[id]
+		if k != nil && !seen[k.GetConversationId()] {
+			add(k)
+		}
 	}
 	return out
 }
@@ -509,7 +575,8 @@ func (d *desk) entries(status *wm.Status) {
 	for i, s := range roots {
 		e := wm.Entry{Key: s.GetSessionId(), Title: d.nameOf(s), Signal: d.signalOf(s), Front: d.fronts(s), Family: i}
 		for _, child := range under[s.GetSessionId()] {
-			e.Children = append(e.Children, wm.Child{Key: child.GetSessionId(), Signal: d.signalOf(child)})
+			e.Children = append(e.Children, wm.Child{Key: child.GetSessionId(), Title: d.nameOf(child),
+				Relation: child.GetRelation(), Signal: d.signalOf(child), Front: d.fronts(child)})
 		}
 		status.Sessions = append(status.Sessions, e)
 	}
@@ -699,13 +766,21 @@ func ongoingWords(s wm.Signal) string {
 	return ""
 }
 
-// openEntry focuses the window that shows a bar entry's session, or opens the session in a new window.
+// openEntry focuses the window that shows a bar entry's session, or opens the session in the shared window.
 func (d *desk) openEntry(key string) tea.Cmd {
 	if d.fresh[key] {
 		delete(d.fresh, key)
 		d.restatus()
 	}
-	return d.openSession(d.registry.of(key).GetProfile(), key)
+	prof := d.registry.of(key).GetProfile()
+	if prof == "" {
+		if c := d.showing(key); c != nil {
+			prof = c.on()
+		} else if k := d.kept[key]; k != nil {
+			prof = k.GetProfile()
+		}
+	}
+	return d.openSession(prof, key)
 }
 
 // hear asks the server for its notices to the user, such as a session database it moved to a backup, on the terminal's profile and on

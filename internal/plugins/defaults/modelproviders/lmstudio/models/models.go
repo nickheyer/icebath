@@ -3,13 +3,16 @@ package models
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"maps"
+	"net/http"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/rs/zerolog/log"
 
+	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/models"
 	lmstudioconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/lmstudio/config"
 	"github.com/nickheyer/icebath/v2/internal/provider"
@@ -35,6 +38,50 @@ func Register(registry *models.Registry) {
 	registry.Register(listing{})
 }
 
+// Root strips trailing /api/v1, /api, or /v1 from an LM Studio server URL.
+func Root(base string) string {
+	root := strings.TrimRight(strings.TrimSpace(base), "/")
+	for _, suffix := range []string{"/api/v1", "/api", "/v1"} {
+		if strings.HasSuffix(root, suffix) {
+			return strings.TrimRight(strings.TrimSuffix(root, suffix), "/")
+		}
+	}
+	return root
+}
+
+// ProbeServer detects whether an unclaimed local endpoint speaks LM Studio's API.
+func (listing) ProbeServer(ctx context.Context, cfg *config.Config, base, key string) (string, bool, bool) {
+	status, _, _, err := models.ProbeGet(ctx, cfg, Root(base)+"/api/v1/models", models.Bearer(key), 2*time.Second, false)
+	if err != nil {
+		return "", false, models.ConnectTimeout(err)
+	}
+	if status == http.StatusOK {
+		return "lm-studio", true, false
+	}
+	return "", false, false
+}
+
+// ListEndpoint lists models from an LM Studio endpoint using its native /api/v1/models response.
+func (listing) ListEndpoint(ctx context.Context, cfg *config.Config, normalized string, headers map[string]string, serverKind string) ([]provider.Facts, bool, error) {
+	if serverKind != "lm-studio" {
+		return nil, false, nil
+	}
+	target := models.IPv4(Root(normalized)) + "/api/v1/models"
+	status, body, ok, err := models.ProbeGet(ctx, cfg, target, headers, 10*time.Second, true)
+	if err != nil {
+		return nil, true, err
+	}
+	if !ok {
+		return nil, true, &models.StatusError{Status: status, URL: target}
+	}
+	var payload map[string]any
+	if err := json.Unmarshal(body, &payload); err != nil {
+		return nil, true, err
+	}
+	items, _ := payload["models"].([]any)
+	return models.Rows(items, Read), true, nil
+}
+
 // List returns every model LM Studio has, with every fact its listing states: the loaded instance's window, the model's largest
 // window, its abilities and its reasoning options.
 func (listing) List(ctx context.Context, env *models.Env) ([]provider.Facts, bool) {
@@ -42,7 +89,7 @@ func (listing) List(ctx context.Context, env *models.Env) ([]provider.Facts, boo
 	if route.Spec != lmstudioconfig.Name {
 		return nil, false
 	}
-	root := models.LMStudioRoot(route.BaseURL)
+	root := Root(route.BaseURL)
 	if root == "" {
 		return nil, false
 	}

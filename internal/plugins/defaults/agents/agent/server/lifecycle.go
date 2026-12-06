@@ -532,16 +532,21 @@ func (a *Agent) gate(ctx context.Context, profile, id string) (*run, error) {
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	// A request that names no window matches the server's own hold only through this process's own connection
 	switch {
-	case made || r.holder == window && (window != "" || own):
-	case r.holder == "" && own:
+	case made && (window != "" || own):
+		if r.holder == "" && window != "" && leftBehind(r.surface) && !r.delegated {
+			r.holder = window
+		}
+	case made:
+		return nil, connect.NewError(connect.CodeFailedPrecondition, "This session belongs to another terminal. Clone it to continue here.")
+	case r.holder == window && (window != "" || own):
+	case r.holder == "" && r.life.gone == window && window != "":
+	case r.holder == "" && r.life.gone == "" && own && leftBehind(r.surface):
 		return r, nil
-	case r.holder == "" && leftBehind(r.surface):
 	case r.holder == "":
 		return nil, connect.NewError(connect.CodeFailedPrecondition, "The server runs this session for "+r.surface+". Clone it to continue here.")
-	case a.windowLive(r.holder):
-		return nil, connect.NewError(connect.CodeFailedPrecondition, "This session is open in another window. Clone it to continue here.")
+	default:
+		return nil, connect.NewError(connect.CodeFailedPrecondition, "This session is open in another terminal. Clone it to continue here.")
 	}
 	if r.holder != window {
 		r.holder, r.life.gone = window, ""
@@ -601,13 +606,16 @@ func (a *Agent) writable(ctx context.Context, id string) error {
 
 // Whether the window of the request may write the session the run is of, as gate would let it; r.mu held
 func (a *Agent) mayWrite(r *run, window string, own bool) bool {
-	switch {
-	case r.holder == window && (window != "" || own):
-		return true
-	case r.holder == "":
-		return own || leftBehind(r.surface)
+	if r.holder != "" {
+		return r.holder == window && (window != "" || own)
 	}
-	return !a.windowLive(r.holder)
+	if r.life.gone != "" {
+		return r.life.gone == window && window != ""
+	}
+	if r.child != nil {
+		return own
+	}
+	return own && leftBehind(r.surface)
 }
 
 // windowGone passes the runs that the window held to the next window that writes them, once the window stopped reaching the server for

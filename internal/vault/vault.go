@@ -163,6 +163,7 @@ type Vault struct {
 func New(cfg *config.Config) *Vault {
 	vaultconfig.Register(cfg)
 	v := &Vault{config: cfg, tokens: newTokens()}
+	v.Registry.host = v
 	v.guard(cfg)
 	return v
 }

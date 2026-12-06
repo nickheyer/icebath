@@ -220,14 +220,11 @@ func (s *extensions) packReview(f *tui.Flow, r *extensionsv1.PackReview, reload 
 		cells[i] = s.entryCells(e, nil)
 	}
 	view := cards.NewList(s.kit.Env, cards.ListSpec{
-		Title:   strings.TrimSpace(r.GetName() + " " + r.GetVersion()),
+		Title:   r.GetName(),
 		Glyph:   t.Glyphs.Ext,
 		Key:     Screen + ".pack:" + r.GetName(),
 		Context: cards.HubContext,
 		Primary: "hub.use",
-		Intro: func() []string {
-			return []string{"Nothing is installed until you approve it."}
-		},
 		Columns: configapp.Columns,
 		Rows:    func() [][]string { return cells },
 		Detail: func(i int) []string {

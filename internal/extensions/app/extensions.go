@@ -255,7 +255,7 @@ func (s *extensions) cells(r row) []string {
 	t := s.kit.Env.Theme
 	switch {
 	case r.extension != nil:
-		return []string{r.extension.GetTitle(), render.Dim(r.extension.GetVersion(), t), painted(r.extension, s.safe, t)}
+		return []string{r.extension.GetTitle(), "", painted(r.extension, s.safe, t)}
 	case r.install:
 		return []string{"Install", render.Dim(t.Glyphs.Forward, t), ""}
 	case r.act != nil:
@@ -286,36 +286,31 @@ func (s *extensions) explain(r row) []string {
 	switch {
 	case r.extension != nil:
 		return s.detail(r.extension)
-	case r.install:
-		return []string{"From the catalog, GitHub, a git URL or a local folder. You review its permissions first."}
-	case r.act != nil:
-		return []string{r.act.about}
 	case r.setting != nil:
 		return s.options.Detail(r.setting)
 	}
 	return nil
 }
 
-// detail returns the lines of an extension's detail: what went wrong, what it is, what it still needs and its ready update. Its facts give
-// what it adds and its source.
+// detail returns concisely formatted extension status blocks.
 func (s *extensions) detail(e *extensionsv1.Extension) []string {
 	t := s.kit.Env.Theme
-	var out []string
+	var about, notes []string
+	if d := e.GetDescription(); d != "" {
+		about = []string{strs.Full(d)}
+	}
 	for _, problem := range []string{e.GetProblem(), e.GetFailed()} {
 		if problem != "" {
-			out = append(out, render.Bad(strs.Full(problem), t))
+			notes = append(notes, render.Bad(strs.Full(problem), t))
 		}
 	}
-	if d := e.GetDescription(); d != "" {
-		out = append(out, strs.Full(d))
-	}
 	if missing := e.GetMissing(); len(missing) > 0 {
-		out = append(out, render.Warm("Needs "+strs.And(missing)+" set.", t))
+		notes = append(notes, render.Warm("Needs "+strs.And(missing)+".", t))
 	}
 	if update := e.GetUpdate(); update != nil {
-		out = append(out, render.Warm(newer(update), t))
+		notes = append(notes, render.Warm("Update available.", t))
 	}
-	return out
+	return render.Blocks(about, notes)
 }
 
 // newer returns an update that a check found, as a sentence.

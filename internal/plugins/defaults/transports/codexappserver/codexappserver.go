@@ -3,12 +3,10 @@ package codexappserver
 import (
 	"github.com/nickheyer/icebath/v2/internal/plugins"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/transports/codexappserver/app"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/transports/codexappserver/backup"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/transports/codexappserver/config"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/transports/codexappserver/doctor"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/transports/codexappserver/monitoring"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/transports/codexappserver/packages"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/transports/codexappserver/programs"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/transports/codexappserver/security"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/transports/codexappserver/server"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/transports/codexappserver/slash"
@@ -27,11 +25,11 @@ func Register(registries *plugins.Registries) {
 	slash.Register(registries.Slash, codex, registries.Provider)
 	views.Register(registries.Views)
 	app.Register(registries.App)
-	programs.Register(registries.Programs)
+	registerPrograms(registries.Programs)
 	doctor.Register(registries.Doctor, codex, registries.Provider, registries.Credentials)
 	status.Register(registries.Status, codex)
 	security.Register(registries.Security, codex)
 	uninstall.Register(registries.Uninstall, codex)
 	monitoring.Register(registries.Monitoring, codex)
-	backup.Register(registries.Backup)
+	registerBackup(registries.Backup)
 }

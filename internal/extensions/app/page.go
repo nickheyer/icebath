@@ -173,7 +173,7 @@ func (s *extensions) heading(name string) []string {
 		return []string{name}
 	}
 	t := s.kit.Env.Theme
-	return []string{strings.TrimSpace(e.GetTitle()+" "+e.GetVersion()) + render.Dim(" "+t.Glyphs.Sep+" ", t) + painted(e, s.safe, t)}
+	return []string{e.GetTitle() + render.Dim(" "+t.Glyphs.Sep+" ", t) + painted(e, s.safe, t)}
 }
 
 // What an extension's code runs as by its runtime, and the lines saying so, empty for one of files only
@@ -628,14 +628,11 @@ func (s *extensions) review(f *tui.Flow, r *extensionsv1.Review) tea.Cmd {
 		cells[i] = s.entryCells(e, nil)
 	}
 	view := cards.NewList(s.kit.Env, cards.ListSpec{
-		Title:   strings.TrimSpace(r.GetTitle() + " " + r.GetVersion()),
+		Title:   r.GetTitle(),
 		Glyph:   t.Glyphs.Ext,
 		Key:     Screen + ".review:" + r.GetName(),
 		Context: cards.HubContext,
 		Primary: "hub.use",
-		Intro: func() []string {
-			return []string{"What " + r.GetTitle() + " is and may do. Nothing is installed until you say so."}
-		},
 		Columns: configapp.Columns,
 		Rows:    func() [][]string { return cells },
 		Detail: func(i int) []string {

@@ -7,7 +7,6 @@ import (
 	"encoding/hex"
 	"maps"
 	"math/big"
-	"net/url"
 	"slices"
 	"strconv"
 	"strings"
@@ -27,8 +26,7 @@ var (
 )
 
 // Endpoint reads the models listing at the route's address as an OpenAI-style server answers it, at the base and its v1 twin, and maps
-// every row to facts. On a server on this machine, LM Studio's own listing and the windows llama.cpp allocated are read as well. It is
-// the listing of a route whose kind no plugin lists for, and a plugin for a kind that serves such a listing can return it from its List.
+// every row to facts. Registered EndpointLister and EndpointEnricher plugins can handle or augment server-specific formats.
 // Every address it logs is shown as the settings write it.
 func (m *Models) Endpoint(ctx context.Context, cfg *config.Config, route provider.Route) ([]provider.Facts, bool) {
 	normalized := strings.TrimRight(strings.TrimSpace(route.BaseURL), "/")
@@ -47,11 +45,18 @@ func (m *Models) Endpoint(ctx context.Context, cfg *config.Config, route provide
 	if local {
 		server = m.ServerType(ctx, cfg, normalized, route.APIKey)
 	}
-	if server == "lm-studio" {
-		if rows, err := lmstudioRows(ctx, cfg, normalized, headers); err == nil {
-			return rows, true
-		} else if connectTimeout(err) {
-			s.blackhole(normalized)
+	if server != "" {
+		for _, lister := range m.Registry.endpointListers() {
+			rows, handled, err := lister.ListEndpoint(ctx, cfg, normalized, headers, server)
+			if !handled {
+				continue
+			}
+			if err == nil {
+				return rows, true
+			}
+			if connectTimeout(err) {
+				s.blackhole(normalized)
+			}
 		}
 	}
 	// The base and its v1 twin, each beside the same made of the address as the settings write it, which is what is logged
@@ -91,15 +96,8 @@ func (m *Models) Endpoint(ctx context.Context, cfg *config.Config, route provide
 			continue
 		}
 		rows := Rows(items, nil)
-		served := server == "llamacpp"
-		for _, item := range items {
-			if listed, ok := item.(map[string]any); ok && text(listed["owned_by"]) == "llamacpp" {
-				served = true
-				break
-			}
-		}
-		if served {
-			llamacppWindows(ctx, cfg, rows, root, headers)
+		for _, enricher := range m.Registry.endpointEnrichers() {
+			enricher.EnrichEndpoint(ctx, cfg, rows, root, headers, items, server)
 		}
 		return rows, true
 	}
@@ -142,130 +140,22 @@ func fingerprint(key string) string {
 	return hex.EncodeToString(sum[:8])
 }
 
-// lmstudioRows reads LM Studio's own listing through the profile's network settings and maps each model to facts: the window its loaded
-// instance runs with, and the most it accepts on load as the largest window.
-func lmstudioRows(ctx context.Context, cfg *config.Config, normalized string, headers map[string]string) ([]provider.Facts, error) {
-	target := ipv4(LMStudioRoot(normalized)) + "/api/v1/models"
-	reply, err := send(ctx, cfg.Getenv, "GET", target, headers, nil, 10*time.Second, true)
-	if err != nil {
-		return nil, err
-	}
-	if !reply.ok() {
-		return nil, &StatusError{Status: reply.status, URL: target}
-	}
-	items, _ := reply.object()["models"].([]any)
-	rows := make([]provider.Facts, 0, len(items))
-	for _, raw := range items {
-		item, ok := raw.(map[string]any)
-		if !ok {
-			continue
-		}
-		facts, ok := Listed(item)
-		if !ok {
-			continue
-		}
-		facts.ID = cmp.Or(strings.TrimSpace(text(item["key"])), facts.ID)
-		most := positive(item["max_context_length"])
-		facts.Window, facts.Largest = cmp.Or(loadedWindow(item), most, facts.Window), 0
-		if most > facts.Window {
-			facts.Largest = most
-		}
-		rows = append(rows, facts)
-	}
-	return rows, nil
-}
-
-// loadedWindow returns the window of the first loaded instance of an LM Studio model. It is 0 when none is loaded.
-func loadedWindow(model map[string]any) int {
-	instances, _ := model["loaded_instances"].([]any)
-	for _, item := range instances {
-		instance, _ := item.(map[string]any)
-		settings, _ := instance["config"].(map[string]any)
-		if n := positive(settings["context_length"]); n > 0 {
-			return n
-		}
-	}
-	return positive(model["loaded_context_length"])
-}
-
-// llamacppWindows sets the windows llama.cpp allocated for the models it has loaded over what its listing states, and whether it sees
-// images, asked through the profile's network settings. The window the weights were trained for becomes the largest window.
-func llamacppWindows(ctx context.Context, cfg *config.Config, rows []provider.Facts, root string, headers map[string]string) {
-	base := strings.ReplaceAll(strings.TrimRight(root, "/"), "/v1", "")
-	props := func(query url.Values) (*answer, error) {
-		suffix := ""
-		if len(query) > 0 {
-			suffix = "?" + query.Encode()
-		}
-		reply, err := send(ctx, cfg.Getenv, "GET", base+"/v1/props"+suffix, headers, nil, 10*time.Second, true)
-		if err == nil && !reply.ok() {
-			return send(ctx, cfg.Getenv, "GET", base+"/props"+suffix, headers, nil, 10*time.Second, true)
-		}
-		return reply, err
-	}
-	apply := func(i int, reply *answer) {
-		object := reply.object()
-		settings, _ := object["default_generation_settings"].(map[string]any)
-		if n := positive(settings["n_ctx"]); n > 0 {
-			if rows[i].Window > n {
-				rows[i].Largest = rows[i].Window
-			}
-			rows[i].Window = n
-		}
-		if modalities, ok := object["modalities"].(map[string]any); ok {
-			if on, _ := modalities["vision"].(bool); on {
-				seesImages(&rows[i])
-			}
-		}
-	}
-	reply, err := props(nil)
-	if err != nil {
-		return
-	}
-	if reply.ok() {
-		served := text(reply.object()["model_alias"])
-		for i := range rows {
-			if rows[i].ID == served || len(rows) == 1 {
-				apply(i, reply)
-			}
-		}
-		return
-	}
-	listed, err := send(ctx, cfg.Getenv, "GET", base+"/models", headers, nil, 10*time.Second, true)
-	if err != nil || !listed.ok() {
-		return
-	}
-	data, _ := listed.object()["data"].([]any)
-	for _, item := range data[:min(len(data), 16)] {
-		child, _ := item.(map[string]any)
-		id := text(child["id"])
-		status, _ := child["status"].(map[string]any)
-		i := slices.IndexFunc(rows, func(row provider.Facts) bool { return row.ID == id })
-		if value := text(status["value"]); id == "" || i < 0 || value != "loaded" && value != "ready" {
-			continue
-		}
-		if reply, err := props(url.Values{"model": {id}, "autoload": {"false"}}); err == nil && reply.ok() {
-			apply(i, reply)
-			continue
-		}
-		args := texts(status["args"])
-		for j := 0; j+1 < len(args); j++ {
-			if n, ok := plausible(args[j+1]); ok && (args[j] == "--ctx-size" || args[j] == "-c") {
-				if rows[i].Window > n {
-					rows[i].Largest = rows[i].Window
-				}
-				rows[i].Window = n
-			}
-		}
-	}
-}
-
 // positive returns the positive whole number of a decoded JSON number. It is 0 for anything else.
 func positive(v any) int {
 	if n, ok := v.(float64); ok && n > 0 {
 		return int(n)
 	}
 	return 0
+}
+
+// Positive returns the positive whole number of a decoded JSON number. It is 0 for anything else.
+func Positive(v any) int {
+	return positive(v)
+}
+
+// Plausible returns a whole number in the bounds a window can have, from a number or its text.
+func Plausible(v any) (int, bool) {
+	return plausible(v)
 }
 
 // plausible returns a whole number in the bounds a window can have, from a number or its text.

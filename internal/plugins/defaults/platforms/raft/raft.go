@@ -4,7 +4,6 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/plugins"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/raft/config"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/raft/gateway"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/raft/hooks"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/raft/terminal"
 )
 
@@ -13,6 +12,6 @@ import (
 func Register(registries *plugins.Registries) {
 	config.Register(registries.Config)
 	activity := gateway.Register(registries.Gateway, registries.Terminal.Host())
-	hooks.Register(registries.Hooks, activity)
+	registerHooks(registries.Hooks, activity)
 	terminal.Register(registries.Terminal)
 }

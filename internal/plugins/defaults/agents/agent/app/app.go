@@ -24,6 +24,7 @@ import (
 	speechconfig "github.com/nickheyer/icebath/v2/internal/speech/config"
 	toolsapp "github.com/nickheyer/icebath/v2/internal/tools/app"
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/config/v1/configv1connect"
+	agentv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/agent/v1"
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/agent/v1/agentv1connect"
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/provider/v1/providerv1connect"
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/references/v1/referencesv1connect"
@@ -91,6 +92,7 @@ type desk struct {
 	registry *registry
 	fresh    map[string]bool
 	owned    map[string]bool
+	kept     map[string]*agentv1.LiveSession
 	// The first window was opened, or the windows of the last run came back, and whether the first window shows the newest session of the
 	// profile (resume.go)
 	booted, resumeLast bool
@@ -139,7 +141,7 @@ func (d *desk) Screens(conn *connect.Client) []tui.Screen {
 	d.liners = d.views.Lines(conn)
 	d.around = toolsapp.NewSurround(d.views.Ambients(conn))
 	d.shown = map[string]string{}
-	d.registry, d.fresh, d.numbers, d.owned = newRegistry(d), map[string]bool{}, map[string]int{}, map[string]bool{}
+	d.registry, d.fresh, d.numbers, d.owned, d.kept = newRegistry(d), map[string]bool{}, map[string]int{}, map[string]bool{}, map[string]*agentv1.LiveSession{}
 	d.host = hostName()
 	d.stashes = stashFolder()
 	d.voice = d.voicing(conn, d.speech)
@@ -345,6 +347,13 @@ func (d *desk) hold(c *chat) {
 func (d *desk) closed(c *chat) tea.Cmd {
 	d.chats = slices.DeleteFunc(d.chats, func(open *chat) bool { return open == c })
 	d.windows++
+	if c.id != "" {
+		if c.swapping && !c.readOnly() && c.log.state.GetRelation() != relationSubagent {
+			d.kept[c.id] = c.live()
+		} else {
+			delete(d.kept, c.id)
+		}
+	}
 	if d.front == c {
 		d.front = nil
 		d.terminal()
@@ -395,12 +404,29 @@ func (d *desk) openSession(name, id string) tea.Cmd {
 	})
 }
 
-// Opens a window on the session, or focuses the window that shows its conversation
+// show focuses an open window for the session, shares the active chat window when one is open, or opens a new window.
 func (d *desk) show(session *sessionsv1.Session) tea.Cmd {
+	if c := d.showing(session.GetId()); c != nil {
+		return d.kit.WM.Focus(c)
+	}
+	if c := d.showing(session.GetConversationId()); c != nil {
+		return d.kit.WM.Focus(c)
+	}
+	if from, ok := d.kit.Focused().(*chat); ok && d.kit.WM.Has(from.Key()) {
+		return d.swap(from, session, "")
+	}
+	if d.front != nil && d.kit.WM.Has(d.front.Key()) {
+		return d.swap(d.front, session, "")
+	}
 	return d.kit.WM.OpenOrFocus(d.start(session, ""))
 }
 
-// Clones the session of the profile into a new session of this terminal and opens it in a window of its own
+// openBeside opens the session in a window of its own beside existing windows, or focuses the window already showing it.
+func (d *desk) openBeside(session *sessionsv1.Session) tea.Cmd {
+	return d.kit.WM.OpenOrFocus(d.start(session, ""))
+}
+
+// Clones the session of the profile into a new session of this terminal and opens it
 func (d *desk) cloneSession(name, id string) tea.Cmd {
 	ctx := d.kit.Env.Ctx
 	return tui.Async(func() func() tea.Cmd {
@@ -408,6 +434,9 @@ func (d *desk) cloneSession(name, id string) tea.Cmd {
 		return func() tea.Cmd {
 			if err != nil {
 				return d.kit.WM.Toast("The session could not be cloned. "+tui.Reason(err), wm.Warn, wm.DefaultToastTTL)
+			}
+			if cloned := response.GetSession(); cloned != nil && cloned.GetId() != "" {
+				d.owned[cloned.GetId()] = true
 			}
 			return d.show(response.GetSession())
 		}
@@ -496,6 +525,7 @@ func stored(owner *tui.Owner) *sessionsv1.Owner {
 // Puts a window on the session in the place of the window given, its prompt holding the text. The session of that window goes on running
 // where it ran
 func (d *desk) swap(c *chat, session *sessionsv1.Session, text string) tea.Cmd {
+	c.swapping = true
 	next := d.start(session, "")
 	var cmds []tea.Cmd
 	if text != "" {

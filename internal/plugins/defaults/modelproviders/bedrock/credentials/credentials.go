@@ -150,6 +150,10 @@ func (s *Source) Credential(account credentials.Account) (credentials.Credential
 		credential.BaseURL, credential.Region, credential.Endpoint = at.URL, s.Region(account), s.services(account)
 		return credential, true
 	}
+	// Do not auto-detect ambient ~/.aws credentials/profiles unless the user explicitly configured a Bedrock account.
+	if account.Name == "" {
+		return credentials.Credential{}, false
+	}
 	name, maybe := s.detect(account)
 	if name == "" || maybe || account.Ignores(aws.Title(name)) {
 		return credentials.Credential{}, false
@@ -165,7 +169,7 @@ func (s *Source) Credential(account credentials.Account) (credentials.Credential
 
 // Whether a request needs the chain walked first: only the instance's role could sign, which its metadata service has not confirmed yet
 func (s *Source) Due(account credentials.Account) bool {
-	if account.Spec() != bedrockconfig.Name {
+	if account.Spec() != bedrockconfig.Name || account.Name == "" {
 		return false
 	}
 	if _, ok := account.Lookup(providerconfig.APIKeyField, bedrockconfig.APIKeyEnv); ok {
@@ -200,7 +204,7 @@ func (s *Source) address(account credentials.Account) (aws.Endpoint, error) {
 		return aws.Endpoint{}, err
 	}
 	region := s.Region(account)
-	if base := strings.TrimSpace(account.Provider.Spec.BaseURL); base != "" && base != bedrockconfig.BaseURL {
+	if base := strings.TrimSpace(account.Provider.Spec.BaseURL); account.Provider.Address.Set && base != "" {
 		return aws.Resolve(aws.BedrockRuntime, region, aws.Choice{}, base, account.Provider.Label()+"'s Base URL")
 	}
 	return s.chain(account).Endpoint(aws.BedrockRuntime, region)

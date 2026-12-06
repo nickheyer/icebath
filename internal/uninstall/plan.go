@@ -9,7 +9,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nickheyer/icebath/v2/internal/profile"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
@@ -178,7 +177,7 @@ func (u *Uninstall) check(scope Scope, names []string) (Scope, error) {
 	}
 	chosen := map[string]bool{}
 	for _, name := range scope.Profiles {
-		canon, err := profile.Normalize(name)
+		canon, err := NormalizeProfile(name)
 		if err != nil {
 			return Scope{}, Refused(strs.Full(err.Error()))
 		}
@@ -240,7 +239,7 @@ func (u *Uninstall) Plan(ctx context.Context, scope Scope) (Plan, error) {
 			continue
 		}
 		activity := Leftover{Title: profileActivity, Where: name, Part: Program | Data, Profile: name, Runs: true,
-			Remove: func(context.Context) error { return u.profiles.Registry.Stop(name) }}
+			Remove: func(context.Context) error { return u.profiles.Stop(name) }}
 		plan.Items = append(plan.Items, item(scope, activity, ""))
 	}
 	for _, leftover := range u.Registry.Leftovers(context.WithValue(ctx, scopeKey{}, scope), u.config) {
@@ -251,7 +250,7 @@ func (u *Uninstall) Plan(ctx context.Context, scope Scope) (Plan, error) {
 		folder := Leftover{Title: linked(profileFolder, dir), Where: dir, Part: Data, Profile: name}
 		// The record keeps the folder's path so the doctor can remove it again. The default profile and the settings folder have no path
 		// there, because icebath recreates both at every start and the doctor must never offer to delete what the user uses again.
-		if name != profile.Default {
+		if name != DefaultProfile {
 			folder.Paths = []string{dir}
 		}
 		plan.Items = append(plan.Items, item(scope, folder, name))

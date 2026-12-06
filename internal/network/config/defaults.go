@@ -8,8 +8,7 @@ func Register(cfg *config.Config) {
 		Global: true,
 		Title:  "Network",
 		About:  "IPv4 and IPv6 preference",
-		Group:  config.GroupApp,
-		Order:  64,
+		Into:   config.GeneralKey,
 		Settings: []config.Setting{
 			{Key: ForceIPv4, Title: "Prefer IPv4", About: "Try IPv4 first on networks with unreliable IPv6.",
 				Default: false, Env: []string{ForceIPv4Variable},

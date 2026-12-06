@@ -37,7 +37,7 @@ func (oauth) Credential(account credentials.Account) (credentials.Credential, bo
 	}
 	base := strings.TrimRight(account.Fields.GetString(minimaxconfig.Endpoint), "/")
 	credential := credentials.Credential{APIKey: token, Auth: provider.AuthOAuth, Origin: credentials.Saved, BaseURL: base,
-		Address: provider.Written{As: strings.TrimRight(account.Fields.WrittenString(minimaxconfig.Endpoint), "/"), Read: base}}
+		Address: provider.Written{As: strings.TrimRight(account.Fields.WrittenString(minimaxconfig.Endpoint), "/"), Read: base, Set: account.Fields.Configured(minimaxconfig.Endpoint)}}
 	if ms := int64(account.Fields.GetInt(minimaxconfig.Expiry)); ms > 0 {
 		credential.Expires = time.UnixMilli(ms)
 	}

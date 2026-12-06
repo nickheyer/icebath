@@ -3,7 +3,6 @@ package nemorelay
 import (
 	"github.com/nickheyer/icebath/v2/internal/plugins"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/hooks/nemorelay/app"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/hooks/nemorelay/backup"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/hooks/nemorelay/config"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/hooks/nemorelay/doctor"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/hooks/nemorelay/hooks"
@@ -15,8 +14,6 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/hooks/nemorelay/server"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/hooks/nemorelay/slash"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/hooks/nemorelay/status"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/hooks/nemorelay/tools"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/hooks/nemorelay/transport"
 )
 
 // NeMo Relay: plugins of the user's that see every prompt, reply, model request and tool call of a profile's sessions and may change them,
@@ -27,8 +24,8 @@ func Register(registries *plugins.Registries) {
 	packages.Register(registries.Packages)
 	relays := runtimes.New(registries.Config, registries.Packages, registries.Terminal)
 	hooks.Register(registries.Hooks, relays)
-	tools.Register(registries.Tools, relays)
-	transport.Register(registries.Transport, relays)
+	registerTools(registries.Tools, relays)
+	registerTransport(registries.Transport, relays)
 	runner.Register(registries.Runner, relays)
 	server.Register(registries.Server, registries.Config, relays)
 	slash.Register(registries.Slash, registries.Config, relays)
@@ -37,5 +34,5 @@ func Register(registries *plugins.Registries) {
 	status.Register(registries.Status, relays)
 	security.Register(registries.Security, relays)
 	monitoring.Register(registries.Monitoring, relays)
-	backup.Register(registries.Backup)
+	registerBackup(registries.Backup)
 }

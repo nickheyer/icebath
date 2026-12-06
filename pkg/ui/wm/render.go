@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	tea "charm.land/bubbletea/v2"
@@ -21,6 +22,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/render"
 	"github.com/nickheyer/icebath/v2/pkg/ui/space"
 	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
+	"github.com/nickheyer/icebath/v2/pkg/ui/wheel"
 )
 
 const (
@@ -139,7 +141,11 @@ func (m *Model) View() tea.View {
 	if m.mirrored() {
 		m.layRightToLeft(buf)
 	}
-	v := tea.NewView(m.text(buf))
+	var content string
+	if !m.direct {
+		content = m.text(buf)
+	}
+	v := tea.NewView(content)
 	v.AltScreen = true
 	v.MouseMode = m.mouse
 	v.BackgroundColor = m.theme.Bg
@@ -152,7 +158,8 @@ func (m *Model) View() tea.View {
 		v.Cursor.X = m.screenColumn(v.Cursor.X, v.Cursor.Y)
 	}
 	v.ReportFocus = true
-	v.KeyboardEnhancements.ReportEventTypes = true
+	_, activeCard := m.front()
+	v.KeyboardEnhancements.ReportEventTypes = raw(activeCard)
 	v.ProgramStatus = m.status
 	m.view, m.viewed = v, true
 	return v
@@ -872,6 +879,23 @@ type overflow struct {
 	top, total int
 	grip       render.Grip
 	side       render.Scrolled
+	turns      *wheel.Wheel
+}
+
+func wheelStep(w **wheel.Wheel, msg tea.MouseWheelMsg, now time.Time) int {
+	dir := 0
+	switch msg.Button {
+	case tea.MouseWheelUp:
+		dir = -1
+	case tea.MouseWheelDown:
+		dir = 1
+	default:
+		return 0
+	}
+	if *w == nil {
+		*w = wheel.New()
+	}
+	return (*w).Step(dir, msg.Mod != 0, now)
 }
 
 // bar returns the scrollbar beside an overflowing view, lit where the pointer is on it.
@@ -963,11 +987,8 @@ func (m *Model) overMouse(e *entry, msg tea.MouseMsg, x, y int) (tea.Cmd, bool) 
 		if o.total <= o.h || !o.onRail(x, y) && wheels(e.card, x, y+o.top) {
 			return nil, false
 		}
-		switch msg.Button {
-		case tea.MouseWheelUp:
-			moved = o.scrollTo(o.top - 1)
-		case tea.MouseWheelDown:
-			moved = o.scrollTo(o.top + 1)
+		if step := wheelStep(&o.turns, msg, m.now()); step != 0 {
+			moved = o.scrollTo(o.top + step)
 		}
 		if !moved {
 			m.unmoved = true

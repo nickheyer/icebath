@@ -266,6 +266,7 @@ func New(cfg *config.Config) *Monitoring {
 	monitoringconfig.Register(cfg, labelOptions)
 	m := &Monitoring{config: cfg, started: time.Now(), keyPath: filepath.Join(cfg.Dir(), "monitoring", "key"), tallies: map[string]*tally{},
 		signals: map[string]*Send{}, cleaned: map[string]bool{}, wake: make(chan struct{}, 1)}
+	m.Registry.host = m
 	m.purpose.Store(install.Window)
 	m.most.Store(monitoringconfig.QueueDefault)
 	return m

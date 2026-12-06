@@ -215,6 +215,7 @@ type Security struct {
 
 func New(cfg *config.Config) *Security {
 	s := &Security{config: cfg, audits: map[string]*sync.Mutex{}}
+	s.Registry.host = s
 	securityconfig.Register(cfg, s.options)
 	s.Register(Checks(s.own()))
 	return s

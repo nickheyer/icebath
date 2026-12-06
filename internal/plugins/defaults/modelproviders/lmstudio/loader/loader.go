@@ -21,8 +21,8 @@ import (
 	"github.com/spf13/cast"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/models"
 	lmstudioconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/lmstudio/config"
+	lmstudiomodels "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/lmstudio/models"
 	"github.com/nickheyer/icebath/v2/internal/provider"
 	"github.com/nickheyer/icebath/v2/pkg/httpx"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
@@ -122,7 +122,7 @@ func (l *Loader) Prepare(ctx context.Context, cfg *config.Config, route provider
 	if request != nil && request.Model != "" {
 		model = request.Model
 	}
-	root := models.LMStudioRoot(route.BaseURL)
+	root := lmstudiomodels.Root(route.BaseURL)
 	if model == "" || root == "" || strings.EqualFold(strings.TrimSpace(cfg.GetString(lmstudioconfig.Load)), lmstudioconfig.First) {
 		return route, nil
 	}
@@ -137,7 +137,7 @@ func (l *Loader) Prepare(ctx context.Context, cfg *config.Config, route provider
 	if l.fresh(key) {
 		return route, nil
 	}
-	s := &server{root: root, shown: models.LMStudioRoot(route.Shown()), key: route.APIKey, env: cfg.Getenv}
+	s := &server{root: root, shown: lmstudiomodels.Root(route.Shown()), key: route.APIKey, env: cfg.Getenv}
 	said := false
 	wait := func(text string) {
 		said = said || text != ""
@@ -582,7 +582,7 @@ func othersLoaded(listed []any, model string) []other {
 
 // What LM Studio holds now: each model loaded with the window it runs with, by server and model. For the doctor and the report
 func Holding(ctx context.Context, cfg *config.Config, route provider.Route) (map[string]int, error) {
-	s := &server{root: models.LMStudioRoot(route.BaseURL), shown: models.LMStudioRoot(route.Shown()), key: route.APIKey, env: cfg.Getenv}
+	s := &server{root: lmstudiomodels.Root(route.BaseURL), shown: lmstudiomodels.Root(route.Shown()), key: route.APIKey, env: cfg.Getenv}
 	listed, _, err := s.list(ctx)
 	if err != nil {
 		return nil, err
@@ -599,7 +599,7 @@ func Holding(ctx context.Context, cfg *config.Config, route provider.Route) (map
 
 // The most tokens LM Studio takes for the model, 0 when it does not say or does not list it
 func Most(ctx context.Context, cfg *config.Config, route provider.Route, model string) (int, bool, error) {
-	s := &server{root: models.LMStudioRoot(route.BaseURL), shown: models.LMStudioRoot(route.Shown()), key: route.APIKey, env: cfg.Getenv}
+	s := &server{root: lmstudiomodels.Root(route.BaseURL), shown: lmstudiomodels.Root(route.Shown()), key: route.APIKey, env: cfg.Getenv}
 	listed, _, err := s.list(ctx)
 	if err != nil {
 		return 0, false, err

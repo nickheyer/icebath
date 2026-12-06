@@ -179,7 +179,7 @@ func Listed(item map[string]any) (provider.Facts, bool) {
 		facts.Rank = int(rank)
 	}
 	visibility := strings.ToLower(strings.TrimSpace(text(item["visibility"])))
-	facts.Hidden = visibility == "hide" || visibility == "hidden" || config.Truthy(item["hidden"])
+	facts.Hidden = visibility == "hide" || visibility == "hidden" || visibility == "none" || config.Truthy(item["hidden"])
 	status := strings.ToLower(strings.TrimSpace(cmp.Or(text(item["status"]), text(item["lifecycle"]))))
 	facts.Deprecated = status == "deprecated" || status == "legacy" || status == "retired" || item["deprecation"] != nil
 	facts.Default = config.Truthy(item["default"]) || config.Truthy(item["is_default"])
@@ -260,6 +260,11 @@ func seesImages(facts *provider.Facts) {
 			facts.Inputs = append(facts.Inputs, input)
 		}
 	}
+}
+
+// SeesImages marks facts as accepting both text and image inputs.
+func SeesImages(facts *provider.Facts) {
+	seesImages(facts)
 }
 
 // listedReasoning takes the reasoning facts of a listed item: a reasoning object with efforts, a list of reasoning levels, and a thinking
@@ -474,6 +479,7 @@ type keptListing struct {
 	At       time.Time        `json:"at"`
 	Rows     []provider.Facts `json:"rows"`
 	Endpoint bool             `json:"endpoint,omitempty"`
+	Account  string           `json:"account,omitempty"`
 }
 
 func (k keptListing) read() listingRead {
@@ -551,7 +557,7 @@ func (m *Models) readListing(ctx context.Context, cfg *config.Config, route prov
 			if json.Unmarshal(old, &all) != nil || all == nil {
 				all = map[string]keptListing{}
 			}
-			all[key] = keptListing{At: time.Now(), Rows: rows, Endpoint: endpoint}
+			all[key] = keptListing{At: time.Now(), Rows: rows, Endpoint: endpoint, Account: route.Account}
 			return json.Marshal(all)
 		})
 		s.listingFile.forget()
@@ -593,6 +599,25 @@ func (m *Models) keptOf(cfg *config.Config, id string) ([]provider.Facts, bool) 
 		}
 	}
 	return newest.Rows, found
+}
+
+// keptForInstance returns the newest cached listing of the provider, preferring the listing for the instance's active account.
+func (m *Models) keptForInstance(cfg *config.Config, instance provider.Instance) ([]provider.Facts, bool) {
+	if instance.Account != "" {
+		s := m.of(cfg)
+		var newest keptListing
+		found := false
+		for key, kept := range s.keptListings(s.file(listingCache)) {
+			if owner, _, _ := strings.Cut(key, "\x00"); owner == instance.ID && kept.Account == instance.Account &&
+				(!found || kept.At.After(newest.At)) {
+				newest, found = kept, true
+			}
+		}
+		if found {
+			return newest.Rows, true
+		}
+	}
+	return m.keptOf(cfg, instance.ID)
 }
 
 // Find returns the row with the id, matched exactly and then without regard to case.

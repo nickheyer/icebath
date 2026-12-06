@@ -220,6 +220,8 @@ type Model struct {
 	sheetNote  sheetNote
 	// reshaped is true when the spaces, their cards, the card keys, the focus or the arrangement changed since Reshaped was last called.
 	reshaped bool
+	// direct skips rendering the composed uv.Buffer into ANSI text when the host reads Composed() cell lines directly.
+	direct bool
 }
 
 // Configures the manager at construction
@@ -240,10 +242,10 @@ func WithKeys(km *keys.Map) Option {
 	return func(m *Model) { m.SetKeys(km) }
 }
 
-// New builds a manager with the Blackwall theme and a frame clock of 60 frames a second while anything moves and 30 while nothing does.
+// New builds a manager with the Blackwall theme and a frame clock of 60 FPS while springs move and 12 FPS while a busy indicator runs.
 func New(opts ...Option) *Model {
 	m := &Model{
-		clock:  anim.NewClock(60, 30),
+		clock:  anim.NewClock(60, 12),
 		motion: 1,
 		ratio:  defaultRatio,
 		main:   1,
@@ -256,7 +258,7 @@ func New(opts ...Option) *Model {
 		fieldW: fast(0),
 		caret:  -1,
 		veil:   anim.NewValueWith(0, anim.Gentle),
-		mouse:  tea.MouseModeAllMotion,
+		mouse:  tea.MouseModeCellMotion,
 		rings:  map[int][]color.Color{},
 		glyphs: map[string]uv.Cell{},
 		mirror: true,
@@ -319,9 +321,8 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, m.after(m.sendFocused(msg))
 	case tea.MouseMsg:
 		cmd := m.handleMouse(msg)
-		// A pointer moving over areas that do not react to it changes nothing visible, so it does not wake any frames, unless the frame flow
-		// shows on screen, which input keeps running a while longer
-		if m.unmoved && !m.flow().shows() {
+		// A pointer moving over areas that do not react to it changes nothing visible, so it stays asleep unless a busy indicator is running
+		if m.unmoved && !m.flow().busy {
 			return m, cmd
 		}
 		return m, m.after(cmd)
@@ -401,18 +402,12 @@ func (m *Model) after(cmd tea.Cmd) tea.Cmd {
 	return tea.Batch(cmd, wake)
 }
 
-// Frames with nothing moving and no input after which the ambient flow of the frames stops, eight seconds at the idle rate
-const ambientRestFrames = 240
-
-// canRest reports whether the clock can stop between frames: when the terminal is blurred or motion is off, immediately while nothing on
-// screen follows the frame flow, and, with the flow showing, after a while without movement, typing or clicks, so an idle window does not
-// cost any frames. Input restarts the clock, and a toast's own tick wakes it to finish the toast's exit. A card on the stage that requests
-// frames or beats with an urgency keeps the clock running
+// canRest reports whether the clock can stop immediately at rest: true whenever motion is off, blurred, or nothing busy is running.
 func (m *Model) canRest() bool {
 	if m.awake() || m.beating() {
 		return false
 	}
-	return m.blurred || m.motion == 0 || m.idle > ambientRestFrames || !m.flow().shows()
+	return m.blurred || m.motion == 0 || !m.flow().busy
 }
 
 // Whether a card on the stage, the sheet in view in one, or the overlay needs frames while nothing moves
@@ -456,6 +451,7 @@ func (m *Model) beating() bool {
 type flowLook struct {
 	turn, spin int
 	live       bool
+	busy       bool
 }
 
 // Whether anything on screen follows the flow of the frames
@@ -468,7 +464,9 @@ func (m *Model) flow() flowLook {
 		return out
 	}
 	t := m.theme
-	if m.beating() || m.cascade && m.focused() != nil && !t.Plain {
+	if m.beating() {
+		out.live, out.busy = true, true
+	} else if m.cascade && m.focused() != nil && !t.Plain {
 		out.live = true
 	}
 	lit := m.overlay
@@ -483,24 +481,24 @@ func (m *Model) flow() flowLook {
 	spins := false
 	for _, c := range m.chips {
 		if c.ws.urgent || c.lane.Signal == Blocked {
-			out.live = true
+			out.live, out.busy = true, true
 		}
 	}
 	// A session that works turns its spinner, and one that waits on the user beats
 	for _, s := range m.sessions {
 		switch s.signal {
 		case Working:
-			spins = true
+			spins, out.busy = true, true
 		case Blocked:
-			out.live = true
+			out.live, out.busy = true, true
 		}
 	}
 	if m.docked() == nil && m.notice.Text != "" {
 		switch m.notice.Signal {
 		case Blocked:
-			out.live = true
+			out.live, out.busy = true, true
 		case Working:
-			spins = true
+			spins, out.busy = true, true
 		}
 	}
 	if spins && len(t.Glyphs.Spinner) > 0 {
@@ -1288,6 +1286,9 @@ func (m *Model) SetCascade(on bool) {
 		m.owed = true
 	}
 }
+
+// SetDirect toggles skipping ANSI text serialization in View when the terminal renderer consumes Composed() cell lines directly.
+func (m *Model) SetDirect(on bool) { m.direct = on }
 
 // Reports what the program does to the terminal by the Program Status Protocol, nil clearing it: each report replaces the one before
 // whole, so a report that stays the same is no change

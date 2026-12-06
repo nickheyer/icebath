@@ -454,6 +454,7 @@ type Generation struct {
 // The choices of service the settings offer list those of the profile whose settings are read
 func New(cfg *config.Config) *Generation {
 	g := &Generation{}
+	g.Registry.host = g
 	options := func(kind Kind, automatic string) func(values *config.Config) []config.Option {
 		return func(values *config.Config) []config.Option {
 			out := []config.Option{{Value: generationconfig.Auto, Title: "Automatic", About: automatic}}

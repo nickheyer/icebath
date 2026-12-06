@@ -1042,7 +1042,7 @@ func (r *Registry) next(ctx context.Context, instance provider.Instance, model s
 
 // subscribed lists the kinds that refuse for lack of resources or permission because of the account's subscription, which no renewal
 // restores.
-var subscribed = []string{"xai", "xai-oauth"}
+var subscribed = []string{"xai"}
 
 // Whether a refusal says the account lacks a subscription or permission that no renewal brings back
 func entitlement(instance provider.Instance, status int, text string) bool {
@@ -1057,7 +1057,8 @@ func entitlement(instance provider.Instance, status int, text string) bool {
 		return false
 	}
 	return strings.Contains(text, "oauth authentication is currently not allowed for this organization") ||
-		instance.Spec.Mode == provider.ModeAnthropicMessages && instance.Spec.Name == "anthropic" || instance.Spec.Name == "xai-oauth"
+		strings.Contains(text, "missing scopes:") ||
+		instance.Spec.Mode == provider.ModeAnthropicMessages && instance.Spec.Name == "anthropic" || instance.Spec.Name == "xai"
 }
 
 // When a refusal says its limit lifts, otherwise the fallback

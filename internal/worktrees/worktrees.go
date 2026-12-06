@@ -97,7 +97,9 @@ type Worktrees struct {
 
 func New(cfg *config.Config, stores *sessions.Sessions, host *terminal.Terminal) *Worktrees {
 	worktreesconfig.Register(cfg)
-	return &Worktrees{config: cfg, sessions: stores, terminal: host}
+	w := &Worktrees{config: cfg, sessions: stores, terminal: host}
+	w.Registry.host = w
+	return w
 }
 
 // Environment of the runs of git that reach a remote for the profile, such as a fetch: its own, its proxies and authorities among them,

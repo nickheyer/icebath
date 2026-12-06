@@ -126,6 +126,7 @@ type chat struct {
 	images   []*sessionsv1.Media
 	typedAs  string
 	starting bool
+	swapping bool
 	entering bool
 	replying bool
 	// Approval prompt the words typed in the prompt deny, and what became of the last one answered while the reply runs
@@ -2094,6 +2095,10 @@ func (c *chat) received(epoch int, response *agentv1.WatchResponse, replay, open
 	}
 	// A window that may no longer write its session lets go of what it was answering, and of the prompt
 	if mine != !c.readOnly() {
+		if c.readOnly() {
+			delete(c.desk.owned, c.id)
+			delete(c.desk.kept, c.id)
+		}
 		c.desk.restatus()
 		if c.readOnly() {
 			c.unedit()

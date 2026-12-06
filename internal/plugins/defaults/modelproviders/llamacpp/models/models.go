@@ -4,10 +4,14 @@ package models
 
 import (
 	"context"
+	"encoding/json"
+	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
+	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/models"
 	llamacppconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/llamacpp/config"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/llamacpp/engine"
@@ -25,6 +29,127 @@ type lister struct {
 
 func Register(registry *models.Registry, e *engine.Engine) {
 	registry.Register(lister{engine: e})
+}
+
+// ProbeServer detects whether an unclaimed local endpoint is a llama.cpp server.
+func (lister) ProbeServer(ctx context.Context, cfg *config.Config, base, key string) (string, bool, bool) {
+	root := models.ServerRoot(base)
+	headers := models.Bearer(key)
+	for _, target := range []string{root + "/v1/props", root + "/props"} {
+		status, body, _, err := models.ProbeGet(ctx, cfg, target, headers, 2*time.Second, false)
+		if err != nil {
+			if models.ConnectTimeout(err) {
+				return "", false, true
+			}
+			continue
+		}
+		if status == http.StatusOK && strings.Contains(string(body), "default_generation_settings") {
+			return llamacppconfig.Name, true, false
+		}
+		if status == http.StatusOK {
+			break
+		}
+	}
+	return "", false, false
+}
+
+// EnrichEndpoint reads loaded context windows and vision modalities from llama.cpp /props endpoints.
+func (lister) EnrichEndpoint(ctx context.Context, cfg *config.Config, rows []provider.Facts, root string, headers map[string]string, items []any, serverKind string) {
+	served := serverKind == llamacppconfig.Name
+	if !served {
+		for _, item := range items {
+			if listed, ok := item.(map[string]any); ok {
+				if owner, _ := listed["owned_by"].(string); strings.TrimSpace(owner) == llamacppconfig.Name {
+					served = true
+					break
+				}
+			}
+		}
+	}
+	if !served {
+		return
+	}
+	base := strings.ReplaceAll(strings.TrimRight(root, "/"), "/v1", "")
+	props := func(query url.Values) (map[string]any, bool) {
+		suffix := ""
+		if len(query) > 0 {
+			suffix = "?" + query.Encode()
+		}
+		_, body, ok, err := models.ProbeGet(ctx, cfg, base+"/v1/props"+suffix, headers, 10*time.Second, true)
+		if err == nil && !ok {
+			_, body, ok, err = models.ProbeGet(ctx, cfg, base+"/props"+suffix, headers, 10*time.Second, true)
+		}
+		if err != nil || !ok {
+			return nil, false
+		}
+		var obj map[string]any
+		if json.Unmarshal(body, &obj) != nil {
+			return nil, false
+		}
+		return obj, true
+	}
+	apply := func(i int, obj map[string]any) {
+		settings, _ := obj["default_generation_settings"].(map[string]any)
+		if n := models.Positive(settings["n_ctx"]); n > 0 {
+			if rows[i].Window > n {
+				rows[i].Largest = rows[i].Window
+			}
+			rows[i].Window = n
+		}
+		if modalities, ok := obj["modalities"].(map[string]any); ok {
+			if on, _ := modalities["vision"].(bool); on {
+				models.SeesImages(&rows[i])
+			}
+		}
+	}
+	if obj, ok := props(nil); ok {
+		servedModel, _ := obj["model_alias"].(string)
+		for i := range rows {
+			if rows[i].ID == strings.TrimSpace(servedModel) || len(rows) == 1 {
+				apply(i, obj)
+			}
+		}
+		return
+	}
+	_, body, ok, err := models.ProbeGet(ctx, cfg, base+"/models", headers, 10*time.Second, true)
+	if err != nil || !ok {
+		return
+	}
+	var listed map[string]any
+	if json.Unmarshal(body, &listed) != nil {
+		return
+	}
+	data, _ := listed["data"].([]any)
+	for _, item := range data[:min(len(data), 16)] {
+		child, _ := item.(map[string]any)
+		id, _ := child["id"].(string)
+		id = strings.TrimSpace(id)
+		status, _ := child["status"].(map[string]any)
+		i := slices.IndexFunc(rows, func(row provider.Facts) bool { return row.ID == id })
+		val, _ := status["value"].(string)
+		if id == "" || i < 0 || val != "loaded" && val != "ready" {
+			continue
+		}
+		if obj, ok := props(url.Values{"model": {id}, "autoload": {"false"}}); ok {
+			apply(i, obj)
+			continue
+		}
+		rawArgs, _ := status["args"].([]any)
+		args := make([]string, 0, len(rawArgs))
+		for _, a := range rawArgs {
+			if s, ok := a.(string); ok {
+				args = append(args, s)
+			}
+		}
+		for j := 0; j+1 < len(args); j++ {
+			if n, ok := models.Plausible(args[j+1]); ok && (args[j] == "--ctx-size" || args[j] == "-c") {
+				if rows[i].Window > n {
+					rows[i].Largest = rows[i].Window
+				}
+				rows[i].Window = n
+			}
+		}
+	}
 }
 
 // own reports whether the route goes to icebath's own server rather than one a user runs.

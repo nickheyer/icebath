@@ -59,7 +59,7 @@ func (b *Backup) Next() (time.Time, bool) {
 // Takes the scheduled backup of the settings folder when it is due, in a process that runs schedules. The backup lock lets only one take it
 func (b *Backup) scheduled(ctx context.Context) {
 	what := b.config.GetString(backupconfig.Schedule)
-	if what == backupconfig.Off || len(b.runner.Scheduled()) == 0 {
+	if what == backupconfig.Off || !b.runner.HasScheduled() {
 		return
 	}
 	if next, _ := b.Next(); time.Now().Before(next) {

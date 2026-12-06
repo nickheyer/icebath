@@ -33,7 +33,7 @@ func rawBody(_ int, body []byte) string { return string(body) }
 // post posts to xAI. A refused Grok sign-in is renewed, and the request is posted again with it.
 func (s *Services) post(ctx context.Context, cfg *config.Config, bearer web.XAI, endpoint string, payload map[string]any, limit time.Duration) (any, *generation.Failure) {
 	reply, failure := generation.Post(ctx, cfg.Getenv, endpoint, headers(bearer.Key), payload, limit, limit, "xAI", rawBody)
-	if failure == nil || failure.Status != 401 || bearer.Source != web.XAIOAuth {
+	if failure == nil || failure.Status != 401 || !bearer.OAuth {
 		return reply, failure
 	}
 	if web.RenewXAI(ctx, s.providers, s.creds, cfg) != nil {

@@ -9,7 +9,11 @@ import (
 	"connectrpc.com/connect/v2"
 
 	"github.com/nickheyer/icebath/v2/internal/app"
+	configapp "github.com/nickheyer/icebath/v2/internal/config/app"
 	"github.com/nickheyer/icebath/v2/internal/shellpath"
+	shellpathconfig "github.com/nickheyer/icebath/v2/internal/shellpath/config"
+	configv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/config/v1"
+	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/config/v1/configv1connect"
 	shellpathv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/shellpath/v1"
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/shellpath/v1/shellpathv1connect"
 	"github.com/nickheyer/icebath/v2/pkg/tui"
@@ -29,6 +33,7 @@ func Register(host *app.App) {
 
 func (screens) Screens(conn *connect.Client) []tui.Screen {
 	service := shellpathv1connect.NewShellPathServiceClient(conn)
+	settings := configv1connect.NewConfigServiceClient(conn)
 	return []tui.Screen{{
 		ID:    Screen,
 		Group: tui.GroupApp,
@@ -37,8 +42,9 @@ func (screens) Screens(conn *connect.Client) []tui.Screen {
 		Short: "Add icebath and profile commands to your shell path",
 		Slash: []string{"path"},
 		Usage: "[setup]",
+		Area:  shellpathconfig.Key,
 		Open: func(kit *tui.Kit, argument string) tea.Cmd {
-			return (&page{kit: kit, service: service}).open(strings.TrimSpace(argument) == "setup")
+			return (&page{kit: kit, service: service, settings: settings}).open(strings.TrimSpace(argument) == "setup")
 		},
 	}}
 }
@@ -46,15 +52,23 @@ func (screens) Screens(conn *connect.Client) []tui.Screen {
 // The page of the shell commands: how the shells of the computer find icebath, the commands of the profiles and the completions, read
 // again after a set up
 type page struct {
-	kit     *tui.Kit
-	service shellpathv1connect.ShellPathServiceClient
-	hub     *cards.Hub
-	list    *cards.List
-	report  *shellpathv1.ReportResponse
-	loaded  bool
-	err     error
+	kit      *tui.Kit
+	service  shellpathv1connect.ShellPathServiceClient
+	settings configv1connect.ConfigServiceClient
+	hub      *cards.Hub
+	list     *cards.List
+	options  *configapp.Rows
+	report   *shellpathv1.ReportResponse
+	rows     []pathRow
+	loaded   bool
+	err      error
 	// A set up runs from this page
 	busy bool
+}
+
+type pathRow struct {
+	item    *shellpathv1.Item
+	setting *configv1.Setting
 }
 
 func (p *page) open(setup bool) tea.Cmd {
@@ -68,12 +82,21 @@ func (p *page) open(setup bool) tea.Cmd {
 		Columns: []render.Column{{}, {Flex: 1}, {}},
 		Rows:    p.cells,
 		Group: func(i int) string {
-			if items := p.items(); i >= 0 && i < len(items) {
-				return items[i].GetGroup()
+			if i < 0 || i >= len(p.rows) {
+				return ""
 			}
-			return ""
+			if p.rows[i].setting != nil {
+				return "Options"
+			}
+			return p.rows[i].item.GetGroup()
 		},
 		Detail: p.detail,
+		Facts: func(i int) []render.Fact {
+			if i < 0 || i >= len(p.rows) || p.rows[i].setting == nil {
+				return nil
+			}
+			return p.options.Facts(p.rows[i].setting)
+		},
 		// The shell and the report's computer sit in the frame's trailer, so no row moves when the report is read
 		Status: p.status,
 		Empty: func() string {
@@ -83,25 +106,41 @@ func (p *page) open(setup bool) tea.Cmd {
 			return tui.Waiting(p.loaded, p.err, "No icebath installs yet.")
 		},
 		Free: map[string]bool{"hub.refresh": true},
-		Hints: func(*cards.List, int) []wm.Hint {
+		Hints: func(_ *cards.List, i int) []wm.Hint {
+			if i >= 0 && i < len(p.rows) && p.rows[i].setting != nil {
+				return p.options.Hints(p.rows[i].setting)
+			}
 			if p.report == nil || p.busy || len(p.files()) == 0 {
 				return nil
 			}
 			return []wm.Hint{{Action: "hub.use", Label: "set up"}}
 		},
 		Actions: map[string]func(*cards.List, int) tea.Cmd{
-			"hub.use": func(*cards.List, int) tea.Cmd { return p.confirm() },
+			"hub.use": func(_ *cards.List, i int) tea.Cmd {
+				if i >= 0 && i < len(p.rows) && p.rows[i].setting != nil {
+					return p.options.Change(p.rows[i].setting)
+				}
+				return p.confirm()
+			},
+			"hub.remove": func(l *cards.List, i int) tea.Cmd {
+				if i >= 0 && i < len(p.rows) && p.rows[i].setting != nil {
+					return p.options.Reset(l, p.rows[i].setting)
+				}
+				return nil
+			},
 			"hub.refresh": func(*cards.List, int) tea.Cmd {
 				p.hub.Busy("Looking at your shells...")
-				return p.load(false)
+				return tea.Batch(p.load(false), p.options.Load(nil))
 			},
 		},
 	})
 	p.list.ToggleDetail()
 	hub, cmd := p.kit.Show(Screen, p.list)
 	p.hub = hub
+	p.options = configapp.NewRows(p.kit, p.hub, p.settings, "")
+	p.options.Watch(p.list)
 	p.hub.Busy("Looking at your shells...")
-	return tea.Batch(cmd, p.load(setup))
+	return tea.Batch(cmd, p.options.Load(nil), p.load(setup))
 }
 
 func (p *page) items() []*shellpathv1.Item {
@@ -123,12 +162,13 @@ func (p *page) status() string {
 	return said
 }
 
-// cells returns the report's rows: each item's group and its status.
+// cells returns the report's rows followed by shell command options.
 func (p *page) cells() [][]string {
 	t := p.kit.Env.Theme
 	items := p.items()
-	out := make([][]string, len(items))
-	for i, it := range items {
+	p.rows = nil
+	out := make([][]string, 0, len(items)+2)
+	for _, it := range items {
 		state := ""
 		switch shellpath.State(it.GetState()) {
 		case shellpath.Good:
@@ -138,18 +178,26 @@ func (p *page) cells() [][]string {
 		case shellpath.Bad:
 			state = render.Bad("Missing", t)
 		}
-		out[i] = []string{it.GetTitle(), it.GetValue(), state}
+		p.rows = append(p.rows, pathRow{item: it})
+		out = append(out, []string{it.GetTitle(), it.GetValue(), state})
+	}
+	everyday, rare := p.options.Section(shellpathconfig.Key)
+	for _, setting := range append(everyday, rare...) {
+		p.rows = append(p.rows, pathRow{setting: setting})
+		out = append(out, p.options.Cells(setting))
 	}
 	return out
 }
 
 // Lines under the list about a row
 func (p *page) detail(i int) []string {
-	items := p.items()
-	if i < 0 || i >= len(items) {
+	if i < 0 || i >= len(p.rows) {
 		return nil
 	}
-	it := items[i]
+	if p.rows[i].setting != nil {
+		return p.options.Detail(p.rows[i].setting)
+	}
+	it := p.rows[i].item
 	lines := []string{it.GetValue()}
 	if detail := it.GetDetail(); detail != "" {
 		lines = append(lines, detail)

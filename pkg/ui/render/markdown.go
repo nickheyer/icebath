@@ -245,6 +245,9 @@ func linkTarget(seq string) string {
 // compact drops the padding that glamour puts after every line, and keeps spaces with a background color.
 func compact(out string) string {
 	lines := strings.Split(out, "\n")
+	if strings.Contains(out, "\x1b[") && len(lines) > 1 {
+		Carry(lines)
+	}
 	for i, l := range lines {
 		if cut, ok := paddingStart(l); ok {
 			lines[i] = l[:cut] + "\x1b[m"

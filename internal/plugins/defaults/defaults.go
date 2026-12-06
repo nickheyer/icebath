@@ -9,7 +9,6 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/contexts"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/delegation"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/egress"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/examples"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/extensions"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/generators"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/hooks"
@@ -37,7 +36,6 @@ func Register(registries *plugins.Registries) {
 	webbackends.Register(registries)
 	sessions.Register(registries)
 	importers.Register(registries)
-	examples.Register(registries)
 	skills.Register(registries)
 	contexts.Register(registries)
 	secrets.Register(registries)

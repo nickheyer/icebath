@@ -169,18 +169,46 @@ func pickDefault(rows []provider.Facts, picked []string) string {
 	if best >= 0 {
 		return current[best].ID
 	}
-	for i, row := range current {
-		if row.Tools == provider.Yes && !row.Released.IsZero() && (best < 0 || row.Released.After(current[best].Released)) {
-			best = i
+	for _, generalOnly := range []bool{true, false} {
+		for i, row := range current {
+			if generalOnly && specializedChat(row.ID) {
+				continue
+			}
+			if row.Tools == provider.Yes && !row.Released.IsZero() && (best < 0 || row.Released.After(current[best].Released)) {
+				best = i
+			}
+		}
+		if best >= 0 {
+			return current[best].ID
 		}
 	}
-	if best >= 0 {
-		return current[best].ID
+	for _, row := range usable {
+		if !specializedChat(row.ID) {
+			return row.ID
+		}
 	}
 	if len(usable) > 0 {
 		return usable[0].ID
 	}
 	return ""
+}
+
+// specializedChat reports whether id names a domain-specific or single-modality variant that should not win default fallback over general chat models.
+func specializedChat(id string) bool {
+	tokens := strings.FieldsFunc(strings.ToLower(strings.TrimSpace(id)), func(r rune) bool {
+		return r == '-' || r == '_' || r == '/'
+	})
+	for i, token := range tokens {
+		switch token {
+		case "healthcare", "medical", "audio", "realtime", "search", "moderation", "safeguard", "transcribe", "tts":
+			return true
+		case "deep":
+			if i+1 < len(tokens) && tokens[i+1] == "research" {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // DefaultModel returns the provider's default model, the rule every screen and every route follows: the provider's default model
@@ -192,7 +220,7 @@ func (m *Models) DefaultModel(cfg *config.Config, instance provider.Instance) st
 		return set
 	}
 	route := provider.Route{Provider: instance.ID, Spec: instance.Spec.Name, BaseURL: instance.Spec.BaseURL, Mode: instance.Spec.Mode}
-	rows, ok := m.keptOf(cfg, instance.ID)
+	rows, ok := m.keptForInstance(cfg, instance)
 	if !ok {
 		rows = m.Registered(cfg, route, false)
 	}

@@ -1,7 +1,6 @@
 package app
 
 import (
-	"cmp"
 	"slices"
 
 	tea "charm.land/bubbletea/v2"
@@ -59,9 +58,6 @@ func (p *page) open(argument string) tea.Cmd {
 		Context: cards.HubContext,
 		Primary: "hub.use",
 		Pick:    true,
-		Intro: func() []string {
-			return []string{"Every profile shares these pinned programs, separate from the programs on your system."}
-		},
 		Columns: configapp.Columns,
 		Rows: func() [][]string {
 			rows := p.order()
@@ -196,7 +192,7 @@ func installed(program *packagesv1.Program) bool {
 	return false
 }
 
-// How a program stands, in a word or its version
+// How a program stands cleanly without version clutter.
 func state(program *packagesv1.Program, t theme.Theme) string {
 	switch program.GetState() {
 	case packagesv1.State_STATE_UNSUPPORTED:
@@ -206,10 +202,7 @@ func state(program *packagesv1.Program, t theme.Theme) string {
 	case packagesv1.State_STATE_OUTDATED:
 		return render.Warm("Outdated", t)
 	case packagesv1.State_STATE_CURRENT:
-		if program.GetPython() {
-			return "Installed"
-		}
-		return cmp.Or(program.GetVersion(), "Installed")
+		return "Installed"
 	}
 	switch {
 	case program.GetRemoved():
@@ -220,70 +213,45 @@ func state(program *packagesv1.Program, t theme.Theme) string {
 	return render.Dim("Available", t)
 }
 
-// Lines about a program: what it does, how it stands, what the profile chose of it, and what needs it
+// Lines about a program: short status or warning only when actionable; row already shows the summary.
 func detail(program *packagesv1.Program, t theme.Theme) []string {
-	lines := []string{program.GetAbout() + "."}
-	pinned, build := program.GetPinned(), program.GetBuild()
 	switch program.GetState() {
 	case packagesv1.State_STATE_UNSUPPORTED:
-		return append(lines, render.Dim(strs.Full(program.GetUnsupported()), t))
+		if why := strs.Full(program.GetUnsupported()); why != "" {
+			return []string{render.Dim(why, t)}
+		}
 	case packagesv1.State_STATE_BROKEN:
-		lines = append(lines, "Its files are gone or no longer run. Check installs it again.")
+		return []string{"Broken installation; run Check to repair."}
 	case packagesv1.State_STATE_OUTDATED:
-		if program.GetPython() {
-			lines = append(lines, "It was installed with older versions than icebath pins now.")
-		} else {
-			lines = append(lines, "It is older than the pinned version.")
-		}
+		return []string{"Older than expected; run Install to update."}
 	case packagesv1.State_STATE_CURRENT:
-		if !program.GetPython() && build != "" && pinned != build {
-			lines = append(lines, "You pinned this version instead of the version in this icebath build.")
+		if program.GetRemoved() && program.GetShared() {
+			return []string{render.Dim("Removed here, kept for other profiles.", t)}
 		}
+		if program.GetShared() && !program.GetUsed() {
+			return []string{render.Dim("Installed for other profiles.", t)}
+		}
+		return nil
 	default:
 		switch {
-		case !program.GetPython() && pinned == "":
-			lines = append(lines, "No version of it is pinned, so it installs once you pin one.")
+		case !program.GetPython() && program.GetPinned() == "":
+			return []string{"Pin a version to install."}
 		case program.GetRemoved():
-			lines = append(lines, "You removed it from this profile, so its installs skip it.")
-		case program.GetPython():
-			lines = append(lines, "Not installed. Its feature works once it is.")
+			return []string{"Removed from this profile."}
 		case !program.GetOptional():
-			lines = append(lines, "icebath needs it. Install installs it.")
-		case program.GetDefault():
-			lines = append(lines, "Install installs it with the others.")
-		default:
-			lines = append(lines, "A feature installs it the first time it needs it.")
+			return []string{"Required; run Install."}
 		}
 	}
-	if program.GetUpdated() {
-		lines = append(lines, "Its Python packages are newer than the ones this build of icebath pins.")
-	}
-	if installed(program) {
-		switch {
-		case program.GetRemoved() && program.GetShared():
-			lines = append(lines, "You removed it from this profile, so its installs skip it. Other profiles use it, so it stays on this computer.")
-		case program.GetShared() && program.GetUsed():
-			lines = append(lines, render.Dim("Other profiles use it too.", t))
-		case program.GetShared():
-			lines = append(lines, render.Dim("Other profiles use it. This profile does not.", t))
-		}
-	}
-	return lines
+	return nil
 }
 
-// programFacts returns a program's labeled values: its installed and pinned versions, the version in this icebath build when the pin
-// differs, and what needs it.
+// programFacts returns high-signal facts about what uses the program.
 func programFacts(program *packagesv1.Program) []render.Fact {
-	build := ""
-	if program.GetBuild() != program.GetPinned() {
-		build = program.GetBuild()
+	needed := strs.And(program.GetNeededBy())
+	if needed == "" {
+		return nil
 	}
-	installedVersion := ""
-	if installed(program) {
-		installedVersion = program.GetVersion()
-	}
-	return []render.Fact{{Label: "Installed", Value: installedVersion}, {Label: "Pinned", Value: program.GetPinned()},
-		{Label: "In this build", Value: build}, {Label: "Needed by", Value: strs.And(program.GetNeededBy())}}
+	return []render.Fact{{Label: "Needed by", Value: needed}}
 }
 
 // Lines under the rows about the row in hand
@@ -291,8 +259,6 @@ func (p *page) detail(r row) []string {
 	switch {
 	case r.program != nil:
 		return detail(r.program, p.kit.Env.Theme)
-	case r.job != nil:
-		return []string{r.job.about + "."}
 	case r.setting != nil:
 		return p.options.Detail(r.setting)
 	}

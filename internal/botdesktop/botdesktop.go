@@ -90,9 +90,11 @@ type Desktop struct {
 
 func New(cfg *config.Config, host *terminal.Terminal, b *browser.Browser) *Desktop {
 	bdconfig.Register(cfg)
-	return &Desktop{config: cfg, terminal: host, browser: b, installing: map[string]func(){}, alive: map[string]aliveEntry{},
+	d := &Desktop{config: cfg, terminal: host, browser: b, installing: map[string]func(){}, alive: map[string]aliveEntry{},
 		watched: map[string]*config.Config{}, seen: map[string]mark{}, told: map[string]telling{},
 		listeners: map[int]func(*config.Config, Event){}}
+	d.Registry.host = d
+	return d
 }
 
 // Adds a registrant. A registry nested in the host reaches it through Host

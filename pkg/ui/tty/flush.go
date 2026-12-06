@@ -201,7 +201,11 @@ func (r *Renderer) compose(now time.Time) ([]byte, time.Duration) {
 		r.pass = r.pass[:0]
 	}
 	if !r.parsed {
-		r.parse.parse(&r.frame, v.Content, r.w, r.h)
+		if r.direct {
+			r.parse.refill(&r.frame, r.directPrev, r.w, r.h)
+		} else {
+			r.parse.parse(&r.frame, v.Content, r.w, r.h)
+		}
 		r.parsed = true
 	}
 	waiting := r.shaking && now.Sub(r.shakeAt) < handshakeLimit

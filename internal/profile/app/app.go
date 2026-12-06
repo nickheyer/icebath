@@ -42,10 +42,7 @@ const (
 )
 
 // Rows of the first view after the profiles
-const (
-	rowAdd         = "add"
-	rowDescribeAll = "describe-all"
-)
+const rowAdd = "add"
 
 type screens struct{}
 
@@ -169,8 +166,8 @@ func elsewhere(row *profilev1.Profile) string {
 	return ""
 }
 
-// open shows the first view: what a profile is, the profiles with this terminal's profile marked, the row that adds another and the row
-// that describes them all. When opened at export, the current profile's export opens over it as the user's task.
+// open shows the profiles hub with the active profile marked and a row to add a profile.
+// When opened at export, the current profile's export opens over it.
 func (p *profiles) open(target string) tea.Cmd {
 	t := p.kit.Env.Theme
 	p.list = cards.NewList(p.kit.Env, cards.ListSpec{
@@ -181,12 +178,12 @@ func (p *profiles) open(target string) tea.Cmd {
 		Primary: "hub.use",
 		Columns: []render.Column{{}, {}, {Flex: 1}},
 		Rows: func() [][]string {
-			rows := make([][]string, 0, len(p.rows)+2)
+			rows := make([][]string, 0, len(p.rows)+1)
 			for _, row := range p.rows {
 				rows = append(rows, []string{p.kit.Mark(true, row.GetActive()), label(row), render.Dim(state(row), t)})
 			}
 			if p.loaded && p.err == nil {
-				rows = append(rows, []string{"", "Add a profile", render.Dim(t.Glyphs.Forward, t)}, []string{"", "Describe all", ""})
+				rows = append(rows, []string{"", "Add a profile", render.Dim(t.Glyphs.Forward, t)})
 			}
 			p.shown, p.listed = same(p.rows, p.listed, rows, p.shown), p.rows
 			return p.shown
@@ -194,9 +191,6 @@ func (p *profiles) open(target string) tea.Cmd {
 		Detail: func(i int) []string {
 			if row := p.at(i); row != nil {
 				return p.details(row)
-			}
-			if p.extra(i) == rowDescribeAll {
-				return []string{"Generate missing profile descriptions from their skills and models. Keep descriptions you wrote."}
 			}
 			return []string{"Create, import or install a profile."}
 		},
@@ -210,10 +204,7 @@ func (p *profiles) open(target string) tea.Cmd {
 		Free:  map[string]bool{"hub.add": true, "hub.refresh": true},
 		Hints: func(_ *cards.List, i int) []wm.Hint {
 			row := p.at(i)
-			switch {
-			case row == nil && p.extra(i) == rowDescribeAll:
-				return []wm.Hint{{Action: "hub.use", Label: "describe"}}
-			case row == nil:
+			if row == nil {
 				return []wm.Hint{{Action: "hub.use", Label: "add"}}
 			}
 			if row.GetUnusable() != "" {
@@ -228,14 +219,10 @@ func (p *profiles) open(target string) tea.Cmd {
 		Actions: map[string]func(*cards.List, int) tea.Cmd{
 			"hub.use": func(_ *cards.List, i int) tea.Cmd {
 				if row := p.at(i); row != nil {
-					// A profile whose name can't be used is only renamed or deleted
 					if row.GetUnusable() != "" {
 						return p.hub.Fail(row.GetUnusable())
 					}
 					return p.page(row.GetName())
-				}
-				if p.extra(i) == rowDescribeAll {
-					return p.describeAll()
 				}
 				return p.add()
 			},
@@ -304,14 +291,6 @@ func (p *profiles) at(i int) *profilev1.Profile {
 		return nil
 	}
 	return p.rows[i]
-}
-
-// extra returns the first view's row type after profile row i: the row that adds a profile, otherwise the row that describes all profiles.
-func (p *profiles) extra(i int) string {
-	if i == len(p.rows)+1 {
-		return rowDescribeAll
-	}
-	return rowAdd
 }
 
 // load reads the profiles and the shell commands that open them, draws every list again and runs then. A failed read raises a toast with
@@ -466,43 +445,6 @@ func (p *profiles) startup(row *profilev1.Profile) tea.Cmd {
 		}
 		return tea.Batch(p.load(nil), p.hub.Done(told))
 	})
-}
-
-// Has the helper model describe every profile without a description a user wrote, one after another on a job page
-func (p *profiles) describeAll() tea.Cmd {
-	var names []string
-	for _, row := range p.rows {
-		if strings.TrimSpace(row.GetDescription()) == "" || row.GetDescriptionAuto() {
-			names = append(names, row.GetName())
-		}
-	}
-	if len(names) == 0 {
-		return p.hub.Say("Every profile has a description you wrote.", cards.NoteInfo)
-	}
-	return p.kit.Job(p.hub, "Describing profiles", func(out tui.Output) tui.Outcome {
-		var outcome tui.Outcome
-		for _, name := range names {
-			out.Status("The helper model is describing " + name + "...")
-			response, err := p.service.Describe(p.kit.Env.Ctx, &profilev1.DescribeRequest{Name: name, Auto: true})
-			if err != nil {
-				if p.kit.Env.Ctx.Err() != nil {
-					return tui.Outcome{Err: err}
-				}
-				outcome.Problems = true
-				out.Line(name+": "+strs.Full(tui.Reason(err)), tui.ToneBad)
-				continue
-			}
-			for _, described := range response.GetOutcomes() {
-				if !described.GetOk() {
-					outcome.Problems = true
-					out.Line(described.GetName()+": "+strs.Full(described.GetReason()), tui.ToneBad)
-					continue
-				}
-				out.Line(described.GetName()+": "+described.GetDescription(), tui.ToneGood)
-			}
-		}
-		return outcome
-	}, func() tea.Cmd { return p.load(nil) })
 }
 
 // fail raises a failure toast through the page's hub, which also ends its busy note, or directly when the profiles have no hub.

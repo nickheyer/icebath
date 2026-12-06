@@ -26,18 +26,11 @@ func (p *page) programPage(name string) tea.Cmd {
 		Key:     Screen + ":" + name,
 		Context: cards.HubContext,
 		Primary: "hub.use",
-		// The intro describes the program, and its state shows under each row with its versions, so no row moves when an install or an
-		// update changes it
-		Intro: func() []string { return []string{p.program(name).GetAbout() + "."} },
-		Detail: func(i int) []string {
-			if i < 0 || i >= len(jobs) {
-				return nil
-			}
-			var lines []string
+		Detail: func(int) []string {
 			if program := p.program(name); program != nil {
-				lines = detail(program, t)[1:]
+				return detail(program, t)
 			}
-			return append(lines, jobs[i].about+".")
+			return nil
 		},
 		Facts: func(int) []render.Fact {
 			if program := p.program(name); program != nil {

@@ -4,17 +4,13 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/plugins"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/spotify/account"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/spotify/app"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/spotify/backup"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/spotify/config"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/spotify/doctor"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/spotify/monitoring"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/spotify/profile"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/spotify/security"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/spotify/server"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/spotify/slash"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/spotify/status"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/spotify/tools"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/spotify/uninstall"
 )
 
 // Spotify: the seven tools the agent plays, finds and keeps music with on the Spotify account of a profile, offered once it is signed in;
@@ -25,13 +21,13 @@ func Register(registries *plugins.Registries) {
 	accounts := account.New(registries.Config)
 	tools.Register(registries.Tools, accounts)
 	verbs := server.Register(registries.Server, registries.Config, accounts)
-	slash.Register(registries.Slash, verbs)
+	registerSlash(registries.Slash, verbs)
 	app.Register(registries.App, registries.Views)
-	profile.Register(registries.Profile, accounts)
+	registerProfile(registries.Profile, accounts)
 	doctor.Register(registries.Doctor, accounts)
 	status.Register(registries.Status, accounts)
 	security.Register(registries.Security, accounts)
-	backup.Register(registries.Backup)
-	uninstall.Register(registries.Uninstall, accounts)
+	registerBackup(registries.Backup)
+	registerUninstall(registries.Uninstall, accounts)
 	monitoring.Register(registries.Monitoring, registries.Config, accounts)
 }

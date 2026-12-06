@@ -830,47 +830,34 @@ func applies(setting *configv1.Setting) string {
 	return ""
 }
 
-// detail returns the lines under the list about the highlighted row. A setting's lines say what it does, when a change takes effect, its
-// tags, why it is locked and which profiles it applies to, and facts lays out its values. Any other row's line says what it opens.
+// detail returns the lines under the list about the highlighted row, separated cleanly by block.
 func (s *settings) detail(r row) []string {
 	t := s.kit.Env.Theme
 	switch {
 	case r.section != nil:
 		return opening(r.section.GetDescription())
-	case r.advanced != nil:
-		return []string{"Advanced " + r.advanced.GetTitle() + " settings"}
-	case r.act != nil:
-		return opening(r.act.about)
+	case r.advanced != nil, r.act != nil:
+		return nil
 	}
 	setting := r.setting
-	lines := []string{setting.GetDescription()}
-	if help := setting.GetHelp(); help != "" {
-		lines = append(lines, help)
+	var body []string
+	if desc := setting.GetDescription(); desc != "" {
+		body = append(body, desc)
 	}
+	if help := setting.GetHelp(); help != "" && help != setting.GetDescription() {
+		body = append(body, help)
+	}
+	var notes []string
 	if skill := setting.GetSkill(); skill != "" {
-		lines = append(lines, "The "+skill+" skill asks for this value.")
-	}
-	if when := applies(setting); when != "" {
-		lines = append(lines, render.Dim(when, t))
-	}
-	// The row shows the first tag, and the detail shows every tag
-	if tags := s.tags(setting); len(tags) > 0 {
-		lines = append(lines, render.Dim(strings.Join(tags, " · "), t))
+		notes = append(notes, "The "+skill+" skill prompts for this.")
 	}
 	if why := setting.GetLocked(); why != "" {
-		lines = append(lines, render.Warm(why, t))
+		notes = append(notes, render.Warm(why, t))
 	}
-	switch {
-	case s.global(setting.GetSection()):
-		lines = append(lines, render.Dim("Shared by every profile.", t))
-	case s.profile != "":
-		lines = append(lines, render.Dim("Applies to the "+s.profile+" profile only.", t))
-	}
-	return lines
+	return render.Blocks(body, notes)
 }
 
-// facts returns a setting row's labeled values for the detail pane: its default, its allowed values, its slash command, and its config keys
-// and variables. Any other row has no facts.
+// facts returns a setting row's labeled values for the detail pane: its default when changed, command, config keys, and variables.
 func (s *settings) facts(r row) []render.Fact {
 	setting := r.setting
 	if setting == nil {
@@ -880,7 +867,6 @@ func (s *settings) facts(r row) []render.Fact {
 	if shown := setting.GetDefaultShown(); !setting.GetSecret() && shown != setting.GetShown() {
 		facts = append(facts, render.Fact{Label: "Default", Value: shown})
 	}
-	facts = append(facts, render.Fact{Label: "Allowed", Value: setting.GetBounds()})
 	if slash := setting.GetSlash(); slash != "" {
 		facts = append(facts, render.Fact{Label: "Command", Value: "/" + slash})
 	}

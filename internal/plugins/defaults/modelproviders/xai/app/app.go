@@ -14,7 +14,6 @@ func Register(registry *providerapp.Registry) {
 	registry.Register(connectors{})
 }
 
-// The xAI sign-in of an xAI OAuth account
 func (connectors) Connectors(conn *connect.Client) []providerapp.Connector {
-	return []providerapp.Connector{providerapp.SignIns(conn, xaiconfig.OAuthName, xaicredentials.SignIn)}
+	return []providerapp.Connector{providerapp.SignIns(conn, xaiconfig.Name, xaicredentials.SignIn)}
 }

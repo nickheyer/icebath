@@ -12,14 +12,9 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/provider"
 )
 
-// Provider a new session of the profile uses when its settings name none, which the session keeps from then on. icebath looks in this
-// order: a kind taken first whose credential is found, such as an OpenRouter key. The provider of the profile signed in first, in the
-// order the kinds are registered, unless a key of another kind is set in the profile's environment, which wins. The first kind with a key
-// in the profile's environment. A provider of the profile ready with a credential found anywhere. A kind taken last whose credential is
-// found outside icebath, such as AWS's. Only providers ready by the test the providers page uses are taken, and none on this computer, which
-// a user adds themselves. A kind the profile has no provider of yet is added to it, with the sentence that says so. Keys count only from
-// the profile's own environment, its .env, its secret stores and the files beside them, never the environment of the process that asks,
-// so every terminal on the profile finds the same provider
+// First chooses which provider a new session uses when settings name none: the first signed-in provider of the profile in registration
+// order (unless an explicit profile env API key overrides it), then any ready configured provider, preferring keys kept inside the
+// profile rather than ambient process environment variables.
 func (r *Registry) First(cfg *config.Config, providers *provider.Registry, wires map[provider.APIMode]provider.Factory) (provider.Instance,
 	string, error) {
 	instances := providers.Instances(cfg)
@@ -51,13 +46,6 @@ func (r *Registry) First(cfg *config.Config, providers *provider.Registry, wires
 		return r.Adopt(providers, cfg, spec.Name)
 	}
 	specs := providers.Specs()
-	for _, spec := range specs {
-		if spec.AutoFirst {
-			if instance, said, ok := take(spec); ok {
-				return instance, said, nil
-			}
-		}
-	}
 	signedIn, found := provider.Instance{}, false
 	for _, spec := range specs {
 		for _, instance := range instances {
@@ -102,13 +90,6 @@ func (r *Registry) First(cfg *config.Config, providers *provider.Registry, wires
 			}
 			if _, ok := ready(instance); ok {
 				return instance, "", nil
-			}
-		}
-	}
-	for _, spec := range specs {
-		if spec.AutoLast {
-			if instance, said, ok := take(spec); ok {
-				return instance, said, nil
 			}
 		}
 	}

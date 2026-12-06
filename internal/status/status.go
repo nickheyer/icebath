@@ -222,7 +222,9 @@ type Status struct {
 
 func New(cfg *config.Config) *Status {
 	statusconfig.Register(cfg)
-	return &Status{config: cfg, started: time.Now()}
+	s := &Status{config: cfg, started: time.Now()}
+	s.Registry.host = s
+	return s
 }
 
 // Adds a registrant. A registry nested in the host reaches it through Host

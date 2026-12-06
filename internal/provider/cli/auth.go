@@ -33,11 +33,10 @@ import (
 )
 
 // Names auth commands take for a kind besides those its spec lists
-var aliases = map[string]string{"or": "openrouter", "open-router": "openrouter", "x-ai-oauth": "xai-oauth"}
+var aliases = map[string]string{"or": "openrouter", "open-router": "openrouter"}
 
 // Kinds that sign in with OAuth through a sibling kind, which stores the account
-var siblings = map[string]string{"xai": "xai-oauth", "minimax": "minimax-oauth", "minimax-cn": "minimax-oauth", "openai-api": "openai-codex",
-	"gemini": "gemini-cli"}
+var siblings = map[string]string{"minimax": "minimax-oauth", "minimax-cn": "minimax-oauth", "gemini": "gemini-cli"}
 
 // One auth command: its terminal and the services it works through
 type auth struct {
@@ -95,7 +94,7 @@ func authCommands(conn *connect.Client, signins *SignIns) []*cobra.Command {
 		Long: "Adds an account by signing in or with an API key, asking for what the flags do not give. Without --name, the account is " +
 			"named after the account it signs in as, or API key for a first key. --name of an account the provider has signs that account in " +
 			"again. --priority places it in the order accounts are tried, and without it the account goes last.\n\n" +
-			"For openai-codex, --browser signs in through the browser on http://localhost:1455/auth/callback instead of with a device code. " +
+			"For openai, --browser signs in through the browser on http://localhost:1455/auth/callback instead of with a device code. " +
 			"The sign-in falls back to the device code when that port is busy. The setting providers.<name>.login_flow does the same.",
 		Example: "  icebath auth add anthropic\n  icebath auth add openrouter --type api-key --name work",
 		Args:    cobra.ExactArgs(1),
@@ -108,7 +107,7 @@ func authCommands(conn *connect.Client, signins *SignIns) []*cobra.Command {
 	flags.IntVar(&add.priority, "priority", -1, "Place in the order accounts are tried, 0 for first")
 	flags.StringVar(&add.key, "api-key", "", "API key to keep, instead of typing it")
 	flags.BoolVar(&add.noBrowser, "no-browser", false, "Do not open a browser to sign in")
-	flags.BoolVar(&add.browser, "browser", false, "For openai-codex, sign in through the browser instead of with a code")
+	flags.BoolVar(&add.browser, "browser", false, "For openai, sign in through the browser instead of with a code")
 	flags.Float64Var(&add.timeout, "timeout", 0, "Time limit in seconds to sign in")
 
 	var onExhausted string
@@ -679,7 +678,7 @@ func (a *auth) store(p *providerv1.Provider, name, title string, signed credenti
 
 // Warns when a new sign-in is an account another credential of the provider already is
 func (a *auth) warnSame(p *providerv1.Provider, name string, signed credentials.Signed) {
-	if signed.Identity == "" || p.GetSpec() != "openai-codex" {
+	if signed.Identity == "" || p.GetSpec() != "openai" {
 		return
 	}
 	for i, account := range p.GetAccounts() {
@@ -1140,7 +1139,7 @@ func (a *auth) refresh(name, raw string) error {
 
 func (a *auth) status(name string) error {
 	if strings.TrimSpace(name) == "" {
-		return a.fail("Give a provider, such as `icebath auth status openai-codex`.")
+		return a.fail("Give a provider, such as `icebath auth status openai`.")
 	}
 	p, err := a.provider(name)
 	if err != nil {

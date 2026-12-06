@@ -1,9 +1,11 @@
 package tty
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/charmbracelet/colorprofile"
+	uv "github.com/charmbracelet/ultraviolet"
 	"github.com/charmbracelet/x/ansi"
 )
 
@@ -240,6 +242,100 @@ func (ps *parser) style(text string, pen Style) Style {
 		return pen
 	}
 	return convertStyle(pen, ps.profile, ps.colors)
+}
+
+func styleOfUV(s uv.Style) Style {
+	return Style{
+		Fg:    ColorOf(s.Fg),
+		Bg:    ColorOf(s.Bg),
+		Ul:    ColorOf(s.UnderlineColor),
+		Under: uint8(s.Underline),
+		Attrs: uint8(s.Attrs),
+	}
+}
+
+func (ps *parser) ensureSize(f *Frame, w, h int) {
+	if f.W != w || f.H != h || len(ps.changed) != h {
+		f.reset(w, h)
+		ps.lines, ps.kept, ps.last, ps.changed = make([]string, h), make([]bool, h), make([]int, h), make([]bool, h)
+		for y := range ps.changed {
+			ps.changed[y] = true
+		}
+	}
+}
+
+func (ps *parser) fillRow(row []Cell, src uv.Line, w int) {
+	for x := range row {
+		row[x] = blankCell
+	}
+	for x := 0; x < len(src) && x < w; {
+		uc := src[x]
+		if uc.Width <= 0 {
+			x++
+			continue
+		}
+		text := uc.Content
+		if text == "" {
+			text = " "
+		} else if len(text) == 1 && text[0] < 0x80 {
+			text = asciiText[text[0]]
+		}
+		var link uint32
+		if uc.Link.URL != "" {
+			link = ps.links.id(uc.Link.URL, uc.Link.Params)
+		}
+		cw := uc.Width
+		if x+cw <= w {
+			putCell(row, x, Cell{Text: text, Width: uint8(cw), Style: ps.style(text, styleOfUV(uc.Style)), Link: link})
+		}
+		x += cw
+	}
+}
+
+// fill updates f directly from composed uv.Line rows, skipping unchanged rows and bypassing ANSI encoding/decoding.
+func (ps *parser) fill(f *Frame, lines []uv.Line, prev *[]uv.Line, w, h int) {
+	ps.ensureSize(f, w, h)
+	if len(*prev) != h {
+		next := make([]uv.Line, h)
+		copy(next, *prev)
+		*prev = next
+	}
+	if h == 0 || w == 0 {
+		return
+	}
+	for y := 0; y < h; y++ {
+		var src uv.Line
+		if y < len(lines) {
+			src = lines[y]
+		}
+		if ps.kept[y] && slices.Equal(src, (*prev)[y]) {
+			continue
+		}
+		(*prev)[y] = append((*prev)[y][:0], src...)
+		ps.fillRow(f.Row(y), src, w)
+		ps.kept[y] = true
+		ps.changed[y] = true
+	}
+}
+
+// refill rebuilds unkept rows from the stored direct uv.Line snapshot without aliasing prev (for resize/profile changes).
+func (ps *parser) refill(f *Frame, prev []uv.Line, w, h int) {
+	ps.ensureSize(f, w, h)
+	if h == 0 || w == 0 {
+		return
+	}
+	for y := 0; y < h; y++ {
+		if ps.kept[y] {
+			continue
+		}
+		var src uv.Line
+		if y < len(prev) {
+			src = prev[y]
+		}
+		ps.fillRow(f.Row(y), src, w)
+		ps.kept[y] = true
+		ps.changed[y] = true
+	}
 }
 
 // whole parses the full content in one pass the way the terminal reads it, for content with a sequence running across lines. Every row is

@@ -8,7 +8,7 @@ import (
 )
 
 // ScrollbarWidth is the width that a view needs before it gives the scrollbar's rail its last space.Rail columns.
-const ScrollbarWidth = 40
+const ScrollbarWidth = 12
 
 // BarWidth is the number of columns that the scrollbar itself takes, in the last column inside a pane's rail. The rail's other columns
 // are always blank, so a highlighted row's background never reaches the bar.

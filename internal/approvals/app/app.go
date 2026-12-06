@@ -612,7 +612,6 @@ func (p *page) allowKind() tea.Cmd {
 		Context: cards.HubContext,
 		Primary: "hub.use",
 		Pick:    true,
-		Intro:   func() []string { return []string{"The kind of risky action that runs without asking."} },
 		Columns: []render.Column{{Flex: 1}},
 		Rows: func() [][]string {
 			rows := make([][]string, len(kinds))

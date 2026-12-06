@@ -198,13 +198,13 @@ type Clock struct {
 
 var clockIDs atomic.Uint64
 
-// Builds a clock with the given active and idle frame rates, defaulting to 60 and 30
+// Builds a clock with the given active and idle frame rates; a non-positive idle rate disables idle frames
 func NewClock(active, idle int) Clock {
 	if active < 1 {
 		active = 60
 	}
-	if idle < 1 {
-		idle = 30
+	if idle < 0 {
+		idle = 0
 	}
 	return Clock{Active: active, Idle: idle, id: clockIDs.Add(1)}
 }
@@ -212,11 +212,14 @@ func NewClock(active, idle int) Clock {
 // Requests a frame immediately and invalidates any frame already pending
 func (c *Clock) Wake() tea.Cmd { return c.schedule(time.Millisecond) }
 
-// Schedules the following frame at the active or idle rate
+// Schedules the following frame at the active or idle rate, or nil when that rate is zero
 func (c *Clock) Next(active bool) tea.Cmd {
 	fps := c.Idle
 	if active {
 		fps = c.Active
+	}
+	if fps <= 0 {
+		return nil
 	}
 	return c.schedule(time.Second / time.Duration(fps))
 }

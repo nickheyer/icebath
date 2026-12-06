@@ -96,7 +96,7 @@ func Register(cfg *config.Config) {
 		Into:   config.GeneralKey,
 		Settings: []config.Setting{
 			{Key: Tracking, Title: "Tracking", About: "Mouse events handled by the app.",
-				Help: "Disable to use your terminal's mouse selection and copying.", Default: wm.MouseAll,
+				Help: "Disable to use your terminal's mouse selection and copying.", Default: wm.MouseClicks,
 				Options: func() []config.Option {
 					return []config.Option{
 						{Value: wm.MouseAll, Title: "All events", About: "Hover, clicks, drags and the wheel"},

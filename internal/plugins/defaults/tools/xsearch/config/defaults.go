@@ -7,7 +7,6 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/webbackends/xai/hosted"
 	providerconfig "github.com/nickheyer/icebath/v2/internal/provider/config"
 	toolsconfig "github.com/nickheyer/icebath/v2/internal/tools/config"
-	"github.com/nickheyer/icebath/v2/internal/web"
 )
 
 // Register registers the X search settings. chooser lists the reasoning efforts that a search's model accepts.
@@ -21,7 +20,7 @@ func Register(cfg *config.Config, chooser hosted.Chooser) {
 		Settings: []config.Setting{
 			{Key: Model, Title: "Model", About: "Model for X searches.",
 				Help: "Leave empty to use the first model your xAI account lists that runs X search.", Default: "", Empty: true,
-				Picks: providerconfig.ModelOf("xai", web.XAIOAuth)},
+				Picks: providerconfig.ModelOf("xai")},
 			{Key: ReasoningEffort, Title: "Effort", About: "Reasoning effort for X searches.",
 				Help: "Leave empty to use the model default. Sent only to a model that accepts it.", Default: "", Empty: true,
 				NamesOf: func(values *config.Config) []config.Option { return chooser.Efforts(values, values.GetString(Model)) }},

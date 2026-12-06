@@ -763,6 +763,13 @@ func (a *Agent) shown(session *sessionsv1.Session, client string) (*run, bool) {
 		log.Debug().Str("session", session.GetId()).Err(err).Msg("A shown session could not be taken up for its window")
 		return nil, false
 	}
+	if made && client != "" {
+		r.mu.Lock()
+		if r.holder == "" && r.life.gone == "" && leftBehind(r.surface) && !r.delegated {
+			r.holder = client
+		}
+		r.mu.Unlock()
+	}
 	return r, made
 }
 

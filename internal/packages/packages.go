@@ -140,6 +140,7 @@ type Packages struct {
 
 func New(cfg *config.Config) *Packages {
 	h := &Packages{config: cfg}
+	h.Registry.host = h
 	packagesconfig.Register(cfg)
 	h.Register(runtimes())
 	return h

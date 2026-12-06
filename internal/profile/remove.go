@@ -210,21 +210,3 @@ func (p *Profiles) displayName(name string) (Done, error) {
 	}
 	return Done{Path: dir, Name: cmp.Or(cleaned, Default)}, nil
 }
-
-// Sets a profile's description, the default profile's included
-func (p *Profiles) SetDescription(name, description string) error {
-	canon, err := Normalize(name)
-	if err != nil {
-		return err
-	}
-	if canon != Default {
-		if canon, err = Canon(canon); err != nil {
-			return err
-		}
-	}
-	if !p.Exists(canon) {
-		return missing(canon)
-	}
-	auto := false
-	return WriteMeta(p.Dir(canon), MetaUpdate{Description: &description, DescriptionAuto: &auto})
-}

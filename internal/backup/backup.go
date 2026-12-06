@@ -18,11 +18,21 @@ import (
 
 	backupconfig "github.com/nickheyer/icebath/v2/internal/backup/config"
 	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/profile"
-	"github.com/nickheyer/icebath/v2/internal/runner"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	"github.com/nickheyer/icebath/v2/pkg/proc"
 )
+
+// ProfileStore supplies profile queries and exclusive hold operations for Backup.
+type ProfileStore interface {
+	Names() ([]string, error)
+	Exists(name string) bool
+	Hold(names []string, window string, others bool, work func() error) (int, error)
+}
+
+// ScheduleState reports whether scheduled execution is active in this process.
+type ScheduleState interface {
+	HasScheduled() bool
+}
 
 // What a backup does with what a feature keeps
 type Kind int
@@ -191,8 +201,8 @@ const busyWait = 250 * time.Millisecond
 type Backup struct {
 	Registry
 	config   *config.Config
-	profiles *profile.Profiles
-	runner   *runner.Runner
+	profiles ProfileStore
+	runner   ScheduleState
 
 	mu sync.Mutex
 	// Restore mark this icebath took up last, so a restore of another icebath is taken up once, and one of this icebath not again
@@ -201,8 +211,9 @@ type Backup struct {
 	marked bool
 }
 
-func New(cfg *config.Config, pr *profile.Profiles, rn *runner.Runner) *Backup {
+func New(cfg *config.Config, pr ProfileStore, rn ScheduleState) *Backup {
 	b := &Backup{config: cfg, profiles: pr, runner: rn}
+	b.Registry.host = b
 	backupconfig.Register(cfg, b.leftOut)
 	return b
 }
@@ -221,11 +232,17 @@ const tick = 5 * time.Second
 // The work of backups while icebath runs, which the service of backups does until the context ends: every few seconds the restores
 // another icebath made are taken up, and a backup the schedule owes is taken
 func (b *Backup) Tend(ctx context.Context) error {
-	return runner.Every(ctx, func() time.Duration { return tick }, func(ctx context.Context) error {
+	for {
+		timer := time.NewTimer(tick)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return nil
+		case <-timer.C:
+		}
 		b.takeUp()
 		b.scheduled(ctx)
-		return nil
-	})
+	}
 }
 
 // What archives of the profile may leave out: the titles of what its features keep as data, each once

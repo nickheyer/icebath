@@ -25,7 +25,7 @@ const (
 )
 
 // Kinds whose tool results take images, whatever their models
-var toolMedia = []string{"openrouter", "vertex", "bedrock", "anthropic", "openai-codex", "openai-api", "azure-foundry"}
+var toolMedia = []string{"openrouter", "vertex", "bedrock", "anthropic", "openai", "azure-foundry"}
 
 // toolMediaRefused lists the kinds, and the model makers on an aggregator, that refuse images inside tool results even for models that see
 // images.

@@ -1,0 +1,271 @@
+package credentials
+
+import (
+	"cmp"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
+	"net/url"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/nickheyer/icebath/v2/internal/credentials"
+	openaiconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/openai/config"
+	openaimodels "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/openai/models"
+	"github.com/nickheyer/icebath/v2/internal/provider"
+	"github.com/nickheyer/icebath/v2/pkg/httpx"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
+)
+
+const (
+	skew       = 2 * time.Minute
+	probeEvery = 5 * time.Minute
+)
+
+// Client of the Codex CLI's sign-in and the endpoints it signs in at.
+const (
+	ClientID    = "app_EMoamEEZ73f0CkXaXp7hrann"
+	Issuer      = "https://auth.openai.com"
+	TokenURL    = Issuer + "/oauth/token"
+	Authorize   = Issuer + "/oauth/authorize"
+	RateLimited = "codex_rate_limited"
+)
+
+type source struct {
+	mu     sync.Mutex
+	probes map[string]probe
+}
+
+type probe struct {
+	at       time.Time
+	restored bool
+}
+
+// Register registers ChatGPT OAuth, Codex CLI borrowed sign-in, and API key credentials for openai.
+func Register(registry *credentials.Registry) {
+	registry.Register(&source{probes: map[string]probe{}})
+	registry.Register(&borrowed{})
+	registry.Register(credentials.Keyed{Provider: openaiconfig.Name, Variables: []string{openaiconfig.APIKeyEnv}})
+}
+
+// Inference returns the base URL for an OpenAI OAuth account unless a custom address was configured on the provider.
+func Inference(account credentials.Account) string {
+	if override := strings.TrimSpace(account.Fields.Getenv(openaiconfig.CodexBaseURLEnv)); override != "" {
+		return strings.TrimRight(override, "/")
+	}
+	if account.Provider.Address.Set {
+		return ""
+	}
+	return openaiconfig.CodexBaseURL
+}
+
+func (s *source) Credential(account credentials.Account) (credentials.Credential, bool) {
+	if account.Spec() != openaiconfig.Name || account.Name == "" {
+		return credentials.Credential{}, false
+	}
+	token := strings.TrimSpace(account.Fields.GetString(openaiconfig.AccessToken))
+	if token == "" {
+		return credentials.Credential{}, false
+	}
+	return credentials.Credential{APIKey: token, BaseURL: Inference(account), Auth: provider.AuthOAuth, Origin: credentials.Saved,
+		Headers: openaimodels.AccountHeaders(token), Expires: credentials.JWTExpiry(token), Identity: Identity(token)}, true
+}
+
+// Identity identifies a ChatGPT token by email, otherwise by ChatGPT account ID.
+func Identity(token string) string {
+	if email := credentials.Identity(token); email != "" {
+		return email
+	}
+	if id, _ := credentials.Claims(token)["https://api.openai.com/auth"].(map[string]any)["chatgpt_account_id"].(string); id != "" {
+		return "account " + id
+	}
+	return ""
+}
+
+func (s *source) Due(account credentials.Account) bool {
+	if account.Spec() != openaiconfig.Name || account.Name == "" || account.Fields.GetString(openaiconfig.RefreshToken) == "" {
+		return false
+	}
+	expires := credentials.JWTExpiry(account.Fields.GetString(openaiconfig.AccessToken))
+	return !expires.IsZero() && time.Now().Add(skew).After(expires)
+}
+
+func (s *source) Rotates(account credentials.Account) bool {
+	return account.Spec() == openaiconfig.Name && account.Name != "" && account.Fields.GetString(openaiconfig.RefreshToken) != ""
+}
+
+func (s *source) Renew(ctx context.Context, account credentials.Account) (bool, error) {
+	if account.Spec() != openaiconfig.Name || account.Name == "" {
+		return false, nil
+	}
+	refresh := strings.TrimSpace(account.Fields.GetString(openaiconfig.RefreshToken))
+	if refresh == "" {
+		return false, nil
+	}
+	tokens, err := Refresh(ctx, account.Fields.Getenv, refresh, account.Provider.Label(), timeout(account))
+	if err != nil {
+		return true, err
+	}
+	return true, account.Rewrite(map[string]any{openaiconfig.AccessToken: tokens.Access, openaiconfig.RefreshToken: tokens.Refresh,
+		openaiconfig.LastRefresh: tokens.Refreshed})
+}
+
+func (s *source) Restored(ctx context.Context, account credentials.Account, status credentials.Status) bool {
+	if account.Spec() != openaiconfig.Name || account.Name == "" {
+		return false
+	}
+	text := strings.ToLower(status.Reason + " " + status.Message)
+	if status.State != credentials.Exhausted || status.Code != 429 && !strings.Contains(text, "rate_limit") && !strings.Contains(text, "usage_limit") &&
+		!strings.Contains(text, "quota") && !strings.Contains(text, "rate limit") && !strings.Contains(text, "usage limit") {
+		return false
+	}
+	token := strings.TrimSpace(account.Fields.GetString(openaiconfig.AccessToken))
+	if token == "" || len(credentials.Claims(token)) == 0 {
+		return false
+	}
+	sum := sha256.Sum256([]byte(token))
+	key := hex.EncodeToString(sum[:8])
+	s.mu.Lock()
+	last, ok := s.probes[key]
+	s.mu.Unlock()
+	if ok && time.Since(last.at) < probeEvery {
+		return last.restored
+	}
+	restored := quotaBack(ctx, account.Fields.Getenv, token, openaiconfig.CodexBaseURL)
+	s.mu.Lock()
+	s.probes[key] = probe{at: time.Now(), restored: restored}
+	s.mu.Unlock()
+	return restored
+}
+
+func quotaBack(ctx context.Context, env httpx.Env, token, base string) bool {
+	normalized := strings.TrimSuffix(strings.TrimRight(strings.TrimSpace(base), "/"), "/codex")
+	if normalized == "" {
+		normalized = strings.TrimSuffix(openaiconfig.CodexBaseURL, "/codex")
+	}
+	address := normalized + "/api/codex/usage"
+	if strings.Contains(normalized, "/backend-api") {
+		address = normalized + "/wham/usage"
+	}
+	header := map[string]string{"Authorization": "Bearer " + token, "Accept": "application/json", "User-Agent": "codex-cli"}
+	for name, value := range openaimodels.AccountHeaders(token) {
+		header[name] = value
+	}
+	reply, err := credentials.Get(ctx, credentials.Client(env, 10*time.Second), address, header)
+	if err != nil || reply.Status < 200 || reply.Status > 299 {
+		return false
+	}
+	payload, err := reply.JSON()
+	if err != nil {
+		return false
+	}
+	windows := []any{payload["rate_limit"]}
+	if extras, ok := payload["additional_rate_limits"].([]any); ok {
+		for _, extra := range extras {
+			if limits, ok := extra.(map[string]any); ok {
+				windows = append(windows, limits["rate_limit"])
+			}
+		}
+	}
+	worst, known := 0.0, false
+	for _, limits := range windows {
+		limits, _ := limits.(map[string]any)
+		for _, position := range []string{"primary_window", "secondary_window"} {
+			window, _ := limits[position].(map[string]any)
+			if used, ok := window["used_percent"].(float64); ok {
+				worst, known = max(worst, used), true
+			}
+		}
+	}
+	return known && worst < 100
+}
+
+type Tokens struct {
+	Access    string
+	Refresh   string
+	Refreshed string
+	ID        string
+}
+
+func timeout(account credentials.Account) time.Duration {
+	return max(account.Provider.Settings.GetDuration(openaiconfig.RefreshTimeout), 5*time.Second)
+}
+
+// Refresh renews ChatGPT OAuth tokens using the refresh token.
+func Refresh(ctx context.Context, env httpx.Env, refresh, label string, wait time.Duration) (Tokens, error) {
+	if strings.TrimSpace(refresh) == "" {
+		return Tokens{}, failed("This ChatGPT sign-in keeps no way to renew itself. "+credentials.Relogin(label), "codex_auth_missing_refresh_token", true)
+	}
+	form := url.Values{"grant_type": {"refresh_token"}, "refresh_token": {refresh}, "client_id": {ClientID}}
+	header := map[string]string{"Accept": "application/json", "User-Agent": provider.UserAgent("icebath-cli")}
+	reply, unset, err := unsent(ctx, func(ctx context.Context) (*credentials.Reply, error) {
+		return credentials.PostForm(ctx, credentials.Client(env, wait), TokenURL, form, header)
+	})
+	if unset && handshake(err) && ctx.Err() == nil {
+		reply, err = credentials.PostForm(ctx, credentials.Compact(env, wait), TokenURL, form, header)
+	}
+	if err != nil {
+		return Tokens{}, err
+	}
+	switch {
+	case reply.Status == 429:
+		message := "Your ChatGPT plan's usage limit is reached, but the sign-in still works. Try again after the limit resets."
+		failure := failed(message, RateLimited, false)
+		if wait, ok := reply.RetryAfter(); ok {
+			failure.Message = "Your ChatGPT plan's usage limit is reached, but the sign-in still works. Try again in " +
+				strs.About(wait) + "."
+			failure.RetryAfter = wait
+		}
+		return Tokens{}, failure
+	case reply.Status != 200:
+		return Tokens{}, refusal(reply, label)
+	}
+	payload, err := reply.JSON()
+	if err != nil {
+		return Tokens{}, failed("OpenAI's answer to renewing the sign-in could not be read.", "codex_refresh_invalid_json", false)
+	}
+	access, _ := payload["access_token"].(string)
+	if access = strings.TrimSpace(access); access == "" {
+		return Tokens{}, failed("OpenAI renewed the sign-in without sending a new token. Sign in again.", "codex_refresh_missing_access_token", true)
+	}
+	tokens := Tokens{Access: access, Refresh: strings.TrimSpace(refresh), Refreshed: time.Now().UTC().Format("2006-01-02T15:04:05.000000Z")}
+	if next, _ := payload["refresh_token"].(string); strings.TrimSpace(next) != "" {
+		tokens.Refresh = strings.TrimSpace(next)
+	}
+	if id, _ := payload["id_token"].(string); strings.TrimSpace(id) != "" {
+		tokens.ID = strings.TrimSpace(id)
+	}
+	return tokens, nil
+}
+
+func refusal(reply *credentials.Reply, label string) *credentials.AuthError {
+	code, message := "codex_refresh_failed", fmt.Sprintf("OpenAI refused to renew the sign-in, with HTTP status %d.", reply.Status)
+	if payload, err := reply.JSON(); err == nil {
+		switch detail := payload["error"].(type) {
+		case map[string]any:
+			code = cmp.Or(credentials.Text(detail["code"]), credentials.Text(detail["type"]), code)
+			if text := credentials.Text(detail["message"]); text != "" {
+				message = "OpenAI refused to renew the sign-in: " + strs.Sentence(text)
+			}
+		case string:
+			if strings.TrimSpace(detail) != "" {
+				code = strings.TrimSpace(detail)
+				if text := cmp.Or(credentials.Text(payload["error_description"]), credentials.Text(payload["message"])); text != "" {
+					message = "OpenAI refused to renew the sign-in: " + strs.Sentence(text)
+				}
+			}
+		}
+	}
+	if code == "refresh_token_reused" {
+		message = "Another program, such as Codex CLI or the VS Code extension, already used this sign-in's renewal. " + credentials.Relogin(label)
+	}
+	relogin := code == "invalid_grant" || code == "invalid_token" || code == "invalid_request" || code == "refresh_token_reused" ||
+		reply.Status == 401 || reply.Status == 403
+	return failed(message, code, relogin)
+}
+
+func failed(message, code string, relogin bool) *credentials.AuthError {
+	return credentials.Failed(openaiconfig.Name, code, message, relogin, nil)
+}

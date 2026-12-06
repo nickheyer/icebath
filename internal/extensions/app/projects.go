@@ -6,7 +6,6 @@ import (
 	tea "charm.land/bubbletea/v2"
 
 	configapp "github.com/nickheyer/icebath/v2/internal/config/app"
-	projectplaces "github.com/nickheyer/icebath/v2/internal/extensions/places"
 	extensionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/extensions/v1"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 	"github.com/nickheyer/icebath/v2/pkg/tui"
@@ -77,9 +76,6 @@ func (s *extensions) projectsPage() tea.Cmd {
 		Context: cards.HubContext,
 		Shared:  []string{extensionsContext},
 		Primary: "hub.use",
-		Intro: func() []string {
-			return []string{"Extensions in a project's " + projectplaces.Holder + " folder run in its sessions after you allow them."}
-		},
 		// The window's project sits in the frame's trailer, so it moves no row when the page learns it
 		Status:  func() string { return response.GetRoot() },
 		Columns: configapp.Columns,
@@ -91,7 +87,7 @@ func (s *extensions) projectsPage() tea.Cmd {
 					cells[i] = []string{r.refused.GetDir(), "", render.Bad("Left out", t)}
 					continue
 				}
-				cells[i] = []string{strs.Filled(r.extension.GetTitle(), r.extension.GetName()), render.Dim(r.extension.GetVersion(), t),
+				cells[i] = []string{strs.Filled(r.extension.GetTitle(), r.extension.GetName()), "",
 					placeWord(r.extension, t)}
 			}
 			return cells

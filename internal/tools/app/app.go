@@ -399,32 +399,38 @@ func (c *catalog) words(r row) string {
 	return ""
 }
 
-// Lines under the list about the row in hand, never what the row or the first line says
+// Lines under the list about the row in hand, kept minimal with clean section gaps.
 func (c *catalog) detail(r row) []string {
 	t := c.kit.Env.Theme
 	switch {
 	case r.group != nil:
-		lines := []string{strs.And(c.titles[r.group.GetTitle()]) + "."}
+		var blocked []string
+		for _, item := range r.group.GetBlocked() {
+			blocked = append(blocked, render.Warm(item.GetTool()+": "+item.GetWhy(), t))
+		}
+		if len(blocked) > 0 {
+			return blocked
+		}
 		if r.group.GetElsewhere() {
-			lines[0] = "Its tools are turned on and off with the server."
+			return []string{"Managed by its server."}
 		}
-		for _, blocked := range r.group.GetBlocked() {
-			lines = append(lines, render.Warm(blocked.GetTool()+" can't run. "+blocked.GetWhy(), t))
-		}
-		return lines
+		return nil
 	case r.place != nil:
 		return c.placeDetail(r.place)
 	case r.set != nil:
 		return c.setDetail(r.set)
 	case r.tool != nil:
-		lines := []string{strs.Full(r.tool.GetAbout())}
+		var about, meta []string
+		if text := strs.Full(r.tool.GetAbout()); text != "" {
+			about = []string{text}
+		}
 		if lacks := r.tool.GetLacks(); lacks != "" && !r.tool.GetDisabled() {
-			lines = append(lines, render.Warm("It can't run now. "+lacks, t))
+			meta = append(meta, render.Warm("Unavailable: "+lacks, t))
 		}
 		if line := c.reached(r.tool); line != "" {
-			lines = append(lines, render.Dim(line, t))
+			meta = append(meta, render.Dim(line, t))
 		}
-		return lines
+		return render.Blocks(about, meta)
 	case r.setting != nil:
 		return c.options.Detail(r.setting)
 	case r.search:

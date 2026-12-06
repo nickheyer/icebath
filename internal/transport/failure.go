@@ -653,7 +653,7 @@ func (c *classing) grammar() bool {
 
 // The ChatGPT Codex backend refusing a replay whose content it masked
 func (c *classing) codexMaskedReplay() bool {
-	if c.provider != "openai-codex" || c.status != 0 && c.status != 400 {
+	if (c.provider != "openai" && c.provider != "openai-codex") || c.status != 0 && c.status != 400 {
 		return false
 	}
 	if detail, _ := c.body["detail"].(string); strings.ToLower(strings.TrimSpace(detail)) == "unsupported content type" ||
@@ -684,7 +684,7 @@ func (c *classing) byStatus() (provider.ErrorKind, bool) {
 		switch {
 		case c.code == "upstream_unavailable":
 			return provider.ErrServer, true
-		case c.provider == "xai-oauth" && c.code == xaiSpendingLimit || c.has(append([]string{"key limit exceeded", "spending limit"}, billing...)):
+		case (c.provider == "xai" || c.provider == "xai-oauth") && c.code == xaiSpendingLimit || c.has(append([]string{"key limit exceeded", "spending limit"}, billing...)):
 			return provider.ErrQuota, true
 		}
 		return provider.ErrAuth, true

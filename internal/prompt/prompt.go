@@ -317,7 +317,9 @@ type Prompt struct {
 }
 
 func New() *Prompt {
-	return &Prompt{}
+	p := &Prompt{}
+	p.Registry.host = p
+	return p
 }
 
 // Adds a registrant. A registry nested in the host reaches it through Host

@@ -95,8 +95,11 @@ type Entry struct {
 
 // Session started under the session of an entry
 type Child struct {
-	Key    string
-	Signal Signal
+	Key      string
+	Title    string
+	Relation string
+	Signal   Signal
+	Front    bool
 }
 
 // Whether two lists of entries show the same
@@ -110,12 +113,14 @@ func sameEntries(a, b []Entry) bool {
 // sessionSpot is a session part placed on the bar: an entry, a child's mark, the "+N" for folded children, or the single entry that
 // represents every session. An entry and the parts after it for its children make one piece, which begins and ends with a blank cell.
 type sessionSpot struct {
-	x, w   int
-	kind   barKind
-	key    string
-	family int
-	front  bool
-	signal Signal
+	x, w     int
+	kind     barKind
+	key      string
+	family   int
+	relation string
+	front    bool
+	hidden   bool
+	signal   Signal
 	// text is the title, "+N" or "N sessions". A part that shows only its mark has no text.
 	text string
 	// lead is a blank before the mark: the blank that begins a piece, or the blank between an entry's title and its children's marks.
@@ -596,12 +601,13 @@ func (m *Model) sessionSpots(sessions []Entry, folded int) []sessionSpot {
 			}
 		}
 		text := lang.N(n, "%s session", "%s sessions", lang.Window().Number(n))
-		return []sessionSpot{m.sized(sessionSpot{kind: barMore, signal: urgent, text: text, front: true, lead: true, trail: true})}
+		return []sessionSpot{m.sized(sessionSpot{kind: barMore, signal: urgent, text: text, front: true, hidden: n > 1, lead: true, trail: true})}
 	}
 	var spots []sessionSpot
 	for _, e := range sessions {
+		familyLit := e.Front || slices.ContainsFunc(e.Children, func(c Child) bool { return c.Front })
 		spot := sessionSpot{kind: barSession, key: e.Key, family: e.Family, front: e.Front, signal: e.Signal, lead: true,
-			trail: len(e.Children) == 0, lit: e.Front}
+			trail: len(e.Children) == 0, lit: familyLit}
 		if folded == sessionsTitles || folded == sessionsUrgent && (e.Front || e.Signal == Blocked) {
 			spot.text = strs.Line(e.Title)
 		}
@@ -609,12 +615,21 @@ func (m *Model) sessionSpots(sessions []Entry, folded int) []sessionSpot {
 		switch {
 		case len(e.Children) == 0:
 		case folded >= sessionsFolded:
-			spots = append(spots, m.sized(sessionSpot{kind: barMore, family: e.Family, text: "+" + strconv.Itoa(len(e.Children)), lead: true,
-				trail: true, lit: e.Front}))
+			childUrgent, childFront := Idle, false
+			for _, c := range e.Children {
+				childUrgent = max(childUrgent, c.Signal)
+				childFront = childFront || c.Front
+			}
+			spots = append(spots, m.sized(sessionSpot{kind: barMore, family: e.Family, signal: childUrgent, front: childFront, hidden: true,
+				text: "+" + strconv.Itoa(len(e.Children)) + "▾", lead: true, trail: true, lit: familyLit}))
 		default:
 			for j, c := range e.Children {
-				spots = append(spots, m.sized(sessionSpot{kind: barChild, key: c.Key, family: e.Family, signal: c.Signal, lead: j == 0,
-					trail: j == len(e.Children)-1, lit: e.Front}))
+				cspot := sessionSpot{kind: barChild, key: c.Key, family: e.Family, relation: c.Relation, front: c.Front,
+					signal: c.Signal, lead: j == 0, trail: j == len(e.Children)-1, lit: familyLit}
+				if c.Front && (folded == sessionsTitles || folded == sessionsUrgent) {
+					cspot.text = strs.Line(c.Title)
+				}
+				spots = append(spots, m.sized(cspot))
 			}
 		}
 	}
@@ -1134,10 +1149,17 @@ func (m *Model) paintSessions(buf screen, inks chipInks) {
 		hot := m.hot == (barSpot{kind: s.kind, i: i})
 		x := s.x
 		bg := t.Bg
+		family := m.familyColor(s.family)
 		switch {
 		case piece == hotPiece:
 			if !t.Plain {
 				bg = inks.raised
+			}
+		case s.hidden && !t.Plain:
+			if s.kind == barMore && s.family == 0 {
+				bg = theme.Mix(t.Bg, t.Accent, 0.24)
+			} else {
+				bg = theme.Mix(t.Bg, family, 0.22)
 			}
 		case s.lit:
 			bg = inks.tint
@@ -1148,10 +1170,23 @@ func (m *Model) paintSessions(buf screen, inks chipInks) {
 		if s.trail {
 			m.write(buf, s.x+s.w-1, 0, " ", flat(uv.Style{Bg: bg}))
 		}
-		family := m.familyColor(s.family)
-		text := uv.Style{Fg: family, Bg: bg}
-		if s.front || hot {
+		roleColor := family
+		if s.kind == barChild {
+			switch s.relation {
+			case "subagent":
+				roleColor = theme.Mix(family, t.Ice, 0.35)
+			case "fork", "branch":
+				roleColor = theme.Mix(family, t.Alive, 0.35)
+			case "spawned":
+				roleColor = theme.Mix(family, t.Accent, 0.35)
+			}
+		}
+		text := uv.Style{Fg: roleColor, Bg: bg}
+		if s.front || s.hidden || hot {
 			text.Attrs |= uv.AttrBold
+		}
+		if s.front && s.kind == barChild {
+			text.Fg = theme.Mix(roleColor, t.Text, 0.45)
 		}
 		if hot {
 			text.Fg = t.Text
@@ -1163,7 +1198,7 @@ func (m *Model) paintSessions(buf screen, inks chipInks) {
 		if mark != "" {
 			tint := m.signalColor(s.signal)
 			if s.signal == Idle {
-				tint = family
+				tint = roleColor
 			}
 			if hot && s.signal == Idle {
 				tint = t.Text
@@ -1173,7 +1208,7 @@ func (m *Model) paintSessions(buf screen, inks chipInks) {
 				x = m.write(buf, x, 0, " ", flat(uv.Style{Bg: bg}))
 			}
 		}
-		if s.kind == barMore && s.family == 0 && s.front || hot {
+		if (s.kind == barMore && s.family == 0 && s.front) || s.hidden || hot {
 			text.Fg = t.Text
 		}
 		m.write(buf, x, 0, s.text, flat(text))

@@ -18,7 +18,6 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/extensions/installed/delegation"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/extensions/installed/generate"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/extensions/installed/hooks"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/extensions/installed/jobs"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/extensions/installed/locales"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/extensions/installed/logins"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/extensions/installed/mcp"
@@ -53,7 +52,7 @@ func Register(registries *plugins.Registries) {
 	secrets.Register(registries.Secrets, registries.Config, registries.Extensions)
 	generate.Register(registries.Generation, registries.Config, registries.Extensions, registries.Monitoring, registries.Doctor)
 	service.Register(registries.Speech, registries.Config, registries.Extensions, registries.Doctor, registries.Monitoring)
-	jobs.Register(registries.Runner, registries.Extensions)
+	registerJobs(registries.Runner, registries.Extensions)
 	platforms.Register(registries.Gateway, registries.Config, registries.Extensions)
 	memory.Register(registries.Memory, registries.Extensions, registries.Monitoring)
 	contexts.Register(registries.Contexts, registries.Slash, registries.Extensions, registries.Doctor, registries.Monitoring)

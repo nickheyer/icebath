@@ -3,7 +3,7 @@ package config
 // Kind of provider of the local models, and what a user calls it
 const (
 	Name  = "llamacpp"
-	Title = "Local models"
+	Title = "llama.cpp"
 )
 
 // DefaultPort is the default server port.
