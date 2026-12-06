@@ -19,7 +19,7 @@ import (
 // and the hint of the key of the agents view
 type works struct {
 	bellDone, bellQuestion bool
-	noInterim             bool
+	noInterim              bool
 	// agentsHint starts off, the same as its setting's default.
 	agentsHint bool
 	// The bell as a reply fails, and the shortest reply whose end rings it, zero for every one

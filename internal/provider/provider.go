@@ -201,6 +201,41 @@ type Spec struct {
 	ShortToolIDs bool
 	// Blind reports that none of the kind's models see images.
 	Blind bool
+	// Its accounts' limits are each model's own, so a model that reached one is set aside on the account until it resets while the account
+	// keeps serving its other models, as Google's Code Assist quotas are
+	ModelLimits bool
+	// How the kind speaks Google's Code Assist API, nil for a kind that doesn't
+	Assist *Assist
+}
+
+// How a kind speaks Google's Code Assist API, which the sign-ins of Gemini CLI and Antigravity reach: the generateContent request of each
+// turn sent inside an envelope with the account's Google Cloud project, at the API's own methods of the route's address
+type Assist struct {
+	// Shape makes one request the kind's own, after the wire built it: the envelope holds the project, the model asked and the request,
+	// and Shape may change any of them, such as the model sent for the effort asked, the ids of the prompt and the session, or a tool schema
+	// the model refuses. Called once for each request, never for its continuations
+	Shape func(call *Call, envelope, request map[string]any)
+	// Count makes the request of a token count the kind's own: it holds the model and the parts of the request the count reads. nil sends
+	// it as it is
+	Count func(call *Call, request map[string]any)
+	// Thinking says whether the model takes back the thinking of its replies as thought parts, each with the signature it came with, and
+	// refuses the signature Gemini skips, as Claude does through Antigravity. nil for none
+	Thinking func(call *Call) bool
+	// Tools says how the model takes the schemas of tools, nil for Gemini's subset
+	Tools func(call *Call) Schemas
+	// Plain sends the requests as the program's own client does: over HTTP/1.1 alone with no ALPN offered, and with no Accept header, as
+	// Antigravity's hub sends them
+	Plain bool
+}
+
+// How a model of Google's Code Assist API takes the schemas of tools
+type Schemas struct {
+	// Only the core of a schema is sent, its constraints written into its description, as Antigravity's backend insists on
+	Strict bool
+	// A union is flattened to its strongest branch, as Claude refuses unions
+	Flatten bool
+	// An object nothing in it requires is given a property it requires, which the calls the model makes then hold and are taken out of
+	Placeholders bool
 }
 
 // Price of a model in USD for a million tokens, as decimal text. An empty field is not known
@@ -338,6 +373,9 @@ type Route struct {
 	// the user's choices, such as the control plane of Bedrock under FIPS. An error in words where none may be used. Nil for a provider
 	// of one address
 	Endpoint func(service, region string) (string, error)
+	// Google Cloud project the route's requests are made for, such as the one Google's Code Assist API gave a Gemini CLI or Antigravity
+	// sign-in. Empty for a provider without one, and for an account given none yet, which the kind's Prepare finds
+	Project string
 	// Keeps the route's credential as requests go out with it. nil when nothing keeps it
 	Keeper *Keeper
 	// Kind as the route's provider of the profile has it, its settings resolved, which whatever reads the kind of a route reads. nil for a

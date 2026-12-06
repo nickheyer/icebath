@@ -842,6 +842,7 @@ func (r *Registry) routed(ctx context.Context, instance provider.Instance, route
 	route.Sign = credential.Sign
 	route.Region = credential.Region
 	route.Endpoint = credential.Endpoint
+	route.Project = credential.Project
 	if len(credential.Headers) > 0 {
 		headers := map[string]string{}
 		for name, value := range route.Headers {
@@ -976,6 +977,16 @@ func (r *Registry) recover(ctx context.Context, instance provider.Instance, mode
 	case status == 429 || failure.Kind == provider.ErrRateLimit:
 		if account.Name == "" || instance.Spec.Aggregator && (strings.Contains(text, "upstream") || strings.Contains(text, "provider_name")) {
 			return provider.Route{}, false
+		}
+		// A kind whose limits are each model's own sets that model aside on the account until it resets, a quota spent at once and a rate
+		// limit once it was given one more try, and the account goes on serving its other models
+		if instance.Spec.ModelLimits && model != "" {
+			if failure.Kind != provider.ErrQuota && !ep.retried {
+				ep.retried = true
+				return provider.Route{}, false
+			}
+			r.cool(account, model, resets(failure, time.Now().Add(ttl(429, "", r.sole(instance)))))
+			return r.next(ctx, instance, model, account, seat, ep)
 		}
 		// Anthropic limits one model of an account at a time, so only that model waits
 		if instance.Spec.Mode == provider.ModeAnthropicMessages && model != "" && !strings.Contains(text, "billing") && !strings.Contains(text, "credit") {

@@ -8,6 +8,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/alibaba"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/alibabacodingplan"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/anthropic"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/antigravity"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/arcee"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/azurefoundry"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/bedrock"
@@ -17,6 +18,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/deepseek"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/fireworks"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/gemini"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/geminicli"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/githubcopilot"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/gmi"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/huggingface"
@@ -55,6 +57,8 @@ func Register(registries *plugins.Registries) {
 	githubcopilot.Register(registries)
 	acpagent.Register(registries)
 	gemini.Register(registries)
+	geminicli.Register(registries)
+	antigravity.Register(registries)
 	zai.Register(registries)
 	kimicoding.Register(registries)
 	stepfun.Register(registries)

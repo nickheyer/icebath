@@ -87,6 +87,21 @@ func GeminiBase(base string) string {
 	return trimmed + "/v1beta"
 }
 
+// Version segment of a Code Assist address, such as v1internal or v1alpha
+var assistVersion = regexp.MustCompile(`(?i)^v\d+(?:alpha|beta|internal)?\d*$`)
+
+// Base of Google's Code Assist API at an address: the address with its API version, v1internal when it names none
+func AssistBase(base string) string {
+	trimmed := strings.TrimRight(strings.TrimSpace(base), "/")
+	if trimmed == "" {
+		trimmed = "https://cloudcode-pa.googleapis.com"
+	}
+	if assistVersion.MatchString(trimmed[strings.LastIndex(trimmed, "/")+1:]) {
+		return trimmed
+	}
+	return trimmed + "/v1internal"
+}
+
 // Request formats a setting may name
 func KnownMode(mode string) bool {
 	switch APIMode(mode) {

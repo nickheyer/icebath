@@ -228,3 +228,35 @@ func Transport(env Env) *http.Transport {
 func Client(env Env, timeout time.Duration) *http.Client {
 	return &http.Client{Transport: Transport(env), Timeout: timeout}
 }
+
+// Transports Plain made, by the one each was made from
+var plain sync.Map
+
+// Plain is the transport as a client that speaks HTTP/1.1 alone sends: no HTTP/2, no ALPN offered in its TLS handshake, two idle
+// connections kept for each host for 30 seconds, as Antigravity's hub keeps them. One is made for each transport and shared
+func Plain(base *http.Transport) *http.Transport {
+	if shared, ok := plain.Load(base); ok {
+		return shared.(*http.Transport)
+	}
+	out := base.Clone()
+	one := new(http.Protocols)
+	one.SetHTTP1(true)
+	out.Protocols = one
+	out.ForceAttemptHTTP2 = false
+	out.TLSNextProto = map[string]func(string, *tls.Conn) http.RoundTripper{}
+	settings := &tls.Config{MinVersion: tls.VersionTLS12}
+	if out.TLSClientConfig != nil {
+		settings = out.TLSClientConfig.Clone()
+	}
+	settings.NextProtos = nil
+	out.TLSClientConfig = settings
+	out.MaxIdleConnsPerHost = 2
+	out.IdleConnTimeout = 30 * time.Second
+	shared, _ := plain.LoadOrStore(base, out)
+	return shared.(*http.Transport)
+}
+
+// PlainClient is Client over the Plain transport of the environment
+func PlainClient(env Env, timeout time.Duration) *http.Client {
+	return &http.Client{Transport: Plain(Transport(env)), Timeout: timeout}
+}

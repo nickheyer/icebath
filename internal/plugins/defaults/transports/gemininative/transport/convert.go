@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"math"
 	"slices"
 	"strconv"
@@ -35,9 +36,11 @@ const (
 	fieldJSONWithTools = "generationConfig.responseMimeType+tools"
 )
 
-// shape says which of the fields a model may refuse a generateContent request carries.
+// shape says which of the fields a model may refuse a generateContent request carries, and whether the model takes back the thinking of
+// its replies as thought parts with their signatures, sending no signature Gemini skips, as Claude does through Antigravity.
 type shape struct {
 	callIDs, responseIDs, responseParts, jsonWithTools bool
+	thoughts                                           bool
 }
 
 // shapeOf returns which of those fields a request for the model carries: each one until the provider refused it for the model.
@@ -157,8 +160,8 @@ func callID(call map[string]any) string {
 	return ""
 }
 
-// functionCall part of a replayed tool call, with its signature or the one Gemini skips
-func functionCall(call map[string]any, ids bool) map[string]any {
+// functionCall part of a replayed tool call, with its signature, or the one Gemini skips for a model that takes it
+func functionCall(call map[string]any, ids, skips bool) map[string]any {
 	function, _ := call["function"].(map[string]any)
 	var args any = map[string]any{}
 	if raw := transport.Text(function["arguments"]); raw != "" {
@@ -173,9 +176,13 @@ func functionCall(call map[string]any, ids bool) map[string]any {
 	if id := callID(call); ids && id != "" {
 		fc["id"] = id
 	}
-	sig := signature(call)
-	sig = cmp.Or(sig, skipSignature)
-	return map[string]any{"functionCall": fc, "thoughtSignature": sig}
+	part := map[string]any{"functionCall": fc}
+	if sig := signature(call); sig != "" {
+		part["thoughtSignature"] = sig
+	} else if skips {
+		part["thoughtSignature"] = skipSignature
+	}
+	return part
 }
 
 // Whether a value holds a local $ref, which a schema has and a tool's result doesn't
@@ -281,9 +288,15 @@ func contents(messages []any, shaped shape) ([]map[string]any, map[string]any) {
 			if id, name := callID(call), transport.Text(function["name"]); id != "" && name != "" {
 				names[id] = name
 			}
-			list = append(list, functionCall(call, shaped.callIDs))
+			list = append(list, functionCall(call, shaped.callIDs, !shaped.thoughts))
 		}
-		if role == "assistant" && len(list) > 0 {
+		// A model that takes its thinking back gets it first in the turn, with the signature it came with. Thinking without one is left out,
+		// since such a model refuses it
+		if role == "assistant" && shaped.thoughts {
+			if sig, reasoning := signature(message), transport.Text(message["reasoning_content"]); sig != "" && reasoning != "" {
+				list = append([]any{map[string]any{"thought": true, "text": reasoning, "thoughtSignature": sig}}, list...)
+			}
+		} else if role == "assistant" && len(list) > 0 {
 			if last, _ := list[len(list)-1].(map[string]any); last["functionCall"] == nil {
 				if sig := signature(message); sig != "" {
 					withSig := map[string]any{"thoughtSignature": sig}
@@ -309,8 +322,8 @@ func contents(messages []any, shaped shape) ([]map[string]any, map[string]any) {
 	return alternate(out), instruction
 }
 
-// Function declarations of OpenAI tools, nil when none names a function
-func declarations(tools any, jsonSchema bool) []any {
+// Function declarations of OpenAI tools, their parameters as clean gives them, nil when none names a function
+func declarations(tools any, clean func(map[string]any) (string, map[string]any)) []any {
 	var list []any
 	switch t := tools.(type) {
 	case []any:
@@ -333,11 +346,8 @@ func declarations(tools any, jsonSchema bool) []any {
 			decl["description"] = description
 		}
 		if params, ok := function["parameters"].(map[string]any); ok {
-			if jsonSchema {
-				decl["parametersJsonSchema"] = schema.Inlined(params)
-			} else {
-				decl["parameters"] = schema.Gemini(params)
-			}
+			field, cleaned := clean(params)
+			decl[field] = cleaned
 		}
 		decls = append(decls, decl)
 	}
@@ -456,9 +466,25 @@ func jsonOutput(format any, jsonSchema bool) map[string]any {
 	return map[string]any{"responseMimeType": "application/json", "responseSchema": schema.Gemini(shape)}
 }
 
-// generateContent body of a chat completions body for the model, with what the provider refused for it left out
-func generateBody(body map[string]any, facts provider.Facts, jsonSchema bool) map[string]any {
+// Parameters of a tool as the field a request sends them in takes them: a whole JSON schema in parametersJsonSchema, Gemini's subset in
+// parameters, or the strict core in parameters a Code Assist model asks for
+func cleaner(jsonSchema bool, schemas provider.Schemas) func(map[string]any) (string, map[string]any) {
+	return func(params map[string]any) (string, map[string]any) {
+		switch {
+		case schemas.Strict:
+			return "parameters", schema.Strict(params, schema.Strictness{Flatten: schemas.Flatten, Placeholders: schemas.Placeholders})
+		case jsonSchema:
+			return "parametersJsonSchema", schema.Inlined(params)
+		}
+		return "parameters", schema.Gemini(params)
+	}
+}
+
+// generateContent body of a chat completions body for the model, with what the provider refused for it left out, its thinking given
+// back as thought parts when thoughts is set, and its tools' schemas as the model takes them
+func generateBody(body map[string]any, facts provider.Facts, jsonSchema, thoughts bool, schemas provider.Schemas) map[string]any {
 	shaped := shapeOf(facts)
+	shaped.thoughts = thoughts
 	messages, _ := body["messages"].([]any)
 	if typed, ok := body["messages"].([]map[string]any); ok {
 		for _, m := range typed {
@@ -466,7 +492,7 @@ func generateBody(body map[string]any, facts provider.Facts, jsonSchema bool) ma
 		}
 	}
 	turns, system := contents(messages, shaped)
-	tools := declarations(body["tools"], jsonSchema)
+	tools := declarations(body["tools"], cleaner(jsonSchema, schemas))
 	config := toolConfig(body["tool_choice"])
 	out := map[string]any{"contents": turns}
 	// The tier asked for, at the top of the body, as the Gemini API's flex and priority guides send it
@@ -670,10 +696,14 @@ type slot struct {
 	last  string
 }
 
-// Tool call slots of a turn in the order they opened, by the provider's call id or the call's place
+// Tool call slots of a turn in the order they opened, by the provider's call id or the call's place, and whether the signature of a
+// thought part is kept, for a model that takes its thinking back with it
 type slots struct {
-	keys  []string
-	slots map[string]*slot
+	keys     []string
+	slots    map[string]*slot
+	thoughts bool
+	// Declared parameters of the tools whose schemas were given placeholders, by name, taken back out of their calls
+	placed map[string]map[string]any
 }
 
 func newSlots() *slots { return &slots{slots: map[string]*slot{}} }
@@ -734,6 +764,9 @@ func translate(event map[string]any, model string, s *slots) []map[string]any {
 		text, isText := part["text"].(string)
 		if thought, _ := part["thought"].(bool); isText && thought {
 			out = append(out, chunk(model, map[string]any{"reasoning": text, "reasoning_content": text}, ""))
+			if sig := transport.Text(part["thoughtSignature"]); sig != "" && s.thoughts {
+				out = append(out, chunk(model, map[string]any{"extra_content": extraOf(part)}, ""))
+			}
 			continue
 		}
 		if text != "" {
@@ -745,6 +778,12 @@ func translate(event map[string]any, model string, s *slots) []map[string]any {
 		fc, _ := part["functionCall"].(map[string]any)
 		if fc == nil || transport.Text(fc["name"]) == "" {
 			continue
+		}
+		if declared, ok := s.placed[transport.Text(fc["name"])]; ok {
+			if given, isObject := fc["args"].(map[string]any); isObject {
+				fc = maps.Clone(fc)
+				fc["args"] = schema.Unplaced(declared, given)
+			}
 		}
 		args := callArguments(fc)
 		key, sl := s.of(fc, part, at, args)
@@ -873,4 +912,21 @@ func split(event map[string]any, hops *[]map[string]any) (map[string]any, string
 		return event, ""
 	}
 	return event, transport.Text(cand["continuationToken"])
+}
+
+// Declared parameters of the tools of a request whose schemas carry placeholders, by name
+func placeholders(request map[string]any) map[string]map[string]any {
+	tools, _ := request["tools"].([]any)
+	placed := map[string]map[string]any{}
+	for _, raw := range tools {
+		tool, _ := raw.(map[string]any)
+		decls, _ := tool["functionDeclarations"].([]any)
+		for _, d := range decls {
+			decl, _ := d.(map[string]any)
+			if params, ok := decl["parameters"].(map[string]any); ok {
+				placed[transport.Text(decl["name"])] = params
+			}
+		}
+	}
+	return placed
 }

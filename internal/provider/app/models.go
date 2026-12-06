@@ -190,7 +190,9 @@ func (p *providers) models(name string) tea.Cmd {
 		Context: cards.HubContext,
 		Primary: "hub.use",
 		Pick:    true,
-		Intro:   func() []string { return []string{"Select the models to show in the model list. Leave all unchecked to show them all."} },
+		Intro: func() []string {
+			return []string{"Select the models to show in the model list. Leave all unchecked to show them all."}
+		},
 		Columns: []render.Column{{}, {}, {}, {}, {Flex: 1}},
 		// The very rows are handed back while they were not made again, which the list takes as rows that did not change
 		Rows:  rows,

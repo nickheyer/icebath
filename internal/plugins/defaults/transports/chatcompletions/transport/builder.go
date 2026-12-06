@@ -65,6 +65,9 @@ func (b *Built) Settings() config.View { return b.p.settings }
 // Reasoning the request asks, its kind's default filled in
 func (b *Built) Ask() provider.Ask { return b.p.call.Ask }
 
+// Call the request was built for, which the hooks of its kind are given
+func (b *Built) Call() *provider.Call { return b.p.call }
+
 // Reply of a whole chat completion payload
 func (b *Built) Normalize(payload map[string]any, header http.Header) (*provider.Response, error) {
 	return b.c.normalize(b.p, payload, header)

@@ -119,8 +119,12 @@ func (c *client) echoed(p *prepared, cfg *config.Config) []string {
 	return out
 }
 
-// issuer returns what a reply's signatures are kept with, so they go back only to the provider and model that gave them.
+// issuer returns what a reply's signatures are kept with, so they go back only to the provider and model that gave them, and for a Code
+// Assist kind only to the account, whose signatures Google refuses from any other.
 func issuer(route provider.Route, model string) string {
+	if route.Resolved != nil && route.Resolved.Assist != nil {
+		return route.Provider + "\x00" + model + "\x00" + route.Account
+	}
 	return route.Provider + "\x00" + model
 }
 

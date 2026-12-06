@@ -45,17 +45,25 @@ const (
 )
 
 type registrant struct {
-	builder *chatcompletions.Builder
-	pool    transport.Pool
+	builder   *chatcompletions.Builder
+	providers *provider.Registry
+	pool      transport.Pool
 }
 
 func Register(registry *transport.Registry, cfg *config.Config, providers *provider.Registry, m *models.Models) {
-	registry.Register(&registrant{builder: chatcompletions.NewBuilder(registry, cfg, providers, m)})
+	registry.Register(&registrant{builder: chatcompletions.NewBuilder(registry, cfg, providers, m), providers: providers})
 }
 
 func (r *registrant) Factories() map[provider.APIMode]provider.Factory {
 	return map[provider.APIMode]provider.Factory{
 		provider.ModeGeminiNative: func(route provider.Route) (provider.Client, error) {
+			if spec, assist := r.assisted(route); assist != nil {
+				if strings.TrimSpace(route.APIKey) == "" {
+					return nil, fmt.Errorf("%s needs a signed-in Google account, and none is connected. Sign in in /providers.",
+						cmp.Or(spec.DisplayName, route.Provider))
+				}
+				return &client{r: r, route: route, base: provider.AssistBase(route.BaseURL), assist: assist}, nil
+			}
 			if route.Auth != provider.AuthGCPOAuth && strings.TrimSpace(route.APIKey) == "" {
 				return nil, errors.New(missingKey)
 			}
@@ -64,22 +72,42 @@ func (r *registrant) Factories() map[provider.APIMode]provider.Factory {
 	}
 }
 
+// Kind of the route and how it speaks Google's Code Assist API, nil for a kind that speaks Google's own Gemini API
+func (r *registrant) assisted(route provider.Route) (provider.Spec, *provider.Assist) {
+	if route.Resolved != nil {
+		return *route.Resolved, route.Resolved.Assist
+	}
+	if r.providers != nil {
+		if spec, ok := r.providers.RouteSpec(route); ok {
+			return spec, spec.Assist
+		}
+	}
+	return provider.Spec{}, nil
+}
+
 type client struct {
 	r     *registrant
 	route provider.Route
 	base  string
+	// How the route's kind speaks Google's Code Assist API, nil for Google's own Gemini API
+	assist *provider.Assist
 }
 
 func (c *client) Route() provider.Route {
 	return c.route
 }
 
-// Request the chat completions body of the request is translated into, with what it is read with
+// Request the chat completions body of the request is translated into, with what it is read with. A Code Assist request is also the
+// envelope each of its sends carries, its request being the one sent then
 type prepared struct {
-	built   *chatcompletions.Built
-	model   string
-	request map[string]any
-	header  http.Header
+	built    *chatcompletions.Built
+	model    string
+	request  map[string]any
+	header   http.Header
+	envelope map[string]any
+	thoughts bool
+	// The tools' schemas carry placeholders, which their calls are given back without
+	placed bool
 }
 
 // prepare translates the chat completions body built from what is known of the model into a generateContent request: known when it is
@@ -92,16 +120,34 @@ func (c *client) prepare(ctx context.Context, request *provider.Request, known *
 	body := built.Body()
 	model, _ := body["model"].(string)
 	model = provider.StripOwn(cmp.Or(model, request.Model), built.Refused().Spec.Names()...)
-	jsonSchema := strings.HasSuffix(strings.ToLower(c.base), "/v1beta")
-	generate := built.Known().Facts.ApplyRefused(generateBody(body, built.Known().Facts, jsonSchema))
-	p := &prepared{built: built, model: model, request: generate}
+	// Code Assist takes the OpenAPI subset of Gemini's parameters field, as Antigravity's backend insists on
+	jsonSchema := c.assist == nil && strings.HasSuffix(strings.ToLower(c.base), "/v1beta")
+	thoughts := c.assist != nil && c.assist.Thinking != nil && c.assist.Thinking(built.Call())
+	var schemas provider.Schemas
+	if c.assist != nil && c.assist.Tools != nil {
+		schemas = c.assist.Tools(built.Call())
+	}
+	generate := built.Known().Facts.ApplyRefused(generateBody(body, built.Known().Facts, jsonSchema, thoughts, schemas))
+	p := &prepared{built: built, model: model, request: generate, thoughts: thoughts, placed: schemas.Placeholders}
+	if c.assist != nil {
+		p.envelope = c.wrap(built.Call(), model, generate)
+	}
 	h := http.Header{}
 	h.Set("Content-Type", "application/json")
-	h.Set("Accept", "application/json")
-	h.Set("User-Agent", provider.UserAgent("icebath-agent")+" (gemini-native)")
-	h.Set("X-Goog-Api-Client", provider.UserAgent("icebath-agent"))
+	if !c.plain() {
+		h.Set("Accept", "application/json")
+	}
+	if c.assist == nil {
+		h.Set("User-Agent", provider.UserAgent("icebath-agent")+" (gemini-native)")
+		h.Set("X-Goog-Api-Client", provider.UserAgent("icebath-agent"))
+	}
 	for name, value := range c.route.Headers {
 		h.Set(name, value)
+	}
+	if spec := built.Refused().Spec; spec.RequestHeaders != nil {
+		for name, value := range spec.RequestHeaders(built.Call()) {
+			h.Set(name, value)
+		}
 	}
 	if err := transport.Extra(h, request.Config, built.Refused().Spec, c.route, built.Settings(), transport.Affinity(ctx, request), false); err != nil {
 		return nil, err
@@ -115,14 +161,31 @@ func (c *client) prepare(ctx context.Context, request *provider.Request, known *
 	return p, nil
 }
 
-// Whether the credential is an OAuth token, as Vertex's are, rather than an API key
-func (c *client) bearer() bool {
-	return c.route.Auth == provider.AuthGCPOAuth || c.route.Auth == provider.AuthOAuth
+// Whether the route's requests go as its program's own client sends them, over HTTP/1.1 alone with no Accept header
+func (c *client) plain() bool {
+	return c.assist != nil && c.assist.Plain
 }
 
-// Error of a refused request with the guidance its cause has: the free tier spent, a Standard key, a key and surface crossed
+// HTTP client of the route's requests, HTTP/1.1 alone for a plain one
+func (c *client) sender(settings config.View, connect time.Duration) *http.Client {
+	if c.plain() {
+		return c.r.pool.Plain(settings, connect, false)
+	}
+	return c.r.pool.Client(settings, connect, false)
+}
+
+// Whether the credential is an OAuth token, as Vertex's and every Code Assist sign-in's are, rather than an API key
+func (c *client) bearer() bool {
+	return c.assist != nil || c.route.Auth == provider.AuthGCPOAuth || c.route.Auth == provider.AuthOAuth
+}
+
+// Error of a refused request with the guidance its cause has: the free tier spent, a Standard key, a key and surface crossed, and for Code
+// Assist what its quota, its account checks and its own errors say
 func (c *client) refusal(p *prepared, status int, header http.Header, data []byte) *provider.APIError {
 	failure := p.built.Refused().HTTP(status, data, header)
+	if c.assist != nil {
+		return assistRefusal(failure, status, data)
+	}
 	var payload map[string]any
 	_ = json.Unmarshal(data, &payload)
 	object, _ := payload["error"].(map[string]any)
@@ -232,6 +295,13 @@ func (c *client) streamed(ctx context.Context, p *prepared, fn provider.StreamFu
 	attempt, cancel := context.WithCancel(ctx)
 	defer cancel()
 	src := &source{c: c, p: p, ctx: attempt, connect: timeouts.Connect, slots: newSlots(), hops: maxHops(p.request), body: p.request}
+	src.slots.thoughts = p.thoughts
+	if p.placed {
+		src.slots.placed = placeholders(p.request)
+	}
+	if c.assist != nil {
+		src.hops = assistLegs
+	}
 	stop := watch.Headers(cancel)
 	first, err := src.open()
 	stop()
@@ -299,19 +369,25 @@ func (s *source) close() {
 	}
 }
 
-// Opens one streamGenerateContent request of the body
+// Opens one streamGenerateContent request of the body, inside the request's envelope at Code Assist's own method for a Code Assist route
 func (s *source) open() (*http.Response, error) {
-	data, err := json.Marshal(s.body)
+	payload, address := s.body, s.c.base+"/models/"+s.p.model+":streamGenerateContent?alt=sse"
+	if s.c.assist != nil {
+		payload, address = enveloped(s.p.envelope, s.body), s.c.base+":streamGenerateContent?alt=sse"
+	}
+	data, err := json.Marshal(payload)
 	if err != nil {
 		return nil, fmt.Errorf("The request to Gemini could not be built: %w", err)
 	}
-	call, err := http.NewRequestWithContext(s.ctx, http.MethodPost, s.c.base+"/models/"+s.p.model+":streamGenerateContent?alt=sse", bytes.NewReader(data))
+	call, err := http.NewRequestWithContext(s.ctx, http.MethodPost, address, bytes.NewReader(data))
 	if err != nil {
 		return nil, err
 	}
 	call.Header = s.p.header.Clone()
-	call.Header.Set("Accept", "text/event-stream")
-	response, err := transport.Send(s.c.r.pool.Client(s.p.built.Settings(), s.connect, false), call, data, true)
+	if !s.c.plain() {
+		call.Header.Set("Accept", "text/event-stream")
+	}
+	response, err := transport.Send(s.c.sender(s.p.built.Settings(), s.connect), call, data, true)
 	if err != nil {
 		return nil, transport.Timed(err, transport.PhaseConnect)
 	}
@@ -342,6 +418,9 @@ func (s *source) next() (*transport.Frame, error) {
 				if json.Unmarshal([]byte(data), &event) != nil {
 					log.Debug().Msg("Non-JSON Gemini SSE line: " + strs.Head(strings.ToValidUTF8(data, ""), 200))
 					continue
+				}
+				if s.c.assist != nil {
+					event = unwrapped(event)
 				}
 				done := len(s.finished)
 				event, token := split(event, &s.finished)

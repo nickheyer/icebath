@@ -2,6 +2,7 @@ package transport
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -17,6 +18,9 @@ import (
 // Fields of a generateContent request Vertex's countTokens reads beside the model
 var vertexCountFields = []string{"contents", "systemInstruction", "tools", "generationConfig"}
 
+// Fields of a generateContent request Code Assist's countTokens reads beside the model
+var assistCountFields = []string{"contents", "systemInstruction", "tools"}
+
 // Longest a count is waited for
 const countTimeout = 20 * time.Second
 
@@ -28,7 +32,21 @@ func (c *client) Count(ctx context.Context, request *provider.Request) (int, err
 		return 0, err
 	}
 	var body map[string]any
-	if strings.Contains(strings.ToLower(c.base), "aiplatform.googleapis.com") {
+	address := c.base + "/models/" + p.model + ":countTokens"
+	if c.assist != nil {
+		// Code Assist counts the parts of the request the count reads, under the model the kind sends, at its own method
+		model := cmp.Or(transport.Text(p.envelope["model"]), p.model)
+		counted := map[string]any{"model": "models/" + model}
+		for _, field := range assistCountFields {
+			if value, ok := p.request[field]; ok {
+				counted[field] = value
+			}
+		}
+		if c.assist.Count != nil {
+			c.assist.Count(p.built.Call(), counted)
+		}
+		body, address = map[string]any{"request": counted}, c.base+":countTokens"
+	} else if strings.Contains(strings.ToLower(c.base), "aiplatform.googleapis.com") {
 		body = map[string]any{}
 		for _, field := range vertexCountFields {
 			if value, ok := p.request[field]; ok {
@@ -48,12 +66,12 @@ func (c *client) Count(ctx context.Context, request *provider.Request) (int, err
 	}
 	bounded, cancel := context.WithTimeout(ctx, countTimeout)
 	defer cancel()
-	call, err := http.NewRequestWithContext(bounded, http.MethodPost, c.base+"/models/"+p.model+":countTokens", bytes.NewReader(data))
+	call, err := http.NewRequestWithContext(bounded, http.MethodPost, address, bytes.NewReader(data))
 	if err != nil {
 		return 0, err
 	}
 	call.Header = p.header.Clone()
-	response, err := c.r.pool.Client(p.built.Settings(), countTimeout, false).Do(call)
+	response, err := c.sender(p.built.Settings(), countTimeout).Do(call)
 	if err != nil {
 		return 0, transport.Timed(err, transport.PhaseConnect)
 	}

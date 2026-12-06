@@ -52,6 +52,9 @@ type Credential struct {
 	// Address of another service of its provider in a region, resolved as BaseURL was, such as the control plane of Bedrock. nil for a
 	// provider of one address
 	Endpoint func(service, region string) (string, error)
+	// Google Cloud project its requests are made for, such as the one Google's Code Assist API gave a Gemini CLI or Antigravity sign-in.
+	// Empty when its provider has none or the account was given none yet
+	Project string
 }
 
 // One account of a provider of the profile: the fields it keeps, under the provider's accounts. Its credential is what it keeps alone: a

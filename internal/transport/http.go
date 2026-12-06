@@ -35,14 +35,25 @@ type trust struct {
 	ca, caShown string
 	insecure    bool
 	base        *http.Transport
+	// Speaks HTTP/1.1 alone, offering no ALPN
+	plain bool
 }
 
 // HTTP client of a provider: through the proxy and authorities of its profile's environment, its dial and handshake bounded by the
 // connect limit, its server checked as the provider's settings say, and redirects left to the caller when follow is false
 func (p *Pool) Client(settings config.View, connect time.Duration, follow bool) *http.Client {
+	return p.client(settings, connect, follow, false)
+}
+
+// Plain is Client for a provider whose program speaks HTTP/1.1 alone and offers no ALPN, as Antigravity's hub does (httpx.Plain)
+func (p *Pool) Plain(settings config.View, connect time.Duration, follow bool) *http.Client {
+	return p.client(settings, connect, follow, true)
+}
+
+func (p *Pool) client(settings config.View, connect time.Duration, follow, plain bool) *http.Client {
 	key := trust{connect: connect, ca: strings.TrimSpace(settings.GetString(providerconfig.CACert)),
 		caShown:  strings.TrimSpace(settings.WrittenString(providerconfig.CACert)),
-		insecure: settings.Exists() && !settings.GetBool(providerconfig.VerifyTLS), base: httpx.Transport(settings.Getenv)}
+		insecure: settings.Exists() && !settings.GetBool(providerconfig.VerifyTLS), base: httpx.Transport(settings.Getenv), plain: plain}
 	pooled, ok := p.transports.Load(key)
 	if !ok {
 		transport := key.base.Clone()
@@ -52,6 +63,9 @@ func (p *Pool) Client(settings config.View, connect time.Duration, follow bool) 
 		transport.MaxIdleConns = 100
 		transport.IdleConnTimeout = 90 * time.Second
 		transport.ExpectContinueTimeout = time.Second
+		if plain {
+			transport = httpx.Plain(transport)
+		}
 		pooled, _ = p.transports.LoadOrStore(key, transport)
 	}
 	client := &http.Client{Transport: carried{base: pooled.(*http.Transport), profile: settings.Profile()}}

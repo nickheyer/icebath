@@ -141,7 +141,7 @@ func (p *prepared) Stream(ctx context.Context, request *provider.Request, fn pro
 	if err != nil {
 		return nil, err
 	}
-	if route.BaseURL != current.BaseURL || route.APIKey != current.APIKey {
+	if route.BaseURL != current.BaseURL || route.APIKey != current.APIKey || route.Project != current.Project {
 		client, err := p.registry.make(route)
 		if err != nil {
 			return nil, err

@@ -36,7 +36,8 @@ import (
 var aliases = map[string]string{"or": "openrouter", "open-router": "openrouter", "x-ai-oauth": "xai-oauth"}
 
 // Kinds that sign in with OAuth through a sibling kind, which stores the account
-var siblings = map[string]string{"xai": "xai-oauth", "minimax": "minimax-oauth", "minimax-cn": "minimax-oauth", "openai-api": "openai-codex"}
+var siblings = map[string]string{"xai": "xai-oauth", "minimax": "minimax-oauth", "minimax-cn": "minimax-oauth", "openai-api": "openai-codex",
+	"gemini": "gemini-cli"}
 
 // One auth command: its terminal and the services it works through
 type auth struct {
