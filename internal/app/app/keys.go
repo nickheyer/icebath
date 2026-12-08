@@ -39,12 +39,14 @@ type bindings struct {
 	cells  [][]string
 	groups []string
 	words  []string
-	made   struct {
-		ok    bool
-		keys  uint64
-		words uint64
-		look  theme.ID
+	made struct {
+		ok        bool
+		keys      uint64
+		words     uint64
+		look      theme.ID
+		searching bool
 	}
+	target string
 	// details has each row's detail lines since the rows were made, detailed marks each row with made lines, and shown says whether the
 	// lines were made while the action's description column was hidden
 	details  [][]string
@@ -134,6 +136,7 @@ func refusal(err error) string {
 // Lists every shortcut over the hub, searched for the words, or on the action they name with nothing typed into the search
 func (b *bindings) push(target string) tea.Cmd {
 	bound := b.kit.Env.Keys
+	b.target = target
 	b.table()
 	t := b.kit.Env.Theme
 	b.list = cards.NewList(b.kit.Env, cards.ListSpec{
@@ -199,17 +202,24 @@ func (b *bindings) push(target string) tea.Cmd {
 // come and go
 func (b *bindings) table() [][]string {
 	bound, t := b.kit.Env.Keys, b.kit.Env.Theme
-	if m := &b.made; m.ok && m.keys == bound.Version() && m.words == lang.Version() && m.look == t.ID() {
+	searching := b.list != nil && b.list.Query() != ""
+	if m := &b.made; m.ok && m.keys == bound.Version() && m.words == lang.Version() && m.look == t.ID() && m.searching == searching {
 		return b.cells
 	}
-	b.made.ok, b.made.keys, b.made.words, b.made.look = true, bound.Version(), lang.Version(), t.ID()
+	b.made.ok, b.made.keys, b.made.words, b.made.look, b.made.searching = true, bound.Version(), lang.Version(), t.ID(), searching
 	b.titles = map[string]string{}
 	for _, command := range b.kit.WM.Commands() {
 		if command.Title != "" {
 			b.titles[command.ID] = command.TitleText()
 		}
 	}
-	b.rows = arrange(bound.Actions())
+	all := arrange(bound.Actions())
+	if !searching {
+		all = slices.DeleteFunc(all, func(a keys.Action) bool {
+			return strings.HasPrefix(a.ID, "open.") && len(bound.Keys(a.ID)) == 0 && len(a.Default) == 0 && a.ID != b.target
+		})
+	}
+	b.rows = all
 	b.cells, b.groups, b.words = make([][]string, len(b.rows)), make([]string, len(b.rows)), make([]string, len(b.rows))
 	for i, action := range b.rows {
 		chords := bound.Sequences(action.ID)

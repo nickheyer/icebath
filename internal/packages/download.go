@@ -167,11 +167,12 @@ type Download struct {
 	Env httpx.Env
 	// Bytes saved for good of the transfer running, renewing its tries
 	durable atomic.Int64
+	home    string
 }
 
 // Download through the package manager's partials, its requests made in the environment of the profile the files are fetched for
 func (h *Packages) Download(env httpx.Env, sources []Source) *Download {
-	return &Download{Sources: sources, Partials: h.partials(), Env: env}
+	return &Download{Sources: sources, Partials: h.partials(), Env: env, home: h.dir()}
 }
 
 // What a probe learned of the remote file
@@ -187,7 +188,7 @@ func (d *Download) Run(ctx context.Context, progress Progress) ([]string, error)
 	if err := paused(ctx); err != nil {
 		return nil, err
 	}
-	if err := os.MkdirAll(d.Partials, 0o777); err != nil {
+	if err := makeHomeDir(d.home, d.Partials); err != nil {
 		return nil, err
 	}
 	for _, s := range d.Sources {

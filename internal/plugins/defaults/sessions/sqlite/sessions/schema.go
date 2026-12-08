@@ -33,6 +33,7 @@ CREATE TABLE IF NOT EXISTS sessions (
 	surface TEXT NOT NULL DEFAULT '',
 	owner TEXT NOT NULL DEFAULT '',
 	owner_since REAL,
+	created_by TEXT NOT NULL DEFAULT '',
 	relation TEXT NOT NULL DEFAULT '',
 	conversation_id TEXT NOT NULL DEFAULT '',
 	subagent_id TEXT,

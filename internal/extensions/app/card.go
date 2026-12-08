@@ -26,6 +26,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/render"
 	"github.com/nickheyer/icebath/v2/pkg/ui/space"
 	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
+	"github.com/nickheyer/icebath/v2/pkg/ui/wheel"
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
@@ -65,6 +66,7 @@ type widgetCard struct {
 	// scroll scrolls a modal widget's lines beside its scrollbar while they run past its window, and boxScroll an ambient widget's lines
 	// beside the scrollbar inside its box
 	scroll, boxScroll toolsapp.Scroller
+	turns, boxTurns   *wheel.Wheel
 }
 
 // What was drawn of a widget: at what size, in what look and of which version of what it shows
@@ -450,11 +452,20 @@ func (c *widgetCard) gone() tea.Cmd {
 func (c *widgetCard) Update(msg tea.Msg) (wm.Card, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.MouseWheelMsg:
+		dir := 0
 		switch msg.Button {
 		case tea.MouseWheelUp:
-			c.scroll.Scroll(-1)
+			dir = -1
 		case tea.MouseWheelDown:
-			c.scroll.Scroll(1)
+			dir = 1
+		}
+		if dir != 0 {
+			if c.turns == nil {
+				c.turns = wheel.New()
+			}
+			if step := c.turns.Step(dir, msg.Mod&(tea.ModCtrl|tea.ModShift|tea.ModAlt) != 0, time.Now()); step != 0 {
+				c.scroll.Scroll(step)
+			}
 		}
 	case tea.MouseClickMsg:
 		if msg.Button == tea.MouseLeft {
@@ -527,7 +538,7 @@ func keyOf(press tea.KeyPressMsg) *protocolv1.Key {
 func (c *widgetCard) View(width, height int) string {
 	t := c.shelf.kit.Env.Theme
 	cols, at := width-space.Lead-space.Rail, lead
-	railed := cols >= 1
+	railed := width >= render.ScrollbarWidth && cols >= 1
 	if !railed {
 		cols, at = max(width, 1), ""
 	}
@@ -604,8 +615,8 @@ func (c *widgetCard) boxAt(cols, rows int, t theme.Theme) []string {
 		c.boxScroll.Hide()
 		return nil
 	}
-	text, railed := across-space.Rail, true
-	if text < 1 {
+	text, railed := across-space.Rail, across >= render.ScrollbarWidth
+	if !railed || text < 1 {
 		text, railed = across, false
 	}
 	c.fit(text, inner)
@@ -649,11 +660,20 @@ func (c *widgetCard) boxPointer(x, y int, msg tea.MouseMsg) bool {
 	top, lit := c.boxScroll.Top(), c.boxScroll.Bar().Lit()
 	switch msg := msg.(type) {
 	case tea.MouseWheelMsg:
+		dir := 0
 		switch msg.Button {
 		case tea.MouseWheelUp:
-			c.boxScroll.Scroll(-1)
+			dir = -1
 		case tea.MouseWheelDown:
-			c.boxScroll.Scroll(1)
+			dir = 1
+		}
+		if dir != 0 {
+			if c.boxTurns == nil {
+				c.boxTurns = wheel.New()
+			}
+			if step := c.boxTurns.Step(dir, msg.Mod&(tea.ModCtrl|tea.ModShift|tea.ModAlt) != 0, time.Now()); step != 0 {
+				c.boxScroll.Scroll(step)
+			}
 		}
 	case tea.MouseClickMsg:
 		if msg.Button == tea.MouseLeft {

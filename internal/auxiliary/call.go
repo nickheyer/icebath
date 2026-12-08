@@ -106,7 +106,7 @@ func (c *Client) attempt(ctx context.Context, task Task, s settings, next candid
 			call.Reasoning.Effort = effort
 		}
 	}
-	if forwards(task, next.route) {
+	if forwards(task, spec, next.route) {
 		call.MaxTokens = request.MaxTokens
 	}
 	if call.Format != nil && (slices.Contains(spec.UnsupportedResponseFormats, "json_schema") || facts.Structured == provider.No) {
@@ -317,10 +317,9 @@ func sleep(ctx context.Context, d time.Duration) error {
 }
 
 // Whether a route is sent the output cap the caller asks for. Elsewhere the provider's own cap holds, since a tight one cuts reasoning models off
-func forwards(task Task, route provider.Route) bool {
-	host := provider.BaseHost(route.BaseURL)
-	return strings.HasPrefix(route.Spec, "minimax") || strings.Contains(strings.ToLower(route.BaseURL), "/anthropic") || route.Spec == "nvidia" ||
-		host == "integrate.api.nvidia.com" || route.Spec == "openrouter" || host == "openrouter.ai" || route.Mode == provider.ModeGeminiNative ||
+func forwards(task Task, spec provider.Spec, route provider.Route) bool {
+	return spec.ForwardMaxTokens || route.Mode == provider.ModeAnthropicMessages ||
+		strings.Contains(strings.ToLower(route.BaseURL), "/anthropic") || route.Mode == provider.ModeGeminiNative ||
 		task.Name == "moa_reference"
 }
 

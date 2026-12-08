@@ -327,16 +327,15 @@ func (p *page) detail(r row) []string {
 	t := p.kit.Env.Theme
 	switch {
 	case r.setting != nil && r.setting.GetKey() == approvalsconfig.Mode && p.listed.GetWinning() != "":
-		// The setting that overrides Mode shows with the Mode row's own lines
-		return append(slices.Clone(p.options.Detail(r.setting)), render.Warm(p.listed.GetWinning(), t))
+		return render.Blocks(p.options.Detail(r.setting), []string{render.Warm(p.listed.GetWinning(), t)})
 	case r.setting != nil:
 		return p.options.Detail(r.setting)
 	case r.skip:
-		lines := []string{"Run every command in this session without asking until you turn this off."}
+		var locked []string
 		if p.listed.GetLaunched() {
-			lines = append(lines, render.Warm("Locked. icebath started with ICEBATH_YOLO_MODE set.", t))
+			locked = []string{render.Warm("Locked by ICEBATH_YOLO_MODE.", t)}
 		}
-		return lines
+		return render.Blocks([]string{"Run commands in this session without asking."}, locked)
 	case r.entry != nil:
 		return p.entryDetail(r.entry)
 	case r.act == actCommand:
@@ -364,31 +363,31 @@ func (p *page) facts(r row) []render.Fact {
 func (p *page) entryDetail(entry *approvalsv1.Entry) []string {
 	t := p.kit.Env.Theme
 	value := entry.GetValue()
-	var lines []string
+	var main, hint, extra []string
 	switch referring := config.Referencing(value); {
 	case entry.GetKind() == "kind" && referring:
-		lines = []string{"The agent can do the kind of action that " + value + " expands to without asking."}
+		main = []string{"Allows the action kind from " + value + " without asking."}
 	case entry.GetKind() == "kind":
-		lines = []string{"The agent can " + value + " without asking."}
+		main = []string{"Allows " + value + " without asking."}
 	case entry.GetKind() == "pattern" && referring:
-		lines = []string{"The agent runs every command matching the expanded pattern " + value + " without asking.",
-			render.Dim("* stands for anything, ? for one character.", t)}
+		main = []string{"Allows commands matching " + value + " without asking."}
+		hint = []string{render.Dim("* matches any text; ? matches one character.", t)}
 	case entry.GetKind() == "pattern":
-		lines = []string{"The agent runs every command that matches " + value + " without asking.",
-			render.Dim("* stands for anything, ? for one character.", t)}
+		main = []string{"Allows commands matching " + value + " without asking."}
+		hint = []string{render.Dim("* matches any text; ? matches one character.", t)}
 	case referring:
-		lines = []string{"The agent runs the command that " + value + " expands to without asking."}
+		main = []string{"Allows the command from " + value + " without asking."}
 	default:
-		lines = []string{"The agent runs " + value + " without asking, exactly as written."}
+		main = []string{"Allows " + value + " without asking."}
 	}
 	switch about := entry.GetAbout(); {
 	case about == "":
 	case config.Referencing(value):
-		lines = append(lines, render.Warm(about, t))
+		extra = []string{render.Warm(about, t)}
 	default:
-		lines = append(lines, render.Dim(strings.TrimSuffix(about, ".")+".", t))
+		extra = []string{render.Dim(strings.TrimSuffix(about, ".")+".", t)}
 	}
-	return lines
+	return render.Blocks(main, hint, extra)
 }
 
 func (p *page) hints(r row) []wm.Hint {

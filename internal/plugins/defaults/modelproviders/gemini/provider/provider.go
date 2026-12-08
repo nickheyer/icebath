@@ -19,7 +19,6 @@ func (specs) Specs() []provider.Spec {
 		Resolve:                   resolve,
 		ReplaysToolCallSignatures: true,
 		DisplayName:               geminiconfig.Title,
-		Rank:                      4,
 		Description:               "Google's models, with an AI Studio key",
 		BaseURL:                   base,
 		BaseURLEnv:                geminiconfig.BaseURLEnv,

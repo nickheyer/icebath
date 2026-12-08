@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"os"
 	"strings"
 	"sync"
 	"time"
@@ -78,6 +79,8 @@ type Kind struct {
 	Wanted func(account credentials.Account) string
 	// Headers every request of the account carries, such as the program's user agent; nil for none
 	Headers func(account credentials.Account) map[string]string
+	// ForSignIn resolves the OAuth client, Code Assist API, and requested project from a sign-in prompter's settings; nil uses Kind defaults.
+	ForSignIn func(p *credentials.Prompter) (Client, API, string)
 }
 
 func (k Kind) client(account credentials.Account) Client {
@@ -224,7 +227,7 @@ func (s Source) Due(account credentials.Account) bool {
 	return expiring(when(account.Fields, Expiry)) || unset(account)
 }
 
-// Renews the access token when it is about to expire and sets the account up when it has no project yet
+// Renews the access token when it is about to expire or already set up (forced 401 renewal), and sets the account up when it has no project yet
 func (s Source) Renew(ctx context.Context, account credentials.Account) (bool, error) {
 	refresh := strings.TrimSpace(account.Fields.GetString(RefreshToken))
 	if !s.mine(account) || refresh == "" {
@@ -234,14 +237,32 @@ func (s Source) Renew(ctx context.Context, account credentials.Account) (bool, e
 	defer cancel()
 	fields := map[string]any{}
 	token := strings.TrimSpace(account.Fields.GetString(AccessToken))
-	if expiring(when(account.Fields, Expiry)) || token == "" {
+	project := strings.TrimSpace(account.Fields.GetString(Project))
+	refreshed := false
+	if expiring(when(account.Fields, Expiry)) || token == "" || project != "" {
 		tokens, err := Refresh(ctx, account.Fields.Getenv, s.Kind.client(account), refresh, renewWait)
 		if err != nil {
 			return true, err
 		}
-		fields, token = tokens.Fields(), tokens.Access
+		fields, token, refreshed = tokens.Fields(), tokens.Access, true
 	}
 	err := s.Kind.setup(ctx, account, token, fields)
+	if err != nil && !refreshed {
+		var refusal *Refusal
+		if errors.As(err, &refusal) && refusal.Status == 401 {
+			if tokens, refreshErr := Refresh(ctx, account.Fields.Getenv, s.Kind.client(account), refresh, renewWait); refreshErr == nil {
+				delete(fields, SetupProblem)
+				delete(fields, SetupAt)
+				for key, value := range tokens.Fields() {
+					fields[key] = value
+				}
+				token = tokens.Access
+				err = s.Kind.setup(ctx, account, token, fields)
+			} else {
+				return true, refreshErr
+			}
+		}
+	}
 	if len(fields) > 0 {
 		if written := account.Rewrite(fields); written != nil {
 			return true, errors.Join(err, written)
@@ -287,12 +308,99 @@ type Borrowed struct {
 	mu       sync.Mutex
 }
 
-// SignIn is the way to connect an account that uses the program's sign-in. The server reads the sign-in as it keeps the account, on its
-// computer, so the account only names the program
+// SignIn connects an account that uses the program's sign-in on this computer, resolving its Code Assist project during sign-in so it is immediately usable.
 func (b *Borrowed) SignIn(title, kind string) credentials.SignIn {
 	program := b.Importer.Program
-	return credentials.SignIn{Spec: b.Kind.Client.Spec, Title: title, Type: kind, Run: func(*credentials.Prompter) (credentials.Signed, error) {
-		return credentials.Signed{Fields: map[string]any{providerconfig.Program: program}}, nil
+	return credentials.SignIn{Spec: b.Kind.Client.Spec, Title: title, Type: kind, Run: func(p *credentials.Prompter) (credentials.Signed, error) {
+		ctx := context.Background()
+		getenv := os.Getenv
+		say := func(format string, args ...any) {}
+		if p != nil {
+			if p.Ctx != nil {
+				ctx = p.Ctx
+			}
+			if p.Env != nil {
+				getenv = p.Env
+			}
+			if p.Out != nil {
+				say = p.Say
+			}
+		}
+		imported, ok := b.Importer.Read(getenv)
+		if !ok {
+			places := b.Importer.Places(getenv)
+			where := ""
+			if len(places) > 0 {
+				where = " It was looked for in " + strings.Join(places, ", ") + "."
+			}
+			return credentials.Signed{}, credentials.Failed(b.Kind.Client.Spec, "borrowed_not_found",
+				"No sign-in of "+program+" was found on this computer."+where+" "+b.Importer.Login, false, nil)
+		}
+		client := b.Kind.Client
+		var api API
+		if b.Kind.API != nil {
+			api = b.Kind.API(credentials.Account{})
+		}
+		wanted := ""
+		if b.Kind.ForSignIn != nil && p != nil {
+			client, api, wanted = b.Kind.ForSignIn(p)
+		}
+		ctx, cancel := context.WithTimeout(ctx, renewWait)
+		defer cancel()
+		fields := map[string]any{providerconfig.Program: program}
+		token := strings.TrimSpace(imported.Access)
+		refreshed := false
+		refreshToken := func() error {
+			tokens, err := Refresh(ctx, getenv, client, imported.Refresh, renewWait)
+			if err != nil {
+				var failure *credentials.AuthError
+				if errors.As(err, &failure) && failure.Relogin {
+					failure.Message = "The sign-in of " + program + " on this computer could not be renewed. " + b.Importer.Login
+				}
+				return err
+			}
+			token, refreshed = tokens.Access, true
+			fields[AccessToken] = tokens.Access
+			fields[Expiry] = tokens.Expiry.UTC().Format(time.RFC3339)
+			fields[LastRefresh] = time.Now().UTC().Format(time.RFC3339)
+			fields[Renewed] = credentials.Fingerprint(imported.Refresh)
+			return nil
+		}
+		if token == "" || expiring(imported.Expiry) {
+			if err := refreshToken(); err != nil {
+				return credentials.Signed{}, err
+			}
+		}
+		say("Setting up Code Assist for the %s sign-in with Google.", program)
+		setup, err := api.Setup(ctx, getenv, token, wanted, b.Kind.Rules)
+		if err != nil && !refreshed && imported.Refresh != "" {
+			var refusal *Refusal
+			if errors.As(err, &refusal) && refusal.Status == 401 {
+				if refreshErr := refreshToken(); refreshErr != nil {
+					return credentials.Signed{}, refreshErr
+				}
+				setup, err = api.Setup(ctx, getenv, token, wanted, b.Kind.Rules)
+			}
+		}
+		if err != nil {
+			return credentials.Signed{}, setupError(client.Spec, err)
+		}
+		for key, value := range setup.Fields() {
+			if value != nil {
+				fields[key] = value
+			}
+		}
+		email := strings.TrimSpace(imported.Email)
+		if email == "" {
+			email, _ = client.Identify(ctx, getenv, token)
+		}
+		if email != "" {
+			fields[Email] = email
+		}
+		if setup.Plan != "" {
+			say("Signed in on the plan %s.", setup.Plan)
+		}
+		return credentials.Signed{Fields: fields, Identity: email}, nil
 	}}
 }
 
@@ -343,7 +451,7 @@ func (b *Borrowed) Due(account credentials.Account) bool {
 	return token == "" || expiring(expires) || unset(account)
 }
 
-// Renews the program's sign-in into the account when its token is about to expire, and sets the account up when it has no project yet
+// Renews the program's sign-in into the account when its token is about to expire or already set up (forced 401 renewal), and sets the account up when it has no project yet
 func (b *Borrowed) Renew(ctx context.Context, account credentials.Account) (bool, error) {
 	if !b.uses(account) || account.Ignores(b.Importer.Program) {
 		return false, nil
@@ -358,18 +466,28 @@ func (b *Borrowed) Renew(ctx context.Context, account credentials.Account) (bool
 	defer cancel()
 	fields := map[string]any{}
 	token, expires := b.token(account, imported)
-	if token == "" || expiring(expires) {
+	project := strings.TrimSpace(account.Fields.GetString(Project))
+	refreshed := false
+	refreshToken := func() error {
 		tokens, err := Refresh(ctx, account.Fields.Getenv, b.Kind.client(account), imported.Refresh, renewWait)
 		if err != nil {
 			var failure *credentials.AuthError
 			if errors.As(err, &failure) && failure.Relogin {
 				failure.Message = "The sign-in of " + b.Importer.Program + " on this computer could not be renewed. " + b.Importer.Login
 			}
+			return err
+		}
+		token, refreshed = tokens.Access, true
+		fields[AccessToken] = tokens.Access
+		fields[Expiry] = tokens.Expiry.UTC().Format(time.RFC3339)
+		fields[LastRefresh] = time.Now().UTC().Format(time.RFC3339)
+		fields[Renewed] = credentials.Fingerprint(imported.Refresh)
+		return nil
+	}
+	if token == "" || expiring(expires) || project != "" {
+		if err := refreshToken(); err != nil {
 			return true, err
 		}
-		token = tokens.Access
-		fields = map[string]any{AccessToken: tokens.Access, Expiry: tokens.Expiry.UTC().Format(time.RFC3339),
-			LastRefresh: time.Now().UTC().Format(time.RFC3339), Renewed: credentials.Fingerprint(imported.Refresh)}
 	}
 	if account.Fields.GetString(Email) == "" {
 		email := imported.Email
@@ -381,6 +499,17 @@ func (b *Borrowed) Renew(ctx context.Context, account credentials.Account) (bool
 		}
 	}
 	err := b.Kind.setup(ctx, account, token, fields)
+	if err != nil && !refreshed {
+		var refusal *Refusal
+		if errors.As(err, &refusal) && refusal.Status == 401 {
+			if refreshErr := refreshToken(); refreshErr != nil {
+				return true, refreshErr
+			}
+			delete(fields, SetupProblem)
+			delete(fields, SetupAt)
+			err = b.Kind.setup(ctx, account, token, fields)
+		}
+	}
 	if len(fields) > 0 {
 		if written := account.Rewrite(fields); written != nil {
 			return true, errors.Join(err, written)

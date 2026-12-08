@@ -88,9 +88,28 @@ func (c *catalog) results(words string, found []*toolsv1.Found, total int) *card
 		Context: cards.HubContext,
 		Columns: configapp.Columns,
 		Status:  func() string { return "Searched " + strs.Count(total, "tool") },
-		Rows:   func() [][]string { return cells },
+		Rows:    func() [][]string { return cells },
 		Detail: func(i int) []string {
-			return []string{strs.Full(strings.Join(strings.Fields(found[i].GetDescription()), " "))}
+			name := found[i].GetName()
+			for _, tool := range c.tools {
+				if tool.GetName() == name {
+					if about := strs.Full(tool.GetAbout()); about != "" {
+						return []string{about}
+					}
+					break
+				}
+			}
+			desc := strings.Join(strings.Fields(found[i].GetDescription()), " ")
+			if first, _, ok := strings.Cut(desc, ". "); ok && first != "" {
+				desc = first
+			}
+			if len(desc) > 120 {
+				desc = strings.TrimSpace(desc[:117]) + "..."
+			}
+			if desc == "" {
+				return nil
+			}
+			return []string{strs.Full(desc)}
 		},
 		Empty: func() string { return "No matches yet." },
 	})

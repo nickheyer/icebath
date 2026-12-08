@@ -194,6 +194,9 @@ func routed(t *testing.T) (*Gateway, *Link, *echo, *wire, *config.Config) {
 	if err := cfg.Use("default"); err != nil {
 		t.Fatal(err)
 	}
+	if err := cfg.Set(gatewayconfig.Enabled("testapp"), true); err != nil {
+		t.Fatal(err)
+	}
 	store, err := host.Of(cfg)
 	if err != nil {
 		t.Fatal(err)
@@ -527,5 +530,45 @@ func TestStoppingAReplyFromTheApp(t *testing.T) {
 	talk(t, g, link, wrote(direct, "u1", "/stop"))
 	if !slices.Equal(agent.stopped, []string{session, session}) || len(conn.posted) != before || len(agent.sent) != 2 {
 		t.Fatalf("stopped %q, posted %q, sent %q", agent.stopped, conn.posted, agent.sent)
+	}
+}
+
+func TestWantedOptInPlatformStaysOffUntilEnabled(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("HOME", dir)
+	t.Setenv(config.ManagedDirEnv, filepath.Join(dir, "managed"))
+	t.Setenv(config.ManagedSystemEnv, "")
+	cfg := config.New(dir)
+	gatewayconfig.Register(cfg)
+	const name = "test-optin-zero-config"
+	cfg.Register(config.Sections{{
+		Key:      gatewayconfig.Platform(name),
+		Parent:   gatewayconfig.Key,
+		Title:    "OptInApp",
+		Settings: gatewayconfig.Common(name, "OptInApp", gatewayconfig.Has{Off: true}),
+	}})
+	if err := cfg.Load(); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(cfg.ProfileDir("default"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := cfg.Use("default"); err != nil {
+		t.Fatal(err)
+	}
+	defer cfg.Close()
+	platform := Platform{
+		Name:  name,
+		Title: "OptInApp",
+		Ready: func(*config.Config) bool { return true },
+	}
+	if Wanted(cfg, platform) {
+		t.Fatal("opt-in platform with Ready=true should stay off by default")
+	}
+	if err := cfg.Set(gatewayconfig.Enabled(name), true); err != nil {
+		t.Fatal(err)
+	}
+	if !Wanted(cfg, platform) {
+		t.Fatal("opt-in platform should be wanted once explicitly enabled")
 	}
 }

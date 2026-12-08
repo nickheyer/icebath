@@ -20,7 +20,7 @@ func Register(cfg *config.Config, host *runner.Runner) {
 			{Key: AgentScheduling, Title: "Agent scheduling", About: "Allow the agent to create, edit and delete jobs.",
 				Help: "When disabled, manage jobs manually on the Jobs screen.", Default: false},
 			{Key: AgentPaused, Title: "Pause new agent jobs", About: "Start agent-created jobs paused until you resume them.",
-				Help: "When disabled, the agent chooses. Suggested jobs start paused, and jobs you requested can run immediately.", Default: false},
+				Help: "When disabled, requested jobs may run immediately.", Default: false},
 			{Key: CatchUp, Title: "Catch up", About: "Run missed jobs once when icebath restarts.",
 				Default: true},
 			{Key: Grace, Title: "Late-start window", About: "Maximum delay allowed for a scheduled run before skipping it.",
@@ -50,11 +50,11 @@ func Register(cfg *config.Config, host *runner.Runner) {
 				Help: "Fail immediately and report missing requirements.", Default: true, Advanced: true},
 			{Key: RetryUnreachable, Title: "Retry when offline",
 				About: "Retry jobs when the network or model is unavailable.",
-				Help:  "Retry after 5, 15 and 30 minutes, stopping before the next scheduled run. Retry only if the model has not responded. Report failure after retries end.", Default: true, Advanced: true},
+				Help:  "Retries after 5, 15 and 30 minutes before the next run.", Default: true, Advanced: true},
 			{Key: Tick, Title: "Interval", About: "Maximum polling interval when using an external scheduler.",
 				Default: time.Minute, Min: config.Bound(5 * time.Second), Advanced: true},
 			{Key: Scheduler, Title: "Scheduler", About: "Scheduler used to start jobs.",
-				Help:    "External schedulers control job timing. icebath starts missed runs after the fallback delay.",
+				Help:    "External schedulers control timing; icebath covers missed runs.",
 				Default: Builtin, OptionsOf: func(values *config.Config) []config.Option {
 					var options []config.Option
 					for _, clock := range host.Clocks(values) {

@@ -561,7 +561,7 @@ func (r *router) learn(known func(cfg *config.Config) []string, profile string) 
 	}
 	r.mu.Unlock()
 	var values []string
-	if config.Named(profile) {
+	if config.Named(profile) && r.there(profile) {
 		values = secretsOf(known, r.logs.config.In(profile), nil)
 	}
 	r.mu.Lock()
@@ -627,13 +627,18 @@ func (r *router) deliver(level zerolog.Level, masked []byte, top map[string]stri
 		masked = with(masked, "profile", profile)
 	}
 	r.logs.heard(level, profile, top)
-	dir, own := r.logs.FolderOf(r.where(profile)), r.logs.Folder()
+	where := r.where(profile)
+	dir, own := r.logs.FolderOf(where), r.logs.Folder()
+	root := ""
+	if where != "" {
+		root = r.logs.config.ProfileDir(where)
+	}
 	for _, name := range targets(level, caller, s) {
-		if _, err := r.file(dir, name, s).Write(masked); err == nil || dir == own {
+		if _, err := r.file(dir, name, root, s).Write(masked); err == nil || dir == own {
 			continue
 		}
 		// The folder of a profile that went takes nothing, so its record is kept in the files of the icebath folder
-		r.file(own, name, s).Write(masked)
+		r.file(own, name, "", s).Write(masked)
 	}
 	if shown {
 		r.console.WriteLevel(level, masked)
@@ -734,7 +739,7 @@ func Component(caller string) string {
 }
 
 // The log file at the path made of the folder and name, opened with the first record
-func (r *router) file(dir, name string, s *settings) *logx.File {
+func (r *router) file(dir, name, root string, s *settings) *logx.File {
 	at := filepath.Join(dir, name)
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -742,6 +747,9 @@ func (r *router) file(dir, name string, s *settings) *logx.File {
 		return file
 	}
 	file := logx.NewFile(at, s.size, s.keep)
+	if root != "" {
+		file = file.Within(root)
+	}
 	r.files[at] = file
 	return file
 }

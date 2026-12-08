@@ -135,13 +135,16 @@ func cacheHit(session *sessionsv1.Session) int32 {
 	return int32(math.RoundToEven(float64(usage.GetCacheRead()) / float64(prompt) * 100))
 }
 
-// Keeps the rate limits an answer of the main model states, and counts the answers OpenRouter served from its cache
+// Keeps the rate limits an answer of the main model states, and counts cached responses when the provider declares CacheHeader
 func (a *Agent) capture(r *run, route provider.Route, header http.Header) {
 	if len(header) == 0 {
 		return
 	}
 	limits := provider.ParseRateLimits(header, route.Provider, time.Now())
-	status := strings.ToUpper(strings.TrimSpace(header.Get("X-OpenRouter-Cache-Status")))
+	var status string
+	if spec, ok := a.providers.RouteSpec(route); ok && spec.CacheHeader != "" {
+		status = strings.ToUpper(strings.TrimSpace(header.Get(spec.CacheHeader)))
+	}
 	r.mu.Lock()
 	if limits != nil {
 		r.spent.limits = limits
@@ -153,9 +156,9 @@ func (a *Agent) capture(r *run, route provider.Route, header http.Header) {
 	r.mu.Unlock()
 	switch {
 	case status == "HIT":
-		log.Info().Msgf("OpenRouter response cache HIT (total: %d)", hits)
+		log.Info().Str("provider", route.Provider).Msgf("Provider response cache HIT (total: %d)", hits)
 	case status != "":
-		log.Debug().Msg("OpenRouter response cache " + status)
+		log.Debug().Str("provider", route.Provider).Msg("Provider response cache " + status)
 	}
 }
 

@@ -50,15 +50,10 @@ func Register(registry *credentials.Registry) {
 	registry.Register(credentials.Keyed{Provider: openaiconfig.Name, Variables: []string{openaiconfig.APIKeyEnv}})
 }
 
-// Inference returns the base URL for an OpenAI OAuth account unless a custom address was configured on the provider.
+// Inference returns the base URL for an OpenAI OAuth account.
 func Inference(account credentials.Account) string {
-	if override := strings.TrimSpace(account.Fields.Getenv(openaiconfig.CodexBaseURLEnv)); override != "" {
-		return strings.TrimRight(override, "/")
-	}
-	if account.Provider.Address.Set {
-		return ""
-	}
-	return openaiconfig.CodexBaseURL
+	base, _ := openaiconfig.OAuthBaseURL(account.Provider.Spec.BaseURL, account.Provider.Address, account.Provider.Settings, account.Fields.Getenv)
+	return base
 }
 
 func (s *source) Credential(account credentials.Account) (credentials.Credential, bool) {
@@ -78,8 +73,16 @@ func Identity(token string) string {
 	if email := credentials.Identity(token); email != "" {
 		return email
 	}
-	if id, _ := credentials.Claims(token)["https://api.openai.com/auth"].(map[string]any)["chatgpt_account_id"].(string); id != "" {
-		return "account " + id
+	claims := credentials.Claims(token)
+	if profile, ok := claims["https://api.openai.com/profile"].(map[string]any); ok {
+		if email, ok := profile["email"].(string); ok && strings.TrimSpace(email) != "" {
+			return strings.TrimSpace(email)
+		}
+	}
+	if auth, ok := claims["https://api.openai.com/auth"].(map[string]any); ok {
+		if id, ok := auth["chatgpt_account_id"].(string); ok && strings.TrimSpace(id) != "" {
+			return strings.TrimSpace(id)
+		}
 	}
 	return ""
 }
@@ -133,7 +136,7 @@ func (s *source) Restored(ctx context.Context, account credentials.Account, stat
 	if ok && time.Since(last.at) < probeEvery {
 		return last.restored
 	}
-	restored := quotaBack(ctx, account.Fields.Getenv, token, openaiconfig.CodexBaseURL)
+	restored := quotaBack(ctx, account.Fields.Getenv, token, Inference(account))
 	s.mu.Lock()
 	s.probes[key] = probe{at: time.Now(), restored: restored}
 	s.mu.Unlock()
@@ -141,7 +144,7 @@ func (s *source) Restored(ctx context.Context, account credentials.Account, stat
 }
 
 func quotaBack(ctx context.Context, env httpx.Env, token, base string) bool {
-	normalized := strings.TrimSuffix(strings.TrimRight(strings.TrimSpace(base), "/"), "/codex")
+	normalized := strings.TrimSuffix(openaiconfig.CodexBase(base, env), "/codex")
 	if normalized == "" {
 		normalized = strings.TrimSuffix(openaiconfig.CodexBaseURL, "/codex")
 	}

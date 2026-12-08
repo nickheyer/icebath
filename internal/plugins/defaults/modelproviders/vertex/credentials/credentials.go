@@ -233,7 +233,7 @@ func BaseURL(project, region string) string {
 // finds nothing, the renewal before a request minting a token when none is kept or it is about to expire, and finding first what only
 // Google's services or gcloud tell. While no token is kept, the credential signs a request that goes out regardless with one minted then
 func (s *source) Credential(account credentials.Account) (credentials.Credential, bool) {
-	if account.Spec() != vertexconfig.Name {
+	if account.Spec() != vertexconfig.Name || account.Name == "" {
 		return credentials.Credential{}, false
 	}
 	keyPath, variable := path(account)
@@ -323,7 +323,7 @@ func (s *source) find(ctx context.Context, g *google, key, project string) error
 // Whether a request to Vertex needs the renewal first: something only Google's services tell is still to be found, or no token is kept, or
 // the one kept is about to expire, unless either failed a moment ago
 func (s *source) Due(account credentials.Account) bool {
-	if account.Spec() != vertexconfig.Name {
+	if account.Spec() != vertexconfig.Name || account.Name == "" {
 		return false
 	}
 	keyPath, _ := path(account)
@@ -421,6 +421,9 @@ func serviceAccountKey(p *credentials.Prompter) (credentials.Signed, error) {
 func (s *source) Why(account credentials.Account) (string, bool) {
 	if account.Spec() != vertexconfig.Name {
 		return "", false
+	}
+	if account.Name == "" {
+		return "Connect Vertex AI in /providers with a Google service account key or account.", true
 	}
 	keyPath, _ := path(account)
 	g, key, err := s.credentials(account, keyPath)

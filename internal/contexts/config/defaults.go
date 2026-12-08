@@ -43,7 +43,7 @@ func Register(cfg *config.Config, engines func(values *config.Config) []config.O
 			{Key: ProviderStart, Title: "Provider start", About: "Use a provider's summarization threshold for its models instead of the Start at setting.",
 				Help: "A model listed under Start per model keeps its own threshold.", Default: true, Advanced: true},
 			{Key: ProviderStartNotice, Title: "Provider start notice", About: "Notify when a provider's threshold replaces the Start at setting.",
-				Default: true, Advanced: true},
+				Default: false, Advanced: true},
 			{Key: ThresholdTokens, Title: "Token cap", About: "Token count that triggers summarization regardless of context percentage.",
 				Default: 0, Empty: true, Counts: "tokens", Least: config.Num(1), Advanced: true},
 			{Key: TargetRatio, Title: "Target size", About: "Target summary size as a fraction of the original context.", Default: 0.2,

@@ -346,6 +346,10 @@ func (m *Manager) writeValue(cfg *config.Config, key string, value any) (bool, e
 // reading any setting looks through these sections
 type sections struct{ m *Manager }
 
+func (sections) Prefixes() []string {
+	return []string{mcpconfig.Servers}
+}
+
 func (s sections) Sections(values *config.Config) []config.Section {
 	stored, _ := values.Stored(mcpconfig.Servers).(map[string]any)
 	servers := map[string]map[string]any{}

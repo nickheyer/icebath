@@ -385,7 +385,7 @@ func (f *firstRun) rows() [][]string {
 	for i, r := range f.shown {
 		if r.way {
 			words := wayWords[f.plan.Way]
-			cells[i] = []string{"", "Way", words[0], render.Dim(words[1], t)}
+			cells[i] = []string{"", "Mode", words[0], render.Dim(words[1], t)}
 			continue
 		}
 		step := r.step.Step
@@ -414,7 +414,7 @@ func (f *firstRun) markOf(r firstrun.Row) string {
 
 // How a step stands, in words
 func standing(r firstrun.Row) string {
-	said := map[firstrun.State]string{firstrun.Done: "Set up", firstrun.Gone: "Reviewed", firstrun.Skipped: "Skipped",
+	said := map[firstrun.State]string{firstrun.Done: "Configured", firstrun.Gone: "Reviewed", firstrun.Skipped: "Skipped",
 		firstrun.Due: "To do"}[r.State]
 	switch {
 	case r.State == firstrun.Due && r.Step.Needed:
@@ -424,9 +424,9 @@ func standing(r firstrun.Row) string {
 	}
 	switch {
 	case r.Proved:
-		said += ", works"
+		said += ", verified"
 	case r.Step.Proves && (r.State == firstrun.Done || r.State == firstrun.Gone):
-		said += ", not tried"
+		said += ", untested"
 	}
 	return said
 }
@@ -455,7 +455,11 @@ func (f *firstRun) facts(i int) []render.Fact {
 	if i < 0 || i >= len(f.shown) || f.shown[i].way {
 		return nil
 	}
-	return []render.Fact{{Label: "Found here", Value: strs.Capital(strs.And(f.shown[i].step.Step.Found.Offers))}}
+	offers := f.shown[i].step.Step.Found.Offers
+	if len(offers) == 0 {
+		return nil
+	}
+	return []render.Fact{{Label: "Detected", Value: strs.Capital(strs.And(offers))}}
 }
 
 // Buttons of the row in hand
@@ -468,13 +472,14 @@ func (f *firstRun) hints(_ *cards.List, i int) []wm.Hint {
 	}
 	r := f.shown[i].step
 	hints := []wm.Hint{{Action: "setup.open", Label: "open"}}
-	if r.State == firstrun.Skipped {
+	switch r.State {
+	case firstrun.Skipped:
 		hints = append(hints, wm.Hint{Action: "setup.skip", Label: "restore"})
-	} else {
+	case firstrun.Due:
 		hints = append(hints, wm.Hint{Action: "setup.skip", Label: "skip"})
 	}
 	if r.Step.Proves {
-		hints = append(hints, wm.Hint{Action: "setup.try", Label: "try"})
+		hints = append(hints, wm.Hint{Action: "setup.try", Label: "test"})
 	}
 	return append(hints, wm.Hint{Action: "setup.next"}, wm.Hint{Action: "setup.finish"})
 }
@@ -496,7 +501,7 @@ func (f *firstRun) pickWay() tea.Cmd {
 	for _, way := range firstrun.Ways {
 		choices = append(choices, tui.Choice{ID: way, Title: wayWords[way][0], Detail: wayWords[way][1]})
 	}
-	return f.kit.PickFrom(f.hub, "Way", []string{"Choose a setup mode. All steps remain available."}, "choose",
+	return f.kit.PickFrom(f.hub, "Mode", []string{"Choose a setup mode. All steps remain available."}, "choose",
 		choices, f.plan.Way, func(choice tui.Choice) tea.Cmd {
 			return f.mark(setup.MarkWay, choice.ID, func() tea.Cmd { return f.wayChosen(choice.ID) })
 		})
@@ -528,18 +533,12 @@ func (f *firstRun) openStep(step firstrun.Step) tea.Cmd {
 	return tea.Batch(view, page)
 }
 
-// Back from the page of the step: tried at once when it proves itself and is now set up but was not tried since, otherwise the cursor on
-// the step in view
-func (f *firstRun) back(id string) tea.Cmd {
-	if at := slices.IndexFunc(f.plan.Rows, func(r firstrun.Row) bool { return r.Step.ID == id }); at >= 0 {
-		if r := f.plan.Rows[at]; r.Step.Proves && r.Step.Found.Done && !r.Proved {
-			return f.try(r.Step)
-		}
-	}
+// Back from the page of the step: return focus to the step without sending unsolicited API requests.
+func (f *firstRun) back(_ string) tea.Cmd {
 	return f.current()
 }
 
-// Skips the step in hand, or takes its skip back, then goes to the step in view
+// Skips the step in hand when due, or restores a skipped step, then updates the view.
 func (f *firstRun) skip(_ *cards.List, i int) tea.Cmd {
 	if i < 0 || i >= len(f.shown) || f.shown[i].way {
 		return nil
@@ -547,6 +546,9 @@ func (f *firstRun) skip(_ *cards.List, i int) tea.Cmd {
 	r := f.shown[i].step
 	if r.State == firstrun.Skipped {
 		return f.mark(setup.MarkUnskip, r.Step.ID, nil)
+	}
+	if r.State == firstrun.Done || r.State == firstrun.Gone {
+		return nil
 	}
 	return f.mark(setup.MarkSkip, r.Step.ID, f.current)
 }

@@ -649,7 +649,7 @@ func (s *screen) detail(r row) []string {
 	case r.category != nil:
 		names := s.named[r.category.GetName()]
 		if about := r.category.GetAbout(); about != "" {
-			return []string{described(about), render.Dim(names+".", s.kit.Env.Theme)}
+			return render.Blocks([]string{described(about)}, []string{render.Dim(names+".", s.kit.Env.Theme)})
 		}
 		return []string{names + "."}
 	case r.skill != nil:

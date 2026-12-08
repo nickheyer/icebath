@@ -980,15 +980,15 @@ func (st *store) importSession(ctx context.Context, tx *sql.Tx, t *sessionsv1.Tr
 		read = seconds(s.GetRead().AsTime())
 	}
 	usage, peer := s.GetUsage(), s.GetPeer()
-	if _, err := tx.ExecContext(ctx, `INSERT INTO sessions (id, profile, source, surface, relation, conversation_id, subagent_id, transcript_path, account,
+	if _, err := tx.ExecContext(ctx, `INSERT INTO sessions (id, profile, source, surface, created_by, relation, conversation_id, subagent_id, transcript_path, account,
 		effort, speed, route_from, user_id, session_key, chat_id, chat_type, thread_id, display_name, origin_json, model, model_config, parent_session_id,
 		started_at, ended_at, end_reason, api_call_count, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, reasoning_tokens, cwd,
 		git_branch, git_repo_root, billing_provider, billing_base_url, estimated_cost_usd, actual_cost_usd, cost_status, cost_source, pricing_version,
 		last_activity_at, rewind_count, archived, auto_archived, pinned, hidden, yolo, last_read_at)
-		VALUES (?, ?, ?, ?, ?, ?, NULLIF(?, ''), NULLIF(?, ''), ?, ?, ?, ?, NULLIF(?, ''), NULLIF(?, ''), NULLIF(?, ''), NULLIF(?, ''),
+		VALUES (?, ?, ?, ?, ?, ?, ?, NULLIF(?, ''), NULLIF(?, ''), ?, ?, ?, ?, NULLIF(?, ''), NULLIF(?, ''), NULLIF(?, ''), NULLIF(?, ''),
 		NULLIF(?, ''), NULLIF(?, ''), NULLIF(?, ''), NULLIF(?, ''), NULLIF(?, ''), ?, ?, ?, NULLIF(?, ''), ?, ?, ?, ?, ?, ?, NULLIF(?, ''),
 		NULLIF(?, ''), NULLIF(?, ''), NULLIF(?, ''), NULLIF(?, ''), ?, ?, NULLIF(?, ''), NULLIF(?, ''), NULLIF(?, ''), ?, ?, ?, ?, ?, ?, ?, ?)`,
-		s.GetId(), s.GetProfile(), source, cmp.Or(s.GetSurface(), source), relation, conversation, s.GetSubagentId(), s.GetTranscriptPath(),
+		s.GetId(), s.GetProfile(), source, cmp.Or(s.GetSurface(), source), st.self(), relation, conversation, s.GetSubagentId(), s.GetTranscriptPath(),
 		s.GetAccount(), s.GetEffort(), s.GetSpeed(), s.GetRouteFrom(), peer.GetUserId(), peer.GetSessionKey(), peer.GetChatId(),
 		peer.GetChatType(), peer.GetThreadId(), peer.GetDisplayName(), peer.GetOrigin(), s.GetModel(), s.GetModelConfig(), parent, started,
 		ended, s.GetEndReason(), usage.GetApiCalls(), usage.GetInput(), usage.GetOutput(), usage.GetCacheRead(), usage.GetCacheWrite(), usage.GetReasoning(),

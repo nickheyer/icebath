@@ -167,6 +167,11 @@ func Identity(token string) string {
 			return strings.TrimSpace(value)
 		}
 	}
+	if profile, ok := claims["https://api.openai.com/profile"].(map[string]any); ok {
+		if email, ok := profile["email"].(string); ok && strings.TrimSpace(email) != "" {
+			return strings.TrimSpace(email)
+		}
+	}
 	return ""
 }
 

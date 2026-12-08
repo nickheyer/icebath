@@ -238,7 +238,7 @@ func (r *Renderer) compose(now time.Time) ([]byte, time.Duration) {
 	show := m.cursor != nil && !waiting
 	if len(body) > 0 || show != r.visibleCur {
 		hideFirst := !show && r.visibleCur
-		flicker := !r.syncOK && r.visibleCur && show && len(body) > 0
+		flicker := !r.syncOK && r.visibleCur && show && !still && len(body) > 0
 		if r.syncOK && len(body) > 0 {
 			b = append(b, ansi.SetModeSynchronizedOutput...)
 		}

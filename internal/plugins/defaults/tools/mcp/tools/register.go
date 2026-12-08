@@ -365,10 +365,18 @@ func toolTitle(t *mcp.Tool) string {
 // trailing period dropped. For a tool the server describes not at all, its name and the server's
 func toolAbout(s *spec, t *mcp.Tool) string {
 	first, _, _ := strings.Cut(strings.TrimSpace(stripTags(t.Description)), "\n")
-	if first = strings.TrimSuffix(strs.Line(first), "."); first != "" {
+	first = strs.Line(first)
+	if sentence, _, ok := strings.Cut(first, ". "); ok && sentence != "" {
+		first = sentence
+	}
+	first = strings.TrimSuffix(strings.TrimSpace(first), ".")
+	if len(first) > 120 {
+		first = strings.TrimSpace(first[:117]) + "..."
+	}
+	if first != "" {
 		return first
 	}
-	return "Use " + toolTitle(t) + " on the " + s.Name + " server"
+	return "Use " + toolTitle(t) + " on " + s.Name
 }
 
 // Whether a server's tools are offered to a session: one of this profile, lent the servers of a lent server in the folder they were lent

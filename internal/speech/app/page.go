@@ -44,7 +44,6 @@ func (p *page) open(target string) tea.Cmd {
 		Key:     "voice",
 		Context: cards.HubContext,
 		Primary: "hub.use",
-		Intro:   func() []string { return []string{"Talk to the agent and hear its replies."} },
 		Columns: configapp.Columns,
 		Rows: func() [][]string {
 			shown = p.voiceRows()

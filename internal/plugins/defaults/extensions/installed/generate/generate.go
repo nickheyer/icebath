@@ -388,6 +388,10 @@ type models struct {
 	host *extensions.Extensions
 }
 
+func (models) Prefixes() []string {
+	return []string{extensionsconfig.Key}
+}
+
 func (m models) Sections(values *config.Config) []config.Section {
 	var out []config.Section
 	running := m.host.Running(values.Profile())

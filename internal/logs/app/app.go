@@ -111,7 +111,7 @@ func (c *catalog) open(words string) tea.Cmd {
 			if c.listed[i].GetOwn() {
 				return "icebath"
 			}
-			return "Kept by the features"
+			return "Plugins & services"
 		},
 		Detail: func(i int) []string {
 			if i < 0 || i >= len(c.listed) {
@@ -137,7 +137,7 @@ func (c *catalog) open(words string) tea.Cmd {
 		Empty: func() string { return tui.Waiting(c.loaded, c.err, "No logs yet.") },
 		Free:  map[string]bool{"hub.refresh": true},
 		Hints: func(*cards.List, int) []wm.Hint {
-			return []wm.Hint{{Action: "hub.use", Label: "read"}, {Action: "hub.refresh", Label: "again"}}
+			return []wm.Hint{{Action: "hub.use", Label: "read"}, {Action: "hub.refresh", Label: "refresh"}}
 		},
 		Actions: map[string]func(*cards.List, int) tea.Cmd{
 			"hub.use": func(_ *cards.List, i int) tea.Cmd {

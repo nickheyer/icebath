@@ -15,6 +15,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/render"
 	"github.com/nickheyer/icebath/v2/pkg/ui/space"
 	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
+	"github.com/nickheyer/icebath/v2/pkg/ui/wheel"
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
@@ -91,6 +92,7 @@ type Chart struct {
 	railed bool
 	grip   Grip
 	side   render.Scrolled
+	turns  *wheel.Wheel
 	// introW and introN are the width and the row count that the intro first took at that width, which it keeps while the chart is open
 	introW, introN int
 	// shot is the last drawn view
@@ -283,17 +285,17 @@ func (c *Chart) Update(msg tea.Msg) (wm.Card, tea.Cmd) {
 		c.grip.Release()
 		c.pane.release()
 	case tea.MouseWheelMsg:
-		step := 1
-		if msg.Button == tea.MouseWheelUp {
-			step = -1
-		}
-		if c.pane.wheel(msg.Y, step) {
+		step := wheelStep(&c.turns, msg)
+		if step == 0 {
 			return c, nil
 		}
-		if step < 0 {
-			c.move("list.up")
+		if c.pane.overflows() && c.pane.wheel(msg.Y, step) {
+			return c, nil
+		}
+		if c.railed {
+			c.scrollTo(c.top + step)
 		} else {
-			c.move("list.down")
+			c.pick(c.cursor + step)
 		}
 	}
 	return c, nil
@@ -327,10 +329,9 @@ func (c *Chart) Hover(x, y int) bool {
 	return rows || detail
 }
 
-// Wheels reports whether a wheel turn at the cell scrolls the chart's own panes: its stretches, through which the wheel moves the cursor,
-// or the detail.
+// Wheels reports whether a wheel turn at the cell scrolls an overflowing pane of the chart: its stretches or its detail.
 func (c *Chart) Wheels(x, y int) bool {
-	return y >= c.rowsAt && y < c.rowsAt+c.rowsIn || c.pane.covers(y)
+	return c.railed && y >= c.rowsAt && y < c.rowsAt+c.rowsIn || c.pane.overflows() && c.pane.covers(y)
 }
 
 // railClick pages the stretches for a click on a scrollbar cap at row, and grabs the thumb for a click on its track.

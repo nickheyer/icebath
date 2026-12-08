@@ -240,6 +240,7 @@ type GroupInfo struct {
 // Groups in the order the first settings screen lists them
 func Groups() []GroupInfo {
 	return []GroupInfo{
+		{GroupApp, "General"},
 		{GroupModels, "Models"},
 		{GroupSafety, "Safety"},
 		{GroupAbilities, "Abilities"},
@@ -247,7 +248,6 @@ func Groups() []GroupInfo {
 		{GroupVoice, "Voice"},
 		{GroupSessions, "Sessions"},
 		{GroupSecrets, "Keys and passwords"},
-		{GroupApp, "This app"},
 		{GroupMore, "More"},
 	}
 }
@@ -612,6 +612,13 @@ func (s Setting) checked(value any, written bool) (any, error) {
 // provider it has. Those are made for the profile whose settings are read
 type Registrant interface {
 	Sections(values *Config) []Section
+}
+
+// Scoped is a Registrant whose sections all sit under one of the keys Prefixes returns.
+// Single-key lookups for keys outside those prefixes skip calling Sections.
+type Scoped interface {
+	Registrant
+	Prefixes() []string
 }
 
 // Sections fixed once they are registered
@@ -1240,7 +1247,7 @@ func (c *Config) CheckFollows() error {
 				}
 				return
 			}
-			_, next, ok := c.Setting(key)
+			next, ok := c.lookup().settingOnly(key)
 			switch {
 			case !ok:
 				errs = append(errs, fmt.Errorf("config: %s follows %s, which no setting has", owner, key))
@@ -1315,7 +1322,7 @@ func (c *Config) Fixed(key string) bool {
 	if _, ok := look.section(key); ok {
 		return true
 	}
-	_, _, ok := look.setting(key)
+	_, ok := look.settingOnly(key)
 	return ok
 }
 
@@ -1455,7 +1462,7 @@ func (c *Config) Source(setting Setting) (Source, string) {
 // Configured reports whether the key's value comes from an administrator pin, an environment variable, or the settings file rather than
 // its default.
 func (c *Config) Configured(key string) bool {
-	if _, setting, known := c.Setting(key); known {
+	if setting, known := c.lookup().settingOnly(key); known {
 		source, _ := c.Source(setting)
 		if source == FromFile {
 			if text, ok := c.stored(registered(setting.Key)).(string); ok && c.dangling(setting, text) {
@@ -1573,7 +1580,8 @@ func (c *Config) Expanded(value any) any {
 // Get returns the key's value in force, with Follows resolved by Followed.
 // Every typed getter reads through it, on Config and on View.
 func (c *Config) Get(key string) any {
-	return c.inForce(key, c.Raw(key))
+	value, setting, known, look := c.getWith(key, c.standing(), true)
+	return c.inForceWith(key, value, setting, known, look)
 }
 
 // Present reports whether the key's value in force is set. A Nullable setting can be unset.
@@ -1585,15 +1593,15 @@ func (c *Config) Present(key string) bool {
 // An administrator's pin wins, then a set variable, then the file, then the default. A length is a count of its unit.
 // A key below a table returns that part of the table. A pin below a table setting adds its keys to the table.
 func (c *Config) Raw(key string) any {
-	return c.get(key, c.standing(), true)
+	value, _, _, _ := c.getWith(key, c.standing(), true)
+	return value
 }
 
-// inForce resolves Follows on the value and on the fields of a table's records.
-func (c *Config) inForce(key string, value any) any {
-	_, setting, known := c.Setting(key)
+// inForceWith resolves Follows on the value and on the fields of a table's records using the setting already found for key.
+func (c *Config) inForceWith(key string, value any, setting Setting, known bool, look *finder) any {
 	if !known {
 		// A key below a table is the part of the table in force under it
-		if table, rest, under := c.Under(key); under && followsInFields(table) {
+		if table, rest, under := look.under(key); under && followsInFields(table) {
 			return table.dig(c.Get(table.Key), rest)
 		}
 		return value
@@ -1677,7 +1685,7 @@ func (c *Config) followFields(setting Setting, value any) any {
 				fields[field.Key] = fact
 				continue
 			}
-			if _, followed, ok := c.Setting(field.Follows); ok && (field.Empty || c.sourceOf(followed) != FromDefault) {
+			if followed, ok := c.lookup().settingOnly(field.Follows); ok && (field.Empty || c.sourceOf(followed) != FromDefault) {
 				fields[field.Key] = c.Get(followed.Key)
 			}
 		}
@@ -1706,32 +1714,35 @@ func (c *Config) sourceOf(setting Setting) Source {
 // person reads, so that no variable's value is ever shown for a reference to it, and what a write is planned against. Whatever uses the
 // value reads Get
 func (c *Config) Written(key string) any {
-	return c.get(key, c.standing(), false)
+	value, _, _, _ := c.getWith(key, c.standing(), false)
+	return value
 }
 
-// get returns the key's value the way Get reads it, with references in its text replaced by their variables when expand is set, and left
-// unexpanded otherwise. A table setting's whole value is read once per reading that saves what it read, and kept is nil when nothing is
-// saved. A saved value is returned as a copy, so changing one answer does not change another.
-func (c *Config) get(key string, kept *keeps, expand bool) any {
+// getWith returns the key's value the way Get reads it, with references in its text replaced by their variables when expand is set, and left
+// unexpanded otherwise, along with the resolved Setting and finder so Get avoids repeating the lookup.
+func (c *Config) getWith(key string, kept *keeps, expand bool) (any, Setting, bool, *finder) {
 	look := c.lookup()
-	_, setting, known := look.setting(key)
+	setting, known := look.settingOnly(key)
 	if !known {
 		if table, rest, under := look.under(key); under {
 			if kept == nil {
-				return table.dig(c.get(table.Key, nil, expand), rest)
+				val, _, _, _ := c.getWith(table.Key, nil, expand)
+				return table.dig(val, rest), Setting{}, false, look
 			}
-			return copied(table.dig(c.table(kept, table.Key, expand), rest))
+			return copied(table.dig(c.table(kept, table.Key, expand), rest)), Setting{}, false, look
 		}
 	}
 	if known && kept != nil && setting.Kind() == Table {
-		return copied(c.table(kept, key, expand))
+		return copied(c.table(kept, key, expand)), setting, true, look
 	}
 	read := reading{look: look, path: registered(setting.Key)}
 	if !known {
 		read.path = look.path(key)
 	}
 	// What is declared is read from the sections found so far, those that come and go made no further while they are being made
+	prevFixedOnly := look.fixedOnly
 	look.fixedOnly = c.making
+	defer func() { look.fixedOnly = prevFixedOnly }()
 	pin, pinned := c.pinnedAt(read.path)
 	_, partial := pin.(map[string]any)
 	partial = partial && (!known || setting.Kind() == Table)
@@ -1740,10 +1751,10 @@ func (c *Config) get(key string, kept *keeps, expand bool) any {
 		if !expand {
 			if _, ok := setting.taken(read.canon(pin), false); !known || ok {
 				written, _ := c.writtenPinAt(read.path)
-				return read.canon(written)
+				return read.canon(written), setting, known, look
 			}
 		}
-		return pinValue(setting, known, read.canon(pin))
+		return pinValue(setting, known, read.canon(pin)), setting, known, look
 	}
 	value := func() any {
 		if known {
@@ -1791,12 +1802,12 @@ func (c *Config) get(key string, kept *keeps, expand bool) any {
 	}()
 	if pinned && !expand {
 		written, _ := c.writtenPinAt(read.path)
-		return read.overlay(value, written)
+		return read.overlay(value, written), setting, known, look
 	}
 	if pinned {
-		return read.overlay(value, pin)
+		return read.overlay(value, pin), setting, known, look
 	}
-	return read.canon(value)
+	return read.canon(value), setting, known, look
 }
 
 // Whole value of the table setting under the key as Get reads it, or as Written does for no expand, read once for the reading that keeps it
@@ -1805,7 +1816,10 @@ func (c *Config) table(kept *keeps, key string, expand bool) any {
 	if !expand {
 		kind = "written table"
 	}
-	return keep(kept, topic{kind: kind, name: key}, func() any { return c.get(key, nil, expand) })
+	return keep(kept, topic{kind: kind, name: key}, func() any {
+		value, _, _, _ := c.getWith(key, nil, expand)
+		return value
+	})
 }
 
 // Words a variable may set a toggle with
@@ -1845,15 +1859,17 @@ func (c *Config) GetStringSlice(key string) []string {
 // Length of time the setting under the key holds, its number counting the setting's unit, seconds for a setting that names none. Zero when
 // it holds no length
 func (c *Config) GetDuration(key string) time.Duration {
-	_, setting, _ := c.Setting(key)
-	length, _ := Length(c.Get(key), setting.unit())
+	value, setting, known, look := c.getWith(key, c.standing(), true)
+	value = c.inForceWith(key, value, setting, known, look)
+	length, _ := Length(value, setting.unit())
 	return length
 }
 
 // GetPath returns the key's value as an absolute path, or "" for empty text.
 func (c *Config) GetPath(key string) string {
-	_, setting, _ := c.Setting(key)
-	return c.PathOf(setting, c.GetString(key))
+	value, setting, known, look := c.getWith(key, c.standing(), true)
+	value = c.inForceWith(key, value, setting, known, look)
+	return c.PathOf(setting, cast.ToString(value))
 }
 
 // PathOf returns the text of a path setting or an entry's path field as an absolute path, by GetPath's one rule.

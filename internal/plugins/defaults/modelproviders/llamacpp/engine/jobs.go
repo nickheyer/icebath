@@ -446,7 +446,7 @@ func roomFor(dir string, need int64) error {
 		return nil
 	}
 	return fmt.Errorf("The disk for %s has %s free, and the download needs %s with room to spare. Free some space, or set Models folder in "+
-		"/local to a folder on a larger disk.", dir, Size(free), Size(need))
+		"/llamacpp to a folder on a larger disk.", dir, Size(free), Size(need))
 }
 
 // Fetches the files of the download, resumably and checked against their sha256, through the package manager's partials in the environment
@@ -533,7 +533,7 @@ func (e *Engine) Download(cfg *config.Config, wanted Wanted) Job {
 		model, err := e.download(ctx, cfg, wanted, step)
 		if err == nil {
 			step(func(j *Job) {
-				j.Phase, j.Detail = "Downloaded", model+" is on this computer. Use it in /local to make it the model of new sessions."
+				j.Phase, j.Detail = "Downloaded", model+" is on this computer. Use it in /llamacpp to make it the model of new sessions."
 			})
 		}
 		return err
@@ -554,8 +554,8 @@ func (e *Engine) Use(cfg *config.Config, model string) Job {
 		id := model
 		if _, ok := e.Model(model); !ok {
 			if !strings.Contains(model, "/") {
-				return fmt.Errorf("There is no local model %s on this computer. Give a model from /local models, or a Hugging Face repository "+
-					"from /local catalog.", model)
+				return fmt.Errorf("There is no llama.cpp model %s on this computer. Give a model from /llamacpp models, or a Hugging Face repository "+
+					"from /llamacpp catalog.", model)
 			}
 			downloaded, err := e.download(ctx, cfg, Wanted{Repo: model}, step)
 			if err != nil {
@@ -597,7 +597,7 @@ func (e *Engine) Own(cfg *config.Config) (provider.Instance, bool) {
 // the profile has none, and the provider and model of new sessions set to it. What it did, a sentence
 func (e *Engine) Choose(cfg *config.Config, model string) (string, error) {
 	if _, ok := e.Model(model); !ok {
-		return "", fmt.Errorf("There is no local model %s on this computer. Download it in /local.", model)
+		return "", fmt.Errorf("There is no llama.cpp model %s on this computer. Download it in /llamacpp.", model)
 	}
 	if err := cfg.Set(llamacppconfig.Enabled, true); err != nil {
 		return "", err
@@ -644,7 +644,7 @@ func (e *Engine) Check(model string) Job {
 				return fmt.Errorf("%s can't be read: %w", f.Path, err)
 			}
 			if f.SHA256 != "" && digest != f.SHA256 {
-				return fmt.Errorf("%s is not the file that was downloaded: its bytes changed. Delete the model and download it again in /local.",
+				return fmt.Errorf("%s is not the file that was downloaded: its bytes changed. Delete the model and download it again in /llamacpp.",
 					filepath.Base(f.Path))
 			}
 			done += f.Size
@@ -659,7 +659,7 @@ func (e *Engine) Check(model string) Job {
 func (e *Engine) Warm(cfg *config.Config, model string) Job {
 	return e.start(Load, model, model, func(ctx context.Context, step func(func(*Job))) error {
 		if _, ok := e.Model(model); !ok {
-			return fmt.Errorf("There is no local model %s on this computer. Download it in /local.", model)
+			return fmt.Errorf("There is no llama.cpp model %s on this computer. Download it in /llamacpp.", model)
 		}
 		step(func(j *Job) { j.Phase = "Starting the local model server" })
 		r, err := e.Start(ctx, cfg, func(line string) { step(func(j *Job) { j.Detail = line }) })

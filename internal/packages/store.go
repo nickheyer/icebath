@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"time"
@@ -25,19 +26,38 @@ const setAside = ".reclaim-"
 
 // One folder of published entries, the archives they came from and a scratch area
 type store struct {
+	home     string
 	root     string
 	partials string
 }
 
 func (h *Packages) store() *store {
-	return &store{root: h.storeRoot(), partials: h.partials()}
+	return &store{home: h.dir(), root: h.storeRoot(), partials: h.partials()}
+}
+
+// makeHomeDir makes dir, giving any new immediate subfolder of home the same mode as home so folders created after startup match the
+// configured home mode instead of umask 0755.
+func makeHomeDir(home, dir string) error {
+	if home != "" {
+		if rel, err := filepath.Rel(home, dir); err == nil && rel != "." && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			first, _, _ := strings.Cut(rel, string(filepath.Separator))
+			child := filepath.Join(home, first)
+			if info, err := os.Lstat(home); err == nil && info.IsDir() {
+				mode := info.Mode() & (fs.ModePerm | fs.ModeSetuid | fs.ModeSetgid | fs.ModeSticky)
+				if err := os.Mkdir(child, mode.Perm()); err == nil && runtime.GOOS != "windows" {
+					_ = os.Chmod(child, mode)
+				}
+			}
+		}
+	}
+	return os.MkdirAll(dir, 0o777)
 }
 
 func (s *store) entry(name string) string { return filepath.Join(s.root, name) }
 
 // Fresh staging folder inside the store and its removal
 func (s *store) scratch() (string, func(), error) {
-	if err := os.MkdirAll(s.root, 0o777); err != nil {
+	if err := makeHomeDir(s.home, s.root); err != nil {
 		return "", nil, err
 	}
 	dir, err := os.MkdirTemp(s.root, ".staging-")
@@ -69,6 +89,9 @@ const installLock = ".install.lock"
 
 // Takes the store's install lock, telling the user what it waits on after two seconds
 func (s *store) lock(r Reporter) (func(), error) {
+	if err := makeHomeDir(s.home, s.root); err != nil {
+		return nil, err
+	}
 	path := filepath.Join(s.root, installLock)
 	release, err := fsx.Lock(context.Background(), path, 2*time.Second)
 	if !errors.Is(err, os.ErrDeadlineExceeded) {
@@ -143,7 +166,7 @@ func (s *store) fetch(ctx context.Context, env httpx.Env, artifacts Archives, sc
 		}
 		return progress(done, total, mapped)
 	}
-	_, runErr := (&Download{Sources: sources, Partials: s.partials, Env: env}).Run(ctx, tick)
+	_, runErr := (&Download{Sources: sources, Partials: s.partials, Env: env, home: s.home}).Run(ctx, tick)
 	for _, source := range sources {
 		if fsx.Within(source.Dest, scratch) && fsx.IsFile(source.Dest) {
 			if err := s.publish(filepath.Dir(source.Dest), "fetch-"+source.SHA256); err != nil {

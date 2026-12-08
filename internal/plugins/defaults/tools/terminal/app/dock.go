@@ -62,25 +62,51 @@ type endedProcess struct {
 	at      time.Time
 }
 
-// with returns the listed processes, then every process in the sessions that a dock saw end and that the server no longer lists, with
-// its time since its end counted to now. It keeps every listed process that ended.
+const (
+	// endedCleanTTL keeps cleanly-exited processes visible briefly in the live dock before clearing them.
+	endedCleanTTL = 45 * time.Second
+	// endedFailTTL keeps failed processes visible longer in the live dock before clearing them.
+	endedFailTTL = 5 * time.Minute
+)
+
+func endedTTL(p *terminalv1.Process) time.Duration {
+	if status(p) == failed {
+		return endedFailTTL
+	}
+	return endedCleanTTL
+}
+
+// with returns running processes plus recently ended processes within their dock TTL, pruning older ended processes.
 func (s *seen) with(sessions []string, listed []*terminalv1.Process, now time.Time) []*terminalv1.Process {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	shown := make(map[string]bool, len(listed))
+	out := make([]*terminalv1.Process, 0, len(listed))
 	for _, p := range listed {
 		shown[p.GetId()] = true
-		if status(p) != running {
-			s.ended[p.GetId()] = endedProcess{process: p, at: now.Add(-time.Duration(p.GetSinceExitSeconds()) * time.Second)}
+		if status(p) == running {
+			out = append(out, p)
+			continue
 		}
+		age := time.Duration(p.GetSinceExitSeconds()) * time.Second
+		if age > endedTTL(p) {
+			delete(s.ended, p.GetId())
+			continue
+		}
+		s.ended[p.GetId()] = endedProcess{process: p, at: now.Add(-age)}
+		out = append(out, p)
 	}
-	out := listed
 	for id, kept := range s.ended {
+		age := now.Sub(kept.at)
+		if age > endedTTL(kept.process) {
+			delete(s.ended, id)
+			continue
+		}
 		if shown[id] || !slices.Contains(sessions, kept.process.GetSessionId()) {
 			continue
 		}
 		again := proto.Clone(kept.process).(*terminalv1.Process)
-		again.SinceExitSeconds = int64(max(now.Sub(kept.at), 0) / time.Second)
+		again.SinceExitSeconds = int64(max(age, 0) / time.Second)
 		out = append(out, again)
 	}
 	return out
@@ -154,10 +180,9 @@ func (p *processes) rows(passed time.Duration) []row {
 	return rows
 }
 
-// Live reports whether a process runs, so the dock counts its running time by the second. An ended process shows its fixed end time,
-// so it does not need another reading.
+// Live reports whether any process is running or an ended process still awaits TTL pruning.
 func (p *processes) Live(time.Time) bool {
-	return slices.ContainsFunc(p.list, func(r row) bool { return r.status == running })
+	return len(p.list) > 0
 }
 
 // activity returns a process's activity, or how it ended: "running for 3m 05s, last said: ready on :3000", "ended at 14:03 with exit code
@@ -192,10 +217,13 @@ func (p *processes) draw(rows []row, width int, t theme.Theme, folded bool) (hea
 	if len(rows) == 0 {
 		return nil, nil
 	}
-	live := 0
+	live, bad := 0, 0
 	for _, r := range rows {
-		if r.status == running {
+		switch r.status {
+		case running:
 			live++
+		case failed:
+			bad++
 		}
 	}
 	var counts []string
@@ -212,20 +240,42 @@ func (p *processes) draw(rows []row, width int, t theme.Theme, folded bool) (hea
 	if cols < 1 {
 		cols, marked = max(width, 1), false
 	}
-	accent := lipgloss.NewStyle().Foreground(t.Accent).Bold(true)
-	headed := func(mark, text string) []string {
-		if !marked {
-			mark = ""
-		}
-		return hang(mark, text, width, func(part string) string { return accent.Render(part) })
-	}
-	summary := "Background processes: " + strings.Join(counts, ", ")
+	countText := strings.Join(counts, ", ")
+	summary := "Background processes: " + countText
+	tail := ""
 	if folded {
 		// The folded dock is one line, and the first command joins the counts only when the full line still fits
 		if with := summary + sep + strs.Line(rows[0].command); ansi.StringWidth(with) <= cols {
-			summary = with
+			tail = sep + strs.Line(rows[0].command)
 		}
-		return headed(t.Glyphs.Bullet, summary), nil
+	}
+	headed := func(mark string) []string {
+		if !marked {
+			mark = ""
+		}
+		switch {
+		case live > 0:
+			cool := func(part string) string { return render.Cool(part, t) }
+			if mark != "" {
+				mark = cool(mark)
+			}
+			return hang(mark, summary+tail, width, cool)
+		case bad > 0:
+			alarm := lipgloss.NewStyle().Foreground(t.Alarm).Bold(true)
+			if mark != "" {
+				mark = render.Bad(mark, t)
+			}
+			return hang(mark, summary+tail, width, func(part string) string { return alarm.Render(part) })
+		default:
+			if mark != "" {
+				mark = render.Dim(mark, t)
+			}
+			text := render.Heading("Background processes", t) + render.Dim(": "+countText+tail, t)
+			return hang(mark, text, width, func(part string) string { return part })
+		}
+	}
+	if folded {
+		return headed(t.Glyphs.Bullet), nil
 	}
 	nest, room := strings.Repeat(" ", space.Lead), cols
 	if !marked {
@@ -236,7 +286,7 @@ func (p *processes) draw(rows []row, width int, t theme.Theme, folded bool) (hea
 			items = append(items, nest+text)
 		}
 	}
-	return headed(t.Glyphs.Down, summary), items
+	return headed(t.Glyphs.Down), items
 }
 
 // sep separates the parts of a dock row.

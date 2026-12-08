@@ -19,7 +19,6 @@ func (specs) Specs() []provider.Spec {
 		Name:               anthropicconfig.Name,
 		SignIn:             true,
 		DisplayName:        anthropicconfig.Title,
-		Rank:               3,
 		Description:        "Anthropic's models, with an API key or your subscription",
 		BaseURL:            base,
 		BaseURLEnv:         anthropicconfig.BaseURLEnv,

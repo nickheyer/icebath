@@ -3,6 +3,7 @@ package app
 import (
 	"cmp"
 	"context"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -42,36 +43,45 @@ var sessionsKeys = []keys.Action{
 	{ID: "agent.sessions.space", Context: sessionsContext, Label: "new space", Doc: "Open the session in a new space"},
 	{ID: "agent.sessions.clone", Context: sessionsContext, Label: "clone", Doc: "Clone the session into a new session in this terminal", Default: []string{"ctrl+t"}},
 	{ID: "agent.sessions.pin", Context: sessionsContext, Label: "pin", Doc: "Pin the session, or unpin it"},
-	{ID: "agent.sessions.archive", Context: sessionsContext, Label: "archive", Doc: "Archive the session, or bring it back"},
-	{ID: "agent.sessions.archived", Context: sessionsContext, Label: "show archived", Doc: "Show archived sessions too, or hide them"},
+	{ID: "agent.sessions.archive", Context: sessionsContext, Label: "archive", Doc: "Archive the session, or restore it"},
+	{ID: "agent.sessions.archived", Context: sessionsContext, Label: "filter", Doc: "Cycle session filter: All, Active, Archived"},
 	{ID: "agent.sessions.export", Context: sessionsContext, Label: "export", Doc: "Save the session to a file"},
 	{ID: "agent.sessions.prune", Context: sessionsContext, Label: "delete old", Doc: "Delete sessions you have not used for a while"},
 	{ID: "agent.sessions.new", Context: sessionsContext, Label: "new session", Doc: "Start a new session"},
-	{ID: "agent.sessions.more", Context: sessionsContext, Label: "more", Doc: "Show everything you can do with the session and the list", Default: []string{"ctrl+o"}},
+	{ID: "agent.sessions.more", Context: sessionsContext, Label: "more", Doc: "Show all session and list actions", Default: []string{"ctrl+o"}},
 }
 
-// Session the screen lists, with what the server that answers says it does when it runs it, the words a search reads besides its cells
-// and its folder as the detail names it, both made as it was read
+type sessionScope int
+
+const (
+	scopeAll sessionScope = iota
+	scopeActive
+	scopeArchived
+)
+
+// Session the screen lists, with its search words, folder path, tree depth, parent name, and optional draft chat window.
 type listing struct {
-	session *sessionsv1.Session
-	words   string
-	folder  string
+	session    *sessionsv1.Session
+	words      string
+	folder     string
+	depth      int
+	parentName string
+	draft      *chat
 }
 
 // Screen of every session of a profile: those a process runs and those only stored
 type browser struct {
 	desk *desk
-	// Window the screen was opened from, which a session opened from the list replaces
+	// Window the screen was opened from, which a session opened from the list replaces only when empty
 	from *chat
 	hub  *cards.Hub
 	list *cards.List
 	rows []listing
 	// Profile whose sessions are listed, the terminal's when empty
 	profile string
-	// Archived sessions are listed too
-	archived bool
-	loaded   bool
-	err      error
+	scope   sessionScope
+	loaded  bool
+	err     error
 	// failing reports whether the last read failed, so a failure raises its toast once, when the read before it went well or the user asked
 	failing bool
 	// Count that moves each time the sessions are read again, and the rows as last made of them
@@ -97,15 +107,21 @@ type sessionDetail struct {
 
 // name returns what a session is called in its row, a note or a question, the same everywhere in this terminal (desk.nameFor).
 func (b *browser) name(row listing) string {
+	if row.draft != nil {
+		return row.draft.Title()
+	}
 	return b.desk.nameFor(row.session.GetId(), row.session.GetTitle(), row.session.GetPreview())
 }
 
-// titled returns what a session is called in its row (name), dim while the session has no title, so a name made from its first message
-// or its plain name looks different from a title.
+// titled returns what a session is called in its row (name), dim while the session has no title, and indented when nested under a parent.
 func (b *browser) titled(row listing) string {
 	name := b.name(row)
 	if strs.Line(row.session.GetTitle()) == "" && b.desk.showing(row.session.GetId()) == nil {
-		return render.Dim(name, b.desk.kit.Env.Theme)
+		name = render.Dim(name, b.desk.kit.Env.Theme)
+	}
+	if row.depth > 0 {
+		prefix := strings.Repeat("  ", row.depth-1) + "↳ "
+		return render.Dim(prefix, b.desk.kit.Env.Theme) + name
 	}
 	return name
 }
@@ -116,10 +132,13 @@ func (b *browser) live(row listing) *agentv1.LiveSession {
 }
 
 // Whether this terminal may write the session: no live process runs it, or the server that answers runs it for this terminal
-func (b *browser) writable(row listing) bool { return b.runBy(row) == "" }
+func (b *browser) writable(row listing) bool { return row.draft != nil || b.runBy(row) == "" }
 
 // Who runs the session when this terminal may not write it, empty when it may
 func (b *browser) runBy(row listing) string {
+	if row.draft != nil {
+		return ""
+	}
 	return b.desk.runByOf(row.session.GetId(), row.session.GetOwner())
 }
 
@@ -129,13 +148,29 @@ func (b *browser) running(row listing) bool {
 	return live != nil && live.GetMine()
 }
 
-// Columns of the list: the name, what the session is doing, the first message, how many messages and when it was last used
-var sessionColumns = []render.Column{{Title: "Session"}, {}, {Title: "First message", Flex: 1, Rank: -3}, {Title: "Messages", Right: true, Rank: -2},
-	{Title: "Last used", Right: true, Rank: -1}}
+func projectCell(s *sessionsv1.Session, live *agentv1.LiveSession) string {
+	if p := strings.TrimSpace(live.GetProject()); p != "" {
+		return p
+	}
+	dir := cmp.Or(s.GetGitRoot(), s.GetDirectory(), live.GetDirectory())
+	base := filepath.Base(strings.TrimSpace(dir))
+	if base == "" || base == "." || base == string(filepath.Separator) {
+		return ""
+	}
+	return base
+}
+
+// Columns of the list: the name, project/folder, what the session is doing, the first message, how many messages and when it was last used
+var sessionColumns = []render.Column{{Title: "Session"}, {Title: "Project", Rank: -4}, {}, {Title: "First message", Flex: 1, Rank: -3},
+	{Title: "Messages", Right: true, Rank: -2}, {Title: "Last used", Right: true, Rank: -1}}
 
 func (b *browser) open(filter string) tea.Cmd {
 	kit := b.desk.kit
 	t := kit.Env.Theme
+	if strings.EqualFold(strings.TrimSpace(filter), "active") {
+		b.scope = scopeActive
+		filter = ""
+	}
 	// The screen's watch of the store and its reads end as it closes
 	ctx, stop := context.WithCancel(kit.Env.Ctx)
 	b.ctx = ctx
@@ -158,10 +193,11 @@ func (b *browser) open(filter string) tea.Cmd {
 				b.states, b.details = make([]string, len(b.rows)), make([]sessionDetail, len(b.rows))
 				for i, row := range b.rows {
 					b.states[i] = b.state(row)
-					cells := []string{b.titled(row), render.Dim(b.states[i], t), render.Dim(strs.Line(row.session.GetPreview()), t), "",
-						render.Dim(when(row.session), t)}
+					proj := projectCell(row.session, b.live(row))
+					cells := []string{b.titled(row), render.Dim(proj, t), render.Dim(b.states[i], t),
+						render.Dim(strs.Line(row.session.GetPreview()), t), "", render.Dim(when(row.session), t)}
 					if n := row.session.GetMessages(); n > 0 {
-						cells[3] = render.Dim(strconv.FormatInt(n, 10), t)
+						cells[4] = render.Dim(strconv.FormatInt(n, 10), t)
 					}
 					if row.session.GetArchived() {
 						cells[0] = render.Dim(cells[0], t)
@@ -177,7 +213,7 @@ func (b *browser) open(filter string) tea.Cmd {
 			if i < 0 || i >= len(b.rows) || i >= len(b.details) {
 				return nil
 			}
-			preview, count := b.list.Shows(2), b.list.Shows(3)
+			preview, count := b.list.Shows(3), b.list.Shows(4)
 			if d := b.details[i]; d.ok && d.preview == preview && d.count == count {
 				return d.lines
 			}
@@ -186,8 +222,11 @@ func (b *browser) open(filter string) tea.Cmd {
 			return lines
 		},
 		Status: func() string {
-			if b.archived {
-				return "Archived sessions shown"
+			switch b.scope {
+			case scopeActive:
+				return "Active in this terminal"
+			case scopeArchived:
+				return "Archived sessions"
 			}
 			return ""
 		},
@@ -201,14 +240,14 @@ func (b *browser) open(filter string) tea.Cmd {
 			return b.hints(b.rows[i])
 		},
 		Actions: map[string]func(*cards.List, int) tea.Cmd{
-			"hub.use":                 func(_ *cards.List, i int) tea.Cmd { return b.use(b.rows[i].session) },
+			"hub.use":                 func(_ *cards.List, i int) tea.Cmd { return b.openRow(b.rows[i]) },
 			"agent.sessions.new":      func(*cards.List, int) tea.Cmd { return b.fresh() },
 			"hub.rename":              func(_ *cards.List, i int) tea.Cmd { return b.writes(b.rows[i], b.rename) },
 			"hub.edit":                func(_ *cards.List, i int) tea.Cmd { return b.writes(b.rows[i], b.rename) },
 			"hub.remove":              func(_ *cards.List, i int) tea.Cmd { return b.writes(b.rows[i], b.remove) },
 			"hub.refresh":             func(*cards.List, int) tea.Cmd { return b.reread() },
-			"agent.sessions.beside":   func(_ *cards.List, i int) tea.Cmd { return b.beside(b.rows[i].session) },
-			"agent.sessions.space":    func(_ *cards.List, i int) tea.Cmd { return b.space(b.rows[i].session) },
+			"agent.sessions.beside":   func(_ *cards.List, i int) tea.Cmd { return b.besideRow(b.rows[i]) },
+			"agent.sessions.space":    func(_ *cards.List, i int) tea.Cmd { return b.spaceRow(b.rows[i]) },
 			"agent.sessions.clone":    func(_ *cards.List, i int) tea.Cmd { return b.clone(b.rows[i]) },
 			"agent.sessions.pin":      func(_ *cards.List, i int) tea.Cmd { return b.writes(b.rows[i], b.pin) },
 			"agent.sessions.archive":  func(_ *cards.List, i int) tea.Cmd { return b.writes(b.rows[i], b.archive) },
@@ -241,22 +280,28 @@ func (b *browser) open(filter string) tea.Cmd {
 	return tea.Batch(kit.WM.ShowOverlay(b.hub), b.load(), b.watch(ctx))
 }
 
-// Button that shows the archived sessions too, or hides them again
+// Button that cycles All -> Active -> Archived -> All
 func (b *browser) archivedHint() wm.Hint {
-	if b.archived {
-		return wm.Hint{Action: "agent.sessions.archived", Label: "hide archived"}
+	switch b.scope {
+	case scopeAll:
+		return wm.Hint{Action: "agent.sessions.archived", Label: "active"}
+	case scopeActive:
+		return wm.Hint{Action: "agent.sessions.archived", Label: "archived"}
 	}
-	return wm.Hint{Action: "agent.sessions.archived"}
+	return wm.Hint{Action: "agent.sessions.archived", Label: "all"}
 }
 
 // Buttons for a session, most used first. A session this terminal may not write is opened, read or cloned only. One a window here shows is
 // gone to. Any other is opened beside, renamed, closed or deleted too
 func (b *browser) hints(row listing) []wm.Hint {
+	if row.draft != nil {
+		return []wm.Hint{{Action: "hub.use", Label: "focus"}, {Action: "agent.sessions.more"}}
+	}
 	shown := b.desk.showing(row.session.GetId()) != nil
 	hints := []wm.Hint{{Action: "hub.use", Label: "open"}}
 	switch {
 	case shown:
-		hints[0].Label = "go to window"
+		hints[0].Label = "focus"
 	case !b.writable(row):
 		hints[0].Label = "view"
 		return append(hints, wm.Hint{Action: "agent.sessions.clone"}, wm.Hint{Action: "agent.sessions.more"})
@@ -291,52 +336,108 @@ func (b *browser) more(row *listing) tea.Cmd {
 	if row != nil {
 		r := *row
 		session := r.session
-		shown := b.desk.showing(session.GetId()) != nil
 		title = b.name(r)
 		const own = "This session"
-		open := deed{"Open", own, "hub.use", "open", func() tea.Cmd { return b.use(session) }}
-		switch {
-		case shown:
-			open.title, open.verb = "Go to the window that shows it", "go to window"
-		case !b.writable(r):
-			open.title, open.verb = "View it", "view"
-		}
-		deeds = append(deeds, open)
-		if !shown {
-			deeds = append(deeds,
-				deed{"Open in a new window beside this one", own, "agent.sessions.beside", "open", func() tea.Cmd { return b.beside(session) }},
-				deed{"Open in a new space", own, "agent.sessions.space", "open", func() tea.Cmd { return b.space(session) }})
-		}
-		deeds = append(deeds, deed{"Clone into a new session", own, "agent.sessions.clone", "clone", func() tea.Cmd { return b.clone(r) }},
-			deed{"Export", own, "agent.sessions.export", "save", func() tea.Cmd { return b.export(r) }})
-		if b.writable(r) {
-			pin := deed{"Pin to the top of the list", own, "agent.sessions.pin", "pin", func() tea.Cmd { return b.pin(r) }}
-			if session.GetPinned() {
-				pin.title, pin.verb = "Unpin", "unpin"
+		if r.draft != nil {
+			deeds = append(deeds, deed{"Focus window", own, "hub.use", "focus", func() tea.Cmd { return b.openRow(r) }})
+			if b.isBarEntry(r) {
+				barDeed := deed{"Hide from top bar", own, "", "hide", func() tea.Cmd { return b.toggleBar(r) }}
+				if b.isBarHidden(r) {
+					barDeed.title, barDeed.verb = "Show on top bar", "show"
+				}
+				deeds = append(deeds, barDeed)
 			}
-			archive := deed{"Archive", own, "agent.sessions.archive", "archive", func() tea.Cmd { return b.archive(r) }}
-			if session.GetArchived() {
-				archive.title, archive.verb = "Bring back from the archive", "restore"
-			}
-			deeds = append(deeds, deed{"Rename", own, "hub.rename", "rename", func() tea.Cmd { return b.rename(r) }}, pin, archive)
+		} else {
+			shown := b.desk.showing(session.GetId()) != nil
+			open := deed{"Open", own, "hub.use", "open", func() tea.Cmd { return b.openRow(r) }}
 			switch {
 			case shown:
-			case b.running(r):
-				deeds = append(deeds, deed{"Close, keeping it in your sessions", own, "hub.remove", "close", func() tea.Cmd { return b.remove(r) }})
-			default:
-				deeds = append(deeds, deed{"Delete", own, "hub.remove", "delete", func() tea.Cmd { return b.remove(r) }})
+				open.title, open.verb = "Focus window", "focus"
+			case !b.writable(r):
+				open.title, open.verb = "View session", "view"
+			}
+			deeds = append(deeds, open)
+			if !shown {
+				if b.from != nil && b.desk.kit.WM.Has(b.from.Key()) && b.writable(r) {
+					deeds = append(deeds, deed{"Replace current window", own, "", "replace", func() tea.Cmd { return b.leave(b.desk.swap(b.from, session, "")) }})
+				}
+				deeds = append(deeds,
+					deed{"Open in a new window beside this one", own, "agent.sessions.beside", "open", func() tea.Cmd { return b.beside(session) }},
+					deed{"Open in a new space", own, "agent.sessions.space", "open", func() tea.Cmd { return b.space(session) }})
+			}
+			if b.isBarEntry(r) {
+				barDeed := deed{"Hide from top bar", own, "", "hide", func() tea.Cmd { return b.toggleBar(r) }}
+				if b.isBarHidden(r) {
+					barDeed.title, barDeed.verb = "Show on top bar", "show"
+				}
+				deeds = append(deeds, barDeed)
+			}
+			deeds = append(deeds, deed{"Clone into a new session", own, "agent.sessions.clone", "clone", func() tea.Cmd { return b.clone(r) }},
+				deed{"Export", own, "agent.sessions.export", "save", func() tea.Cmd { return b.export(r) }})
+			if b.writable(r) {
+				pin := deed{"Pin to the top of the list", own, "agent.sessions.pin", "pin", func() tea.Cmd { return b.pin(r) }}
+				if session.GetPinned() {
+					pin.title, pin.verb = "Unpin", "unpin"
+				}
+				archive := deed{"Archive", own, "agent.sessions.archive", "archive", func() tea.Cmd { return b.archive(r) }}
+				if session.GetArchived() {
+					archive.title, archive.verb = "Unarchive", "restore"
+				}
+				deeds = append(deeds, deed{"Rename", own, "hub.rename", "rename", func() tea.Cmd { return b.rename(r) }}, pin, archive)
+				switch {
+				case shown:
+				case b.running(r):
+					deeds = append(deeds, deed{"Close, keeping it in your sessions", own, "hub.remove", "close", func() tea.Cmd { return b.remove(r) }})
+				default:
+					deeds = append(deeds, deed{"Delete", own, "hub.remove", "delete", func() tea.Cmd { return b.remove(r) }})
+				}
 			}
 		}
 	}
 	const all = "All sessions"
-	shows := deed{"Show archived sessions too", all, "agent.sessions.archived", "show", b.showArchived}
-	if b.archived {
-		shows.title, shows.verb = "Hide archived sessions", "hide"
+	shows := deed{"Show active sessions in this terminal", all, "agent.sessions.archived", "active", b.showArchived}
+	switch b.scope {
+	case scopeActive:
+		shows = deed{"Show archived sessions", all, "agent.sessions.archived", "archived", b.showArchived}
+	case scopeArchived:
+		shows = deed{"Show all sessions", all, "agent.sessions.archived", "all", b.showArchived}
 	}
 	deeds = append(deeds, deed{"Start a new session", all, "agent.sessions.new", "start", b.fresh}, shows,
-		deed{"Delete sessions you have not used for a while", all, "agent.sessions.prune", "choose", b.prune},
-		deed{"Read the list again", all, "hub.refresh", "read again", b.reread})
+		deed{"Delete old sessions", all, "agent.sessions.prune", "choose", b.prune},
+		deed{"Refresh list", all, "hub.refresh", "refresh", b.reread})
 	return showDeeds(b.desk.kit, b.hub, title, deeds)
+}
+
+func (b *browser) isBarEntry(row listing) bool {
+	if row.draft != nil {
+		return true
+	}
+	id := row.session.GetId()
+	return b.desk.showing(id) != nil || b.live(row) != nil || b.desk.kept[id] != nil
+}
+
+func (b *browser) isBarHidden(row listing) bool {
+	id, conv := row.session.GetId(), row.session.GetConversationId()
+	return b.desk.hidden[id] || (conv != "" && b.desk.hidden[conv])
+}
+
+func (b *browser) toggleBar(row listing) tea.Cmd {
+	id, conv := row.session.GetId(), row.session.GetConversationId()
+	if b.isBarHidden(row) {
+		b.desk.unhide(id, conv)
+	} else {
+		if b.desk.hidden == nil {
+			b.desk.hidden = map[string]bool{}
+		}
+		b.desk.hidden[id] = true
+		if conv != "" {
+			b.desk.hidden[conv] = true
+		}
+	}
+	b.desk.restatus()
+	b.version++
+	b.list.Refresh()
+	return b.desk.kit.WM.Touch(b.hub)
 }
 
 // Opens a window of a new session in place of the screen
@@ -344,15 +445,18 @@ func (b *browser) fresh() tea.Cmd {
 	return b.leave(b.desk.kit.WM.OpenHere(b.desk.start(nil, b.profile)))
 }
 
-// Lists the archived sessions too, or hides them again
+// Cycles All -> Active -> Archived -> All
 func (b *browser) showArchived() tea.Cmd {
-	b.archived = !b.archived
+	b.scope = (b.scope + 1) % 3
 	return b.reread()
 }
 
 // Runs a change of the session the user asked for while this terminal may write it. For one another terminal or the server runs, says
 // who runs it
 func (b *browser) writes(row listing, change func(row listing) tea.Cmd) tea.Cmd {
+	if row.draft != nil {
+		return nil
+	}
 	if said := b.runBy(row); said != "" {
 		return b.hub.Fail(said + " Clone it to change it here.")
 	}
@@ -420,19 +524,34 @@ func origin(source string) string {
 	return strs.Capital(source)
 }
 
-// How a session came from another one, in words. Empty for one that came from none
-func relation(kind string) string {
+// relationWith describes how a session came from another one, naming the parent when known.
+func relationWith(kind, parent string) string {
 	switch kind {
 	case "continuation":
+		if parent != "" {
+			return "Continues " + parent
+		}
 		return "Continues an earlier session"
 	case "branch":
-		return "A clone of another session"
+		if parent != "" {
+			return "Clone of " + parent
+		}
+		return "Clone of another session"
 	case relationSubagent:
-		return "Another session's subagent"
+		if parent != "" {
+			return "Subagent of " + parent
+		}
+		return "Subagent"
 	case "fork":
-		return "Started from another session"
+		if parent != "" {
+			return "Fork of " + parent
+		}
+		return "Fork of another session"
 	case "spawned":
-		return "Started by another session"
+		if parent != "" {
+			return "Spawned by " + parent
+		}
+		return "Spawned by another session"
 	}
 	return ""
 }
@@ -444,15 +563,15 @@ func (b *browser) detail(i int) []string {
 	t := b.desk.kit.Env.Theme
 	row := b.rows[i]
 	s := row.session
-	var top, meta []string
-	if preview := strs.Line(s.GetPreview()); preview != "" && !b.list.Shows(2) {
-		top = append(top, "Started with: "+preview)
+	var previewBlock, stateBlock, meta []string
+	if preview := strs.Line(s.GetPreview()); preview != "" && !b.list.Shows(3) {
+		previewBlock = []string{"Started with: " + preview}
 	}
 	switch said := b.runBy(row); {
 	case said != "":
-		top = append(top, render.Warm(said+" Clone it to edit.", t))
+		stateBlock = []string{render.Warm(said+" Clone it to edit.", t)}
 	case s.GetAutoArchived():
-		top = append(top, "Auto-archived after inactivity.")
+		stateBlock = []string{"Auto-archived after inactivity."}
 	}
 	var facts []string
 	if model := strings.TrimPrefix(s.GetProvider()+"/"+s.GetModel(), "/"); s.GetModel() != "" {
@@ -476,7 +595,7 @@ func (b *browser) detail(i int) []string {
 	if from := origin(s.GetSource()); from != "" {
 		facts = append(facts, "Started from "+from)
 	}
-	if from := relation(s.GetRelation()); from != "" {
+	if from := relationWith(s.GetRelation(), row.parentName); from != "" {
 		facts = append(facts, from)
 	}
 	if live := b.live(row); live.GetWatchers() > 1 {
@@ -492,7 +611,7 @@ func (b *browser) detail(i int) []string {
 		meta = append(meta, render.Dim(strings.Join(facts, " · "), t))
 	}
 	var size []string
-	if !b.list.Shows(3) {
+	if !b.list.Shows(4) && s.GetMessages() > 0 {
 		size = append(size, strs.Count(int(s.GetMessages()), "message"))
 	}
 	if n := s.GetToolCalls(); n > 0 {
@@ -510,8 +629,10 @@ func (b *browser) detail(i int) []string {
 	if len(size) > 0 {
 		meta = append(meta, render.Dim(strings.Join(size, " · "), t))
 	}
-	meta = append(meta, render.Dim("ID: "+s.GetId(), t))
-	return render.Blocks(top, meta)
+	if row.draft == nil && s.GetId() != "" {
+		meta = append(meta, render.Dim("ID: "+s.GetId(), t))
+	}
+	return render.Blocks(previewBlock, stateBlock, meta)
 }
 
 func (b *browser) leave(cmd tea.Cmd) tea.Cmd {
@@ -531,45 +652,87 @@ func (b *browser) load() tea.Cmd {
 
 // Reads the sessions again at the user's asking, the note under the list saying so until that read is in
 func (b *browser) reread() tea.Cmd {
-	b.hub.Busy("Reading your sessions...")
+	b.hub.Busy("Loading sessions...")
 	b.noted = true
 	return b.load()
 }
 
-// Reads the stored sessions of the profile, and those the windows of this terminal show that the list leaves out, the cursor kept on its
-// session. Running ones first, then by when they were active. What runs comes from the registry as the rows are made. The read asked for
-// meanwhile follows once the spacing since this one started passed
+// Reads the stored sessions of the profile, active terminal sessions, subagent children, and parent titles, then lays them out in DFS family tree order.
 func (b *browser) read() tea.Cmd {
-	ctx, archived, started, listed := b.ctx, b.archived, time.Now(), b.profile
-	// Sessions the windows here show, read on the app's loop, each read on the profile it runs on
+	ctx, scope, started, listed := b.ctx, b.scope, time.Now(), b.profile
 	var showing []string
 	on := map[string]string{}
+	var drafts []listing
+	lineages := map[string]string{}
 	for _, c := range b.desk.chats {
-		if c.id != "" && !slices.Contains(showing, c.id) {
+		if c.id == "" {
+			dir := cmp.Or(c.folder, b.desk.kit.Env.WorkDir())
+			drafts = append(drafts, listing{
+				session: &sessionsv1.Session{
+					Id:        c.Key(),
+					Title:     c.Title(),
+					Directory: dir,
+					Profile:   c.on(),
+					Created:   timestamppb.New(c.tookUp),
+					Updated:   timestamppb.New(c.tookUp),
+				},
+				draft: c,
+			})
+			continue
+		}
+		if !slices.Contains(showing, c.id) {
 			showing, on[c.id] = append(showing, c.id), c.on()
 		}
+		for _, old := range c.lineage {
+			if old != "" {
+				lineages[old] = c.id
+			}
+		}
 	}
+	mine := b.desk.mine()
 	return tui.Async(func() func() tea.Cmd {
-		stored, err := b.desk.sessions.List(ctx, &sessionsv1.ListRequest{Filter: &sessionsv1.Filter{Limit: sessionLimit, IncludeArchived: archived,
-			Profile: listed}})
+		var stored *sessionsv1.ListResponse
+		var err error
 		rows := []listing{}
 		seen := map[string]bool{}
-		for _, session := range stored.GetSessions() {
-			seen[session.GetId()] = true
-			rows = append(rows, listing{session: session})
+		if scope != scopeActive {
+			stored, err = b.desk.sessions.List(ctx, &sessionsv1.ListRequest{Filter: &sessionsv1.Filter{
+				Limit:           sessionLimit,
+				IncludeArchived: scope == scopeArchived,
+				IncludeChildren: true,
+				Profile:         listed,
+			}})
+			for _, session := range stored.GetSessions() {
+				if scope == scopeArchived && !session.GetArchived() {
+					continue
+				}
+				seen[session.GetId()] = true
+				rows = append(rows, listing{session: session})
+			}
 		}
-		// The sessions of this terminal's windows that the stored list left out, empty ones among them, read by their ids in one list a
-		// profile: the sessions alone, never their messages
+		// Add active or open-window sessions missing from the stored query.
 		missing := map[string][]string{}
 		var profilesMissing []string
-		for _, id := range showing {
-			if seen[id] {
-				continue
+		addMissing := func(id, prof string) {
+			if id == "" || seen[id] || strings.HasPrefix(id, "new:") {
+				return
 			}
-			if _, known := missing[on[id]]; !known {
-				profilesMissing = append(profilesMissing, on[id])
+			if _, known := missing[prof]; !known {
+				profilesMissing = append(profilesMissing, prof)
 			}
-			missing[on[id]] = append(missing[on[id]], id)
+			if !slices.Contains(missing[prof], id) {
+				missing[prof] = append(missing[prof], id)
+			}
+		}
+		if scope != scopeArchived {
+			for _, id := range showing {
+				addMissing(id, on[id])
+			}
+			for _, m := range mine {
+				if listed == "" || m.GetProfile() == listed {
+					addMissing(m.GetSessionId(), m.GetProfile())
+				}
+			}
 		}
 		for _, name := range profilesMissing {
 			got, failed := b.desk.sessions.List(ctx, &sessionsv1.ListRequest{Filter: &sessionsv1.Filter{Ids: missing[name], Profile: name,
@@ -584,25 +747,111 @@ func (b *browser) read() tea.Cmd {
 				}
 			}
 		}
-		// What a search reads of each and its folder as the detail names it, made here once rather than on the loop as rows are drawn
+		// Include synthetic rows for live sessions or empty draft windows not yet in SQLite.
+		if scope != scopeArchived {
+			for _, m := range mine {
+				id := m.GetSessionId()
+				if id == "" || seen[id] || strings.HasPrefix(id, "new:") {
+					continue
+				}
+				if listed != "" && m.GetProfile() != listed {
+					continue
+				}
+				seen[id] = true
+				rows = append(rows, listing{session: &sessionsv1.Session{
+					Id:             id,
+					Title:          m.GetTitle(),
+					Directory:      m.GetDirectory(),
+					GitBranch:      m.GetGitBranch(),
+					Profile:        m.GetProfile(),
+					ParentId:       m.GetParentId(),
+					Relation:       m.GetRelation(),
+					ConversationId: m.GetConversationId(),
+					Model:          m.GetModel(),
+					Provider:       m.GetProviderTitle(),
+					Created:        m.GetStarted(),
+					Updated:        m.GetStarted(),
+				}})
+			}
+			for _, d := range drafts {
+				id := d.session.GetId()
+				if !seen[id] && (listed == "" || d.session.GetProfile() == listed) {
+					seen[id] = true
+					rows = append(rows, d)
+				}
+			}
+		}
+
+		// Index all loaded sessions and resolve missing parent titles in one batch.
+		byKey := map[string]int{}
 		for i := range rows {
 			s := rows[i].session
-			rows[i].words = s.GetId() + " " + s.GetDirectory() + " " + s.GetModel() + " " + s.GetOwner().GetHost()
+			byKey[s.GetId()] = i
+			if conv := s.GetConversationId(); conv != "" {
+				byKey[conv] = i
+			}
+		}
+		for old, cur := range lineages {
+			if idx, ok := byKey[cur]; ok {
+				byKey[old] = idx
+			}
+		}
+		missingParents := map[string][]string{}
+		var parentProfiles []string
+		for i := range rows {
+			pid := rows[i].session.GetParentId()
+			if pid == "" {
+				continue
+			}
+			if _, ok := byKey[pid]; ok {
+				continue
+			}
+			prof := cmp.Or(rows[i].session.GetProfile(), listed)
+			if _, known := missingParents[prof]; !known {
+				parentProfiles = append(parentProfiles, prof)
+			}
+			if !slices.Contains(missingParents[prof], pid) {
+				missingParents[prof] = append(missingParents[prof], pid)
+			}
+		}
+		parentTitles := map[string]string{}
+		for _, prof := range parentProfiles {
+			got, failed := b.desk.sessions.List(ctx, &sessionsv1.ListRequest{Filter: &sessionsv1.Filter{Ids: missingParents[prof], Profile: prof,
+				IncludeArchived: true, IncludeHidden: true, IncludeChildren: true, IncludeEmpty: true}})
+			if failed != nil {
+				continue
+			}
+			for _, p := range got.GetSessions() {
+				parentTitles[p.GetId()] = b.desk.nameFor(p.GetId(), p.GetTitle(), p.GetPreview())
+			}
+		}
+
+		// Populate folder, parentName, and search words.
+		for i := range rows {
+			s := rows[i].session
+			if pid := s.GetParentId(); pid != "" {
+				if pIdx, ok := byKey[pid]; ok {
+					rows[i].parentName = b.name(rows[pIdx])
+				} else if title := parentTitles[pid]; title != "" {
+					rows[i].parentName = title
+				}
+			}
+			live := b.live(rows[i])
+			proj := projectCell(s, live)
+			rows[i].words = strings.Join([]string{s.GetId(), s.GetDirectory(), proj, s.GetGitBranch(), s.GetModel(),
+				s.GetOwner().GetHost(), rows[i].parentName, s.GetRelation()}, " ")
 			if s.GetDirectory() != "" {
 				rows[i].folder = fsx.Tilde(s.GetDirectory())
 			}
 		}
-		slices.SortStableFunc(rows, func(x, y listing) int {
-			return cmp.Or(compareTrue(!x.session.GetArchived(), !y.session.GetArchived()), compareTrue(x.session.GetPinned(), y.session.GetPinned()),
-				compareTrue(x.session.GetOwner().GetProcess() != "", y.session.GetOwner().GetProcess() != ""),
-				-compareTime(activity(x.session), activity(y.session)))
-		})
+
+		rows = orderSessionTree(rows, byKey)
 		return func() tea.Cmd {
 			if ctx.Err() != nil {
 				b.reading, b.again = false, false
 				return nil
 			}
-			cmd := b.take(rows, archived, err)
+			cmd := b.take(rows, scope, err)
 			if !b.again {
 				b.reading = false
 				return cmd
@@ -626,10 +875,67 @@ func (b *browser) read() tea.Cmd {
 	})
 }
 
-// take takes in the sessions read, with the cursor kept on its session. It does nothing when the archived sessions were shown or hidden
-// since they were asked for, which the read that follows answers. A failed read raises its reason as a toast when the read before it went
-// well or the user asked for it, so the reads on every store change do not repeat it.
-func (b *browser) take(rows []listing, archived bool, err error) tea.Cmd {
+func orderSessionTree(rows []listing, byKey map[string]int) []listing {
+	children := make([][]int, len(rows))
+	var roots []int
+	for i, r := range rows {
+		pid := r.session.GetParentId()
+		if pid != "" {
+			if pIdx, ok := byKey[pid]; ok && pIdx != i {
+				children[pIdx] = append(children[pIdx], i)
+				continue
+			}
+		}
+		roots = append(roots, i)
+	}
+	sortIndices := func(indices []int, childOrder bool) {
+		slices.SortStableFunc(indices, func(a, b int) int {
+			x, y := rows[a], rows[b]
+			if childOrder {
+				return cmp.Or(-compareTime(activity(x.session), activity(y.session)), cmp.Compare(a, b))
+			}
+			return cmp.Or(
+				compareTrue(!x.session.GetArchived(), !y.session.GetArchived()),
+				compareTrue(x.session.GetPinned(), y.session.GetPinned()),
+				compareTrue(x.session.GetOwner().GetSince() != nil || x.draft != nil, y.session.GetOwner().GetSince() != nil || y.draft != nil),
+				-compareTime(activity(x.session), activity(y.session)),
+			)
+		})
+	}
+	sortIndices(roots, false)
+	for i := range children {
+		if len(children[i]) > 1 {
+			sortIndices(children[i], true)
+		}
+	}
+	ordered := make([]listing, 0, len(rows))
+	visited := make([]bool, len(rows))
+	var walk func(idx, depth int)
+	walk = func(idx, depth int) {
+		if visited[idx] {
+			return
+		}
+		visited[idx] = true
+		row := rows[idx]
+		row.depth = depth
+		ordered = append(ordered, row)
+		for _, childIdx := range children[idx] {
+			walk(childIdx, depth+1)
+		}
+	}
+	for _, rIdx := range roots {
+		walk(rIdx, 0)
+	}
+	for i := range rows {
+		if !visited[i] {
+			walk(i, 0)
+		}
+	}
+	return ordered
+}
+
+// take takes in the sessions read, with the cursor kept on its session. It does nothing when the scope changed since the read started.
+func (b *browser) take(rows []listing, scope sessionScope, err error) tea.Cmd {
 	asked := b.noted
 	if b.noted && !b.again {
 		b.noted = false
@@ -637,7 +943,7 @@ func (b *browser) take(rows []listing, archived bool, err error) tea.Cmd {
 			b.hub.Quiet()
 		}
 	}
-	if archived != b.archived {
+	if scope != b.scope {
 		return nil
 	}
 	selected := ""
@@ -720,14 +1026,43 @@ func (b *browser) watch(ctx context.Context) tea.Cmd {
 	}
 }
 
-// Shows the session in a window that replaces the one the screen was opened from, or goes to the window that shows it. In a
-// new window when the screen came from none
+func (b *browser) openRow(row listing) tea.Cmd {
+	if row.draft != nil {
+		return b.leave(b.desk.kit.WM.Focus(row.draft))
+	}
+	return b.use(row.session)
+}
+
+func (b *browser) besideRow(row listing) tea.Cmd {
+	if row.draft != nil {
+		return b.leave(b.desk.kit.WM.Focus(row.draft))
+	}
+	return b.beside(row.session)
+}
+
+func (b *browser) spaceRow(row listing) tea.Cmd {
+	if row.draft != nil {
+		return b.leave(b.desk.kit.WM.Focus(row.draft))
+	}
+	return b.space(row.session)
+}
+
+// Focuses an already-open window for the session, opens subagents beside their parent, reuses an empty draft window, or opens beside existing windows.
 func (b *browser) use(session *sessionsv1.Session) tea.Cmd {
 	kit := b.desk.kit
-	if b.from != nil && kit.WM.Has(b.from.Key()) {
+	if c := b.desk.showing(session.GetId()); c != nil {
+		return b.leave(kit.WM.Focus(c))
+	}
+	if c := b.desk.showing(session.GetConversationId()); c != nil {
+		return b.leave(kit.WM.Focus(c))
+	}
+	if session.GetRelation() == relationSubagent {
+		return b.leave(b.desk.openBeside(session))
+	}
+	if b.from != nil && kit.WM.Has(b.from.Key()) && b.from.id == "" && strings.TrimSpace(b.from.composer.Value()) == "" {
 		return b.leave(b.desk.swap(b.from, session, ""))
 	}
-	return b.leave(b.desk.show(session))
+	return b.leave(b.desk.openBeside(session))
 }
 
 // Opens the session in a new window beside the windows of the space, or goes to the window that shows it
@@ -737,6 +1072,13 @@ func (b *browser) beside(session *sessionsv1.Session) tea.Cmd {
 
 // Opens the session in a new space of its own, or goes to the window that shows it
 func (b *browser) space(session *sessionsv1.Session) tea.Cmd {
+	if session != nil {
+		delete(b.desk.ending, session.GetId())
+		delete(b.desk.ending, session.GetConversationId())
+		if b.desk.unhide(session.GetId(), session.GetConversationId()) {
+			b.desk.restatus()
+		}
+	}
 	kit := b.desk.kit
 	c := b.desk.start(session, "")
 	if have, _ := kit.WM.Find(c.Key()); have != nil {
@@ -823,18 +1165,15 @@ func (b *browser) archive(row listing) tea.Cmd {
 	if archived {
 		b.hub.Busy("Archiving " + b.name(row) + "...")
 	} else {
-		b.hub.Busy("Bringing " + b.name(row) + " back from the archive...")
+		b.hub.Busy("Restoring " + b.name(row) + "...")
 	}
 	return tui.Call(b.hub, func() (*sessionsv1.MarkResponse, error) {
 		return b.desk.sessions.Mark(kit.Env.Ctx, &sessionsv1.MarkRequest{Id: row.session.GetId(), Archived: &archived,
 			Profile: row.session.GetProfile()})
 	}, func(*sessionsv1.MarkResponse) tea.Cmd {
-		done := b.name(row) + " is now archived."
-		if !b.archived {
-			done += " To see archived sessions, choose More, then Show archived sessions too."
-		}
+		done := "Archived " + b.name(row) + "."
 		if !archived {
-			done = b.name(row) + " is back from the archive."
+			done = "Restored " + b.name(row) + "."
 		} else {
 			delete(b.desk.kept, row.session.GetId())
 			delete(b.desk.owned, row.session.GetId())

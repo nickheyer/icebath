@@ -9,8 +9,6 @@ service ProfileService {
   rpc Delete(DeleteRequest) returns (DeleteResponse);
   // Renames a profile, or sets the name the default profile shows
   rpc Rename(RenameRequest) returns (RenameResponse);
-  // Reads, sets, or has the helper model write what profiles are good at
-  rpc Describe(DescribeRequest) returns (DescribeResponse);
   // Archive of a profile without its credentials
   rpc Export(ExportRequest) returns (ExportResponse);
   rpc Import(ImportRequest) returns (ImportResponse);
@@ -68,9 +66,7 @@ message Profile {
   string distribution = 11;
   string distribution_version = 12;
   string distribution_source = 13;
-  string description = 14;
-  // The description was written by the helper model
-  bool description_auto = 15;
+  reserved 14, 15;
   string display_name = 16;
   string bot_title = 17;
   repeated string previous_names = 18;
@@ -112,7 +108,7 @@ message CreateRequest {
   bool channels = 5;
   bool sync_imports = 6;
   bool no_skills = 7;
-  string description = 8;
+  reserved 8;
   string soul = 9;
   // no_credentials skips copying keys, sign-ins and the model: from the terminal's profile for a new profile, or from the source for a
   // copy.
@@ -173,33 +169,6 @@ message RenameResponse {
   repeated string failed = 4;
   // Other terminals are on it, so nothing changed: asked again with others, the rename goes ahead
   int32 windows = 6;
-}
-
-message DescribeRequest {
-  // Profile to describe, none with all
-  string name = 1;
-  // Description to keep, as a user wrote it
-  string text = 2;
-  // Has the helper model write it
-  bool auto = 3;
-  // Replaces a description a user wrote
-  bool overwrite = 4;
-  // Every profile without a description a user wrote, with auto
-  bool all = 5;
-}
-
-message Outcome {
-  string name = 1;
-  bool ok = 2;
-  string reason = 3;
-  string description = 4;
-}
-
-message DescribeResponse {
-  repeated Outcome outcomes = 1;
-  // Description the profile has, when asked for neither text nor auto
-  string description = 2;
-  bool description_auto = 3;
 }
 
 message ExportRequest {

@@ -77,11 +77,19 @@ func unread(account credentials.Account) error {
 	return nil
 }
 
-// Key of the chain and the look of the account: its icebath profile, whose environment the chain reads, its AWS profile, and its own
-// switches of FIPS and dual-stack hosts
+// Explicit AWS credentials file configured on the account, empty when none.
+func credentialsPath(account credentials.Account) string {
+	if account.Name == "" {
+		return ""
+	}
+	return strings.TrimSpace(account.Fields.GetString(bedrockconfig.CredentialsPath))
+}
+
+// Key of the chain and the look of the account: its icebath profile, whose environment the chain reads, its AWS profile, explicit credentials
+// file, and its own switches of FIPS and dual-stack hosts
 func scope(account credentials.Account) string {
 	settings := account.Provider.Settings
-	return account.Fields.Profile() + "|" + profile(account) + "|" + strings.TrimSpace(settings.GetString(bedrockconfig.FIPS)) + "|" +
+	return account.Fields.Profile() + "|" + profile(account) + "|" + credentialsPath(account) + "|" + strings.TrimSpace(settings.GetString(bedrockconfig.FIPS)) + "|" +
 		strings.TrimSpace(settings.GetString(bedrockconfig.DualStack))
 }
 
@@ -94,8 +102,8 @@ func (s *Source) chain(account credentials.Account) *aws.Chain {
 	chain, ok := s.chains[key]
 	if !ok || chain.Stale() {
 		fips, dual := switches(account)
-		chain = aws.NewChain(aws.Options{Profile: profile(account), Lookup: account.Fields.LookupEnv, Environ: account.Fields.Environ, MFA: aws.NoMFA,
-			FIPS: fips, DualStack: dual, Switch: account.Provider.Label() + "'s settings"})
+		chain = aws.NewChain(aws.Options{Profile: profile(account), CredentialsFile: credentialsPath(account), Lookup: account.Fields.LookupEnv,
+			Environ: account.Fields.Environ, MFA: aws.NoMFA, FIPS: fips, DualStack: dual, Switch: account.Provider.Label() + "'s settings"})
 		s.chains[key] = chain
 		delete(s.missed, key)
 	}
@@ -136,9 +144,9 @@ func (s *Source) detect(account credentials.Account) (string, bool) {
 }
 
 // Credential is unavailable while the account's runtime can't be called with the requested settings, such as FIPS in a region without an
-// AWS FIPS host. Why gives the reason, and nothing is sent to another host
+// AWS FIPS host, or when no explicit Bedrock account is configured (no ambient auto-detection).
 func (s *Source) Credential(account credentials.Account) (credentials.Credential, bool) {
-	if account.Spec() != bedrockconfig.Name {
+	if account.Spec() != bedrockconfig.Name || account.Name == "" {
 		return credentials.Credential{}, false
 	}
 	at, err := s.address(account)
@@ -150,16 +158,14 @@ func (s *Source) Credential(account credentials.Account) (credentials.Credential
 		credential.BaseURL, credential.Region, credential.Endpoint = at.URL, s.Region(account), s.services(account)
 		return credential, true
 	}
-	// Do not auto-detect ambient ~/.aws credentials/profiles unless the user explicitly configured a Bedrock account.
-	if account.Name == "" {
-		return credentials.Credential{}, false
-	}
 	name, maybe := s.detect(account)
 	if name == "" || maybe || account.Ignores(aws.Title(name)) {
 		return credentials.Credential{}, false
 	}
 	origin := credentials.External
-	if name == "env" {
+	if credentialsPath(account) != "" {
+		origin = credentials.Saved
+	} else if name == "env" {
 		origin = credentials.Environment
 	}
 	chain, region := s.chain(account), s.Region(account)
@@ -254,6 +260,9 @@ func (s *Source) Calls(account credentials.Account) []Call {
 	chain := s.chain(account)
 	control, err := chain.Endpoint(aws.BedrockControl, region)
 	calls = append(calls, Call{Title: ControlPlane, Endpoint: control, Err: err})
+	if account.Name == "" {
+		return calls
+	}
 	if _, ok := account.Lookup(providerconfig.APIKeyField, bedrockconfig.APIKeyEnv); ok {
 		return calls
 	}
@@ -285,6 +294,9 @@ func (s *Source) Report(ctx context.Context, account credentials.Account) ([]cre
 		return nil, false
 	}
 	hosts := s.hosts(account)
+	if account.Name == "" {
+		return hosts, true
+	}
 	if _, ok := account.Lookup(providerconfig.APIKeyField, bedrockconfig.APIKeyEnv); ok {
 		return hosts, true
 	}
@@ -303,6 +315,9 @@ func (s *Source) Report(ctx context.Context, account credentials.Account) ([]cre
 		p = cmp.Or(strings.TrimSpace(account.Fields.WrittenString(bedrockconfig.Profile)), p)
 		details = append(details, credentials.Detail{Name: "AWS profile", Value: p})
 	}
+	if keyFile := credentialsPath(account); keyFile != "" {
+		details = append(details, credentials.Detail{Name: "Credentials file", Value: keyFile})
+	}
 	details = append(details, hosts...)
 	if maybe {
 		return append(details, credentials.Detail{Name: "State", Value: "The first request asks whether this machine has an AWS role."}), true
@@ -314,7 +329,7 @@ func (s *Source) Report(ctx context.Context, account credentials.Account) ([]cre
 	identity := "Not known, because AWS STS did not answer"
 	chain := s.chain(account)
 	if keys, err := chain.Retrieve(ctx); err == nil {
-		if at, err := chain.Endpoint(aws.STS, s.Region(account)); err != nil {
+		if at, err := chain.Endpoint(aws.STS, region); err != nil {
 			identity = err.Error()
 		} else if arn, err := aws.Identity(ctx, account.Fields.Getenv, keys, at); err == nil {
 			identity = arn
@@ -324,7 +339,13 @@ func (s *Source) Report(ctx context.Context, account credentials.Account) ([]cre
 	} else {
 		identity = err.Error()
 	}
-	return append(details, credentials.Detail{Name: "Identity", Value: identity}), true
+	details = append(details, credentials.Detail{Name: "Identity", Value: identity})
+	if count, err := aws.VerifyBedrock(ctx, account.Fields.Getenv, chain, region); err != nil {
+		details = append(details, credentials.Detail{Name: "Bedrock", Value: err.Error()})
+	} else {
+		details = append(details, credentials.Detail{Name: "Bedrock", Value: fmt.Sprintf("Reachable (%d models)", count)})
+	}
+	return details, true
 }
 
 // Where the provider's runtime is called, and what is asked of AWS's hosts with who asked it, as the provider's page shows them
@@ -365,17 +386,20 @@ func (s *Source) Why(account credentials.Account) (string, bool) {
 	if _, err := s.address(account); err != nil {
 		return err.Error(), true
 	}
+	label := account.Provider.Label()
+	if account.Name == "" {
+		return fmt.Sprintf("%s requires an explicit account. Scan AWS credentials, pick a credentials file, or add a Bedrock API key in /providers.", label), true
+	}
 	if _, ok := account.Lookup(providerconfig.APIKeyField, bedrockconfig.APIKeyEnv); ok {
 		return "", false
 	}
-	label := account.Provider.Label()
 	switch name, maybe := s.detect(account); {
 	case maybe:
 		return fmt.Sprintf("%s finds no AWS sign-in on this computer, so the first request asks whether this machine has an AWS role. Sign in "+
-			"with `aws sso login` or `aws configure`, or pick its AWS profile or a Bedrock API key in /providers.", label), true
+			"with `aws sso login` or `aws configure`, or pick its AWS profile, credentials file, or Bedrock API key in /providers.", label), true
 	case name == "":
-		return fmt.Sprintf("%s needs an AWS sign-in. Sign in with `aws sso login` or `aws configure`, or pick its AWS profile or a Bedrock API "+
-			"key in /providers.", label), true
+		return fmt.Sprintf("%s needs an AWS sign-in. Sign in with `aws sso login` or `aws configure`, or pick its AWS profile, credentials file, or "+
+			"Bedrock API key in /providers.", label), true
 	case account.Ignores(aws.Title(name)):
 		return fmt.Sprintf("%s ignores the AWS sign-in from %s. Turn it on again in /providers, or add a Bedrock API key there.", label,
 			aws.Title(name)), true

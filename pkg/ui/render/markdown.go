@@ -744,12 +744,19 @@ func fitted(lines []string, width int) []string {
 		if width-lead < 1 {
 			lead = 0
 		}
-		// The line splits at its lead, which repeats before every wrapped part, so its text is never cut
+		// The line splits at its lead, which repeats before every wrapped part, carrying open styles from head into the tail so text is
+		// never cut or dropped back to default color.
 		head := xansi.Truncate(line, lead, "")
+		var st sgrState
 		if strings.Contains(head, "\x1b[") {
+			st.feed(head)
 			head += "\x1b[m"
 		}
-		for _, part := range strings.Split(Wrap(xansi.TruncateLeft(line, lead, ""), width-lead), "\n") {
+		tail := xansi.TruncateLeft(line, lead, "")
+		if active := st.seq(); active != "" {
+			tail = active + tail
+		}
+		for _, part := range strings.Split(Wrap(tail, width-lead), "\n") {
 			out = append(out, head+part)
 		}
 	}

@@ -31,10 +31,15 @@ const (
 	Blocked
 )
 
-// Lane is a space's state on its chip: its signal's mark. The field shows the waiting item, so a chip only grows by the mark when its
-// signal changes.
+// Lane is a space's state on its chip: its signal's mark and an optional short semantic label (e.g. project or folder).
 type Lane struct {
 	Signal Signal
+	Label  string
+}
+
+// SpaceLabeler is optionally implemented by a workspace's focused card to provide a concise workspace chip label.
+type SpaceLabeler interface {
+	SpaceLabel() string
 }
 
 // Item waiting on the user, shown in the field until its action serves it
@@ -76,8 +81,10 @@ type Status struct {
 	// Dials are least important first, dropped from the left when the bar runs out of room. A dropped dial with a key is reported to the app
 	// (BarHides), which shows what it says elsewhere, so nothing leaves the screen without a place
 	Dials []Segment
-	// Ongoing sessions of this terminal, in order of start. Open opens the one with the key. More names the command that lists them all
+	// Ongoing sessions of this terminal, in order of start. Hidden counts additional sessions not listed directly on the bar. Open opens
+	// the one with the key. More names the command that lists them all
 	Sessions []Entry
+	Hidden   int
 	Open     func(key string) tea.Cmd
 	More     string
 }
@@ -117,6 +124,7 @@ type sessionSpot struct {
 	kind     barKind
 	key      string
 	family   int
+	sibling  int
 	relation string
 	front    bool
 	hidden   bool
@@ -184,6 +192,8 @@ const (
 	fieldEase = 40
 	// fieldMax is the field's width limit while it shows its own text, without a waiting item.
 	fieldMax = 56
+	// barTitleMax is the column limit for a session title on the top bar, keeping room for the centered search field and dials.
+	barTitleMax = 40
 	// sheetRows is the limit on the rows that the palette's sheet lists.
 	sheetRows = 14
 	// spinRate is the number of spinner frames per unit of flow phase.
@@ -195,6 +205,7 @@ type chipRole int
 
 const (
 	chipNumber chipRole = iota
+	chipLabel
 	chipMark
 	chipClosing
 	chipPad
@@ -207,8 +218,7 @@ type chipPart struct {
 	role chipRole
 }
 
-// chipParts returns the pieces of a space's chip: a blank, the number, the lane's mark, and a blank. The active chip leads its number with
-// the notch and a blank, as a frame's title leads its text, and ends with a close mark when several spaces are open.
+// chipParts returns the pieces of a space's chip: a blank, the number, optional semantic label, the lane's mark, and a blank.
 func (m *Model) chipParts(i int, l Lane) []chipPart {
 	g := m.theme.Glyphs
 	parts := []chipPart{{" ", chipPad}}
@@ -216,6 +226,9 @@ func (m *Model) chipParts(i int, l Lane) []chipPart {
 		parts = append(parts, chipPart{g.Notch, chipNotch}, chipPart{" ", chipPad})
 	}
 	parts = append(parts, chipPart{strconv.Itoa(i + 1), chipNumber})
+	if l.Label != "" {
+		parts = append(parts, chipPart{" " + l.Label, chipLabel})
+	}
 	if mark := m.signalMark(l.Signal); mark != "" {
 		parts = append(parts, chipPart{" " + mark, chipMark})
 	}
@@ -285,8 +298,9 @@ type barFit struct {
 	notice                       Notice
 	dials                        []Segment
 	sessions                     []Entry
+	hidden                       int
 	docked                       bool
-	want                         int
+	want, bellW                  int
 	shape                        barShape
 }
 
@@ -297,30 +311,30 @@ func (f *barFit) holds(m *Model, st Status, lanes map[*Workspace]Lane, dials []S
 	for _, ws := range m.spaces {
 		f.now = append(f.now, lanes[ws])
 	}
-	want, docked := 0, m.docked()
+	want, docked, bellW := 0, m.docked(), m.bellActualWidth()
 	if docked != nil {
 		want = docked.Wants()
 	}
 	keys, words := m.keys.Version(), lang.Version()
 	if f.ok && f.width == m.width && f.gap == m.edgeX() && f.active == m.active && f.reported == len(st.Dials) && f.look == m.look &&
-		f.keys == keys && f.lang == words && f.notice == st.Notice && f.docked == (docked != nil) && f.want == want && f.shape == m.barShape &&
+		f.keys == keys && f.lang == words && f.notice == st.Notice && f.hidden == st.Hidden && f.docked == (docked != nil) && f.want == want && f.bellW == bellW && f.shape == m.barShape &&
 		slices.Equal(f.spaces, m.spaces) && slices.Equal(f.lanes, f.now) && slices.Equal(f.dials, dials) && sameEntries(f.sessions, st.Sessions) {
 		return true
 	}
 	f.ok, f.width, f.gap, f.active, f.reported, f.look, f.keys, f.lang = true, m.width, m.edgeX(), m.active, len(st.Dials), m.look, keys, words
-	f.notice, f.docked, f.want, f.shape, f.sessions = st.Notice, docked != nil, want, m.barShape, st.Sessions
+	f.notice, f.hidden, f.docked, f.want, f.bellW, f.shape, f.sessions = st.Notice, st.Hidden, docked != nil, want, bellW, m.barShape, st.Sessions
 	f.spaces, f.lanes, f.dials = append(f.spaces[:0], m.spaces...), append(f.lanes[:0], f.now...), append(f.dials[:0], dials...)
 	return false
 }
 
 // barGate lists the bar's inputs besides the status: the status and layout change count, the width, the margin, the active space, the
-// space count, the look, the keys, the language, the field width an open palette wants, and the readout.
+// space count, the look, the keys, the language, the field width an open palette wants, the bell width, and the readout.
 type barGate struct {
 	ok                         bool
 	gen                        uint64
 	width, gap, active, spaces int
 	look, keys, words          uint64
-	want                       int
+	want, bellW                int
 	docked                     bool
 	readout                    Segment
 }
@@ -338,11 +352,11 @@ type barCut struct {
 }
 
 // cutOf returns what a fit that removed cut pieces past the dials removed, in the order they go: the new chip, the other spaces' chips,
-// the farthest from the active space first and the right one first between two as far, the bell, then the one entry the sessions folded
-// into, then the active space's chip. The sessions' entry stays while any less important piece shows.
+// the farthest from the active space first and the right one first between two as far, the bell, the active space's chip, and only last
+// the compact session/hidden indicator so a session count stays visible even on ultra-narrow bars.
 func (m *Model) cutOf(cut int) barCut {
 	n := len(m.spaces)
-	c := barCut{newChip: cut >= 1, bell: cut >= n+1, sessions: cut >= n+2, hi: n}
+	c := barCut{newChip: cut >= 1, bell: cut >= n+1, sessions: cut >= n+3, hi: n}
 	active := min(max(m.active, 0), max(n-1, 0))
 	for hidden := min(max(cut-1, 0), max(n-1, 0)); hidden > 0 && c.hi-c.lo > 1; hidden-- {
 		if c.hi-1-active >= active-c.lo {
@@ -351,7 +365,7 @@ func (m *Model) cutOf(cut int) barCut {
 			c.lo++
 		}
 	}
-	if cut >= n+3 {
+	if cut >= n+2 {
 		c.lo, c.hi = active, active
 	}
 	return c
@@ -369,7 +383,7 @@ func (m *Model) layoutBar() {
 	}
 	reading, read := m.readoutDial()
 	gate := barGate{ok: true, gen: m.barGen, width: m.width, gap: m.edgeX(), active: m.active, spaces: len(m.spaces), look: m.look,
-		keys: m.keys.Version(), words: lang.Version(), want: want, docked: docked != nil, readout: reading}
+		keys: m.keys.Version(), words: lang.Version(), want: want, bellW: m.bellActualWidth(), docked: docked != nil, readout: reading}
 	if gate == m.barGate {
 		return
 	}
@@ -377,24 +391,24 @@ func (m *Model) layoutBar() {
 	st, lanes := m.withSheets(m.barStatus())
 	m.notice, m.sessionOpen, m.sessionMore = st.Notice, st.Open, st.More
 	dials := m.barDials[:0]
+	// The developer readout is placed first so it drops before user-facing status dials when bar room is tight.
+	if read {
+		dials = append(dials, reading)
+	}
 	for _, d := range st.Dials {
 		if d.Text != "" {
 			dials = append(dials, d)
 		}
-	}
-	// The readout is the last dial, which the bar keeps longest
-	if read {
-		dials = append(dials, reading)
 	}
 	m.barDials = dials
 	dials = m.steadyDials(dials)
 	if m.fitted.holds(m, st, lanes, dials) {
 		return
 	}
-	shape := m.fitBar(m.width, lanes, dials, st.Sessions)
+	shape := m.fitBar(m.width, lanes, dials, st.Sessions, st.Hidden)
 	// The bar gives room back only once it fits with some to spare, so a clock or a counter growing a cell never makes it shuffle
 	if shape.steps < m.barShape.steps {
-		if loose := m.fitBar(m.width-barSlack, lanes, dials, st.Sessions); loose.steps < m.barShape.steps {
+		if loose := m.fitBar(m.width-barSlack, lanes, dials, st.Sessions, st.Hidden); loose.steps < m.barShape.steps {
 			shape = loose
 		} else {
 			shape = m.barShape
@@ -403,10 +417,10 @@ func (m *Model) layoutBar() {
 	}
 	m.barShape = shape
 	m.placeChips(lanes)
-	m.placeSessions(st.Sessions, shape.sessions)
+	m.placeSessions(st.Sessions, st.Hidden, shape.sessions)
 	kept := dials[len(dials)-shape.kept:]
 	m.placeDials(kept)
-	m.placeField(m.noticeField(shape, lanes, kept, st.Sessions))
+	m.placeField(m.noticeField(shape, lanes, kept, st.Sessions, st.Hidden))
 	m.hideDials(dials[:len(dials)-shape.kept])
 }
 
@@ -435,11 +449,11 @@ func (m *Model) BarHides(key string) bool { return m.barHidden[key] }
 
 // noticeField returns the closed field's width in the shape: the shape's field, widened for a waiting item's words into the free columns.
 // The shape is fitted with the resting field, so a waiting item never moves or folds another piece.
-func (m *Model) noticeField(s barShape, lanes map[*Workspace]Lane, dials []Segment, sessions []Entry) int {
+func (m *Model) noticeField(s barShape, lanes map[*Workspace]Lane, dials []Segment, sessions []Entry, hidden int) int {
 	if s.field == 0 || m.docked() != nil {
 		return s.field
 	}
-	free := m.width - m.barNeed(lanes, dials, sessions, s) - barGap
+	free := m.width - m.barNeed(lanes, dials, sessions, hidden, s) - barGap
 	return max(s.field, min(m.fieldWant(), free))
 }
 
@@ -510,12 +524,13 @@ func (m *Model) steadyDials(dials []Segment) []Segment {
 //
 // So the sessions never all leave the bar while a less important piece shows. A piece is never cut, and every piece left keeps its blanks.
 // The field is fitted without a waiting item's words, and noticeField fits those words into the remaining columns.
-func (m *Model) fitBar(width int, lanes map[*Workspace]Lane, dials []Segment, sessions []Entry) barShape {
+func (m *Model) fitBar(width int, lanes map[*Workspace]Lane, dials []Segment, sessions []Entry, hidden int) barShape {
 	want := m.restingWant()
 	floor := min(want, fieldEase)
+	hasSessions := len(sessions) > 0 || hidden > 0
 	var s barShape
 	for {
-		need := m.barNeed(lanes, dials, sessions, s)
+		need := m.barNeed(lanes, dials, sessions, hidden, s)
 		// The field takes what is left once barGap columns part it from the pieces before it. The gap after it, before the dials, is in need
 		if rest := width - need - barGap; floor > 0 && rest >= floor {
 			s.kept, s.field = len(dials), min(want, rest)
@@ -528,16 +543,20 @@ func (m *Model) fitBar(width int, lanes map[*Workspace]Lane, dials []Segment, se
 		switch {
 		case len(dials) > 1:
 			dials = dials[1:]
-		case len(sessions) > 0 && s.sessions < sessionsMarks:
+		case hasSessions && s.sessions < sessionsMarks:
 			s.sessions++
 		case floor > fieldMin:
 			floor = fieldMin
-		case len(sessions) > 0 && s.sessions < sessionsOne:
+		case hasSessions && s.sessions < sessionsOne:
 			s.sessions++
 		case floor > 0:
 			floor = 0
 		case len(dials) > 0:
 			dials = nil
+		case s.cut < len(m.spaces):
+			s.cut++
+		case hasSessions && s.sessions < sessionsTiny:
+			s.sessions++
 		case s.cut < len(m.spaces)+3:
 			s.cut++
 		default:
@@ -555,11 +574,12 @@ const (
 	sessionsMarks
 	sessionsFolded
 	sessionsOne
+	sessionsTiny
 )
 
 // barNeed returns the columns the shape's pieces take with the margins and barGap columns between two groups: the chips with the new
 // chip, the sessions at their folding level, the dials and the bell's slot, less what the shape removed past the dials.
-func (m *Model) barNeed(lanes map[*Workspace]Lane, dials []Segment, sessions []Entry, s barShape) int {
+func (m *Model) barNeed(lanes map[*Workspace]Lane, dials []Segment, sessions []Entry, hidden int, s barShape) int {
 	c := m.cutOf(s.cut)
 	sum, groups := 0, 0
 	group := func(w int) {
@@ -576,32 +596,44 @@ func (m *Model) barNeed(lanes map[*Workspace]Lane, dials []Segment, sessions []E
 	}
 	group(left)
 	if !c.sessions {
-		group(spotsWidth(m.sessionSpots(sessions, s.sessions)))
+		group(spotsWidth(m.sessionSpots(sessions, hidden, s.sessions)))
 	}
 	group(m.dialsWidth(dials))
 	if !c.bell {
-		group(m.bellWidth())
+		group(m.bellActualWidth())
 	}
 	return 2*m.edgeX() + sum + barGap*max(groups-1, 0)
 }
 
 // sessionSpots returns the sessions' parts on the bar at a folding level, without their columns: each entry with its mark and, at the
-// levels that show it, its title, then its children's marks or their "+N". At the last level it returns one entry, "N sessions", with
-// the most urgent mark.
-func (m *Model) sessionSpots(sessions []Entry, folded int) []sessionSpot {
-	if len(sessions) == 0 {
+// levels that show it, its title, then its children's marks or their "+N▾", plus a hidden-sessions indicator when hidden > 0. At the
+// narrowest levels it returns a single compact dropdown indicator ("N sessions▾" or "N▾") with the most urgent mark.
+func (m *Model) sessionSpots(sessions []Entry, hidden, folded int) []sessionSpot {
+	if len(sessions) == 0 && hidden <= 0 {
 		return nil
 	}
-	if folded == sessionsOne {
-		urgent, n := Idle, 0
+	if folded >= sessionsOne {
+		urgent, n := Idle, max(hidden, 0)
 		for _, e := range sessions {
 			urgent, n = max(urgent, e.Signal), n+1+len(e.Children)
 			for _, c := range e.Children {
 				urgent = max(urgent, c.Signal)
 			}
 		}
-		text := lang.N(n, "%s session", "%s sessions", lang.Window().Number(n))
-		return []sessionSpot{m.sized(sessionSpot{kind: barMore, signal: urgent, text: text, front: true, hidden: n > 1, lead: true, trail: true})}
+		var text string
+		switch {
+		case folded >= sessionsTiny:
+			if len(sessions) == 0 && hidden > 0 {
+				text = "+" + strconv.Itoa(hidden) + "▾"
+			} else {
+				text = strconv.Itoa(n) + "▾"
+			}
+		case len(sessions) == 0 && hidden > 0:
+			text = "+" + strconv.Itoa(hidden) + " hidden▾"
+		default:
+			text = lang.N(n, "%s session", "%s sessions", lang.Window().Number(n)) + "▾"
+		}
+		return []sessionSpot{m.sized(sessionSpot{kind: barMore, family: -1, signal: urgent, text: text, front: true, hidden: n > 1 || hidden > 0, lead: true, trail: true})}
 	}
 	var spots []sessionSpot
 	for _, e := range sessions {
@@ -609,7 +641,7 @@ func (m *Model) sessionSpots(sessions []Entry, folded int) []sessionSpot {
 		spot := sessionSpot{kind: barSession, key: e.Key, family: e.Family, front: e.Front, signal: e.Signal, lead: true,
 			trail: len(e.Children) == 0, lit: familyLit}
 		if folded == sessionsTitles || folded == sessionsUrgent && (e.Front || e.Signal == Blocked) {
-			spot.text = strs.Line(e.Title)
+			spot.text = m.barTitle(e.Title)
 		}
 		spots = append(spots, m.sized(spot))
 		switch {
@@ -624,16 +656,57 @@ func (m *Model) sessionSpots(sessions []Entry, folded int) []sessionSpot {
 				text: "+" + strconv.Itoa(len(e.Children)) + "▾", lead: true, trail: true, lit: familyLit}))
 		default:
 			for j, c := range e.Children {
-				cspot := sessionSpot{kind: barChild, key: c.Key, family: e.Family, relation: c.Relation, front: c.Front,
-					signal: c.Signal, lead: j == 0, trail: j == len(e.Children)-1, lit: familyLit}
+				cspot := sessionSpot{kind: barChild, key: c.Key, family: e.Family, sibling: j, relation: c.Relation, front: c.Front,
+					signal: c.Signal, lead: true, trail: j == len(e.Children)-1, lit: familyLit}
 				if c.Front && (folded == sessionsTitles || folded == sessionsUrgent) {
-					cspot.text = strs.Line(c.Title)
+					cspot.text = m.barTitle(c.Title)
 				}
 				spots = append(spots, m.sized(cspot))
 			}
 		}
 	}
+	if hidden > 0 {
+		label := "+" + strconv.Itoa(hidden) + " hidden▾"
+		if folded >= sessionsMarks {
+			label = "+" + strconv.Itoa(hidden) + "▾"
+		}
+		spots = append(spots, m.sized(sessionSpot{kind: barMore, family: -1, front: len(sessions) == 0, hidden: true,
+			text: label, lead: true, trail: true}))
+	}
 	return spots
+}
+
+// barTitle returns a session title sized for the top bar: whole words within barTitleMax columns, with the theme's ellipsis when
+// shortened. A single first word wider than the budget shows whole so a word is never cut mid-word.
+func (m *Model) barTitle(title string) string {
+	title = strs.Line(title)
+	if title == "" || ansi.StringWidth(title) <= barTitleMax {
+		return title
+	}
+	ell := m.theme.Glyphs.Ellipsis
+	budget := max(barTitleMax-ansi.StringWidth(ell), 1)
+	var out strings.Builder
+	used := 0
+	for _, word := range strings.Fields(title) {
+		w := ansi.StringWidth(word)
+		if used > 0 && used+1+w > budget {
+			break
+		}
+		if used > 0 {
+			out.WriteByte(' ')
+			used++
+		}
+		out.WriteString(word)
+		used += w
+	}
+	trimmed := strings.TrimRight(out.String(), ",;:-")
+	if trimmed == "" {
+		trimmed = out.String()
+	}
+	if trimmed == "" {
+		return title
+	}
+	return trimmed + ell
 }
 
 // sized returns the part with the columns it takes: its leading blank, its mark, a blank and its text where it has text, and its
@@ -641,7 +714,7 @@ func (m *Model) sessionSpots(sessions []Entry, folded int) []sessionSpot {
 func (m *Model) sized(s sessionSpot) sessionSpot {
 	s.w = 0
 	if s.kind != barMore || s.signal != Idle {
-		s.w = ansi.StringWidth(m.sessionMark(s.kind, s.signal, 0))
+		s.w = ansi.StringWidth(m.sessionMark(s.kind, s.relation, s.signal, 0))
 	}
 	if s.text != "" {
 		if s.w > 0 {
@@ -658,9 +731,9 @@ func (m *Model) sized(s sessionSpot) sessionSpot {
 	return s
 }
 
-// Mark of a session part: the spinner frame of the moment while it works, otherwise the mark of its signal. An idle entry a hollow ring and
-// an idle child a small dot
-func (m *Model) sessionMark(kind barKind, s Signal, frame int) string {
+// Mark of a session part: the spinner frame of the moment while it works, otherwise the mark of its signal. An idle parent uses a hollow
+// ring and an idle child uses a distinct glyph by relation (fork/branch, subagent, spawned, or default note).
+func (m *Model) sessionMark(kind barKind, relation string, s Signal, frame int) string {
 	g := m.theme.Glyphs
 	switch {
 	case s == Working && len(g.Spinner) > 0:
@@ -668,7 +741,16 @@ func (m *Model) sessionMark(kind barKind, s Signal, frame int) string {
 	case s != Idle:
 		return m.signalMark(s)
 	case kind == barChild:
-		return g.Note
+		switch relation {
+		case "fork", "branch":
+			return g.Fork
+		case "subagent":
+			return g.Child
+		case "spawned":
+			return g.Bullet
+		default:
+			return g.Note
+		}
 	}
 	return g.Hollow
 }
@@ -682,12 +764,12 @@ func spotsWidth(spots []sessionSpot) int {
 }
 
 // placeSessions lays the sessions out barGap columns after the new chip, and none when the fit removed them.
-func (m *Model) placeSessions(sessions []Entry, folded int) {
+func (m *Model) placeSessions(sessions []Entry, hidden, folded int) {
 	m.sessions = m.sessions[:0]
 	if m.cut().sessions {
 		return
 	}
-	m.sessions = m.sessionSpots(sessions, folded)
+	m.sessions = m.sessionSpots(sessions, hidden, folded)
 	x := m.newEnd() + barGap
 	for i := range m.sessions {
 		m.sessions[i].x = x
@@ -881,13 +963,16 @@ func (m *Model) closedField() fieldText {
 	return fieldText{mark: t.Glyphs.Search, tint: t.Accent, words: c.text, key: c.key, keyTint: t.TextDim}
 }
 
-// fieldWant returns the columns the closed field wants: a blank, its mark, a blank, its words, the count after a blank, the key
+// fieldWant returns the columns the closed field wants: a blank, its mark, any words after a blank, the count after a blank, the key
 // render.ColumnGap columns after them, and a blank. Its own text stays within fieldMax, and a waiting item's words take what they need, so
 // they show whole wherever the bar has the columns, since the field never cuts them. paintField shows the words and the key together in a
 // field this wide.
 func (m *Model) fieldWant() int {
 	ft := m.closedField()
-	w := 1 + ansi.StringWidth(ft.mark) + 1 + ansi.StringWidth(ft.words) + 1
+	w := 1 + ansi.StringWidth(ft.mark) + 1
+	if ww := ansi.StringWidth(ft.words); ww > 0 {
+		w += 1 + ww
+	}
 	if ft.more != "" {
 		w += 1 + ansi.StringWidth(ft.more)
 	}
@@ -900,10 +985,10 @@ func (m *Model) fieldWant() int {
 	return min(max(w, fieldMin), fieldMax)
 }
 
-// restingWant returns the columns the closed field wants without a waiting item, counted like fieldWant: a blank, the search mark, a blank,
-// the palette's key render.ColumnGap columns after them, and a blank, within its bounds. paintField shows the key in a field this wide.
+// restingWant returns the columns the closed field wants without a waiting item, counted like fieldWant: a blank, the search mark,
+// the palette's key render.ColumnGap columns after it, and a blank, within its bounds. paintField shows the key in a field this wide.
 func (m *Model) restingWant() int {
-	w := 1 + ansi.StringWidth(m.theme.Glyphs.Search) + 1 + 1
+	w := 1 + ansi.StringWidth(m.theme.Glyphs.Search) + 1
 	if key := m.keys.Display("palette"); key != "" {
 		w += render.ColumnGap + ansi.StringWidth(key)
 	}
@@ -1030,6 +1115,10 @@ func (m *Model) chipStyle(i int, c chip, role chipRole, lit bool, inks chipInks)
 		if !ws.urgent {
 			st.Fg = t.Text
 		}
+	case chipLabel:
+		if !ws.urgent && !hot {
+			st.Fg = t.TextDim
+		}
 	case chipMark:
 		st.Attrs |= uv.AttrBold
 		st.Fg = m.signalColor(c.lane.Signal)
@@ -1112,16 +1201,66 @@ func (m *Model) paintBar(buf screen) {
 	m.paintField(buf)
 }
 
+func sameColor(a, b color.Color) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	r1, g1, b1, a1 := a.RGBA()
+	r2, g2, b2, a2 := b.RGBA()
+	return r1 == r2 && g1 == g2 && b1 == b2 && a1 == a2
+}
+
 // Colour of a family of sessions, by its order of start, from the theme's accent colours
 func (m *Model) familyColor(i int) color.Color {
 	t := m.theme
-	colors := []color.Color{t.Accent, t.Ice, t.Alive, theme.Mix(t.Accent, t.Ice, 0.5), theme.Mix(t.Ice, t.Alive, 0.5)}
+	colors := []color.Color{
+		t.Accent,
+		t.Ice,
+		t.Alive,
+		t.Pulse,
+		theme.Mix(t.Accent, t.Ice, 0.5),
+		theme.Mix(t.Ice, t.Alive, 0.5),
+	}
 	return colors[max(i, 0)%len(colors)]
 }
 
-// paintSessions draws the sessions: each mark in its signal's colour, or in its family's colour while idle, each title in its family's
-// colour, and the front session's piece tinted with its blanks. The hovered piece is raised as one box with its blanks, because a child's
-// mark has no blank beside it, and the hovered part shows bold in the full text colour. An open field hides the parts it would cut through.
+// childColor derives a distinct colour for a child session from its parent family colour, relation, and sibling index so parent, children
+// by relation, and siblings never collide by mixing a colour with itself.
+func (m *Model) childColor(family color.Color, relation string, sibling int) color.Color {
+	t := m.theme
+	var primary, fallback color.Color
+	switch relation {
+	case "subagent":
+		primary, fallback = t.Ice, t.Pulse
+	case "fork", "branch":
+		primary, fallback = t.Alive, t.Accent
+	case "spawned":
+		primary, fallback = t.Accent, t.Ice
+	default:
+		primary, fallback = t.Pulse, t.Ice
+	}
+	target := primary
+	if sameColor(family, target) {
+		target = fallback
+	}
+	c := theme.Mix(family, target, 0.45)
+	switch sibling % 4 {
+	case 1:
+		c = theme.Mix(c, t.Text, 0.25)
+	case 2:
+		c = theme.Mix(c, t.SteelBright, 0.28)
+	case 3:
+		alt := t.Pulse
+		if sameColor(c, alt) {
+			alt = t.TextDim
+		}
+		c = theme.Mix(c, alt, 0.25)
+	}
+	return c
+}
+
+// paintSessions draws the sessions: each mark in its signal's colour, or in its family/child colour while idle, each title in its
+// family/child colour, and the front session's piece tinted with its blanks. Hidden indicators stand out in both themed and plain modes.
 func (m *Model) paintSessions(buf screen, inks chipInks) {
 	t := m.theme
 	frame := 0
@@ -1147,53 +1286,64 @@ func (m *Model) paintSessions(buf screen, inks chipInks) {
 			continue
 		}
 		hot := m.hot == (barSpot{kind: s.kind, i: i})
+		globalMore := s.kind == barMore && s.family < 0
 		x := s.x
 		bg := t.Bg
 		family := m.familyColor(s.family)
+		if globalMore {
+			family = t.Accent
+		}
+		plainHidden := t.Plain && s.hidden
 		switch {
 		case piece == hotPiece:
 			if !t.Plain {
 				bg = inks.raised
 			}
 		case s.hidden && !t.Plain:
-			if s.kind == barMore && s.family == 0 {
+			if globalMore {
 				bg = theme.Mix(t.Bg, t.Accent, 0.24)
 			} else {
 				bg = theme.Mix(t.Bg, family, 0.22)
 			}
+		case plainHidden:
+			bg = t.Steel
 		case s.lit:
 			bg = inks.tint
 		}
+		padStyle := uv.Style{Fg: t.Text, Bg: bg}
+		if plainHidden {
+			padStyle.Attrs |= uv.AttrReverse | uv.AttrBold
+		}
 		if s.lead {
-			x = m.write(buf, x, 0, " ", flat(uv.Style{Bg: bg}))
+			x = m.write(buf, x, 0, " ", flat(padStyle))
 		}
 		if s.trail {
-			m.write(buf, s.x+s.w-1, 0, " ", flat(uv.Style{Bg: bg}))
+			m.write(buf, s.x+s.w-1, 0, " ", flat(padStyle))
 		}
 		roleColor := family
 		if s.kind == barChild {
-			switch s.relation {
-			case "subagent":
-				roleColor = theme.Mix(family, t.Ice, 0.35)
-			case "fork", "branch":
-				roleColor = theme.Mix(family, t.Alive, 0.35)
-			case "spawned":
-				roleColor = theme.Mix(family, t.Accent, 0.35)
-			}
+			roleColor = m.childColor(family, s.relation, s.sibling)
 		}
 		text := uv.Style{Fg: roleColor, Bg: bg}
 		if s.front || s.hidden || hot {
 			text.Attrs |= uv.AttrBold
 		}
-		if s.front && s.kind == barChild {
-			text.Fg = theme.Mix(roleColor, t.Text, 0.45)
+		if plainHidden {
+			text.Attrs |= uv.AttrReverse
+		}
+		if s.front {
+			if t.Plain {
+				text.Fg = t.Text
+			} else {
+				text.Fg = theme.Mix(roleColor, t.Text, 0.55)
+			}
 		}
 		if hot {
 			text.Fg = t.Text
 		}
 		mark := ""
 		if s.kind != barMore || s.signal != Idle {
-			mark = m.sessionMark(s.kind, s.signal, frame)
+			mark = m.sessionMark(s.kind, s.relation, s.signal, frame)
 		}
 		if mark != "" {
 			tint := m.signalColor(s.signal)
@@ -1203,12 +1353,16 @@ func (m *Model) paintSessions(buf screen, inks chipInks) {
 			if hot && s.signal == Idle {
 				tint = t.Text
 			}
-			x = m.write(buf, x, 0, mark, flat(uv.Style{Fg: tint, Bg: bg, Attrs: uv.AttrBold}))
+			markStyle := uv.Style{Fg: tint, Bg: bg, Attrs: uv.AttrBold}
+			if plainHidden {
+				markStyle.Attrs |= uv.AttrReverse
+			}
+			x = m.write(buf, x, 0, mark, flat(markStyle))
 			if s.text != "" {
-				x = m.write(buf, x, 0, " ", flat(uv.Style{Bg: bg}))
+				x = m.write(buf, x, 0, " ", flat(padStyle))
 			}
 		}
-		if (s.kind == barMore && s.family == 0 && s.front) || s.hidden || hot {
+		if (globalMore && s.front) || s.hidden || hot {
 			text.Fg = t.Text
 		}
 		m.write(buf, x, 0, s.text, flat(text))
@@ -1288,8 +1442,11 @@ func (m *Model) paintField(buf screen) {
 	if ft.more != "" {
 		more = 1 + ansi.StringWidth(ft.more)
 	}
-	// body is the columns before the key's gap: the mark, a blank, the words and the count after a blank
-	body := ansi.StringWidth(ft.mark) + 1 + ansi.StringWidth(ft.words) + more
+	// body is the columns before the key's gap: the mark, any words after a blank, and the count after a blank
+	body := ansi.StringWidth(ft.mark) + more
+	if ww := ansi.StringWidth(ft.words); ww > 0 {
+		body += 1 + ww
+	}
 	room, kw := right-left, ansi.StringWidth(ft.key)
 	if kw > 0 && (room >= kw+render.ColumnGap+body || room < body && room >= kw+render.ColumnGap+fieldMin) {
 		keyTint := ft.keyTint

@@ -87,6 +87,7 @@ func Logged(cfg *config.Config) []string {
 // field kept secret of an entry of a table or a record of a list, the texts inside one that holds JSON too, such as what renews a sign-in;
 // the secrets among the variables of its environment. And the headers and query parameters of its providers whose names say they hold one
 func Secrets(cfg *config.Config) []string {
+	cfg = cfg.Reading()
 	var out []string
 	add := func(value string) {
 		out = append(out, value)

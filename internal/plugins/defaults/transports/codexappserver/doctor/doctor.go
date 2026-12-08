@@ -78,10 +78,10 @@ func (c checks) program(ctx context.Context, cfg *config.Config) ([]doctor.Findi
 	finding := doctor.Finding{Status: doctor.Fail, Text: "Codex can't run the providers set to the Codex app", Key: "missing",
 		Detail: strs.Full(standing.Problem)}
 	if strings.TrimSpace(cfg.GetString(codexappconfig.Program)) != "" {
-		finding.Fix = "Set Program in /codexapp to Codex " + appserver.Least.String() + " or later, or clear it so icebath installs Codex."
+		finding.Fix = "Set Program in Codex app settings in /providers to Codex " + appserver.Least.String() + " or later, or clear it so icebath installs Codex."
 		return []doctor.Finding{finding}, nil
 	}
-	finding.Fix = "Install Codex in /codexapp, or let the doctor install it."
+	finding.Fix = "Install Codex in Codex app settings in /providers, or let the doctor install it."
 	finding.Repair = func(ctx context.Context) (string, error) {
 		program, err := c.codex.Install(ctx, cfg)
 		if err != nil {
@@ -107,7 +107,7 @@ func (c checks) signIn(ctx context.Context, cfg *config.Config) ([]doctor.Findin
 				Detail: strs.Full(err.Error()), Fix: "See that Codex runs, as the check of Codex says."}}, nil
 		case !account.Signed:
 			return []doctor.Finding{{Status: doctor.Fail, Text: "Codex is not signed in", Key: "signedout",
-				Fix: "Type /codex signin, or set Sign-in in /codexapp to the provider's account."}}, nil
+				Fix: "Type /codex signin, or set Sign-in in Codex app settings in /providers to the provider's account."}}, nil
 		}
 		var detail []string
 		switch {
@@ -134,7 +134,7 @@ func (c checks) signIn(ctx context.Context, cfg *config.Config) ([]doctor.Findin
 		}
 		if err != nil {
 			findings = append(findings, doctor.Finding{Status: doctor.Fail, Text: title + " has no sign-in Codex can use", Key: "account/" + name,
-				Detail: strs.Full(err.Error()), Fix: "Sign " + title + " in in /providers, or set Sign-in in /codexapp to Codex's own."})
+				Detail: strs.Full(err.Error()), Fix: "Sign " + title + " in in /providers, or set Sign-in in Codex app settings in /providers to Codex's own."})
 			continue
 		}
 		findings = append(findings, doctor.Finding{Status: doctor.Good, Text: title + " signs Codex in", Key: "account/" + name})
@@ -154,15 +154,15 @@ func (c checks) folder(_ context.Context, cfg *config.Config) ([]doctor.Finding,
 		return []doctor.Finding{{Status: doctor.Good, Text: "Codex makes its folder when it first runs", Detail: folder}}, nil
 	case err != nil:
 		return []doctor.Finding{{Status: doctor.Fail, Text: "The folder of Codex can't be read", Key: "unreadable", Detail: strs.Full(err.Error()),
-			Fix: "Let your user read and write " + folder + ", or name another as Folder in /codexapp."}}, nil
+			Fix: "Let your user read and write " + folder + ", or name another as Folder in Codex app settings in /providers."}}, nil
 	case !info.IsDir():
 		return []doctor.Finding{{Status: doctor.Fail, Text: "The folder of Codex is a file", Key: "file", Detail: folder,
-			Fix: "Move the file away, or name another folder as Folder in /codexapp."}}, nil
+			Fix: "Move the file away, or name another folder as Folder in Codex app settings in /providers."}}, nil
 	}
 	var findings []doctor.Finding
 	if probe, err := os.CreateTemp(folder, ".icebath-*"); err != nil {
 		findings = append(findings, doctor.Finding{Status: doctor.Fail, Text: "Codex can't write in its folder", Key: "unwritable",
-			Detail: strs.Full(err.Error()), Fix: "Let your user write in " + folder + ", or name another as Folder in /codexapp."})
+			Detail: strs.Full(err.Error()), Fix: "Let your user write in " + folder + ", or name another as Folder in Codex app settings in /providers."})
 	} else {
 		probe.Close()
 		os.Remove(probe.Name())

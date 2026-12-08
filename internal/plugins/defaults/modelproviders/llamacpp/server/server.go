@@ -151,7 +151,7 @@ func (s *service) AddServer(ctx context.Context, request *llamacppv1.AddServerRe
 		return &llamacppv1.ActionResponse{Said: fmt.Sprintf("%s is a provider of the profile now, named %s. Pick its models in /model.", o.Kind,
 			instance.ID)}, nil
 	}
-	return nil, refuse(fmt.Errorf("No server of models answers on port %d of this computer or where OLLAMA_HOST says.", request.GetPort()))
+	return nil, refuse(fmt.Errorf("No llama.cpp server answers on port %d of this computer.", request.GetPort()))
 }
 
 func (s *service) Install(ctx context.Context, request *llamacppv1.InstallRequest) (*llamacppv1.JobResponse, error) {

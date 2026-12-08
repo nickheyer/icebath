@@ -126,7 +126,7 @@ type annotation struct {
 func (b backends) search(ctx context.Context, cfg *config.Config, query string, limit int) (*web.Results, error) {
 	bearer, ok := b.bearer(ctx, cfg)
 	if !ok {
-		return web.Failed("No xAI credentials found. Ask the user to connect xAI or xAI OAuth (SuperGrok / Premium+) in /providers, or to set XAI_API_KEY."), nil
+		return web.Failed("No xAI credentials found. Ask the user to connect an xAI API key or Grok account (SuperGrok) under xAI in /providers, or to set XAI_API_KEY."), nil
 	}
 	limit = max(1, min(limit, 100))
 	tool, ok := filtered(cfg)

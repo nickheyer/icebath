@@ -638,9 +638,24 @@ func (g *Gateway) store(cfg *config.Config) (sessions.Store, error) {
 	return g.sessions.Of(cfg)
 }
 
+// Wanted reports whether the profile has the app turned on and ready to connect.
+// Apps with credentials configured auto-connect unless explicitly disabled; unconfigured or opt-in (zero-config) apps stay off until enabled.
+func Wanted(cfg *config.Config, platform Platform) bool {
+	if platform.Ready != nil && !platform.Ready(cfg) {
+		return false
+	}
+	if cfg.GetBool(gatewayconfig.Enabled(platform.Name)) {
+		return true
+	}
+	if gatewayconfig.OptIn(platform.Name) {
+		return false
+	}
+	return platform.Ready != nil && !cfg.Configured(gatewayconfig.Enabled(platform.Name))
+}
+
 // Whether the profile of the settings has the app turned on and set up to connect
 func (g *Gateway) wanted(cfg *config.Config, platform Platform) bool {
-	return cfg.GetBool(gatewayconfig.Enabled(platform.Name)) && (platform.Ready == nil || platform.Ready(cfg))
+	return Wanted(cfg, platform)
 }
 
 // Calls each for every chat app of the profile of the settings, with what a user calls the app and whether the profile has it turned

@@ -62,6 +62,11 @@ func Fields() []config.Option {
 	}
 }
 
+// DefaultFields returns the high-signal status fields shown by default.
+func DefaultFields() []string {
+	return []string{FieldModel, FieldContextShare, FieldApprovals, FieldProject, FieldSubagents}
+}
+
 // FieldNames returns the name of every fact a status line can say, in the order they show.
 func FieldNames() []string {
 	var out []string
@@ -110,7 +115,7 @@ func display() config.Section {
 					config.Option{Value: toggle.StatusBottom, Title: "Window", About: "Window border, or above the prompt when the border is full"},
 					config.Option{Value: toggle.StatusOff, Title: "Off", About: "Only in the facts panel. Activity stays visible"},
 				)},
-			{Key: StatusFields, Title: "Status fields", About: "Fields included in the status line.", Default: FieldNames(), Slash: "statusbar",
+			{Key: StatusFields, Title: "Status fields", About: "Fields included in the status line.", Default: DefaultFields(), Slash: "statusbar",
 				Advanced: true, Options: Fields},
 			{Key: Battery, Title: "Battery", About: "Include battery charge in the status line.", Default: false,
 				Slash: "battery"},

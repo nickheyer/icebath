@@ -34,8 +34,9 @@ func (k Kind) choice() string {
 // A service that draws pictures, makes videos or both, what a generation plugin registers
 type Service struct {
 	// As image_gen.provider and video_gen.provider name it
-	Name  string
-	Title string
+	Name    string
+	Aliases []string
+	Title   string
 	// Whether it can be used with the settings, its key or sign-in there
 	Ready func(cfg *config.Config) bool
 	// How a user sets it up
@@ -330,11 +331,16 @@ func (r *Registry) Making(cfg *config.Config, kind Kind) []Service {
 func (r *Registry) Service(cfg *config.Config, kind Kind, name string) (Service, bool) {
 	name = strings.ToLower(strings.TrimSpace(name))
 	for _, service := range r.Making(cfg, kind) {
-		if service.Name == name {
+		if service.Matches(name) {
 			return service, true
 		}
 	}
 	return Service{}, false
+}
+
+// Matches reports whether the service is named by name (or one of its aliases).
+func (s Service) Matches(name string) bool {
+	return s.Name == name || slices.Contains(s.Aliases, name)
 }
 
 // Host the registry is nested in, through which plugins reach every service

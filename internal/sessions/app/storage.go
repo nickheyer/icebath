@@ -274,7 +274,7 @@ func (s *storage) cells(r storageRow) []string {
 func (s *storage) detail(r storageRow) []string {
 	switch {
 	case r.job != nil:
-		return []string{r.job.about + "."}
+		return nil
 	case r.setting != nil:
 		return s.options.Detail(r.setting)
 	}
@@ -388,7 +388,7 @@ func (s *storage) maintain(title string, request *sessionsv1.MaintainRequest) te
 
 // Asks on the view in front whether to go on while other icebaths hold the store, then goes on
 func (s *storage) anyway(then func() tea.Cmd) {
-	question := cards.Question{Text: "Run it anyway? An icebath writing to the database meanwhile may stop replying until this is done.",
+	question := cards.Question{Text: "Run anyway? Another icebath process writing to the database may pause until this finishes.",
 		Verb: "Run"}
 	if page, ok := s.hub.Top().(*cards.Page); ok {
 		page.Confirm(question, then)
@@ -413,6 +413,9 @@ func (s *storage) task(request *sessionsv1.MaintainRequest, out tui.Output) (tui
 			outcome.Err = errors.New(response.GetLine())
 		case response.GetUnneeded():
 			unneeded, outcome.Note = true, response.GetLine()
+			if response.GetLine() != "" {
+				out.Line(response.GetLine(), tui.ToneGood)
+			}
 		case response.GetLine() != "":
 			out.Line(response.GetLine(), lineTone(response.GetTone()))
 		}
@@ -618,8 +621,8 @@ func (s *storage) apply(f *tui.Flow, l *cards.List, filter *sessionsv1.Filter, p
 			s.hub.Quiet()
 			switch {
 			case connect.CodeOf(err) == connect.CodeAborted && !force:
-				l.Confirm(cards.Question{Text: tui.Reason(err) + "\nDelete them anyway? An icebath writing to the database meanwhile may stop " +
-					"replying until this is done.", Verb: "Delete", Deletes: true}, func() tea.Cmd { return s.apply(f, l, filter, prune, true) })
+				l.Confirm(cards.Question{Text: tui.Reason(err) + "\nDelete anyway? Another icebath process writing to the database may pause " +
+					"until this finishes.", Verb: "Delete", Deletes: true}, func() tea.Cmd { return s.apply(f, l, filter, prune, true) })
 				return nil
 			case err != nil:
 				return s.hub.Fail(tui.Reason(err))
@@ -672,8 +675,8 @@ func (s *storage) reindex() tea.Cmd {
 			}
 			switch {
 			case held:
-				s.list.Confirm(cards.Question{Text: tui.Reason(outcome.Err) + "\nRebuild anyway? An icebath writing to the database meanwhile may " +
-					"stop replying until this is done.", Verb: "Rebuild"}, func() tea.Cmd { return rebuild(false, true) })
+				s.list.Confirm(cards.Question{Text: tui.Reason(outcome.Err) + "\nRebuild anyway? Another icebath process writing to the database " +
+					"may pause until this finishes.", Verb: "Rebuild"}, func() tea.Cmd { return rebuild(false, true) })
 				return nil
 			case outcome.Err != nil && leaner.Err != nil:
 				return s.hub.Fail(tui.Reason(outcome.Err))
@@ -780,7 +783,7 @@ func (s *storage) refresh() tea.Cmd {
 	f := s.kit.Flow(s.hub, "Rebuild prompts")
 	return f.Ask("", oneSession(""), "Rebuild", func(values map[string]string) tea.Cmd {
 		named := strings.TrimSpace(values["session"])
-		s.hub.Busy("Asking the sessions...")
+		s.hub.Busy("Querying sessions...")
 		return tui.Call(s.hub, func() (*sessionsv1.RefreshPromptsResponse, error) {
 			return s.service.RefreshPrompts(s.kit.Env.Ctx, &sessionsv1.RefreshPromptsRequest{SessionId: named, Profile: s.profile})
 		}, func(r *sessionsv1.RefreshPromptsResponse) tea.Cmd {

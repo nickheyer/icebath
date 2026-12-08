@@ -161,8 +161,7 @@ func (registrant) Bundles() []tools.Bundle {
 		{Surface: "teams-pipeline", Title: "Teams meetings", About: "Summaries of Teams meetings", Toolset: "icebath-cron", Open: true},
 	}
 	for _, chat := range chats {
-		out = append(out, tools.Bundle{Surface: chat.surface, Title: chat.title, About: "Chats in " + chat.title, Toolset: chat.toolset,
-			Open: true})
+		out = append(out, tools.Bundle{Surface: chat.surface, Title: chat.title, Toolset: chat.toolset, Open: true})
 	}
 	return out
 }

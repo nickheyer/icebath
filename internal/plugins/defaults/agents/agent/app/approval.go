@@ -8,7 +8,6 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
-	"github.com/charmbracelet/x/ansi"
 
 	approvalsconfig "github.com/nickheyer/icebath/v2/internal/approvals/config"
 	toolsapp "github.com/nickheyer/icebath/v2/internal/tools/app"
@@ -143,7 +142,8 @@ func (s *sheetScroll) mouse(msg tea.Msg) bool {
 			if s.turns == nil {
 				s.turns = wheel.New()
 			}
-			if step := s.turns.Step(dir, msg.Mod != 0, time.Now()); step != 0 {
+			fine := msg.Mod&(tea.ModCtrl|tea.ModShift|tea.ModAlt) != 0
+			if step := s.turns.Step(dir, fine, time.Now()); step != 0 {
 				s.scroll.Scroll(step)
 			}
 		}
@@ -225,7 +225,7 @@ func (a *approval) Hints() []wm.Hint {
 	if a.row < len(choices) {
 		picked = choices[a.row].GetValue()
 	}
-	enter := wm.Hint{Action: "palette.pick", Label: "tell agent"}
+	enter := wm.Hint{Action: "palette.pick", Label: "reply"}
 	if picked != "" {
 		enter.Label = "answer"
 	}
@@ -240,14 +240,10 @@ func (a *approval) Hints() []wm.Hint {
 		if answer.value == picked || at < 0 {
 			continue
 		}
-		hint := wm.Hint{Action: answer.action}
-		if km.Pressed(answer.action) == "" {
-			hint.Key = rowKey(at + 1)
-		}
-		hints = append(hints, hint)
+		hints = append(hints, wm.Hint{Action: answer.action, Key: rowKey(at + 1)})
 	}
 	if picked != "" {
-		hints = append(hints, wm.Hint{Action: "palette.close", Label: "tell agent"})
+		hints = append(hints, wm.Hint{Action: "palette.close", Label: "reply"})
 	}
 	return keyed(km, a.rows(), hints)
 }
@@ -438,7 +434,7 @@ func (a *approval) command(w int) []string {
 	}
 	var out []string
 	for _, line := range strings.Split(a.request.GetCommand(), "\n") {
-		for _, part := range strings.Split(ansi.Hardwrap(line, room, true), "\n") {
+		for _, part := range strings.Split(render.Wrap(line, room), "\n") {
 			out = append(out, lead+part)
 		}
 	}

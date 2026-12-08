@@ -342,14 +342,16 @@ func (p *page) detail(r row) []string {
 	st := p.status
 	switch r.kind {
 	case rowVersion:
-		lines := []string{st.GetBuild().GetLine()}
+		var extra []string
 		if in := st.GetInstall(); in.GetSteward() == "" && in.GetCheckout() != "" {
-			lines = append(lines, "Updating changes the source checkout to the new revision and rebuilds icebath.")
+			extra = []string{"Updates the source checkout and rebuilds icebath."}
 		}
-		return lines
+		return render.Blocks([]string{st.GetBuild().GetLine()}, extra)
 	case rowChannel:
-		about := "Stable follows releases, and main follows main-branch builds. Other channels follow their published builds."
-		return []string{"Update channel: " + st.GetChannel() + chosen(st.GetFrom()) + ".", render.Dim(about, t)}
+		return render.Blocks(
+			[]string{"Update channel: " + st.GetChannel() + chosen(st.GetFrom()) + "."},
+			[]string{render.Dim("Stable follows releases; main follows main-branch builds.", t)},
+		)
 	case rowNewest:
 		o := st.GetOffer()
 		if o == nil {
@@ -360,7 +362,7 @@ func (p *page) detail(r row) []string {
 		if len(p.lines) > 0 {
 			return p.lines
 		}
-		return []string{"Update icebath to the newest " + st.GetChannel() + " build. You review the plan before anything changes."}
+		return []string{"Update to the latest " + st.GetChannel() + " build after reviewing the plan."}
 	case rowOwed:
 		var lines, steps []string
 		if interrupted := st.GetInterrupted(); interrupted != "" {

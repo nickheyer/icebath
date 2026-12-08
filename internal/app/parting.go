@@ -24,7 +24,7 @@ type Parter interface {
 // What the registrants that part say, in the order they were registered, a blank line between two of them
 func (r *Registry) Parting(ctx context.Context, own bool) []string {
 	var out []string
-	for _, registrant := range r.registrants {
+	for _, registrant := range r.registrants.All() {
 		parter, ok := registrant.(Parter)
 		if !ok {
 			continue

@@ -38,7 +38,7 @@ var doctorKeys = []keys.Action{
 		Default: []string{"d"}},
 	{ID: "doctor.live", Context: doctorContext, Label: "live", Doc: "Run the live checks too, which make real calls, or leave them out",
 		Default: []string{"l"}},
-	{ID: "doctor.fine", Context: doctorContext, Label: "fine", Doc: "Show the findings that are fine too, or only the others",
+	{ID: "doctor.fine", Context: doctorContext, Label: "show all", Doc: "Show or hide informational and passing findings",
 		Default: []string{"tab"}},
 }
 
@@ -96,6 +96,10 @@ type page struct {
 	rows  []row
 	gen   int
 	table table
+	// Selection remembered across a re-run so the cursor returns to the same finding instead of jumping to row 0.
+	keepRef   string
+	keepCheck string
+	keepAt    int
 }
 
 // A row of the page: a check still running, a repair made, or a finding
@@ -174,15 +178,15 @@ func (p *page) open(words string) tea.Cmd {
 			if p.summary.GetRepairable() > 0 {
 				hints = append(hints, wm.Hint{Action: "doctor.repairall", Label: "repair all"})
 			}
-			live, passed := "live", "show passed"
+			live, passed := "live", "show all"
 			if p.request.GetLive() {
-				live = "not live"
+				live = "skip live"
 			}
 			if p.fine {
-				passed = "hide passed"
+				passed = "issues only"
 			}
 			return append(hints, wm.Hint{Action: "doctor.live", Label: live}, wm.Hint{Action: "doctor.fine", Label: passed},
-				wm.Hint{Action: "hub.refresh", Label: "again"})
+				wm.Hint{Action: "hub.refresh", Label: "refresh"})
 		},
 		Actions: map[string]func(*cards.List, int) tea.Cmd{
 			"doctor.repair": func(_ *cards.List, i int) tea.Cmd {
@@ -280,6 +284,13 @@ func (p *page) start(request *doctorv1.RunRequest, busy string) tea.Cmd {
 	p.stop = stop
 	p.runs++
 	at := p.runs
+	p.keepRef, p.keepCheck, p.keepAt = "", "", -1
+	if request.GetFinding() == "" && p.list != nil {
+		if i := p.list.Index(); i >= 0 && i < len(p.rows) {
+			r := p.rows[i]
+			p.keepRef, p.keepCheck = r.finding.GetRef(), r.check.GetName()
+		}
+	}
 	p.request, p.plan, p.results, p.summary, p.err, p.running = request, nil, map[string]*doctorv1.Result{}, nil, nil, true
 	p.remake()
 	note := p.hub.Busy(busy)
@@ -349,6 +360,9 @@ func (p *page) said() tea.Cmd {
 
 // Makes the rows again from what the run said, the cursor kept where it was
 func (p *page) remake() {
+	if p.list != nil && p.keepAt >= 0 && p.list.Index() != p.keepAt {
+		p.keepRef, p.keepCheck, p.keepAt = "", "", -1
+	}
 	var rows []row
 	for _, check := range p.plan {
 		result, done := p.results[check.GetName()]
@@ -361,7 +375,7 @@ func (p *page) remake() {
 		}
 		shown := false
 		for _, finding := range result.GetFindings() {
-			if finding.GetStatus() == doctorv1.Status_STATUS_GOOD && !p.fine {
+			if !p.fine && (finding.GetStatus() == doctorv1.Status_STATUS_GOOD || finding.GetStatus() == doctorv1.Status_STATUS_NOTE) {
 				continue
 			}
 			rows = append(rows, row{check: check, finding: finding})
@@ -373,7 +387,37 @@ func (p *page) remake() {
 	}
 	p.rows = rows
 	p.gen++
-	p.list.Refresh()
+	if p.list != nil {
+		p.list.Refresh()
+		if p.keepRef != "" || p.keepCheck != "" {
+			if idx := p.findKeep(); idx >= 0 {
+				p.list.Select(idx)
+			}
+			p.keepAt = p.list.Index()
+		}
+	}
+	if !p.running {
+		p.keepRef, p.keepCheck, p.keepAt = "", "", -1
+	}
+}
+
+// findKeep returns the row matching the selection remembered before a re-run started, preferring the exact finding ref.
+func (p *page) findKeep() int {
+	if p.keepRef != "" {
+		for i, r := range p.rows {
+			if r.finding != nil && r.finding.GetRef() == p.keepRef {
+				return i
+			}
+		}
+	}
+	if p.keepCheck != "" {
+		for i, r := range p.rows {
+			if r.check.GetName() == p.keepCheck {
+				return i
+			}
+		}
+	}
+	return -1
 }
 
 // Cells of the rows, made again only once what they show changed
@@ -382,6 +426,10 @@ func (p *page) cells() [][]string {
 		return p.table.rows
 	}
 	t := p.kit.Env.Theme
+	counts := make(map[string]int, len(p.rows))
+	for _, r := range p.rows {
+		counts[r.check.GetName()]++
+	}
 	cells := make([][]string, len(p.rows))
 	for i, r := range p.rows {
 		title := r.check.GetTitle()
@@ -396,6 +444,12 @@ func (p *page) cells() [][]string {
 			cells[i] = []string{render.Dim(t.Glyphs.Hollow, t), title, render.Dim("Checking...", t)}
 		default:
 			text := r.finding.GetText()
+			if counts[r.check.GetName()] > 1 {
+				if tag := findingTag(r.finding); tag != "" {
+					title += " · " + tag
+					text = strings.TrimPrefix(text, tag+": ")
+				}
+			}
 			if r.finding.GetDismissed() {
 				text = render.Dim(text+" (dismissed)", t)
 			}
@@ -404,6 +458,56 @@ func (p *page) cells() [][]string {
 	}
 	p.table = table{gen: p.gen, fine: p.fine, rows: cells, ok: true}
 	return cells
+}
+
+const maxFindingTagRunes = 24
+
+// findingTag returns a short distinguishing label (at most maxFindingTagRunes) when one check reports multiple findings.
+func findingTag(f *doctorv1.Finding) string {
+	if f == nil {
+		return ""
+	}
+	if head, _, ok := strings.Cut(f.GetText(), ": "); ok && len([]rune(head)) > 0 && len([]rune(head)) <= maxFindingTagRunes {
+		return head
+	}
+	ref := f.GetRef()
+	if _, key, ok := strings.Cut(ref, "/"); ok && key != "" {
+		ref = key
+	}
+	if _, rest, ok := strings.Cut(ref, ":"); ok && rest != "" {
+		ref = rest
+	}
+	ref = strings.ReplaceAll(ref, "_", " ")
+	var tag string
+	if strings.Contains(ref, ",") {
+		var items []string
+		for _, part := range strings.Split(ref, ",") {
+			if s := strings.TrimSpace(part); s != "" {
+				items = append(items, s)
+			}
+		}
+		if len(items) > 1 {
+			suffix := fmt.Sprintf(" +%d", len(items)-1)
+			limit := maxFindingTagRunes - len([]rune(suffix))
+			tag = truncateRunes(items[0], max(limit, 1)) + suffix
+		} else if len(items) == 1 {
+			tag = items[0]
+		}
+	} else {
+		tag = strings.TrimSpace(ref)
+	}
+	return truncateRunes(tag, maxFindingTagRunes)
+}
+
+func truncateRunes(s string, maxRunes int) string {
+	r := []rune(s)
+	if len(r) <= maxRunes {
+		return s
+	}
+	if maxRunes <= 1 {
+		return "…"
+	}
+	return string(r[:maxRunes-1]) + "…"
 }
 
 // mark returns a finding's mark in its color, from the theme's glyphs.

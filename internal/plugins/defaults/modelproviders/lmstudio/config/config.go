@@ -11,25 +11,24 @@ const (
 	BaseURLEnv = "LM_BASE_URL"
 )
 
-// How icebath has LM Studio load the models it uses
+// Provider settings below providers.<name>.
 const (
-	Key = Name
 	// When a model a session uses is loaded: one of the Load words
-	Load = Key + ".load"
+	Load = "load"
 	// Tokens a model is loaded to take in at once, 0 for LM Studio's choice
-	Context = Key + ".context_length"
+	Context = "context_length"
 	// LM Studio's runtime options of a load: flash attention on or off, where the context is kept, the tokens of a prompt read in one step
 	// and the experts of a mixture of experts model. Empty or 0 for LM Studio's choice
-	FlashAttention = Key + ".flash_attention"
-	KVCache        = Key + ".kv_cache"
-	BatchSize      = Key + ".eval_batch_size"
-	Experts        = Key + ".num_experts"
+	FlashAttention = "flash_attention"
+	KVCache        = "kv_cache"
+	BatchSize      = "eval_batch_size"
+	Experts        = "num_experts"
 	// Other models LM Studio holds are unloaded when a model does not fit beside them
-	MakeRoom = Key + ".make_room"
+	MakeRoom = "make_room"
 	// How long a model icebath loaded stays loaded with nothing asking it, none for always
-	UnloadAfter = Key + ".unload_after"
+	UnloadAfter = "unload_after"
 	// Longest a load is waited for
-	LoadWait = Key + ".load_wait"
+	LoadWait = "load_wait"
 )
 
 // When a model is loaded

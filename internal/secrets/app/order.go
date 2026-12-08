@@ -43,7 +43,7 @@ func (p *page) orderPage() tea.Cmd {
 		Context: cards.HubContext,
 		Primary: "hub.use",
 		Intro: func() []string {
-			return []string{"For each variable, icebath uses the first value it finds. Stores with named variables are checked first."}
+			return []string{"First matching store supplies each variable."}
 		},
 		Columns: []render.Column{{}, {}, {Flex: 1}},
 		Rows: func() [][]string {

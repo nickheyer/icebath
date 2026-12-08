@@ -88,7 +88,6 @@ func (s *settings) files() (*cards.List, tea.Cmd) {
 		Key:     "settings:files",
 		Context: cards.HubContext,
 		Primary: "hub.use",
-		Intro:   func() []string { return []string{"Edit settings and API keys"} },
 		Columns: []render.Column{{}, {Flex: 1}},
 		Rows: func() [][]string {
 			rows := make([][]string, len(acts))
@@ -101,7 +100,7 @@ func (s *settings) files() (*cards.List, tea.Cmd) {
 			if view.Shows(1) {
 				return []string{note()}
 			}
-			return []string{acts[i].about, note()}
+			return render.Blocks([]string{acts[i].about}, []string{note()})
 		},
 		Facts: func(int) []render.Fact { return facts() },
 		Empty: func() string { return tui.Waiting(loaded, failed, "No settings files yet.") },

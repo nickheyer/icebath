@@ -32,7 +32,11 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 		if instance.Spec.Name != bedrockconfig.Name {
 			continue
 		}
-		account := credentials.Of(instance, "")
+		acctName := ""
+		if len(instance.Accounts) > 0 {
+			acctName = instance.Accounts[0]
+		}
+		account := credentials.Of(instance, acctName)
 		row := status.Row{Label: instance.Label() + " hosts"}
 		choice, err := r.source.Choice(account)
 		if err != nil {

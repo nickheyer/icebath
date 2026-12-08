@@ -45,7 +45,7 @@ func (oauth) Credential(account credentials.Account) (credentials.Credential, bo
 		return credentials.Credential{}, false
 	}
 	return credentials.Credential{APIKey: token, Auth: provider.AuthOAuth, Origin: credentials.Saved, BaseURL: Inference(account.Provider, account.Fields),
-		Expires: credentials.JWTExpiry(token), Identity: credentials.Identity(token)}, true
+		Expires: credentials.JWTExpiry(token), Identity: cmp.Or(credentials.Identity(token), credentials.Identity(account.Fields.GetString(xaiconfig.IDToken)))}, true
 }
 
 // Address of xAI's inference API for an xAI sign-in bearer of the provider: ICEBATH_XAI_BASE_URL, otherwise the provider's base URL, kept only when
@@ -212,7 +212,7 @@ func Refresh(ctx context.Context, env httpx.Env, refresh, tokenEndpoint string, 
 		}
 		if reply.Status == 403 {
 			return Tokens{}, failed("xAI refused to renew the sign-in, with HTTP status 403."+suffix+" Your plan may not include use outside the Grok "+
-				"app, and signing in again won't change that. Use an xAI API key with the xai provider instead, or upgrade at https://x.ai/grok.",
+				"app, and signing in again won't change that. Add an xAI API key account under xAI in /providers instead, or upgrade at https://x.ai/grok.",
 				"xai_oauth_tier_denied", false)
 		}
 		return Tokens{}, failed("xAI refused to renew the sign-in."+suffix, "xai_refresh_failed", reply.Status == 400 || reply.Status == 401)
@@ -234,12 +234,12 @@ func issued(payload map[string]any, refresh, tokenEndpoint string) Tokens {
 		ID: credentials.Text(payload["id_token"]), Endpoint: tokenEndpoint, Refreshed: time.Now().UTC().Format("2006-01-02T15:04:05.000000Z")}
 }
 
-// SignIn signs in to an xAI account with SuperGrok or Premium+ by device code.
-var SignIn = credentials.SignIn{Spec: xaiconfig.Name, Title: "Grok account with SuperGrok or Premium+", Type: credentials.OAuth, Run: signIn}
+// SignIn signs in to an xAI account with SuperGrok by device code.
+var SignIn = credentials.SignIn{Spec: xaiconfig.Name, Title: "Grok account with SuperGrok", Type: credentials.OAuth, Run: signIn}
 
 func signIn(p *credentials.Prompter) (credentials.Signed, error) {
 	p.Say("")
-	p.Say("Signing in to your Grok account with SuperGrok or X Premium+.")
+	p.Say("Signing in to your Grok account with SuperGrok.")
 	p.Say("This sign-in is icebath's own.")
 	wait := p.Wait(20 * time.Second)
 	_, tokenEndpoint, err := discover(p.Ctx, p.Env, wait)
@@ -306,5 +306,5 @@ func signIn(p *credentials.Prompter) (credentials.Signed, error) {
 		return credentials.Signed{}, err
 	}
 	tokens := issued(payload, "", tokenEndpoint)
-	return credentials.Signed{Fields: tokens.fields(), Identity: credentials.Identity(tokens.Access)}, nil
+	return credentials.Signed{Fields: tokens.fields(), Identity: cmp.Or(credentials.Identity(tokens.Access), credentials.Identity(tokens.ID))}, nil
 }

@@ -72,7 +72,7 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 		row.Value = strs.Count(len(row.Rows), "side job") + " set"
 	}
 	if cfg.GetBool(auxiliaryconfig.FreeOnly) {
-		row.Notes = append(row.Notes, "Side jobs on OpenRouter use only models that OpenRouter prices at zero.")
+		row.Notes = append(row.Notes, "Side jobs use only models listed as free.")
 	}
 	return []status.Section{{Name: status.Models, Rows: []status.Row{row, r.spent(cfg, tasks)}}}
 }

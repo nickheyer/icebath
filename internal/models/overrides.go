@@ -70,10 +70,10 @@ func (m *Models) overrideInt(cfg *config.Config, override map[string]any, key st
 	}
 	s := m.of(cfg)
 	shown := fmt.Sprintf("%#v", writtenOverride(cfg, key, raw))
-	s.dev.mu.Lock()
-	first := !s.dev.warned[key+"\x00"+shown]
-	s.dev.warned[key+"\x00"+shown] = true
-	s.dev.mu.Unlock()
+	s.mu.Lock()
+	first := !s.warned[key+"\x00"+shown]
+	s.warned[key+"\x00"+shown] = true
+	s.mu.Unlock()
 	if first {
 		log.Warn().Msgf("model_overrides: ignoring invalid %s value %s (expected a positive integer)", key, shown)
 	}

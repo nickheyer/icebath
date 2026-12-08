@@ -42,6 +42,9 @@ const AccountOf = "account:"
 // Start of the argument of the providers screen that starts adding a provider of the kind named after it, such as add:openrouter
 const AddOf = "add:"
 
+// Start of the argument of the providers screen that opens a plugin subpage for a provider spec, such as page:llamacpp:Models & engine
+const PageOf = "page:"
+
 // Start of the argument of the model list that opens the limits of one model, the provider then the model after it, such as
 // limit:openrouter:vendor/model-b
 const LimitOf = "limit:"
@@ -100,6 +103,7 @@ func (n *names) of(profile, id string) (string, bool) {
 func (s screens) Screens(conn *connect.Client) []tui.Screen {
 	service := providerv1connect.NewProviderServiceClient(conn)
 	settings := configv1connect.NewConfigServiceClient(conn)
+	connectors := s.connectors.Connectors(conn)
 	read := func(kit *tui.Kit, profile string) tea.Cmd {
 		return tui.Async(func() func() tea.Cmd {
 			response, err := service.List(kit.Env.Ctx, &providerv1.ListRequest{Profile: profile})
@@ -122,11 +126,13 @@ func (s screens) Screens(conn *connect.Client) []tui.Screen {
 		Where:   map[string]string{signinContext: "provider sign-in", pickerContext: "model list", loginsContext: "provider accounts"},
 		Area:    providerconfig.Key,
 		Pickers: pickers(service, s.names, read),
-		Pages:   func(kit *tui.Kit, name string) []tui.Page { return providerPages(kit, service, s.names, name) },
-		Start:   func(kit *tui.Kit) tea.Cmd { return read(kit, "") },
+		Pages: func(kit *tui.Kit, name string) []tui.Page {
+			return providerPages(kit, service, s.names, connectors, name)
+		},
+		Start: func(kit *tui.Kit) tea.Cmd { return read(kit, "") },
 		Open: func(kit *tui.Kit, argument string) tea.Cmd {
 			name, search := profile.Split(argument)
-			p := &providers{kit: kit, service: service, settings: settings, connectors: s.connectors.Connectors(conn), profile: name, names: s.names,
+			p := &providers{kit: kit, service: service, settings: settings, connectors: connectors, profile: name, names: s.names,
 				getenv: s.getenv}
 			// The page of one provider opens straight away, as the question of an account that ran out asks. So does the page of one of its
 			// accounts, or adding a provider of one kind
@@ -139,7 +145,11 @@ func (s screens) Screens(conn *connect.Client) []tui.Screen {
 				p.focus, p.account, search = strings.TrimSpace(id), strings.TrimSpace(account), ""
 			}
 			if kind, ok := strings.CutPrefix(search, AddOf); ok {
-				p.adding, search = strings.TrimSpace(kind), ""
+				p.adding, p.returnAfterAdd, search = strings.TrimSpace(kind), true, ""
+			}
+			if specPage, ok := strings.CutPrefix(search, PageOf); ok {
+				p.focusSpec, p.focusPage, _ = strings.Cut(strings.TrimSpace(specPage), ":")
+				search = ""
 			}
 			return p.open(search)
 		},
@@ -172,9 +182,11 @@ type providers struct {
 	// Profile the providers are of, the one in use when empty
 	profile string
 	// Provider whose page opens once the providers are read, empty for none, and the account of it whose page opens over it
-	focus, account string
+	focus, account       string
+	focusSpec, focusPage string
 	// Kind of provider whose adding starts once the providers are read, empty for none
-	adding string
+	adding         string
+	returnAfterAdd bool
 	// Provider whose page opened before the providers were first read, as the page asked for opens at once
 	early string
 	hub   *cards.Hub
@@ -344,7 +356,7 @@ func (p *providers) remove(l *cards.List, entry *providerv1.Provider) tea.Cmd {
 		return tui.Call(p.hub, func() (*providerv1.RemoveResponse, error) {
 			return p.service.Remove(p.kit.Env.Ctx, &providerv1.RemoveRequest{Profile: p.profile, Provider: entry.GetName()})
 		}, func(removed *providerv1.RemoveResponse) tea.Cmd {
-			return tea.Batch(p.hub.PopTo(p.list), p.hub.Done(removed.GetSaid()), p.load(""), p.options.Load(nil))
+			return tea.Batch(p.hub.PopTo(p.list), p.hub.Done(removed.GetSaid()), p.kit.Set(providerconfig.Key, "removed:"+entry.GetName()), p.load(""), p.options.Load(nil))
 		})
 	})
 	return nil
@@ -416,6 +428,8 @@ func (p *providers) reload(selected string, then func() tea.Cmd) tea.Cmd {
 					opened = p.closeView("providers:" + p.early)
 				}
 				opened = tea.Batch(opened, p.hub.Fail("There is no provider "+p.focus+" in this profile."))
+			case p.focusPage != "":
+				opened = p.openPluginPage(p.focusSpec, p.focusPage)
 			case p.adding != "":
 				opened = p.addOf(p.adding)
 			case first && len(p.rows) == 0 && !p.list.Filtered():
@@ -423,7 +437,7 @@ func (p *providers) reload(selected string, then func() tea.Cmd) tea.Cmd {
 			case first && !placed && len(p.rows) > 0 && !p.list.Filtered():
 				p.list.Select(0)
 			}
-			p.focus, p.account, p.adding, p.early = "", "", "", ""
+			p.focus, p.account, p.focusSpec, p.focusPage, p.adding, p.early = "", "", "", "", "", ""
 			// What the pages that are open say of the sign-in follows what was just read, such as an account picked, removed or renewed
 			if err == nil {
 				opened = tea.Batch(opened, p.rereadSigned())
@@ -439,6 +453,32 @@ func (p *providers) reload(selected string, then func() tea.Cmd) tea.Cmd {
 // Provider of the profile with the name as last read, nil when it is gone
 func (p *providers) find(name string) *providerv1.Provider {
 	return p.byName[name]
+}
+
+// openPluginPage opens a plugin-registered page matching spec and title over the hub (and the provider page when one exists).
+func (p *providers) openPluginPage(spec, title string) tea.Cmd {
+	for _, c := range p.connectors {
+		if c.Spec != spec {
+			continue
+		}
+		for _, pg := range c.Pages {
+			if pg.Title != title {
+				continue
+			}
+			var entry *providerv1.Provider
+			for _, candidate := range p.rows {
+				if candidate.GetSpec() == spec {
+					entry = candidate
+					break
+				}
+			}
+			if entry != nil {
+				return tea.Batch(p.show(entry.GetName()), pg.Open(p.kit, p.hub, p.profile, entry))
+			}
+			return pg.Open(p.kit, p.hub, p.profile, nil)
+		}
+	}
+	return nil
 }
 
 // Whether the agent can use the provider now, by the one test the server makes for this page, the model picker and the agent alike
@@ -476,20 +516,19 @@ func (p *providers) stateWords(entry *providerv1.Provider) string {
 	return render.Warm(entry.GetState(), p.kit.Env.Theme)
 }
 
-// describe returns the detail lines for a provider: its description, its state as a sentence, and whether the model list hides it. Its
-// facts follow.
+// describe returns the detail lines for a provider, separated into distinct blocks.
 func (p *providers) describe(entry *providerv1.Provider) []string {
-	var lines []string
+	var blocks [][]string
 	if about := entry.GetDescription(); about != "" {
-		lines = append(lines, about)
+		blocks = append(blocks, []string{about})
 	}
-	if standing := entry.GetStanding(); standing != "" {
-		lines = append(lines, standing)
+	if standing := entry.GetStanding(); standing != "" && standing != entry.GetDescription() && strings.TrimSuffix(standing, ".") != entry.GetState() {
+		blocks = append(blocks, []string{standing})
 	}
 	if entry.GetHidden() {
-		lines = append(lines, render.Dim("Not listed in the model list.", p.kit.Env.Theme))
+		blocks = append(blocks, []string{render.Dim("Hidden from model list.", p.kit.Env.Theme)})
 	}
-	return lines
+	return render.Blocks(blocks...)
 }
 
 // providerFacts returns a provider's labeled values: its default model, its own address, and its account's remaining use.

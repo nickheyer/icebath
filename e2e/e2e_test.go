@@ -21,6 +21,7 @@ import (
 	"unicode"
 
 	"github.com/nickheyer/icebath/v2/pkg/ui/keys"
+	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
 )
 
 func TestMain(m *testing.M) {
@@ -452,9 +453,12 @@ func alike(a, b *View) bool {
 	}
 	lines := func(v *View) map[string]bool {
 		set := map[string]bool{}
+		g := v.screen.c.glyphs
 		for _, line := range strings.Split(v.Text(), "\n") {
-			if line = strings.TrimSpace(line); line != "" {
-				set[line] = true
+			for _, part := range strings.Split(line, "│") {
+				if part = stripRail(strings.TrimSpace(part), g); part != "" {
+					set[part] = true
+				}
 			}
 		}
 		return set
@@ -467,6 +471,22 @@ func alike(a, b *View) bool {
 		}
 	}
 	return 5*shared >= 3*max(len(was), len(now))
+}
+
+// stripRail removes a scrollbar cell from the right edge of a pane line, so a moving thumb does not make unchanged lines differ.
+func stripRail(part string, g theme.Glyphs) string {
+	for _, glyph := range []string{g.Track, g.Heavy, g.Tick, g.HeavyTick, g.Hit, g.Up, g.Down, g.Chords["pgup"], g.Chords["pgdown"]} {
+		if glyph == "" {
+			continue
+		}
+		if part == glyph {
+			return ""
+		}
+		if before, ok := strings.CutSuffix(part, " "+glyph); ok {
+			return strings.TrimRight(before, " ")
+		}
+	}
+	return part
 }
 
 // task is one piece of the walk: running a command from the command list, or using the buttons a view offers on one of its rows. A view
@@ -784,7 +804,14 @@ func (w *worker) work(t task) {
 		after := w.c.After(before.screen)
 		if after.ID() == t.id && differs(before, after) && !alike(before, after) {
 			// A slow change draws a page in two steps, so a page that looks new is read again once it has had time to finish.
-			time.Sleep(400 * time.Millisecond)
+			if after.Working() {
+				wait(15*time.Second, func() bool {
+					now := w.c.Screen().Front()
+					return w.ended() || now == nil || now.ID() != t.id || !now.Working() || alike(before, now)
+				})
+			} else {
+				time.Sleep(400 * time.Millisecond)
+			}
 			after = w.c.Front()
 		}
 		same := after != nil && after.ID() == t.id && after.Box == before.Box

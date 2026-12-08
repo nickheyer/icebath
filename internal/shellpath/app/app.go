@@ -129,7 +129,7 @@ func (p *page) open(setup bool) tea.Cmd {
 				return nil
 			},
 			"hub.refresh": func(*cards.List, int) tea.Cmd {
-				p.hub.Busy("Looking at your shells...")
+				p.hub.Busy("Inspecting shells...")
 				return tea.Batch(p.load(false), p.options.Load(nil))
 			},
 		},
@@ -155,9 +155,16 @@ func (p *page) status() string {
 	if p.report == nil {
 		return ""
 	}
-	said := "This shell: " + p.report.GetRunning()
+	running := p.report.GetRunning()
+	if running == "" {
+		if p.report.GetHere() {
+			return ""
+		}
+		return "Remote server"
+	}
+	said := "Shell: " + running
 	if !p.report.GetHere() {
-		said += " · On the connected server"
+		said += " · Remote server"
 	}
 	return said
 }
@@ -174,7 +181,7 @@ func (p *page) cells() [][]string {
 		case shellpath.Good:
 			state = render.Good("Set up", t)
 		case shellpath.Warn:
-			state = render.Warm("Needs a look", t)
+			state = render.Warm("Needs update", t)
 		case shellpath.Bad:
 			state = render.Bad("Missing", t)
 		}
@@ -252,12 +259,12 @@ func (p *page) confirm() tea.Cmd {
 	if p.busy || len(files) == 0 {
 		return nil
 	}
-	intro := []string{"Set up writes these files:"}
+	intro := []string{"Files to update:"}
 	for _, file := range files {
 		intro = append(intro, filepath.Clean(file))
 	}
 	choices := []tui.Choice{{ID: "write", Title: "Apply"}}
-	return p.kit.PickFrom(p.hub, "Set up the shells", intro, "choose", choices, "", func(tui.Choice) tea.Cmd {
+	return p.kit.PickFrom(p.hub, "Configure shell integration", intro, "choose", choices, "", func(tui.Choice) tea.Cmd {
 		return p.setup(files)
 	})
 }
@@ -270,7 +277,7 @@ func (p *page) setup(files []string) tea.Cmd {
 	}
 	p.busy = true
 	return p.kit.Job(p.hub, "Shell commands", func(out tui.Output) tui.Outcome {
-		out.Status("Setting up your shells")
+		out.Status("Configuring shells...")
 		response, err := p.service.SetUp(p.kit.Env.Ctx, &shellpathv1.SetUpRequest{Files: files})
 		if err != nil {
 			return tui.Outcome{Err: err}
@@ -286,7 +293,7 @@ func (p *page) setup(files []string) tea.Cmd {
 			}
 			out.Line(line.GetText(), tone)
 		}
-		outcome := tui.Outcome{Problems: problems, Info: !problems, Note: "Your shells are set up."}
+		outcome := tui.Outcome{Problems: problems, Info: !problems, Note: "Shell integration configured."}
 		if problems {
 			outcome.Note = "Some shells could not be set up. The errors are listed above."
 		}

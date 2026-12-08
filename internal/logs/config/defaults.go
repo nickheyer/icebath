@@ -12,7 +12,7 @@ func Register(cfg *config.Config) {
 		Order:  62,
 		Settings: []config.Setting{
 			{Key: Level, Title: "Log level", About: "Minimum severity to write to log files.", Default: Info,
-				Help: "Warnings and errors also go to errors.log. Debug and Trace enable terminal output when the app is closed, unless Terminal output overrides it.", Env: []string{"ICEBATH_LOG_LEVEL"},
+				Help: "Warnings and errors also write to errors.log.", Env: []string{"ICEBATH_LOG_LEVEL"},
 				Options: config.Options(
 					config.Option{Value: Trace, Title: "Trace",
 						About: "All messages, including detailed library traces"},
@@ -23,7 +23,7 @@ func Register(cfg *config.Config) {
 					config.Option{Value: Critical, Title: "Critical", About: "Only failures that stop icebath or a component"},
 				)},
 			{Key: Terminal, Title: "Terminal output", About: "Minimum log severity to show in the terminal when the app is closed.",
-				Help: "Automatic shows terminal logs at Debug or Trace, and server warnings and errors at other levels. While the app is open, logs go only to files.", Default: Auto, Advanced: true,
+				Help: "Automatic shows full output at Debug/Trace, warnings and errors otherwise.", Default: Auto, Advanced: true,
 				Options: config.Options(
 					config.Option{Value: Auto, Title: "Automatic", About: "Full output at Debug or Trace, server warnings and errors otherwise"},
 					config.Option{Value: Trace, Title: "Trace", About: "All messages, including detailed library traces"},

@@ -42,7 +42,11 @@ func (c checks) hosts(ctx context.Context, cfg *config.Config) ([]doctor.Finding
 			continue
 		}
 		asked++
-		account := credentials.Of(instance, "")
+		acctName := ""
+		if len(instance.Accounts) > 0 {
+			acctName = instance.Accounts[0]
+		}
+		account := credentials.Of(instance, acctName)
 		choice, err := c.source.Choice(account)
 		if err != nil {
 			out = append(out, doctor.Finding{Status: doctor.Fail, Text: instance.Label() + " can't tell which hosts of AWS to call",

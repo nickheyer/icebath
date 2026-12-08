@@ -28,8 +28,11 @@ const (
 	lastShare = 0.88
 	// Memory assumed where the system says nothing of it
 	assumed = 8 << 30
-	// Shortest time growth is measured over, the memory a process takes as it starts counting as growth before that
-	growthBase = time.Minute
+	// Warmup before memory samples are recorded, minimum post-warmup span for growth reporting, and sampling ring limits
+	growthWarmup = 5 * time.Minute
+	growthBase   = 10 * time.Minute
+	sampleEvery  = time.Minute
+	maxSamples   = 60
 )
 
 // Live heap sizes the watch acts at, in bytes, with the bounds they come from
@@ -159,11 +162,14 @@ func (d *Diagnostics) watch(ctx context.Context) {
 			quiet.Reset(lookEvery)
 			inUse = true
 		}
+		now := time.Now()
+		s := measured()
+		d.recordSample(now, s)
 		if !d.config.GetBool(diagnosticsconfig.Watch) {
 			w = watching{last: -1, acted: map[Trigger]bool{}}
 			continue
 		}
-		d.look(&w, time.Now(), inUse)
+		d.look(&w, s, now, inUse)
 	}
 }
 
@@ -195,8 +201,8 @@ func collections(ctx context.Context) <-chan struct{} {
 // caches go, memory goes back to the system and a dump is written, at most once in each Pause between dumps. At the last level all caches
 // go, a dump is written and the process ends as a stop signal ends it. Each level acts once until the heap went under the high level.
 // Growth is counted per lookEvery, measured over lookEvery at least, as collections come at any pace
-func (d *Diagnostics) look(w *watching, now time.Time, inUse bool) {
-	s, l := measured(), d.Levels()
+func (d *Diagnostics) look(w *watching, s snapshot, now time.Time, inUse bool) {
+	l := d.Levels()
 	if inUse {
 		s.heap = s.used
 	}

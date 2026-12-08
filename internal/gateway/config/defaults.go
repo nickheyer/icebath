@@ -3,10 +3,23 @@ package config
 import (
 	"maps"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 )
+
+var (
+	optInMu   sync.RWMutex
+	optInApps = map[string]bool{}
+)
+
+// OptIn reports whether the named chat app uses opt-in startup (zero-config login/sidecar apps stay off until explicitly enabled).
+func OptIn(name string) bool {
+	optInMu.RLock()
+	defer optInMu.RUnlock()
+	return optInApps[name]
+}
 
 func Register(cfg *config.Config) {
 	cfg.Register(config.Sections{{
@@ -263,13 +276,20 @@ func displayed(has Has, leaf string, every any) any {
 // Settings every chat app's section starts with: whether the profile connects it and the chat results go to, then what the app can do of
 // what the apps share. The first variable of each is the app's own, such as TELEGRAM_HOME_CHANNEL
 func Common(name, title string, has Has) []config.Setting {
+	if has.Off {
+		optInMu.Lock()
+		optInApps[name] = true
+		optInMu.Unlock()
+	}
 	env := Env(name)
 	help := "Disable to disconnect from " + title + " while keeping these settings."
 	if has.Off {
 		help = "No further setup is needed. Enable to start."
+	} else {
+		help = "Enable to connect " + title + " while icebath runs (also auto-connects when credentials are set unless disabled)."
 	}
 	settings := []config.Setting{
-		{Key: Enabled(name), Title: "Connect", About: "Connect " + title + " while icebath runs.", Help: help, Default: !has.Off,
+		{Key: Enabled(name), Title: "Connect", About: "Connect " + title + " while icebath runs.", Help: help, Default: false,
 			Env: []string{env + "_ENABLED"}},
 		{Key: Home(name), Title: "Home chat", About: "Default chat for deliveries to " + title + ".",
 			Help:    "Scheduled jobs and webhooks use this chat when no destination is specified. Use /sethome in a chat to select it.",

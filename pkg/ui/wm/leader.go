@@ -183,6 +183,7 @@ func (m *Model) leaderItems() []leaderItem {
 		group, parent, label string
 		chords               []string
 	}
+	seen := map[string]bool{}
 	flush := func() {
 		if len(dir.chords) > 0 {
 			items = append(items, leaderItem{group: dir.group, chord: strings.Join(dir.chords, " "), label: dir.label})
@@ -198,6 +199,10 @@ func (m *Model) leaderItems() []leaderItem {
 		cut := strings.LastIndexByte(a.ID, '.')
 		parent, way := a.ID[:cut], a.ID[cut+1:]
 		if !slices.Contains([]string{"left", "down", "up", "right"}, way) {
+			if seen[chord] {
+				continue
+			}
+			seen[chord] = true
 			flush()
 			items = append(items, leaderItem{group: a.Group, chord: chord, label: a.LabelText()})
 			continue

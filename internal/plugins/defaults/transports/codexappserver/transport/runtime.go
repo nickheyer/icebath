@@ -223,7 +223,7 @@ func (c *Codex) find(ctx context.Context, cfg *config.Config, install bool) (str
 		if found := packages.Which(named, path); found != "" {
 			return found, nil
 		}
-		return "", fmt.Errorf("There is no program %s on this computer, which Program of the Codex app names. Name another in /codexapp, or "+
+		return "", fmt.Errorf("There is no program %s on this computer, which Program of the Codex app names. Name another in Codex app settings in /providers, or "+
 			"leave it empty for the one icebath installs.", named)
 	}
 	if found := c.packages.Host().Program(ctx, cfg, codexappconfig.Name, codexappconfig.Name, install); found != "" {
@@ -231,13 +231,13 @@ func (c *Codex) find(ctx context.Context, cfg *config.Config, install bool) (str
 	}
 	switch {
 	case install:
-		return "", errors.New("Codex is not on this computer and could not be installed. Install it in /codexapp, then send your message " +
+		return "", errors.New("Codex is not on this computer and could not be installed. Install it in Codex app settings in /providers, then send your message " +
 			"again.")
 	case cfg.GetBool(codexappconfig.Install):
 		return "", errors.New("Codex is not on this computer yet. It is installed when a session first needs it, or install it now in " +
-			"/codexapp.")
+			"Codex app settings in /providers.")
 	}
-	return "", errors.New("Codex is not on this computer. Install it in /codexapp, or turn on Install there.")
+	return "", errors.New("Codex is not on this computer. Install it in Codex app settings in /providers, or turn on Install there.")
 }
 
 // Release of the program, read once while the program file stays the same, and on each look while it changed a moment ago, as an update
@@ -342,7 +342,7 @@ func (c *Codex) reaching(cfg *config.Config, route provider.Route) (reach, error
 	}
 	if format, refused := Unreachable(native); refused {
 		return reach{}, fmt.Errorf("Codex reaches models over the OpenAI responses API alone, and %s takes %s, so the Codex app can't run it. "+
-			"Pick another request format for it in /providers, or set Sign-in in /codexapp to Codex's own.", route.Provider, format)
+			"Pick another request format for it in /providers, or set Sign-in in Codex app settings in /providers to Codex's own.", route.Provider, format)
 	}
 	if account := chatGPTAccount(route.APIKey); account != "" {
 		r := reach{token: route.APIKey, account: account}
@@ -483,7 +483,7 @@ func (t *thread) signIn(ctx context.Context, prog *appserver.Program, route prov
 		}
 		if account.Account == nil && account.RequiresOpenAIAuth {
 			return own(route, provider.ErrAuth, "Codex is not signed in. Sign in with /codex signin, or use the "+route.Provider+
-				" account by setting Sign-in to The provider's account in /codexapp.")
+				" account by setting Sign-in to The provider's account in Codex app settings in /providers.")
 		}
 		t.mu.Lock()
 		t.signed = "own"

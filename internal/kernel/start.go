@@ -144,7 +144,6 @@ func (p *Program) Start(opts RunOptions) (err error) {
 		}
 		p.up.Attend(here)
 		p.others.Presence(here)
-		p.sh.Start()
 		p.mg.Start()
 	}
 

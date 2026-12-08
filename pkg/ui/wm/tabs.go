@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"slices"
 	"strings"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
@@ -38,6 +39,12 @@ type Tabs struct {
 	hot int
 	// labels has each tab's title form on the strip as last drawn: the longest form that fits the strip whole beside both arrows
 	labels []string
+	// wheel debounces strip wheel turns so trackpad inertia does not fly through every tab at once.
+	wheel struct {
+		dir   int
+		last  time.Time
+		moved time.Time
+	}
 	// look counts the themes put on, and drawn has the strip as last drawn with its inputs, so a frame that only changes the active card
 	// does not style the strip again
 	look  uint64
@@ -70,7 +77,14 @@ func (g *Tabs) SetTheme(t theme.Theme) {
 	g.look++
 }
 
-func (g *Tabs) Title() string { return g.title }
+func (g *Tabs) Title() string {
+	if len(g.cards) > 0 && g.active >= 0 && g.active < len(g.cards) {
+		if title := g.cards[g.active].Title(); title != "" {
+			return title
+		}
+	}
+	return g.title
+}
 func (g *Tabs) Glyph() string { return g.glyph }
 func (g *Tabs) Key() string   { return g.title }
 
@@ -282,14 +296,28 @@ func (g *Tabs) Update(msg tea.Msg) (Card, tea.Cmd) {
 		}
 		return g, g.forward(shiftMouse(msg))
 	case tea.MouseWheelMsg:
-		// The wheel over a strip with tabs out of view scrolls the strip a tab, and anywhere else it scrolls the shown card
+		// The wheel over a strip with tabs out of view scrolls the strip a tab, debounced against trackpad inertia, and anywhere else it
+		// scrolls the shown card
 		if msg.Y < tabHead && g.hidden() {
+			dir := 0
 			switch msg.Button {
 			case tea.MouseWheelUp, tea.MouseWheelLeft:
-				g.start = g.first - 1
+				dir = -1
 			case tea.MouseWheelDown, tea.MouseWheelRight:
-				g.start = g.first + 1
+				dir = 1
+			default:
+				return g, nil
 			}
+			now := time.Now()
+			if dir != g.wheel.dir && now.Sub(g.wheel.last) > 40*time.Millisecond {
+				g.wheel.moved = time.Time{}
+			}
+			g.wheel.dir, g.wheel.last = dir, now
+			if !g.wheel.moved.IsZero() && now.Sub(g.wheel.moved) < 120*time.Millisecond {
+				return g, nil
+			}
+			g.wheel.moved = now
+			g.start = min(max(g.first+dir, 0), max(len(g.cards)-1, 0))
 			return g, nil
 		}
 		mo := tea.Mouse(msg)
@@ -381,7 +409,12 @@ func (g *Tabs) Wheels(x, y int) bool {
 }
 
 // hidden reports whether the strip as last drawn left tabs out of view at either end.
-func (g *Tabs) hidden() bool { return g.first > 0 || g.first+len(g.spans)-1 < len(g.cards) }
+func (g *Tabs) hidden() bool {
+	if len(g.spans) == 0 {
+		return false
+	}
+	return g.first > 0 || g.first+len(g.spans)-1 < len(g.cards)
+}
 
 // arrowAt returns the arrow under column x on the strip as last drawn, or zero.
 func (g *Tabs) arrowAt(x int) int {

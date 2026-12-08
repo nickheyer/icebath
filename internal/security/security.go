@@ -18,6 +18,7 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	securityconfig "github.com/nickheyer/icebath/v2/internal/security/config"
+	"github.com/nickheyer/icebath/v2/pkg/registry"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
@@ -142,13 +143,13 @@ func (c Checks) Checks(*config.Config) []Check {
 }
 
 type Registry struct {
-	registrants []Registrant
+	registrants registry.List[Registrant]
 	// Host the registry is nested in, nil for the host's own
 	host *Security
 }
 
 func (r *Registry) Register(registrant Registrant) {
-	r.registrants = append(r.registrants, registrant)
+	r.registrants.Register(registrant)
 }
 
 // Host the registry is nested in, through which plugins read the audit
@@ -160,7 +161,7 @@ func (r *Registry) Host() *Security {
 // never given to a later one
 func (r *Registry) Checks(cfg *config.Config) []Check {
 	var out []Check
-	for _, registrant := range r.registrants {
+	for _, registrant := range r.registrants.All() {
 		for _, check := range registrant.Checks(cfg) {
 			if !slices.ContainsFunc(out, func(c Check) bool { return c.Name == check.Name }) {
 				out = append(out, check)
@@ -187,7 +188,7 @@ func (r *Registry) Components(ctx context.Context, cfg *config.Config) ([]Compon
 // Every registrant, those of nested registries in their place
 func (r *Registry) all() []Registrant {
 	var out []Registrant
-	for _, registrant := range r.registrants {
+	for _, registrant := range r.registrants.All() {
 		if nested, ok := registrant.(*Registry); ok {
 			out = append(out, nested.all()...)
 			continue

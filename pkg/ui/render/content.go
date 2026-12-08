@@ -1,6 +1,7 @@
 package render
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/charmbracelet/x/ansi"
@@ -166,13 +167,17 @@ func Nested(depth int, text string) string {
 // Item returns a list item's lines that fit in width cells: the mark, such as a number or a bullet, a blank, then the first line, with
 // every other line and every wrapped part set under the text after the mark. Without a mark the lines are only wrapped.
 func Item(mark string, lines []string, width int) []string {
+	src := lines
+	if len(lines) > 1 && slices.ContainsFunc(lines, func(s string) bool { return strings.Contains(s, "\x1b[") }) {
+		src = Carry(slices.Clone(lines))
+	}
 	lead := 0
 	if mark != "" {
 		lead = ansi.StringWidth(mark) + 1
 	}
 	pad := strings.Repeat(" ", lead)
 	var out []string
-	for i, line := range lines {
+	for i, line := range src {
 		for j, part := range wrapLines(line, max(width-lead, 1)) {
 			if i == 0 && j == 0 && mark != "" {
 				out = append(out, mark+" "+part)

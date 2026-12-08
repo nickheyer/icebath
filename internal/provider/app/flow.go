@@ -42,12 +42,30 @@ func detected(spec *providerv1.Spec) bool {
 	return false
 }
 
+// popularOrder lists widely used providers in priority order under the "Popular" group.
+var popularOrder = []string{
+	"anthropic",
+	"openai",
+	"gemini",
+	"openrouter",
+	"copilot",
+	"xai",
+	"deepseek",
+	"llamacpp",
+	"lmstudio",
+	"custom",
+}
+
+func popularRank(name string) int {
+	return slices.Index(popularOrder, name)
+}
+
 // kindGroup returns a provider type's place among the add list's groups, and the group heading.
 func kindGroup(spec *providerv1.Spec) (int, string) {
 	switch {
 	case detected(spec) && len(spec.GetProviders()) == 0:
 		return 0, "Found on this computer"
-	case spec.GetRank() > 0:
+	case popularRank(spec.GetName()) >= 0:
 		return 1, "Popular"
 	case spec.GetLocal():
 		return 4, "Self-hosted"
@@ -55,6 +73,21 @@ func kindGroup(spec *providerv1.Spec) (int, string) {
 		return 3, "Gateways"
 	}
 	return 2, "Online"
+}
+
+// sortSpecs orders provider specs by group (Detected, Popular in curated order, then Online/Gateways/Self-hosted alphabetically).
+func sortSpecs(specs []*providerv1.Spec) {
+	slices.SortStableFunc(specs, func(a, b *providerv1.Spec) int {
+		ra, _ := kindGroup(a)
+		rb, _ := kindGroup(b)
+		if ra != rb {
+			return cmp.Compare(ra, rb)
+		}
+		if ra == 1 {
+			return cmp.Compare(popularRank(a.GetName()), popularRank(b.GetName()))
+		}
+		return cmp.Compare(strings.ToLower(a.GetDisplayName()), strings.ToLower(b.GetDisplayName()))
+	})
 }
 
 // adding is the state of a provider being added: its type, its address, and the provider after it is written.
@@ -75,14 +108,7 @@ func (p *providers) add() tea.Cmd {
 	}, func(response *providerv1.SpecsResponse) tea.Cmd {
 		p.hub.Quiet()
 		specs := slices.DeleteFunc(response.GetSpecs(), func(spec *providerv1.Spec) bool { return !spec.GetUsable() })
-		slices.SortStableFunc(specs, func(a, b *providerv1.Spec) int {
-			ra, _ := kindGroup(a)
-			rb, _ := kindGroup(b)
-			if ra == rb && ra == 1 {
-				return cmp.Compare(a.GetRank(), b.GetRank())
-			}
-			return cmp.Or(cmp.Compare(ra, rb), strings.Compare(strings.ToLower(a.GetDisplayName()), strings.ToLower(b.GetDisplayName())))
-		})
+		sortSpecs(specs)
 		return j.Show(p.kinds(specs, func(spec *providerv1.Spec) tea.Cmd { return p.kindPicked(j, &adding{spec: spec}) }))
 	})
 }
@@ -270,7 +296,11 @@ func (p *providers) finishAdd(j *job, a *adding, account *providerv1.Account) te
 		if account != nil {
 			done = "Added " + made.GetDisplayName() + " with the account " + account.GetTitle() + "."
 		}
-		return tea.Batch(j.End(), p.hub.Done(done), p.load(made.GetName()), p.options.Load(nil))
+		if p.returnAfterAdd {
+			p.returnAfterAdd = false
+			return tea.Batch(j.End(), p.hub.Done(done), p.kit.Set(providerconfig.Key, "added:"+made.GetName()), p.hub.Leave())
+		}
+		return tea.Batch(j.End(), p.hub.Done(done), p.kit.Set(providerconfig.Key, "added:"+made.GetName()), p.load(made.GetName()), p.options.Load(nil))
 	})
 }
 

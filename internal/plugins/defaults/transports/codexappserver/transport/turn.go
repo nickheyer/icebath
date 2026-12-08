@@ -501,7 +501,7 @@ func (p *pass) drive(ctx context.Context) (*provider.Response, error) {
 				p.stop()
 				p.flush()
 				p.settle("failed")
-				return nil, own(p.route, provider.ErrNetwork, fmt.Sprintf("Codex did not respond for %s, so the work was stopped. Silence in /codexapp "+
+				return nil, own(p.route, provider.ErrNetwork, fmt.Sprintf("Codex did not respond for %s, so the work was stopped. Silence in Codex app settings in /providers "+
 					"sets the time limit.", strs.Span(silence)))
 			}
 		}

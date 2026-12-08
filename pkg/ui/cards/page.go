@@ -2,6 +2,7 @@ package cards
 
 import (
 	"slices"
+	"strings"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
@@ -398,11 +399,16 @@ func (p *Page) wrapped(w int) []string {
 	// Lines that read as they did at the last read at this width make the rows they made then. A fitted spec's line stays as it is while it
 	// fits the text width, and a wider line wraps, so no line runs past the text column
 	if p.wrapW != width || !slices.Equal(said, p.said) {
-		parts := make([][]string, len(said))
-		text := make([]string, 0, len(said))
-		for i, line := range said {
+		carried := said
+		hasANSI := len(said) > 1 && slices.ContainsFunc(said, func(s string) bool { return strings.Contains(s, "\x1b[") })
+		if hasANSI {
+			carried = render.Carry(slices.Clone(said))
+		}
+		parts := make([][]string, len(carried))
+		text := make([]string, 0, len(carried))
+		for i, line := range carried {
 			switch {
-			case p.wrapW == width && i < len(p.said) && p.said[i] == line:
+			case !hasANSI && p.wrapW == width && i < len(p.said) && p.said[i] == line:
 				parts[i] = p.parts[i]
 			case line == "":
 				parts[i] = []string{""}

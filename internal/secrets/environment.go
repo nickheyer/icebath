@@ -70,12 +70,18 @@ func (h *Secrets) Supplied(c *config.Config) map[string]string {
 // File in the profile's folder that every process rewrites as it fetches the profile's stores again or a sync sets their values, so the
 // others fetch them again too
 func stampPath(c *config.Config) string {
-	return filepath.Join(c.ProfileDir(c.Profile()), "cache", "secrets.stamp")
+	if name := c.Profile(); name != "" {
+		return filepath.Join(c.ProfileDir(name), "cache", "secrets.stamp")
+	}
+	return ""
 }
 
 // The profile's mark of fetches, which a follower of the settings looks at too, as the variables change once another process rewrote it
 func (h *Secrets) Marks(c *config.Config) []string {
-	return []string{stampPath(c)}
+	if path := stampPath(c); path != "" {
+		return []string{path}
+	}
+	return nil
 }
 
 // What the profile's mark of fetches at the path holds, empty when it is not there: each mark writes the moment it was made
@@ -88,6 +94,9 @@ func markOf(path string) string {
 // file holds is not this write's), so the fetch or sync of that process is taken up here too
 func mark(c *config.Config) string {
 	path := stampPath(c)
+	if path == "" {
+		return ""
+	}
 	written := []byte(time.Now().UTC().Format(time.RFC3339Nano) + "\n")
 	if err := fsx.Write(path, written, 0o600); err != nil {
 		log.Debug().Err(err).Msg("The secret store fetch marker could not be written")

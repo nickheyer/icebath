@@ -252,17 +252,17 @@ func stateWords(place *terminalv1.Backend, t theme.Theme) string {
 func (p *sandbox) detail(row sandboxRow) []string {
 	switch {
 	case row.place != nil:
-		lines := []string{row.place.GetAbout() + "."}
-		if why := row.place.GetWhy(); why != "" {
-			lines = append(lines, render.Warm(strs.Full(why), p.kit.Env.Theme))
+		var why []string
+		if reason := row.place.GetWhy(); reason != "" {
+			why = []string{render.Warm(strs.Full(reason), p.kit.Env.Theme)}
 		}
-		return lines
+		return render.Blocks([]string{strs.Full(row.place.GetAbout())}, why)
 	case row.opens:
-		lines := []string{row.setting.GetDescription()}
-		if help := row.setting.GetHelp(); help != "" {
-			lines = append(lines, render.Dim(help, p.kit.Env.Theme))
+		var help []string
+		if text := row.setting.GetHelp(); text != "" {
+			help = []string{render.Dim(text, p.kit.Env.Theme)}
 		}
-		return lines
+		return render.Blocks([]string{row.setting.GetDescription()}, help)
 	case row.setting != nil:
 		return p.options.Detail(row.setting)
 	}

@@ -14,6 +14,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 	"go.yaml.in/yaml/v3"
+	"google.golang.org/protobuf/proto"
 
 	"github.com/nickheyer/icebath/v2/internal/app"
 	"github.com/nickheyer/icebath/v2/internal/profile"
@@ -22,9 +23,6 @@ import (
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 	"github.com/nickheyer/icebath/v2/pkg/tui"
-	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
-	"github.com/nickheyer/icebath/v2/pkg/ui/render"
-	"github.com/nickheyer/icebath/v2/pkg/ui/space"
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
@@ -37,6 +35,107 @@ const (
 
 // relationSubagent is the relation that marks a subagent's session.
 const relationSubagent = "subagent"
+
+// convKey returns the stable conversation identifier for a live session, falling back to its session id.
+func convKey(s *agentv1.LiveSession) string {
+	if s == nil {
+		return ""
+	}
+	return cmp.Or(s.GetConversationId(), s.GetSessionId())
+}
+
+// forget removes session/conversation ids from hotbar ownership, kept snapshots, hidden flags, and fresh markers.
+func (d *desk) forget(ids ...string) {
+	drop := map[string]bool{}
+	for _, id := range ids {
+		if id == "" {
+			continue
+		}
+		drop[id] = true
+		delete(d.kept, id)
+		delete(d.owned, id)
+		delete(d.hidden, id)
+		delete(d.fresh, id)
+	}
+	if len(drop) == 0 {
+		return
+	}
+	for id, snap := range d.kept {
+		if snap != nil && drop[snap.GetConversationId()] {
+			delete(d.kept, id)
+			delete(d.owned, id)
+			delete(d.hidden, id)
+			delete(d.fresh, id)
+		}
+	}
+}
+
+// isEnding reports whether a session is currently being ended by /clear while the async End RPC settles.
+func (d *desk) isEnding(s *agentv1.LiveSession) bool {
+	if s == nil {
+		return false
+	}
+	if d.ending[s.GetSessionId()] {
+		return true
+	}
+	conv := s.GetConversationId()
+	return conv != "" && d.ending[conv]
+}
+
+// isHidden reports whether the user explicitly hid this session (or its conversation) from the top bar.
+func (d *desk) isHidden(s *agentv1.LiveSession) bool {
+	if s == nil {
+		return false
+	}
+	if d.hidden[s.GetSessionId()] {
+		return true
+	}
+	conv := s.GetConversationId()
+	return conv != "" && d.hidden[conv]
+}
+
+// unhide removes any of the given session/conversation ids from the hidden set and reports whether anything changed.
+func (d *desk) unhide(ids ...string) bool {
+	changed := false
+	for _, id := range ids {
+		if id != "" && d.hidden[id] {
+			delete(d.hidden, id)
+			changed = true
+		}
+	}
+	return changed
+}
+
+// familyOf returns a stable monotonic family color index for a root session's conversation so closing one root never shifts other
+// families' colors.
+func (d *desk) familyOf(root *agentv1.LiveSession) int {
+	key := convKey(root)
+	if key == "" {
+		return 0
+	}
+	if d.familyID == nil {
+		d.familyID = map[string]int{}
+	}
+	if id, ok := d.familyID[key]; ok {
+		return id
+	}
+	id := d.nextFamily
+	d.nextFamily++
+	d.familyID[key] = id
+	return id
+}
+
+func (d *desk) migrateFamily(from, to string) {
+	if from == "" || to == "" || from == to || d.familyID == nil {
+		return
+	}
+	if id, ok := d.familyID[from]; ok {
+		if _, exists := d.familyID[to]; !exists {
+			d.familyID[to] = id
+		}
+		delete(d.familyID, from)
+	}
+}
 
 // registry has the server's running sessions from its Ongoing stream. The bar, this terminal's session list and the subagent views read
 // it together with the windows here (desk.mine), so a window's session keeps its entry while the server's list is read again, after a read
@@ -168,6 +267,7 @@ func (d *desk) awake() tea.Cmd {
 // take takes in the server's current sessions and tells every watcher. It reads each listed session's first message where the session's
 // name needs it (preview).
 func (r *registry) take(listed []*agentv1.LiveSession) tea.Cmd {
+	d := r.desk
 	before := r.live
 	r.live = make(map[string]*agentv1.LiveSession, len(listed))
 	r.order = r.order[:0]
@@ -176,36 +276,133 @@ func (r *registry) take(listed []*agentv1.LiveSession) tea.Cmd {
 		r.order = append(r.order, s.GetSessionId())
 	}
 	r.version++
-	// Each session that belongs to this terminal now is remembered as this terminal's (ours), including descendant subagents/forks/spawns.
+	stateChanged := false
+	// Clear /clear ending guards once the ended session has disappeared from the server's live list.
+	present := make(map[string]bool, len(listed)*2)
+	for id, s := range r.live {
+		present[id] = true
+		if conv := s.GetConversationId(); conv != "" {
+			present[conv] = true
+		}
+	}
+	for id := range d.ending {
+		if !present[id] {
+			delete(d.ending, id)
+			stateChanged = true
+		}
+	}
+	// Each ongoing session that belongs to this terminal now is remembered as this terminal's (ours), including descendant
+	// subagents/forks/spawns. Sessions being ended by /clear are excluded until End settles.
 	for grew := true; grew; {
 		grew = false
 		for id, s := range r.live {
-			if !r.desk.owned[id] && (r.desk.ours(s) || r.desk.spawnedHere(s)) {
-				r.desk.owned[id] = true
+			if d.isEnding(s) {
+				continue
+			}
+			if !d.owned[id] && (d.ours(s) || d.spawnedHere(s)) {
+				d.owned[id] = true
+				if conv := s.GetConversationId(); conv != "" {
+					d.owned[conv] = true
+				}
 				grew = true
+				stateChanged = true
 			}
 		}
 	}
+	liveConvs := make(map[string]bool, len(listed)*2)
 	for id, s := range r.live {
-		if r.desk.owned[id] && s.GetRelation() != relationSubagent {
-			r.desk.kept[id] = s
+		if d.isEnding(s) {
+			continue
+		}
+		liveConvs[id] = true
+		if conv := s.GetConversationId(); conv != "" {
+			liveConvs[conv] = true
+		}
+		if d.owned[id] && s.GetWaiting() && d.unhide(id, s.GetConversationId()) {
+			stateChanged = true
+		}
+		if d.owned[id] && s.GetRelation() != relationSubagent {
+			d.kept[id] = s
 		}
 	}
-	cmds := []tea.Cmd{r.desk.heard(before), r.preview(before)}
+	// Collect ids/conversations currently open in writable windows of this terminal.
+	openIDs := map[string]bool{}
+	for _, c := range d.chats {
+		if c.readOnly() {
+			continue
+		}
+		if c.id != "" {
+			openIDs[c.id] = true
+		}
+		if c.conversation != "" {
+			openIDs[c.conversation] = true
+		}
+		for _, prev := range c.lineage {
+			if prev != "" {
+				openIDs[prev] = true
+			}
+		}
+	}
+	// Prune kept snapshots once a session is no longer live on the server and not open in any window (or superseded by a continuation).
+	for id, snap := range d.kept {
+		if live := r.live[id]; live != nil && !d.isEnding(live) {
+			continue
+		}
+		conv := ""
+		if snap != nil {
+			conv = snap.GetConversationId()
+		}
+		if conv != "" && liveConvs[conv] {
+			delete(d.kept, id)
+			delete(d.owned, id)
+			delete(d.hidden, id)
+			stateChanged = true
+			continue
+		}
+		if openIDs[id] || (conv != "" && openIDs[conv]) {
+			if snap != nil && (snap.GetBusy() || snap.GetWaiting()) {
+				idle := proto.Clone(snap).(*agentv1.LiveSession)
+				idle.Busy, idle.Waiting = false, false
+				d.kept[id] = idle
+				stateChanged = true
+			}
+			continue
+		}
+		delete(d.kept, id)
+		delete(d.owned, id)
+		delete(d.hidden, id)
+		if conv != "" {
+			delete(d.hidden, conv)
+		}
+		stateChanged = true
+	}
+	for id := range d.owned {
+		if !liveConvs[id] && d.kept[id] == nil && !openIDs[id] {
+			delete(d.owned, id)
+			stateChanged = true
+		}
+	}
+	for key := range d.hidden {
+		if !liveConvs[key] && !openIDs[key] && d.kept[key] == nil {
+			delete(d.hidden, key)
+			stateChanged = true
+		}
+	}
+	cmds := []tea.Cmd{d.heard(before), r.preview(before)}
 	for _, tell := range r.watchers {
 		cmds = append(cmds, tell())
 	}
 	// The bar and the windows that draw subagents are drawn again only when something they show changed, not for what a session is doing
 	// word by word
-	if !barChanged(before, r.live) {
+	if !barChanged(before, r.live) && !stateChanged {
 		return tea.Batch(cmds...)
 	}
-	for _, c := range r.desk.chats {
+	for _, c := range d.chats {
 		if len(c.spawn.agents) > 0 || len(r.subagentsOf(c)) > 0 || c.tree != nil {
 			cmds = append(cmds, c.kit.WM.Touch(c), c.ticking())
 		}
 	}
-	r.desk.restatus()
+	d.restatus()
 	return tea.Batch(cmds...)
 }
 
@@ -292,7 +489,8 @@ func barChanged(before, now map[string]*agentv1.LiveSession) bool {
 		if was == nil || was.GetTitle() != s.GetTitle() || was.GetGoal() != s.GetGoal() || was.GetBusy() != s.GetBusy() ||
 			was.GetWaiting() != s.GetWaiting() || was.GetFailed() != s.GetFailed() || was.GetMine() != s.GetMine() ||
 			was.GetHolder() != s.GetHolder() || was.GetParentId() != s.GetParentId() || was.GetRelation() != s.GetRelation() ||
-			was.GetConversationId() != s.GetConversationId() || was.GetSubagentId() != s.GetSubagentId() {
+			was.GetConversationId() != s.GetConversationId() || was.GetSubagentId() != s.GetSubagentId() ||
+			was.GetDirectory() != s.GetDirectory() || was.GetProject() != s.GetProject() || was.GetGitBranch() != s.GetGitBranch() {
 			return true
 		}
 	}
@@ -325,13 +523,21 @@ func (r *registry) conversation(id string) *agentv1.LiveSession {
 }
 
 // unshown returns this terminal's listed sessions that no window here shows, in the server's order. Subagent sessions are left to their
-// parents.
+// parents unless they are waiting for user input, so blocked subagents always surface in status.Notice and waitingScreen.
 func (r *registry) unshown() []*agentv1.LiveSession {
 	var out []*agentv1.LiveSession
 	for _, id := range r.order {
 		s := r.live[id]
-		if r.desk.ours(s) && s.GetRelation() != relationSubagent && r.desk.showing(cmp.Or(s.GetConversationId(), id)) == nil &&
-			r.desk.showing(id) == nil {
+		if s == nil || r.desk.isEnding(s) {
+			continue
+		}
+		if !(r.desk.ours(s) || r.desk.spawnedHere(s)) {
+			continue
+		}
+		if s.GetRelation() == relationSubagent && !s.GetWaiting() {
+			continue
+		}
+		if r.desk.showing(cmp.Or(s.GetConversationId(), id)) == nil && r.desk.showing(id) == nil {
 			out = append(out, s)
 		}
 	}
@@ -371,7 +577,7 @@ func (r *registry) subagentsOf(c *chat) []*agentv1.LiveSession {
 // ours reports whether the session belongs to this terminal (writable here, or spawned under one of this terminal's sessions).
 // Read-only foreign sessions viewed here are never claimed as ours.
 func (d *desk) ours(s *agentv1.LiveSession) bool {
-	if s == nil {
+	if s == nil || d.isEnding(s) {
 		return false
 	}
 	id := s.GetSessionId()
@@ -391,7 +597,7 @@ func (d *desk) ours(s *agentv1.LiveSession) bool {
 
 // spawnedHere reports whether s is a child/subagent/fork/spawned session descended from a session owned by this terminal.
 func (d *desk) spawnedHere(s *agentv1.LiveSession) bool {
-	if s == nil {
+	if s == nil || d.isEnding(s) {
 		return false
 	}
 	pid := s.GetParentId()
@@ -407,6 +613,9 @@ func (d *desk) spawnedHere(s *agentv1.LiveSession) bool {
 		}
 		parent := d.registry.live[pid]
 		if parent == nil {
+			parent = d.registry.conversation(pid)
+		}
+		if parent == nil {
 			return false
 		}
 		if d.ours(parent) {
@@ -418,12 +627,12 @@ func (d *desk) spawnedHere(s *agentv1.LiveSession) bool {
 }
 
 // mine returns this terminal's ongoing sessions: listed sessions belonging to this terminal, writable open chat windows, and
-// non-subagent sessions switched away from in shared windows so every session of this terminal stays reachable on the hotbar.
+// non-subagent sessions switched away from in shared windows while still ongoing.
 func (d *desk) mine() []*agentv1.LiveSession {
 	var out []*agentv1.LiveSession
 	seen := map[string]bool{}
 	add := func(s *agentv1.LiveSession) {
-		if s == nil || seen[s.GetSessionId()] {
+		if s == nil || d.isEnding(s) || seen[s.GetSessionId()] {
 			return
 		}
 		seen[s.GetSessionId()] = true
@@ -438,7 +647,7 @@ func (d *desk) mine() []*agentv1.LiveSession {
 		}
 	}
 	for _, c := range d.chats {
-		if c.id == "" || c.readOnly() || seen[c.id] || (c.conversation != "" && seen[c.conversation]) {
+		if c.readOnly() || (c.id != "" && seen[c.id]) || (c.conversation != "" && seen[c.conversation]) || seen[c.Key()] {
 			continue
 		}
 		add(c.live())
@@ -452,9 +661,16 @@ func (d *desk) mine() []*agentv1.LiveSession {
 	slices.Sort(keptIDs)
 	for _, id := range keptIDs {
 		k := d.kept[id]
-		if k != nil && !seen[k.GetConversationId()] {
-			add(k)
+		if k == nil || d.isEnding(k) || (k.GetConversationId() != "" && seen[k.GetConversationId()]) {
+			continue
 		}
+		// Never surface frozen Busy/Waiting flags for a fallback snapshot that is not currently in r.live.
+		if d.registry.live[id] == nil && (k.GetBusy() || k.GetWaiting()) {
+			idle := proto.Clone(k).(*agentv1.LiveSession)
+			idle.Busy, idle.Waiting = false, false
+			k = idle
+		}
+		add(k)
 	}
 	return out
 }
@@ -568,19 +784,40 @@ func (d *desk) heard(before map[string]*agentv1.LiveSession) tea.Cmd {
 }
 
 // entries puts this terminal's sessions on the bar (desk.mine): one entry per session that is not started under another, by order of start,
-// each family in its colour with the sessions under it as marks after it, and in the field the first session that no window shows and
-// that waits for the user. Every entry is named by nameOf, never by an id.
+// each family in its stable colour with the sessions under it as marks after it, omitting sessions the user hid from the bar (unless they
+// become blocked/urgent, which unhides them automatically), and reporting the hidden count in status.Hidden. Every entry is named by nameOf.
 func (d *desk) entries(status *wm.Status) {
 	roots, under := d.families()
-	for i, s := range roots {
-		e := wm.Entry{Key: s.GetSessionId(), Title: d.nameOf(s), Signal: d.signalOf(s), Front: d.fronts(s), Family: i}
-		for _, child := range under[s.GetSessionId()] {
+	hidden := 0
+	for _, s := range roots {
+		rootSig := d.signalOf(s)
+		if rootSig == wm.Blocked {
+			d.unhide(s.GetSessionId(), s.GetConversationId())
+		}
+		kids := under[s.GetSessionId()]
+		for _, child := range kids {
+			if d.signalOf(child) == wm.Blocked {
+				d.unhide(child.GetSessionId(), child.GetConversationId())
+				d.unhide(s.GetSessionId(), s.GetConversationId())
+			}
+		}
+		if d.isHidden(s) {
+			hidden += 1 + len(kids)
+			continue
+		}
+		e := wm.Entry{Key: s.GetSessionId(), Title: d.nameOf(s), Signal: rootSig, Front: d.fronts(s), Family: d.familyOf(s)}
+		for _, child := range kids {
+			if d.isHidden(child) {
+				hidden++
+				continue
+			}
 			e.Children = append(e.Children, wm.Child{Key: child.GetSessionId(), Title: d.nameOf(child),
 				Relation: child.GetRelation(), Signal: d.signalOf(child), Front: d.fronts(child)})
 		}
 		status.Sessions = append(status.Sessions, e)
 	}
-	status.Open, status.More = d.openEntry, "open."+ongoingScreen
+	status.Hidden = hidden
+	status.Open, status.More = d.openEntry, "open."+sessionsScreen
 	var first *agentv1.LiveSession
 	waiting := 0
 	for _, s := range d.registry.unshown() {
@@ -600,35 +837,113 @@ func (d *desk) entries(status *wm.Status) {
 // childRelations lists the relations that place a session under its parent on the bar and in the tree.
 var childRelations = []string{relationSubagent, "spawned", "fork", "branch"}
 
-// families returns this terminal's sessions (desk.mine) in families: the sessions started under none of them by order of start, and under
-// each the sessions started under it or under those, in the order the server lists them.
-func (d *desk) families() ([]*agentv1.LiveSession, map[string][]*agentv1.LiveSession) {
+// familyForest groups this terminal's ongoing sessions into family trees indexed by session id, conversation id, and open window lineage
+// so context compaction never detaches child sessions from their parent family. Roots and sibling groups are ordered by start time, and
+// descendants are returned in DFS pre-order so children and grandchildren stay nested directly beneath their actual parent.
+func (d *desk) familyForest() ([]*agentv1.LiveSession, map[string][]*agentv1.LiveSession, []ongoingRow) {
 	listed := d.mine()
-	held := make(map[string]*agentv1.LiveSession, len(listed))
+	held := make(map[string]*agentv1.LiveSession, len(listed)*2)
 	for _, s := range listed {
 		held[s.GetSessionId()] = s
 	}
-	rootOf := func(s *agentv1.LiveSession) string {
-		id := s.GetSessionId()
-		for range len(held) {
-			parent := held[s.GetParentId()]
-			if parent == nil || !slices.Contains(childRelations, s.GetRelation()) {
-				break
-			}
-			s, id = parent, parent.GetSessionId()
+	for _, s := range listed {
+		if conv := s.GetConversationId(); conv != "" && held[conv] == nil {
+			held[conv] = s
 		}
-		return id
+		c := d.showing(s.GetSessionId())
+		if c == nil && s.GetConversationId() != "" {
+			c = d.showing(s.GetConversationId())
+		}
+		if c != nil {
+			for _, prev := range c.lineage {
+				if prev != "" && held[prev] == nil {
+					held[prev] = s
+				}
+			}
+		}
+	}
+	compare := func(a, b *agentv1.LiveSession) int {
+		at, bt := d.startOf(a), d.startOf(b)
+		aKnown, bKnown := !at.IsZero(), !bt.IsZero()
+		switch {
+		case aKnown && bKnown:
+			if c := at.Compare(bt); c != 0 {
+				return c
+			}
+		case aKnown != bKnown:
+			if aKnown {
+				return -1
+			}
+			return 1
+		}
+		return strings.Compare(a.GetSessionId(), b.GetSessionId())
+	}
+	directParent := func(s *agentv1.LiveSession) *agentv1.LiveSession {
+		if !slices.Contains(childRelations, s.GetRelation()) {
+			return nil
+		}
+		pid := s.GetParentId()
+		if pid == "" {
+			return nil
+		}
+		p := held[pid]
+		if p == nil || p.GetSessionId() == s.GetSessionId() {
+			return nil
+		}
+		return p
+	}
+	hasCycle := func(s *agentv1.LiveSession) bool {
+		seen := map[string]bool{s.GetSessionId(): true}
+		for cur := directParent(s); cur != nil; cur = directParent(cur) {
+			if seen[cur.GetSessionId()] {
+				return true
+			}
+			seen[cur.GetSessionId()] = true
+		}
+		return false
 	}
 	var roots []*agentv1.LiveSession
-	under := map[string][]*agentv1.LiveSession{}
+	childrenOf := map[string][]*agentv1.LiveSession{}
 	for _, s := range listed {
-		if root := rootOf(s); root == s.GetSessionId() {
+		p := directParent(s)
+		if p == nil || hasCycle(s) {
 			roots = append(roots, s)
-		} else {
-			under[root] = append(under[root], s)
+			continue
+		}
+		childrenOf[p.GetSessionId()] = append(childrenOf[p.GetSessionId()], s)
+	}
+	slices.SortStableFunc(roots, compare)
+	for pid := range childrenOf {
+		slices.SortStableFunc(childrenOf[pid], compare)
+	}
+	under := make(map[string][]*agentv1.LiveSession, len(roots))
+	rows := make([]ongoingRow, 0, len(listed))
+	visited := make(map[string]bool, len(listed))
+	var walk func(node, root *agentv1.LiveSession, depth int)
+	walk = func(node, root *agentv1.LiveSession, depth int) {
+		id := node.GetSessionId()
+		if visited[id] {
+			return
+		}
+		visited[id] = true
+		rows = append(rows, ongoingRow{s: node, root: root, depth: depth})
+		if depth > 0 {
+			under[root.GetSessionId()] = append(under[root.GetSessionId()], node)
+		}
+		for _, child := range childrenOf[id] {
+			walk(child, root, depth+1)
 		}
 	}
-	slices.SortStableFunc(roots, func(a, b *agentv1.LiveSession) int { return d.startOf(a).Compare(d.startOf(b)) })
+	for _, root := range roots {
+		walk(root, root, 0)
+	}
+	return roots, under, rows
+}
+
+// families returns this terminal's sessions (desk.mine) in families: the sessions started under none of them by order of start, and under
+// each the sessions started under it or under those in DFS pre-order by start time.
+func (d *desk) families() ([]*agentv1.LiveSession, map[string][]*agentv1.LiveSession) {
+	roots, under, _ := d.familyForest()
 	return roots, under
 }
 
@@ -674,102 +989,32 @@ func (d *desk) signalOf(s *agentv1.LiveSession) wm.Signal {
 // fronts reports whether the session is the focused window's session.
 func (d *desk) fronts(s *agentv1.LiveSession) bool {
 	c := d.front
-	return c != nil && (c.id == s.GetSessionId() || c.conversation != "" && c.conversation == s.GetConversationId())
+	return c != nil && (c.id == s.GetSessionId() || (c.id == "" && c.Key() == s.GetSessionId()) || (c.conversation != "" && c.conversation == s.GetConversationId()))
 }
 
-// ongoingRow is one row in this terminal's session tree: the session and its depth under its family's first session.
+// ongoingRow is one row in this terminal's session tree: the session, its family root, and its depth under that root.
 type ongoingRow struct {
 	s     *agentv1.LiveSession
+	root  *agentv1.LiveSession
 	depth int
-}
-
-// ongoing lists this terminal's sessions (desk.families) as a tree: each family after the previous family, and each session under its
-// parent. The rows follow the server's list and the windows while the list shows, each row named by nameOf, and enter opens the selected
-// session in a window.
-func (d *desk) ongoing() tea.Cmd {
-	kit := d.kit
-	t := kit.Env.Theme
-	var rows []ongoingRow
-	var version uint64
-	made := func() {
-		if version == d.sessionsVersion() && rows != nil {
-			return
-		}
-		version, rows = d.sessionsVersion(), []ongoingRow{}
-		roots, under := d.families()
-		for _, root := range roots {
-			rows = append(rows, ongoingRow{s: root})
-			depth := map[string]int{root.GetSessionId(): 0}
-			for _, s := range under[root.GetSessionId()] {
-				depth[s.GetSessionId()] = depth[s.GetParentId()] + 1
-				rows = append(rows, ongoingRow{s: s, depth: depth[s.GetSessionId()]})
-			}
-		}
-	}
-	var hub *cards.Hub
-	list := cards.NewList(kit.Env, cards.ListSpec{
-		Title:   "Sessions in this terminal",
-		Glyph:   t.Glyphs.Sessions,
-		Key:     ongoingScreen,
-		Context: cards.HubContext,
-		Primary: "hub.use",
-		Pick:    true,
-		Columns: []render.Column{{Flex: 1}, {}},
-		Rows: func() [][]string {
-			made()
-			cells := make([][]string, len(rows))
-			for i, r := range rows {
-				cells[i] = []string{strings.Repeat(" ", space.Lead*r.depth) + d.nameOf(r.s), render.Dim(ongoingWords(d.signalOf(r.s)), t)}
-			}
-			return cells
-		},
-		Empty: func() string { return "No running sessions yet." },
-		Hints: func(_ *cards.List, i int) []wm.Hint {
-			if i < 0 {
-				return nil
-			}
-			return []wm.Hint{{Action: "hub.use", Label: "open"}}
-		},
-		Actions: map[string]func(*cards.List, int) tea.Cmd{
-			"hub.use": func(_ *cards.List, i int) tea.Cmd {
-				if i < 0 || i >= len(rows) {
-					return nil
-				}
-				return tea.Batch(kit.WM.DismissCard(hub), d.openEntry(rows[i].s.GetSessionId()))
-			},
-		},
-	})
-	hub = kit.Hub(ongoingScreen, list)
-	unwatch := d.registry.watch(func() tea.Cmd {
-		list.Refresh()
-		return kit.WM.Touch(hub)
-	})
-	hub.OnClose(func() tea.Cmd {
-		unwatch()
-		return nil
-	})
-	return kit.WM.ShowOverlay(hub)
-}
-
-// ongoingWords returns a session's state in the tree in a word or two.
-func ongoingWords(s wm.Signal) string {
-	switch s {
-	case wm.Blocked:
-		return "waiting for you"
-	case wm.Working:
-		return "working"
-	case wm.Failed:
-		return "failed"
-	case wm.Fresh:
-		return "finished"
-	}
-	return ""
 }
 
 // openEntry focuses the window that shows a bar entry's session, or opens the session in the shared window.
 func (d *desk) openEntry(key string) tea.Cmd {
+	changed := false
 	if d.fresh[key] {
 		delete(d.fresh, key)
+		changed = true
+	}
+	if d.unhide(key) {
+		changed = true
+	}
+	if live := d.registry.of(key); live != nil && d.unhide(live.GetConversationId()) {
+		changed = true
+	} else if k := d.kept[key]; k != nil && d.unhide(k.GetConversationId()) {
+		changed = true
+	}
+	if changed {
 		d.restatus()
 	}
 	prof := d.registry.of(key).GetProfile()
@@ -837,8 +1082,8 @@ func (d *desk) remember(c *chat) tea.Cmd {
 	})
 }
 
-// runBy returns a sentence about who runs a session that a window here may not write: another process with its purpose, computer and
-// process id, another terminal on the same server, or the server itself.
+// runBy returns a sentence about who runs or created a session that a window here may not write: another process with its purpose,
+// computer and process id, another terminal on the same server, or the server itself.
 func runBy(owner *sessionsv1.Owner, holder, host string) string {
 	pid := ""
 	if owner.GetPid() > 0 {
@@ -856,14 +1101,14 @@ func runBy(owner *sessionsv1.Owner, holder, host string) string {
 	case owner.GetProcess() != "" && !owner.GetHere() && owner.GetPurpose() == "window":
 		return "Another terminal" + where + pid + " runs this session."
 	case owner.GetProcess() != "" && !owner.GetHere():
-		return "Another icebath" + where + pid + " runs this session."
+		return "Another process" + where + pid + " created this session (read-only)."
 	case holder != "":
 		return "Another terminal on this server runs this session."
 	}
 	return "The server runs this session."
 }
 
-// runner returns a few words about who runs a session that a window here may not write, for a list's state column.
+// runner returns a few words about who runs or created a session that a window here may not write, for a list's state column.
 func runner(owner *sessionsv1.Owner, holder string) string {
 	switch {
 	case owner.GetProcess() != "" && !owner.GetHere() && owner.GetPurpose() == "server":
@@ -873,7 +1118,7 @@ func runner(owner *sessionsv1.Owner, holder string) string {
 	case owner.GetProcess() != "" && !owner.GetHere() && owner.GetPurpose() == "window":
 		return "in another terminal"
 	case owner.GetProcess() != "" && !owner.GetHere():
-		return "in another icebath"
+		return "from another process"
 	case holder != "":
 		return "in another terminal"
 	}

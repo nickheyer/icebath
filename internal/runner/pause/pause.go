@@ -30,15 +30,14 @@ func (h held) Holds(cfg *config.Config) []pause.Hold {
 	for _, n := range waiting {
 		total += n
 	}
-	holds := []pause.Hold{{Title: "Runs nobody types into", Waiting: total,
-		Resume: "Runs from jobs, webhooks, loops, the board and other sources are queued and start when the stop is lifted, and their " +
-			"results wait to be delivered."}}
+	holds := []pause.Hold{{Title: "Background runs", Waiting: total,
+		Resume: "Scheduled jobs, webhooks, loops, and board runs are queued until resumed."}}
 	titles := map[string]string{}
 	for _, source := range h.runner.Sources() {
 		titles[source.Name] = source.Title
 	}
 	for _, source := range slices.Sorted(maps.Keys(waiting)) {
-		holds = append(holds, pause.Hold{Title: cmp.Or(titles[source], source), Resume: "Waits for its turn.", Waiting: waiting[source]})
+		holds = append(holds, pause.Hold{Title: cmp.Or(titles[source], source), Resume: "Queued.", Waiting: waiting[source]})
 	}
 	return holds
 }

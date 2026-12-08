@@ -1050,6 +1050,12 @@ message LiveSession {
   string subagent_id = 18;
   // Goal of a subagent, or the standing goal of a session
   string goal = 19;
+  // Working directory of the session
+  string directory = 20;
+  // Named project title if the directory matches one
+  string project = 21;
+  // Active git branch when inside a repository
+  string git_branch = 22;
 }
 
 message LiveResponse {

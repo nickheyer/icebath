@@ -34,8 +34,6 @@ const (
 	ProfileServiceDeleteProcedure = "/icebath.profile.v1.ProfileService/Delete"
 	// ProfileServiceRenameProcedure is the procedure name of the ProfileService's Rename RPC.
 	ProfileServiceRenameProcedure = "/icebath.profile.v1.ProfileService/Rename"
-	// ProfileServiceDescribeProcedure is the procedure name of the ProfileService's Describe RPC.
-	ProfileServiceDescribeProcedure = "/icebath.profile.v1.ProfileService/Describe"
 	// ProfileServiceExportProcedure is the procedure name of the ProfileService's Export RPC.
 	ProfileServiceExportProcedure = "/icebath.profile.v1.ProfileService/Export"
 	// ProfileServiceImportProcedure is the procedure name of the ProfileService's Import RPC.
@@ -94,13 +92,6 @@ var (
 			StreamType: connect.StreamTypeUnary,
 			Schema:     v1.File_icebath_profile_v1_profile_proto.Services().ByName("ProfileService").Methods().ByName("Rename"),
 			Procedure:  ProfileServiceRenameProcedure,
-		}
-	})
-	profileServiceDescribeSpec = sync.OnceValue(func() connect.Spec {
-		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_profile_v1_profile_proto.Services().ByName("ProfileService").Methods().ByName("Describe"),
-			Procedure:  ProfileServiceDescribeProcedure,
 		}
 	})
 	profileServiceExportSpec = sync.OnceValue(func() connect.Spec {
@@ -190,8 +181,6 @@ type ProfileServiceClient interface {
 	Delete(context.Context, *v1.DeleteRequest) (*v1.DeleteResponse, error)
 	// Renames a profile, or sets the name the default profile shows
 	Rename(context.Context, *v1.RenameRequest) (*v1.RenameResponse, error)
-	// Reads, sets, or has the helper model write what profiles are good at
-	Describe(context.Context, *v1.DescribeRequest) (*v1.DescribeResponse, error)
 	// Archive of a profile without its credentials
 	Export(context.Context, *v1.ExportRequest) (*v1.ExportResponse, error)
 	Import(context.Context, *v1.ImportRequest) (*v1.ImportResponse, error)
@@ -250,8 +239,6 @@ type ProfileServiceHandler interface {
 	Delete(context.Context, *v1.DeleteRequest) (*v1.DeleteResponse, error)
 	// Renames a profile, or sets the name the default profile shows
 	Rename(context.Context, *v1.RenameRequest) (*v1.RenameResponse, error)
-	// Reads, sets, or has the helper model write what profiles are good at
-	Describe(context.Context, *v1.DescribeRequest) (*v1.DescribeResponse, error)
 	// Archive of a profile without its credentials
 	Export(context.Context, *v1.ExportRequest) (*v1.ExportResponse, error)
 	Import(context.Context, *v1.ImportRequest) (*v1.ImportResponse, error)
@@ -286,7 +273,6 @@ func RegisterProfileServiceHandler(server *connect.Server, svc ProfileServiceHan
 		connect.Method{Spec: profileServiceCreateSpec(), Handler: adapter.create},
 		connect.Method{Spec: profileServiceDeleteSpec(), Handler: adapter.delete},
 		connect.Method{Spec: profileServiceRenameSpec(), Handler: adapter.rename},
-		connect.Method{Spec: profileServiceDescribeSpec(), Handler: adapter.describe},
 		connect.Method{Spec: profileServiceExportSpec(), Handler: adapter.export},
 		connect.Method{Spec: profileServiceImportSpec(), Handler: adapter._import},
 		connect.Method{Spec: profileServicePlanSpec(), Handler: adapter.plan},
@@ -337,10 +323,6 @@ func (UnimplementedProfileServiceHandler) Delete(context.Context, *v1.DeleteRequ
 
 func (UnimplementedProfileServiceHandler) Rename(context.Context, *v1.RenameRequest) (*v1.RenameResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.profile.v1.ProfileService.Rename is not implemented")
-}
-
-func (UnimplementedProfileServiceHandler) Describe(context.Context, *v1.DescribeRequest) (*v1.DescribeResponse, error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.profile.v1.ProfileService.Describe is not implemented")
 }
 
 func (UnimplementedProfileServiceHandler) Export(context.Context, *v1.ExportRequest) (*v1.ExportResponse, error) {
@@ -426,14 +408,6 @@ func (c *profileServiceClient) Delete(ctx context.Context, req *v1.DeleteRequest
 func (c *profileServiceClient) Rename(ctx context.Context, req *v1.RenameRequest) (*v1.RenameResponse, error) {
 	var res v1.RenameResponse
 	if err := c.client.CallUnary(ctx, profileServiceRenameSpec(), req, &res); err != nil {
-		return nil, err
-	}
-	return &res, nil
-}
-
-func (c *profileServiceClient) Describe(ctx context.Context, req *v1.DescribeRequest) (*v1.DescribeResponse, error) {
-	var res v1.DescribeResponse
-	if err := c.client.CallUnary(ctx, profileServiceDescribeSpec(), req, &res); err != nil {
 		return nil, err
 	}
 	return &res, nil
@@ -583,18 +557,6 @@ func (h profileServiceHandler) rename(ctx context.Context, _ connect.Spec, strea
 		return err
 	}
 	res, err := h.svc.Rename(ctx, &req)
-	if err != nil {
-		return err
-	}
-	return stream.Send(res)
-}
-
-func (h profileServiceHandler) describe(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
-	var req v1.DescribeRequest
-	if err := stream.Receive(&req); err != nil {
-		return err
-	}
-	res, err := h.svc.Describe(ctx, &req)
 	if err != nil {
 		return err
 	}

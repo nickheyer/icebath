@@ -115,9 +115,21 @@ func Button(chord string) bool {
 	return err == nil && p.mods == 0 && p.name == "" && p.r >= '0' && p.r <= '9'
 }
 
-// barred returns why no action of the context may take the chord, and empty text when one may. A number key belongs to a window's
-// buttons everywhere but after the leader.
+// osReserved holds shortcuts owned by the operating system or terminal emulator that icebath never overrides.
+var osReserved = map[string]bool{
+	"super+c": true, "super+v": true, "super+x": true, "super+q": true,
+	"super+w": true, "super+t": true, "super+n": true, "super+h": true,
+	"super+m": true, "super+tab": true,
+	"alt+f4": true, "alt+tab": true,
+	"ctrl+shift+c": true, "ctrl+shift+v": true,
+}
+
+// barred returns why no action of the context may take the chord, and empty text when one may. OS-reserved shortcuts are never bound,
+// and a number key belongs to a window's buttons everywhere but after the leader.
 func barred(context, chord string) string {
+	if osReserved[chord] {
+		return "that shortcut belongs to the operating system or terminal"
+	}
 	if context != Leader && Button(chord) {
 		return "number keys press a window's buttons"
 	}
@@ -324,15 +336,15 @@ func (m *Map) SetShiftApart(on bool) {
 // Whether the terminal reports modified keys apart, as the kitty keyboard protocol does
 func (m *Map) ShiftApart() bool { return m.shiftApart }
 
-// Why this terminal cannot send the chord, empty when it can: ctrl and shift on a letter, a modified enter, tab or backspace and the command
-// key all need a terminal reporting modified keys apart, the command key a Mac besides
+// Why this terminal cannot send the chord, empty when it can: ctrl and shift on a letter and modified enter, tab or backspace need a
+// terminal reporting modified keys apart, and command/super chords are never bound over OS shortcuts
 func (m *Map) Unsendable(chord string) string {
 	p, err := parse(chord)
 	if err != nil {
 		return ""
 	}
 	switch {
-	case p.mods&tea.ModSuper != 0 && !(m.shiftApart && runtime.GOOS == "darwin"):
+	case p.mods&tea.ModSuper != 0:
 		return "cmd"
 	case m.shiftApart:
 		return ""

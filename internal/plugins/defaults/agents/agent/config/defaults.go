@@ -39,6 +39,10 @@ type sections struct {
 	chats choices
 }
 
+func (sections) Prefixes() []string {
+	return []string{Key}
+}
+
 func (s sections) Sections(values *config.Config) []config.Section {
 	return []config.Section{s.agent(values), s.mixtures(values), prompt(s.personalities(values), s.apps(values)), loops()}
 }

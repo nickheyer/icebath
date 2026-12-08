@@ -79,7 +79,7 @@ func (r *Registry) Standing(cfg *config.Config, kind Kind) Standing {
 // when the one chosen is not in the list or, with none chosen, none is set up
 func pick(making []Service, chosen string, set func(i int) bool) int {
 	for i, service := range making {
-		if chosen != "" && service.Name == chosen || chosen == "" && set(i) {
+		if chosen != "" && service.Matches(chosen) || chosen == "" && set(i) {
 			return i
 		}
 	}

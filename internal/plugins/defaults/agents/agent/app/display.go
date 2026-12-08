@@ -494,7 +494,7 @@ func (c *chat) facts() []fact {
 		}
 	}
 	add := func(field, text string) { styled(field, text, wm.Dim) }
-	if key.profile != "" {
+	if key.profile != "" && key.profile != d.here {
 		add(agentconfig.FieldProfile, "@"+key.profile)
 	}
 	// The model and its provider, then what runs it in its place (a fallback, a mixture, voice), " for this reply" while a pick for one reply
@@ -509,7 +509,11 @@ func (c *chat) facts() []fact {
 	}
 	styled(agentconfig.FieldModel, model, wm.Cool)
 	if account := state.GetAccount(); account != "" && key.accounts > 1 {
-		styled(agentconfig.FieldAccount, "account "+account, wm.Cool)
+		if len(account) > 8 && strings.EqualFold(account[:8], "account ") {
+			styled(agentconfig.FieldAccount, account, wm.Cool)
+		} else {
+			styled(agentconfig.FieldAccount, "account "+account, wm.Cool)
+		}
 	}
 	// The context as a share and in tokens, or either alone as Status facts names them (alpha's context, context_pct and context_detail)
 	share := d.says(agentconfig.FieldContext, agentconfig.FieldContextShare)
@@ -529,9 +533,9 @@ func (c *chat) facts() []fact {
 	switch effort := state.GetReasoningEffort(); effort {
 	case "":
 	case "none":
-		add(agentconfig.FieldEffort, strings.ToLower(effortTitle(effort))+forModel)
+		add(agentconfig.FieldEffort, "effort: "+strings.ToLower(effortTitle(effort))+forModel)
 	default:
-		add(agentconfig.FieldEffort, strings.ToLower(effortTitle(effort))+" effort"+forModel)
+		add(agentconfig.FieldEffort, strings.ToLower(effortTitle(effort))+forModel)
 	}
 	// The speed its requests ask for: fast or ultrafast with each, automatic speed fast while its window is open, first reply speed the same
 	switch speed := state.GetSpeed(); {
@@ -548,7 +552,7 @@ func (c *chat) facts() []fact {
 		add(agentconfig.FieldMixture, "mixture "+mixture)
 	}
 	if state.GetYolo() {
-		styled(agentconfig.FieldApprovals, "approvals skipped", wm.Bad)
+		styled(agentconfig.FieldApprovals, "auto-approve", wm.Bad)
 	}
 	if project := state.GetProject(); project != "" {
 		add(agentconfig.FieldProject, "project "+project)
@@ -571,14 +575,14 @@ func (c *chat) facts() []fact {
 		case hit >= 40:
 			style = wm.Hot
 		}
-		styled(agentconfig.FieldCacheHit, strconv.Itoa(int(hit))+"% from cache", style)
+		styled(agentconfig.FieldCacheHit, strconv.Itoa(int(hit))+"% cache", style)
 	}
 	// The pace of the last finished reply, kept through the next one
 	if c.log.latency > 0 {
-		add(agentconfig.FieldLatency, strconv.FormatFloat(c.log.latency, 'f', 1, 64)+"s a call")
+		add(agentconfig.FieldLatency, strconv.FormatFloat(c.log.latency, 'f', 1, 64)+"s/call")
 	}
 	if c.log.rate > 0 {
-		add(agentconfig.FieldRate, strs.Thousands(int64(c.log.rate+0.5))+" tokens a second")
+		add(agentconfig.FieldRate, strs.Thousands(int64(c.log.rate+0.5))+" tok/s")
 	}
 	if n := int(state.GetBackground()); n > 0 {
 		add(agentconfig.FieldBackground, strs.Count(n, "background task"))
@@ -661,7 +665,7 @@ func (c *chat) timeText(now time.Time) string {
 	if !known {
 		return ""
 	}
-	return "session " + render.Clock(now.Sub(started))
+	return render.Clock(now.Sub(started))
 }
 
 // clock redraws, each second, every place where a session's time now reads differently: the window's frame while the time shows on its
@@ -699,9 +703,23 @@ func (d *desk) ticked(tick int) tea.Cmd {
 			}
 			return nil
 		}
-		now := time.Now()
 		cmds := []tea.Cmd{d.ticked(tick)}
+		// Skip clock redraws while an overlay covers or focuses the screen so modal typing and cursor
+		// blink are never disrupted; c.timedText stays unchanged so the first tick after closing updates immediately.
+		if d.kit != nil && d.kit.WM.Overlay() != nil {
+			return tea.Batch(cmds...)
+		}
+		now := time.Now()
+		var active *wm.Workspace
+		if d.kit != nil {
+			active = d.kit.WM.Active()
+		}
 		for _, c := range d.chats {
+			if active != nil && c != d.front {
+				if _, ws := d.kit.WM.Find(c.Key()); ws != active {
+					continue
+				}
+			}
 			text := c.timeText(now)
 			if text == c.timedText {
 				continue
@@ -710,7 +728,9 @@ func (d *desk) ticked(tick int) tea.Cmd {
 			if d.display.at == toggle.StatusTop && c == d.front {
 				d.restatus()
 			}
-			cmds = append(cmds, c.factsChanged())
+			if c.panel != nil || c.factsIn() || d.display.at != toggle.StatusTop {
+				cmds = append(cmds, c.factsChanged())
+			}
 		}
 		return tea.Batch(cmds...)
 	})
@@ -800,7 +820,10 @@ func (c *chat) FactsInside(w int, fit bool) (inside, changed bool) {
 		k.rows, k.ticks = map[int]int{}, c.desk.display.ticks
 	}
 	k.width = w
-	if facts, _ := c.ownFacts(); !fit && len(facts) > 0 && k.rows[w] == 0 {
+	facts, _ := c.ownFacts()
+	if fit || len(facts) == 0 {
+		delete(k.rows, w)
+	} else {
 		k.rows[w] = max(len(c.factLines(w)), 1)
 	}
 	inside = k.rows[w] > 0
@@ -810,20 +833,15 @@ func (c *chat) FactsInside(w int, fit bool) (inside, changed bool) {
 // factsIn reports whether the window's facts sit in its content at the width it was last told.
 func (c *chat) factsIn() bool { return c.inside.rows[c.inside.width] > 0 }
 
-// factsBlock returns the rows the window's facts take in its content w columns wide: the facts laid out (factLines), then blank rows up to
-// the most rows they have needed at that width, which the block keeps. It returns nil while the facts sit on the top edge.
+// factsBlock returns the rows the window's facts take in its content w columns wide. It returns nil while the facts sit on the top edge.
 func (c *chat) factsBlock(w int) []string {
 	k := &c.inside
-	// The rows are kept for the width the window manager told, which the window's own width can fall short of while the manager keeps a
-	// rail beside a window too small for its rows
 	if !c.factsIn() {
 		return nil
 	}
 	lines := c.factLines(w)
-	k.rows[k.width] = max(k.rows[k.width], len(lines))
-	block := make([]string, k.rows[k.width])
-	copy(block, lines)
-	return block
+	k.rows[k.width] = len(lines)
+	return lines
 }
 
 // factLines returns the window's own facts laid out for its content w columns wide: from space.Lead to the last text column, short of the
@@ -883,20 +901,27 @@ func (c *chat) onFacts(y int) bool {
 	return c.inside.at >= 0 && c.inside.shown > 0 && y >= c.inside.at && y < c.inside.at+c.inside.shown
 }
 
-// What the session does now, the subagents at work and what the voice hears, in the colour of the top edge
+// What the session does now, the subagents at work and what the voice hears, in the colour of the top edge: cool during normal activity,
+// warm when a subagent cap or pause holds new launches back.
 func (c *chat) doing() string {
-	parts := []string{c.status()}
+	hud := ""
 	if c.desk.says(agentconfig.FieldSubagents) {
-		parts = append(parts, c.hudText())
+		hud = c.hudText()
 	}
+	voice := ""
 	if c.desk.says(agentconfig.FieldVoice) {
-		parts = append(parts, c.desk.voice.status(c))
+		voice = c.desk.voice.status(c)
 	}
-	text := strings.Join(slices.DeleteFunc(parts, func(part string) bool { return part == "" }), " · ")
+	parts := slices.DeleteFunc([]string{c.status(), hud, voice}, func(part string) bool { return part == "" })
+	text := strings.Join(parts, " · ")
 	if text == "" {
 		return ""
 	}
-	return render.Warm(text, c.kit.Env.Theme)
+	t := c.kit.Env.Theme
+	if strings.HasPrefix(hud, "at the limit:") || strings.Contains(hud, "held back") {
+		return render.Warm(text, t)
+	}
+	return render.Cool(text, t)
 }
 
 // Draws the window again, and the bar where it shows the facts of the window in front, once a fact changed outside a message to the window
@@ -1091,12 +1116,8 @@ func (d *desk) statusDials(status *wm.Status) {
 	}
 }
 
-// Says what a switch did in one line: in the window in hand as a note of the command, as alpha's switches answer, otherwise in a toast
-func (d *desk) tell(kit *tui.Kit, echo, said string, level wm.Level) tea.Cmd {
-	if c, ok := kit.Focused().(*chat); ok {
-		c.say(echo, said)
-		return nil
-	}
+// Says what a switch did in a toast without injecting synthetic messages into the transcript.
+func (d *desk) tell(kit *tui.Kit, _, said string, level wm.Level) tea.Cmd {
 	return kit.WM.Toast(said, level, wm.DefaultToastTTL)
 }
 

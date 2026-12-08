@@ -15,7 +15,6 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/extensions"
 	extensionsconfig "github.com/nickheyer/icebath/v2/internal/extensions/config"
 	"github.com/nickheyer/icebath/v2/internal/gateway"
-	gatewayconfig "github.com/nickheyer/icebath/v2/internal/gateway/config"
 	"github.com/nickheyer/icebath/v2/pkg/extensionsdk/wire"
 	protocolv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/extensions/protocol/v1"
 )
@@ -180,7 +179,7 @@ func (a answers) lacks(cfg *config.Config, e *extensions.Extension) string {
 			continue
 		}
 		platform, ok := a.gateway.Platform(cfg, app)
-		if !ok || !cfg.GetBool(gatewayconfig.Enabled(platform.Name)) || platform.Ready != nil && !platform.Ready(cfg) {
+		if !ok || !gateway.Wanted(cfg, platform) {
 			missing = append(missing, app)
 		}
 	}

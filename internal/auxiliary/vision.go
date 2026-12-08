@@ -24,13 +24,6 @@ const (
 	ImagesText = "text"
 )
 
-// Kinds whose tool results take images, whatever their models
-var toolMedia = []string{"openrouter", "vertex", "bedrock", "anthropic", "openai", "azure-foundry"}
-
-// toolMediaRefused lists the kinds, and the model makers on an aggregator, that refuse images inside tool results even for models that see
-// images.
-var toolMediaRefused = []string{"opencode-go", "xiaomi"}
-
 // ToolMedia is the request part a provider's refusal of images inside tool results is kept under in a model's learned facts
 // (provider.Facts.Refused), with the remedy drop. After that, images that a tool returns are described to the model instead.
 const ToolMedia = "tool_media"
@@ -97,10 +90,14 @@ func (c *Client) visionPinned() bool {
 }
 
 // toolImages reports whether the route accepts images inside tool results. It is false after the provider refused them for the model, and
-// on a kind or a model maker that refuses them. It is true on a kind with image tool results for every model or with models that see
-// images in tool messages. Otherwise it is true when the model is known to see images.
+// on a kind or a model maker whose spec marks RefuseToolImages. It is true on a kind with Vision or VisionToolMessages. Otherwise it is
+// true when the model is known to see images.
 func (c *Client) toolImages(ctx context.Context, route provider.Route) bool {
-	if route.Model == "" || slices.Contains(toolMediaRefused, route.Spec) {
+	if route.Model == "" {
+		return false
+	}
+	spec, hasSpec := c.Providers.RouteSpec(route)
+	if hasSpec && spec.RefuseToolImages {
 		return false
 	}
 	var facts provider.Facts
@@ -112,13 +109,12 @@ func (c *Client) toolImages(ctx context.Context, route provider.Route) bool {
 			return false
 		}
 	}
-	if spec, ok := c.Providers.RouteSpec(route); ok && spec.Aggregator && slices.Contains(toolMediaRefused, strings.ToLower(facts.Vendor)) {
-		return false
+	if hasSpec && spec.Aggregator && facts.Vendor != "" {
+		if vendor, ok := c.Providers.Spec(strings.ToLower(facts.Vendor)); ok && vendor.RefuseToolImages {
+			return false
+		}
 	}
-	if slices.Contains(toolMedia, route.Spec) {
-		return true
-	}
-	if spec, ok := c.Providers.RouteSpec(route); ok && (spec.Vision || spec.VisionToolMessages) {
+	if hasSpec && (spec.Vision || spec.VisionToolMessages) {
 		return true
 	}
 	return len(facts.Inputs) > 0 && facts.Takes("image")

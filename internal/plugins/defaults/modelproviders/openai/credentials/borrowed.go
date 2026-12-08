@@ -64,12 +64,13 @@ func (b *borrowed) Credential(account credentials.Account) (credentials.Credenti
 	if !uses(account) || account.Ignores(CodexCLI) {
 		return credentials.Credential{}, false
 	}
-	access := token(readAuth(AuthPath(account.Fields.Getenv)), "access_token")
+	auth := readAuth(AuthPath(account.Fields.Getenv))
+	access := token(auth, "access_token")
 	if access == "" {
 		return credentials.Credential{}, false
 	}
 	return credentials.Credential{APIKey: access, BaseURL: Inference(account), Auth: provider.AuthOAuth, Origin: credentials.External, Source: CodexCLI,
-		Headers: openaimodels.AccountHeaders(access), Expires: credentials.JWTExpiry(access), Identity: Identity(access)}, true
+		Headers: openaimodels.AccountHeaders(access), Expires: credentials.JWTExpiry(access), Identity: cmp.Or(Identity(token(auth, "id_token")), Identity(access))}, true
 }
 
 func (b *borrowed) Why(account credentials.Account) (string, bool) {
@@ -107,13 +108,23 @@ func (b *borrowed) Renew(ctx context.Context, account credentials.Account) (bool
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	path := AuthPath(account.Fields.Getenv)
+	beforeAccess := token(readAuth(path), "access_token")
+	lockPath := strings.TrimSuffix(path, filepath.Ext(path)) + ".lock"
+	unlock, err := fsx.Lock(ctx, lockPath, max(timeout(account)+5*time.Second, 25*time.Second))
+	if err != nil {
+		return true, err
+	}
+	defer unlock()
 	auth := readAuth(path)
 	refresh := token(auth, "refresh_token")
 	if refresh == "" {
 		return false, nil
 	}
-	if expires := credentials.JWTExpiry(token(auth, "access_token")); !expires.IsZero() && time.Now().Add(skew).Before(expires) {
-		return true, nil
+	// If another process or Codex CLI already rotated the token on disk while we waited for the lock, adopt it instead of re-spending the refresh token.
+	if currentAccess := token(auth, "access_token"); currentAccess != "" && beforeAccess != "" && currentAccess != beforeAccess {
+		if expires := credentials.JWTExpiry(currentAccess); expires.IsZero() || time.Now().Add(skew).Before(expires) {
+			return true, nil
+		}
 	}
 	tokens, err := Refresh(ctx, account.Fields.Getenv, refresh, account.Provider.Label(), timeout(account))
 	if err != nil {

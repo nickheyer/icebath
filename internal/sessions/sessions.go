@@ -151,6 +151,9 @@ func (e *Elsewhere) Error() string {
 	if e.Owner.Purpose == running.AsServer {
 		return "The server runs this session. Clone it to continue here."
 	}
+	if e.Owner.Started.IsZero() {
+		return "This session belongs to another process and is read-only here. Clone it to continue here."
+	}
 	return "This session is running in another terminal. Clone it to continue here."
 }
 

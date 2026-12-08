@@ -5,6 +5,7 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	llamacpppackages "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/llamacpp/packages"
+	providerconfig "github.com/nickheyer/icebath/v2/internal/provider/config"
 )
 
 func Register(cfg *config.Config) {
@@ -12,12 +13,12 @@ func Register(cfg *config.Config) {
 		Key:    Key,
 		Title:  Title,
 		About:  "llama.cpp server and model loading",
-		Group:  config.GroupModels,
+		Into:   providerconfig.Key,
 		Order:  60,
 		Global: true,
 		Settings: []config.Setting{
-			{Key: Enabled, Title: "Autostart", About: "Start the local model server whenever a session uses a local model.",
-				Help:    "Disable to start the server manually from /local. Selecting a model in /local enables autostart.",
+			{Key: Enabled, Title: "Autostart", About: "Start the llama.cpp server whenever a session uses it.",
+				Help:    "Disable to start the server manually from Providers -> llama.cpp or /llamacpp.",
 				Default: false},
 			{Key: Backend, Title: "Engine", About: "llama.cpp backend for local models.",
 				Help: "Automatic selects the best supported backend and falls back if it fails to start.", Default: llamacpppackages.Auto,
@@ -45,8 +46,8 @@ func Register(cfg *config.Config) {
 					config.Option{Value: BatteryFull, Title: "Full performance", About: "Run normally"},
 					config.Option{Value: BatterySaving, Title: "Save power", About: "Unload after one idle minute and use smaller contexts"},
 					config.Option{Value: BatteryPause, Title: "Pause", About: "Do not load models while on battery"})},
-			{Key: DetectPorts, Title: "Other server ports", About: "Additional model server ports to discover in /local.",
-				Help: "Also checks llama.cpp on 8080, LM Studio on 1234, Ollama on 11434, and vLLM on 8000.", Default: []string{},
+			{Key: DetectPorts, Title: "Other llama.cpp ports", About: "Additional ports to scan for llama.cpp servers.",
+				Help: "Also checks the default llama-server port 8080.", Default: []string{},
 				Empty: true, Entry: &config.Entry{Noun: "port"}, Advanced: true},
 		},
 	}})

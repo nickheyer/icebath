@@ -72,7 +72,7 @@ func DeviceMissing(ctx context.Context) string {
 			}
 		}
 		if _, err := audioCommand(ctx, "pactl", "info"); err != nil {
-			return "No PulseAudio or PipeWire server answers on this computer: " + err.Error()
+			return "Audio server unavailable (PulseAudio or PipeWire is not running)."
 		}
 		return ""
 	case "darwin":

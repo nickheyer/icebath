@@ -156,7 +156,7 @@ type Socket struct {
 	Title string
 }
 
-// What a feature tells of a profile for its listing and description, such as the model it runs or the skills it has
+// What a feature tells of a profile for its listing, such as the model it runs or the skills it has
 type Summarizer interface {
 	Summarize(cfg *config.Config) Summary
 }

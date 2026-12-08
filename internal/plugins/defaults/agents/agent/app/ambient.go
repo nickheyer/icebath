@@ -9,6 +9,7 @@ import (
 	toolsapp "github.com/nickheyer/icebath/v2/internal/tools/app"
 	"github.com/nickheyer/icebath/v2/pkg/ui/render"
 	"github.com/nickheyer/icebath/v2/pkg/ui/space"
+	"github.com/nickheyer/icebath/v2/pkg/ui/wheel"
 )
 
 // flanking is the last drawing of the boxes that plugins show beside the transcript. It has their rows, the gutter's columns or the band's
@@ -20,6 +21,7 @@ type flanking struct {
 	gutter, band int
 	at, origin   [2]int
 	scroll       toolsapp.Scroller
+	wheel        *wheel.Wheel
 	// top and bottom are the window rows that show the stack, from the first up to one past the last
 	top, bottom int
 }
@@ -45,7 +47,7 @@ func (c *chat) cornered(body []string, w int) []string {
 // flank reads the boxes that plugins show beside a transcript w columns wide and rows tall, for the focused window only, and keeps their
 // rows and the room they take. A band under the transcript takes space.Gap more rows above its boxes, to part it from the transcript.
 func (c *chat) flank(w, rows int) {
-	c.flanked = flanking{origin: c.flanked.origin, scroll: c.flanked.scroll}
+	c.flanked = flanking{origin: c.flanked.origin, scroll: c.flanked.scroll, wheel: c.flanked.wheel}
 	if c.desk.front != c || c.desk.around.Empty() {
 		return
 	}

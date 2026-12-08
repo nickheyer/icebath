@@ -31,5 +31,6 @@ func (s specs) Specs() []provider.Spec {
 		Aliases:            []string{"lm-studio", "lm_studio"},
 		Local:              true,
 		VisionToolMessages: true,
+		Settings:           lmstudioconfig.Settings(),
 	}}
 }

@@ -438,22 +438,21 @@ func (p *providers) inHand(of, account string) tea.Cmd {
 	return nil
 }
 
-// accountDetail returns the lines about an account under its provider's list of accounts: its standing, its trouble and the provider's
-// reason. Its facts follow.
+// accountDetail returns the lines about an account separated cleanly by block.
 func (p *providers) accountDetail(entry *providerv1.Provider, account *providerv1.Account) []string {
 	t := p.kit.Env.Theme
-	var lines []string
-	if standing := account.GetStanding(); strings.TrimSuffix(standing, ".") != account.GetState() {
-		lines = append(lines, standing)
+	var blocks [][]string
+	if standing := account.GetStanding(); standing != entry.GetStanding() && strings.TrimSuffix(standing, ".") != account.GetState() {
+		blocks = append(blocks, []string{standing})
 	}
 	// The row's state already shows a reached limit with its reset time
 	if trouble := troubleOf(entry, account); trouble != "" && (account.GetStatus() != "limited" || account.GetResets() == nil) {
-		lines = append(lines, render.Warm(trouble, t))
+		blocks = append(blocks, []string{render.Warm(trouble, t)})
 	}
 	if reason := account.GetReason(); reason != "" {
-		lines = append(lines, render.Dim(entry.GetDisplayName()+" said: "+reason, t))
+		blocks = append(blocks, []string{render.Dim(entry.GetDisplayName()+" said: "+reason, t)})
 	}
-	return lines
+	return render.Blocks(blocks...)
 }
 
 // accountFacts returns the labeled values that tell an account apart: its place in the order the accounts are tried, its sign-in expiry

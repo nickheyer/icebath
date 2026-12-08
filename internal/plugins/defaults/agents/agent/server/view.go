@@ -158,9 +158,9 @@ func (a *Agent) view(ctx context.Context, session *sessionsv1.Session, client st
 	recheck := time.NewTicker(ownerRecheck)
 	defer recheck.Stop()
 	for {
-		// The owner is read again only while another process runs the session
+		// The owner is read again only while another live process actively runs the session
 		var due <-chan time.Time
-		if owner := told.GetOwner(); owner != nil && !owner.GetHere() {
+		if owner := told.GetOwner(); owner != nil && !owner.GetHere() && running.Live(a.config.Dir(), owner.GetProcess()) {
 			due = recheck.C
 		}
 		select {

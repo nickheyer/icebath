@@ -28,23 +28,30 @@ func (s steps) Steps(*config.Config) []setup.Step {
 		Look: s.look}}
 }
 
-// Which tools that are on lack something to run, by the heading the app lists them under: a tool turned off lacks nothing it needs
+// Which tools are ready to run vs still unconfigured. Unconfigured optional tools do not block setup completion.
 func (s steps) look(_ context.Context, cfg *config.Config) firstrun.Found {
 	defs, lacks := s.tools.Lacks(cfg)
 	titles := tools.Groups(defs)
 	off := cfg.GetStringSlice(toolsconfig.Disabled)
-	var lacking []string
+	var ready, lacking []string
 	for i, def := range defs {
-		if lacks[i] == "" || slices.Contains(off, def.Name) {
+		if slices.Contains(off, def.Name) {
 			continue
 		}
-		if heading := cmp.Or(titles[def.Toolset], def.Label()); !slices.Contains(lacking, heading) {
+		heading := cmp.Or(titles[def.Toolset], def.Label())
+		if lacks[i] == "" {
+			if !slices.Contains(ready, heading) {
+				ready = append(ready, heading)
+			}
+			continue
+		}
+		if !slices.Contains(lacking, heading) {
 			lacking = append(lacking, heading)
 		}
 	}
 	if len(lacking) == 0 {
-		return firstrun.Found{Done: true, Said: "Every tool that is on has what it needs."}
+		return firstrun.Found{Done: true, Offers: ready, Said: "All enabled tools are ready."}
 	}
-	return firstrun.Found{Lacks: true, Said: strs.Capital(strs.And(lacking)) + " are on but lack a key or a program to run.",
-		Offers: lacking}
+	return firstrun.Found{Offers: ready,
+		Said: strs.Capital(strs.And(lacking)) + " can be enabled once configured."}
 }

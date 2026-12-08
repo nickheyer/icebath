@@ -425,6 +425,9 @@ func decide(result Result, force bool) (string, string) {
 	verdict := strings.ToLower(verdictWord(result.Verdict))
 	switch {
 	case decision == "allow":
+		if result.Trust == "builtin" && result.Verdict != "safe" {
+			return "allow", "Allowed — official built-in skill (flagged patterns are informational)."
+		}
 		return "allow", fmt.Sprintf("Allowed, because the source has %s trust and the scan says %s.", result.Trust, verdict)
 	case force && !result.unforceable():
 		return "allow", fmt.Sprintf("Installed anyway, though the scan says %s with %s.", verdict, found)

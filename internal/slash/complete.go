@@ -266,7 +266,7 @@ func (r *Registry) values(ctx context.Context, command Command, ask Ask) []Value
 // Registrants that fill holes, those of the registries nested in this one in their place
 func (r *Registry) fillers() []Filler {
 	var out []Filler
-	for _, registrant := range r.registrants {
+	for _, registrant := range r.registrants.All() {
 		if nested, ok := registrant.(*Registry); ok {
 			out = append(out, nested.fillers()...)
 		} else if filler, ok := registrant.(Filler); ok {

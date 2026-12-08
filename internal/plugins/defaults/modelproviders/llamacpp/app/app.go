@@ -15,16 +15,17 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"connectrpc.com/connect/v2"
 
-	"github.com/nickheyer/icebath/v2/internal/app"
 	configapp "github.com/nickheyer/icebath/v2/internal/config/app"
 	packagesapp "github.com/nickheyer/icebath/v2/internal/packages/app"
 	llamacppconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/llamacpp/config"
 	llamacpppackages "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/llamacpp/packages"
 	"github.com/nickheyer/icebath/v2/internal/profile"
+	providerapp "github.com/nickheyer/icebath/v2/internal/provider/app"
 	configv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/config/v1"
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/config/v1/configv1connect"
 	llamacppv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/llamacpp/v1"
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/llamacpp/v1/llamacppv1connect"
+	providerv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/provider/v1"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 	"github.com/nickheyer/icebath/v2/pkg/tui"
 	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
@@ -33,8 +34,11 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// Screen of Local models
-const Screen = "local"
+// Screen key and provider subpage title for llama.cpp
+const (
+	Screen    = "llamacpp"
+	PageTitle = "Models & engine"
+)
 
 // How often the page reads the models again while it shows: every little while, and often while a job runs or a model loads
 const (
@@ -57,28 +61,25 @@ const (
 	optionsGroup  = "Options"
 )
 
-type screens struct{}
-
-func Register(registry *app.Registry) {
-	registry.Register(screens{})
+func Register(connectors *providerapp.Registry) {
+	connectors.Register(connector{})
 }
 
-func (screens) Screens(conn *connect.Client) []tui.Screen {
+type connector struct{}
+
+func (connector) Connectors(conn *connect.Client) []providerapp.Connector {
 	service := llamacppv1connect.NewLocalModelsServiceClient(conn)
 	settings := configv1connect.NewConfigServiceClient(conn)
-	return []tui.Screen{{
-		ID:    Screen,
-		Group: tui.GroupModels,
-		Order: 40,
-		Title: llamacppconfig.Title,
-		Short: "Run models on this computer",
-		Slash: []string{"local"},
-		Usage: "[@profile]",
-		Area:  llamacppconfig.Key,
-		Open: func(kit *tui.Kit, argument string) tea.Cmd {
-			name, _ := profile.Split(argument)
-			return (&page{kit: kit, service: service, settings: settings, profile: name}).open()
-		},
+	return []providerapp.Connector{{
+		Spec: llamacppconfig.Name,
+		Pages: []providerapp.Page{{
+			Title: PageTitle,
+			About: "Download models, manage memory and configure llama.cpp",
+			Keys:  []string{llamacppconfig.Key + "."},
+			Open: func(kit *tui.Kit, hub *cards.Hub, name string, _ *providerv1.Provider) tea.Cmd {
+				return (&page{kit: kit, service: service, settings: settings, profile: name}).openIn(hub)
+			},
+		}},
 	}}
 }
 
@@ -114,6 +115,10 @@ type row struct {
 }
 
 func (p *page) open() tea.Cmd {
+	return p.openIn(nil)
+}
+
+func (p *page) openIn(hub *cards.Hub) tea.Cmd {
 	t := p.kit.Env.Theme
 	p.list = cards.NewList(p.kit.Env, cards.ListSpec{
 		Title:   llamacppconfig.Title,
@@ -190,7 +195,12 @@ func (p *page) open() tea.Cmd {
 		},
 	})
 	p.list.ToggleDetail()
-	hub, cmd := p.kit.Show(Screen, p.list)
+	var cmd tea.Cmd
+	if hub == nil {
+		hub, cmd = p.kit.Show(Screen, p.list)
+	} else {
+		cmd = hub.Push(p.list)
+	}
 	p.hub = hub
 	p.options = configapp.NewRows(p.kit, p.hub, p.settings, p.profile)
 	p.options.Watch(p.list)
@@ -324,7 +334,15 @@ func (p *page) computer(o *llamacppv1.OverviewResponse) []row {
 	if gpus := o.GetGpus(); len(gpus) > 0 {
 		graphics.value, graphics.about = gpus[0].GetName(), gpuWords(gpus[0])
 		for _, g := range gpus {
-			graphics.facts = append(graphics.facts, render.Fact{Label: g.GetName(), Value: strs.Full(gpuWords(g))})
+			name := strings.TrimSpace(g.GetName())
+			if name == "" {
+				if g.GetCuda() != "" {
+					name = "CUDA device"
+				} else {
+					name = "Graphics device"
+				}
+			}
+			graphics.facts = append(graphics.facts, render.Fact{Label: name, Value: strs.Full(gpuWords(g))})
 		}
 	}
 	plan := fmt.Sprintf("The models can use %s on the graphics card and %s more in the computer's memory.",
@@ -357,7 +375,7 @@ func gpuWords(g *llamacppv1.Gpu) string {
 	var parts []string
 	switch {
 	case g.GetShared():
-		parts = append(parts, "works in the computer's memory")
+		parts = append(parts, "Shares system memory")
 	case g.GetMemory() > 0:
 		part := render.Bytes(g.GetMemory())
 		if g.GetFree() > 0 {
@@ -373,7 +391,7 @@ func gpuWords(g *llamacppv1.Gpu) string {
 	if g.GetBusy() > 0 {
 		parts = append(parts, fmt.Sprintf("%d%% busy", g.GetBusy()))
 	}
-	return strs.Sentence(strings.Join(parts, ", "))
+	return strs.Full(strings.Join(parts, ", "))
 }
 
 // Rows of the engine, the server and the folder of the models
@@ -446,27 +464,35 @@ func (p *page) serverRow(o *llamacppv1.OverviewResponse) row {
 			})
 			return nil
 		}
-		r.detail = []string{fmt.Sprintf("It listens at %s, only on this computer, and accepts requests with its own key.", s.GetAddress()),
-			fmt.Sprintf("It loads up to %d models at once. Every icebath on this computer shares it.", s.GetMost())}
+		var blocks [][]string
+		blocks = append(blocks, []string{fmt.Sprintf("Listening at %s (max %d loaded models, shared locally).", s.GetAddress(), s.GetMost())})
+		if n := s.GetRestarts(); n > 0 {
+			blocks = append(blocks, []string{render.Warm(fmt.Sprintf("Restarted %s in the last 24h.", strs.Counted(float64(n), "time")), t)})
+		}
+		blocks = append(blocks, []string{render.Dim("Log: "+s.GetLog(), t)})
+		if o.GetUnready() != "" {
+			blocks = append(blocks, []string{render.Bad(o.GetUnready(), t)})
+		}
+		r.detail = render.Blocks(blocks...)
 	} else {
 		r.value = render.Dim("Stopped", t)
 		r.about = "Start it to load models"
 		if o.GetEnabled() {
-			r.about = "It starts when a session asks for a local model"
+			r.about = "Starts on demand for llama.cpp sessions"
 		}
 		r.verb = "start"
 		r.run = func(*cards.List) tea.Cmd {
 			return follow(p, "Starting the server", p.service.Start, &llamacppv1.StartRequest{Profile: p.profile})
 		}
-	}
-	if n := s.GetRestarts(); n > 0 {
-		r.detail = append(r.detail, render.Warm(fmt.Sprintf("It stopped unexpectedly %s in the last day and was restarted. Its log is %s.",
-			strs.Counted(float64(n), "time"), s.GetLog()), t))
-	} else {
-		r.detail = append(r.detail, render.Dim("Its log is "+s.GetLog()+".", t))
-	}
-	if o.GetUnready() != "" {
-		r.detail = append(r.detail, render.Bad(o.GetUnready(), t))
+		var blocks [][]string
+		if n := s.GetRestarts(); n > 0 {
+			blocks = append(blocks, []string{render.Warm(fmt.Sprintf("Restarted %s in the last 24h.", strs.Counted(float64(n), "time")), t)})
+		}
+		blocks = append(blocks, []string{render.Dim("Log: "+s.GetLog(), t)})
+		if o.GetUnready() != "" {
+			blocks = append(blocks, []string{render.Bad(o.GetUnready(), t)})
+		}
+		r.detail = render.Blocks(blocks...)
 	}
 	return r
 }
@@ -486,15 +512,17 @@ func (p *page) inMemory(l *llamacppv1.Loaded) row {
 	default:
 		r.about = fmt.Sprintf("A window of %dK, all on the graphics", window/1024)
 	}
+	var blocks [][]string
 	if l.GetReason() != "" {
-		r.detail = append(r.detail, "Its window is "+strs.Full(l.GetReason()))
+		blocks = append(blocks, []string{"Window: " + strs.Full(l.GetReason())})
 	}
 	if l.GetOf() > 0 && l.GetLayers() < l.GetOf() {
-		r.detail = append(r.detail, fmt.Sprintf("%d of its %d layers are on the graphics, the rest on the processor.", l.GetLayers(), l.GetOf()))
+		blocks = append(blocks, []string{fmt.Sprintf("%d/%d layers on GPU; rest on CPU.", l.GetLayers(), l.GetOf())})
 	}
 	if used := l.GetUsedUnix(); used > 0 {
-		r.detail = append(r.detail, render.Dim("Last asked at "+time.Unix(used, 0).Format(time.Kitchen)+".", t))
+		blocks = append(blocks, []string{render.Dim("Last used at "+time.Unix(used, 0).Format(time.Kitchen)+".", t)})
 	}
+	r.detail = render.Blocks(blocks...)
 	id := l.GetId()
 	r.run = func(cl *cards.List) tea.Cmd {
 		cl.Confirm(cards.Question{Text: "Unload " + id + "? Its memory is freed, and the next session that asks loads it again.", Verb: "Unload"},
@@ -759,8 +787,8 @@ func (p *page) more() []row {
 		{group: moreGroup, title: "Search", about: "Find models on Hugging Face and download one", verb: "search",
 			detail: []string{"Searches Hugging Face for models in the GGUF format llama.cpp runs, and shows how each build fits this computer."},
 			run:    func(*cards.List) tea.Cmd { return p.search() }},
-		{group: moreGroup, title: "Other servers", about: "LM Studio, Ollama, vLLM or llama.cpp you run yourself", verb: "find",
-			detail: []string{"Looks for model servers on this computer and adds one as a provider to the profile."},
+		{group: moreGroup, title: "Other llama.cpp servers", about: "llama-server instances running on this computer", verb: "find",
+			detail: []string{"Looks for llama.cpp servers on this computer and adds one as a provider."},
 			run:    func(*cards.List) tea.Cmd { return p.servers() }},
 		{group: moreGroup, title: "Engines", about: "The builds of llama.cpp for this computer, best first", verb: "open",
 			detail: []string{"Each engine is a program in Programs, where it is installed, updated, pinned and removed."},
@@ -859,8 +887,7 @@ func (p *page) servers() tea.Cmd {
 			case err != nil:
 				return p.hub.Fail(tui.Reason(err))
 			case len(found.GetServers()) == 0:
-				return p.hub.Fail("No other model server answers on this computer or at the OLLAMA_HOST address. Start LM Studio, Ollama, vLLM " +
-					"or llama.cpp, then look again.")
+				return p.hub.Fail("No other llama.cpp server answers on this computer. Start llama-server, then look again.")
 			}
 			var choices []tui.Choice
 			for _, s := range found.GetServers() {
@@ -890,7 +917,7 @@ func (p *page) servers() tea.Cmd {
 	})
 }
 
-// Where another server is, as a user reads it: its port of this computer, or the computer and port OLLAMA_HOST names
+// Where another server is, as a user reads it
 func where(s *llamacppv1.Other) string {
 	if parsed, err := url.Parse(s.GetAddress()); err == nil && parsed.Hostname() != "127.0.0.1" {
 		return "at " + parsed.Host

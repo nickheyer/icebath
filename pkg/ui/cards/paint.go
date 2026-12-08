@@ -157,16 +157,24 @@ func WrapIndent(text string, w, indent int) []string {
 	if w <= 0 {
 		return []string{text}
 	}
-	first := strings.Split(render.Wrap(text, w), "\n")
-	if indent <= 0 || len(first) == 1 {
-		return first
+	if indent <= 0 {
+		return strings.Split(render.Wrap(text, w), "\n")
 	}
-	out := []string{first[0]}
-	rest := strings.Join(first[1:], " ")
-	for _, l := range strings.Split(render.Wrap(rest, max(w-indent, 1)), "\n") {
-		out = append(out, strings.Repeat(" ", indent)+l)
+	raw := strings.Split(ansi.Hardwrap(ansi.Wordwrap(text, w, ""), w, true), "\n")
+	if len(raw) <= 1 {
+		return raw
 	}
-	return out
+	restW := max(w-indent, 1)
+	rest := strings.Split(ansi.Hardwrap(ansi.Wordwrap(strings.Join(raw[1:], " "), restW, ""), restW, true), "\n")
+	lines := append([]string{raw[0]}, rest...)
+	if strings.Contains(text, "\x1b[") {
+		render.Carry(lines)
+	}
+	pad := strings.Repeat(" ", indent)
+	for i := 1; i < len(lines); i++ {
+		lines[i] = pad + lines[i]
+	}
+	return lines
 }
 
 // WrapStyled returns text wrapped to a width in a color.
@@ -174,7 +182,7 @@ func WrapStyled(text string, w int, fg color.Color) []string {
 	style := lipgloss.NewStyle().Foreground(fg)
 	var out []string
 	for _, l := range WrapIndent(text, w, 0) {
-		out = append(out, style.Render(l))
+		out = append(out, render.Paint(style, l))
 	}
 	return out
 }

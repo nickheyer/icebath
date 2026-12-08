@@ -32,6 +32,7 @@ func (a *Agent) republish() {
 				a.changed(r)
 			}
 		}
+		a.stir()
 	})
 }
 

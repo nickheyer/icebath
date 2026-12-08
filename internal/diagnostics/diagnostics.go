@@ -22,17 +22,22 @@ import (
 // Status a process that ended itself for lack of memory exits with, the one a kill by the system leaves, so a service manager restarts it
 const memoryExit = 137
 
+// memSample records one post-warmup heap and resident memory observation.
+type memSample struct {
+	at       time.Time
+	heap     int64
+	resident int64
+}
+
 // The diagnostics of this process
 type Diagnostics struct {
 	config *config.Config
-	// When the process started, as the host was made, and the memory resident as Start ran, which growth is measured from
-	started  time.Time
-	baseline struct {
-		resident int64
-		at       time.Time
-	}
+	// When the process started, as the host was made
+	started time.Time
 
 	mu sync.Mutex
+	// Post-warmup memory samples used to measure sustained growth
+	samples []memSample
 	// What lets go of caches at the high level, each a feature's, all of them at the last level
 	shedders []func(all bool)
 	// Ends the process as a stop signal ends it, and tells the user on a profile something once. nil until main hands them over
@@ -93,7 +98,6 @@ func (d *Diagnostics) Telling(tell func(profile, text string)) {
 // Starts what the settings ask once the process is set up: the profile of its processor time, the dump at start, and the memory watch,
 // which reads Memory watch at every look so turning it off or on holds at once
 func (d *Diagnostics) Start() {
-	d.baseline.resident, d.baseline.at = measured().resident, time.Now()
 	ctx, stop := context.WithCancel(context.Background())
 	d.mu.Lock()
 	d.stop = stop
@@ -136,6 +140,23 @@ func (d *Diagnostics) Close() error {
 // Folder the dumps go to, as Dump folder names it
 func (d *Diagnostics) Folder() string {
 	return d.config.GetPath(diagnosticsconfig.DumpFolder)
+}
+
+// recordSample appends a post-warmup memory sample at most once per sampleEvery, retaining at most maxSamples entries.
+func (d *Diagnostics) recordSample(now time.Time, s snapshot) {
+	if now.Sub(d.started) < growthWarmup || s.resident <= 0 {
+		return
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if n := len(d.samples); n > 0 && now.Sub(d.samples[n-1].at) < sampleEvery {
+		return
+	}
+	d.samples = append(d.samples, memSample{at: now, heap: s.heap, resident: s.resident})
+	if len(d.samples) > maxSamples {
+		copy(d.samples, d.samples[len(d.samples)-maxSamples:])
+		d.samples = d.samples[:maxSamples]
+	}
 }
 
 // Shows a notice about the whole process, such as low memory, on every profile

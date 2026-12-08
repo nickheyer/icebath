@@ -24,6 +24,7 @@ func (specs) Specs() []provider.Spec {
 		Auth:              provider.AuthAPIKey,
 		KeyEnv:            []string{xiaomiconfig.APIKeyEnv},
 		Vision:            true,
+		RefuseToolImages:  true,
 		ModelsDevID:       xiaomiconfig.Name,
 		MetadataHostnames: []string{"xiaomimimo.com"},
 		ListPrices:        "xiaomimimo.com",

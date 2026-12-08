@@ -43,7 +43,15 @@ func (r report) Sections(ctx context.Context, ask status.Ask) []status.Section {
 	if len(instances) == 0 {
 		return nil
 	}
-	row := status.Row{Label: lmstudioconfig.Title, Value: status.Chosen(cfg, lmstudioconfig.Load)}
+	row := status.Row{Label: lmstudioconfig.Title}
+	if len(instances) == 1 {
+		row.Value = status.Chosen(cfg, instances[0].Settings.Key(lmstudioconfig.Load))
+	} else {
+		row.Value = strs.Count(len(instances), "provider")
+		for _, instance := range instances {
+			row.Rows = append(row.Rows, status.Row{Label: instance.Label(), Value: status.Chosen(cfg, instance.Settings.Key(lmstudioconfig.Load))})
+		}
+	}
 	for _, held := range r.loader.Held() {
 		value := "Loaded " + strs.Rounded(time.Since(held.Loaded)) + " ago, asked " + strs.Rounded(time.Since(held.Used)) + " ago"
 		if held.Context > 0 {

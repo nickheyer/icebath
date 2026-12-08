@@ -17,8 +17,9 @@ func (d *desk) followResume(_ *tui.Kit, value string) tea.Cmd {
 	return nil
 }
 
-// Opens the newest session of the terminal's profile in a window as the app starts, read off the UI loop. A new session where the profile
-// has none
+// Opens the newest session of the terminal's profile in a window as the app starts, read off the UI loop. Sessions belonging to another
+// process or another terminal are never auto-opened; a new session starts instead so foreign sessions are viewed or cloned only by explicit
+// user action.
 func (d *desk) openNewest() tea.Cmd {
 	ctx := d.kit.Env.Ctx
 	return tui.Async(func() func() tea.Cmd {
@@ -27,6 +28,9 @@ func (d *desk) openNewest() tea.Cmd {
 		if err == nil {
 			for _, session := range listed.GetSessions() {
 				if o := session.GetOwner(); o != nil && o.GetProcess() != "" && !o.GetHere() {
+					continue
+				}
+				if o := session.GetOwner(); o != nil && o.GetHere() && o.GetPurpose() == "server" {
 					continue
 				}
 				if newest == nil || session.GetUpdated().AsTime().After(newest.GetUpdated().AsTime()) {

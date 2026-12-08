@@ -11,6 +11,7 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	doctorconfig "github.com/nickheyer/icebath/v2/internal/doctor/config"
+	"github.com/nickheyer/icebath/v2/pkg/registry"
 )
 
 // How a finding stands
@@ -185,18 +186,18 @@ type Checks []Check
 func (c Checks) Checks(*config.Config) []Check { return c }
 
 type Registry struct {
-	registrants []Registrant
+	registrants registry.List[Registrant]
 	// Host the registry is nested in, nil for the host's own
 	host *Doctor
 }
 
 func (r *Registry) Register(registrant Registrant) {
-	r.registrants = append(r.registrants, registrant)
+	r.registrants.Register(registrant)
 }
 
 func (r *Registry) Checks(cfg *config.Config) []Check {
 	var checks []Check
-	for _, registrant := range r.registrants {
+	for _, registrant := range r.registrants.All() {
 		checks = append(checks, registrant.Checks(cfg)...)
 	}
 	return checks

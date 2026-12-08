@@ -105,7 +105,6 @@ func (p *page) wakePage() tea.Cmd {
 		Key:     "voice:" + speechconfig.Wake,
 		Context: cards.HubContext,
 		Primary: "hub.use",
-		Intro:   func() []string { return []string{"Say a phrase to start talking, hands-free."} },
 		Columns: configapp.Columns,
 		Rows: func() [][]string {
 			shown = p.wakeRows()
@@ -344,7 +343,6 @@ func (p *page) listenersPage(open string) tea.Cmd {
 		Key:     "voice:wake:listeners",
 		Context: cards.HubContext,
 		Primary: "hub.use",
-		Intro:   func() []string { return []string{"Wake word detection engine."} },
 		Columns: configapp.Columns,
 		Rows: func() [][]string {
 			rows = []listenerRow{{auto: true}}

@@ -24,6 +24,8 @@ type HeaderSource struct {
 	// Hosts a value of the variable is sent to, such as api.openai.com, every host of the provider when empty. A value of the provider's
 	// own setting goes wherever the provider sends, as the user said so
 	Hosts []string
+	// APIKeyOnly omits this header on OAuth routes and OpenAI's ChatGPT Codex backend, even when set on the provider.
+	APIKeyOnly bool
 }
 
 // A header or a query parameter a provider's requests carry beyond its kind's own, with where it was read
@@ -175,10 +177,14 @@ func reaches(hosts []string, base string) bool {
 // Headers the sources give a provider with the settings, whose requests go to the base address: each from the provider's setting, otherwise
 // from its variable where the base address is one of its hosts, and the variables left unsent for an address that is not, in sentences;
 // an error in words for one that can't be sent
-func (s Spec) sourced(settings config.View, base string) ([]Added, []string, error) {
+func (s Spec) sourced(settings config.View, base string, oauth bool) ([]Added, []string, error) {
 	var out []Added
 	var unsent []string
+	skipAPIKeyOnly := oauth || OfficialCodex(base)
 	for _, source := range s.HeaderSources {
+		if source.APIKeyOnly && skipAPIKeyOnly {
+			continue
+		}
 		value, from, managed := "", "", false
 		if source.Setting != "" {
 			if v := strings.TrimSpace(settings.GetString(source.Setting)); v != "" {
@@ -245,8 +251,17 @@ func entries(settings config.View, key, title string, header bool) ([]Added, err
 // has one of its own (keyed). Query parameters are left out of requests AWS signs (signed), as one added after the signature breaks it.
 // Each left out is said in a sentence. An error in words for a header or parameter that can't be sent, which no request is sent with
 func (s Spec) Additional(settings config.View, base string, keyed, signed bool) (Additions, error) {
+	return s.additional(settings, base, keyed, signed, s.Auth == AuthOAuth || OfficialCodex(base))
+}
+
+// AdditionalForAuth returns the provider's additions for a route whose credential uses auth.
+func (s Spec) AdditionalForAuth(settings config.View, base string, auth AuthKind, keyed, signed bool) (Additions, error) {
+	return s.additional(settings, base, keyed, signed, auth == AuthOAuth || s.Auth == AuthOAuth || OfficialCodex(base))
+}
+
+func (s Spec) additional(settings config.View, base string, keyed, signed, oauth bool) (Additions, error) {
 	var out Additions
-	sourced, unsent, err := s.sourced(settings, base)
+	sourced, unsent, err := s.sourced(settings, base, oauth)
 	if err != nil {
 		return out, err
 	}

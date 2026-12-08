@@ -162,16 +162,16 @@ func (e *Engine) Prepare(ctx context.Context, cfg *config.Config, route provider
 	wait := func(text string) { _ = emit(provider.StreamEvent{Kind: provider.EventWait, Text: text}) }
 	defer wait("")
 	if e.battery() == llamacppconfig.BatteryPause {
-		return route, refused(model, "This computer runs on battery, and local models wait until it is plugged in, as On battery in /local says.",
+		return route, refused(model, "This computer runs on battery, and llama.cpp waits until it is plugged in, as On battery in /llamacpp says.",
 			provider.ErrServer)
 	}
 	found, ok := e.Model(model)
 	switch {
 	case !ok:
-		return route, refused(model, fmt.Sprintf("The local model %s is not on this computer. Download it in /local, or pick a downloaded model.", model),
+		return route, refused(model, fmt.Sprintf("The llama.cpp model %s is not on this computer. Download it in /llamacpp, or pick a downloaded model.", model),
 			provider.ErrModelNotFound)
 	case found.Problem != "":
-		return route, refused(model, fmt.Sprintf("The local model %s can't be loaded: %s Download it again in /local.", model, found.Problem),
+		return route, refused(model, fmt.Sprintf("The llama.cpp model %s can't be loaded: %s Download it again in /llamacpp.", model, found.Problem),
 			provider.ErrModelNotFound)
 	case found.Needs != "":
 		return route, refused(model, needsText(found), provider.ErrServer)
@@ -179,7 +179,7 @@ func (e *Engine) Prepare(ctx context.Context, cfg *config.Config, route provider
 	record, running := e.Running()
 	if !running {
 		if !e.Enabled() {
-			return route, refused(model, "The local model server is not running, and Start by itself is off. Start it in /local, or turn Start by "+
+			return route, refused(model, "The llama.cpp server is not running, and Start by itself is off. Start it in /llamacpp, or turn Start by "+
 				"itself on there.", provider.ErrServer)
 		}
 		wait("Starting the local model server.")

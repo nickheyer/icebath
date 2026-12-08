@@ -32,7 +32,7 @@ func Register(registries *plugins.Registries) {
 	registerRunner(registries.Runner, registries.Config, e)
 	server.Register(registries.Server, registries.Config, e)
 	slash.Register(registries.Slash, e)
-	app.Register(registries.App)
+	app.Register(registries.Connectors)
 	registerPrograms(registries.Programs)
 	doctor.Register(registries.Doctor, e)
 	status.Register(registries.Status, e)

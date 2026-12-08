@@ -18,14 +18,8 @@ import (
 
 // Writes the completion scripts of icebath for the shells the user uses, with the marked lines that load them where a shell loads none
 // by itself, and records them in the stamp of the install when it has one this user may write: the shells they were written for. Nothing
-// when the settings turn completions off
-func (s *ShellPath) complete(ctx context.Context, in install.Install) ([]string, error) {
-	s.changing.Lock()
-	defer s.changing.Unlock()
-	return s.writeCompletions(ctx, in, nil)
-}
-
-// Writes the completions like complete, with the caller holding the shells' changes. A non-nil may limits the files it writes
+// when the settings turn completions off. Called only on explicit user action with the caller holding the shells' changes. A non-nil may
+// limits the files it writes
 func (s *ShellPath) writeCompletions(ctx context.Context, in install.Install, may func(string) bool) ([]string, error) {
 	if !s.config.GetBool(shellpathconfig.Completions) {
 		return nil, nil

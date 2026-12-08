@@ -396,6 +396,21 @@ func (v *View) Text() string {
 	return text.String()
 }
 
+// Working reports whether the view currently draws a spinner inside its border.
+func (v *View) Working() bool {
+	if v == nil || v.screen == nil || v.screen.c == nil {
+		return false
+	}
+	for y := v.Y + 1; y < v.Y+v.H-1; y++ {
+		for x := v.X + 1; x < v.X+v.W-1; x++ {
+			if slices.Contains(v.screen.c.glyphs.Spinner, v.screen.at(x, y).Content) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // Button returns the view's button with the label, ignoring letter case.
 func (v *View) Button(label string) (Button, bool) {
 	if v != nil {

@@ -6,7 +6,6 @@ import (
 	configapp "github.com/nickheyer/icebath/v2/internal/config/app"
 	configv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/config/v1"
 	toolsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/tools/v1"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
 	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
 	"github.com/nickheyer/icebath/v2/pkg/ui/render"
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
@@ -126,6 +125,15 @@ func (c *catalog) lines(title string) []line {
 	}
 	for _, key := range sections[min(1, len(sections)):] {
 		if info := c.options.Info(key); info != nil {
+			everyday, advanced := c.options.Section(key)
+			if len(everyday)+len(advanced) == 1 {
+				if len(everyday) == 1 {
+					out = append(out, line{setting: everyday[0]})
+				} else {
+					out = append(out, line{setting: advanced[0]})
+				}
+				continue
+			}
 			out = append(out, line{section: key})
 		}
 	}
@@ -160,20 +168,9 @@ func (c *catalog) lineCells(l line) []string {
 
 // Lines under a group's page about the row in hand
 func (c *catalog) lineDetail(l line) []string {
-	t := c.kit.Env.Theme
 	switch {
 	case l.tool != nil:
-		var about, meta []string
-		if text := strs.Full(l.tool.GetAbout()); text != "" {
-			about = []string{text}
-		}
-		if lacks := l.tool.GetLacks(); lacks != "" && !l.tool.GetDisabled() {
-			meta = append(meta, render.Warm("Unavailable: "+lacks, t))
-		}
-		if line := c.reached(l.tool); line != "" {
-			meta = append(meta, render.Dim(line, t))
-		}
-		return render.Blocks(about, meta)
+		return c.toolDetail(l.tool)
 	case l.setting != nil:
 		return c.options.Detail(l.setting)
 	case l.section != "", l.advanced != "", l.area != "":

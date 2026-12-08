@@ -74,7 +74,7 @@ func (c commands) run(ctx context.Context, call *slash.Call) (string, error) {
 		return codexappserver.Use(ctx, c.codex, c.providers, call.Config, name, session, verb == "on")
 	case verb == "signin" && (len(rest) == 0 || len(rest) == 1 && strings.EqualFold(rest[0], "device")):
 		if limited {
-			return "", errors.New("Signing Codex in is not available in this chat. Use /codexapp in an icebath terminal on the computer it runs on.")
+			return "", errors.New("Signing Codex in is not available in this chat. Use Codex app settings in /providers in an icebath terminal on the computer it runs on.")
 		}
 		signing, err := c.codex.SignIn(ctx, call.Config, len(rest) == 1)
 		if err != nil {
@@ -86,7 +86,7 @@ func (c commands) run(ctx context.Context, call *slash.Call) (string, error) {
 		return "Open " + signing.URL + " in a browser on this computer to sign Codex in. Codex is signed in after that.", nil
 	case verb == "signout" && len(rest) == 0:
 		if limited {
-			return "", errors.New("Signing Codex out is not available in this chat. Use /codexapp in an icebath terminal.")
+			return "", errors.New("Signing Codex out is not available in this chat. Use Codex app settings in /providers in an icebath terminal.")
 		}
 		if err := c.codex.SignOut(ctx, call.Config); err != nil {
 			return "", err
@@ -114,7 +114,7 @@ func help() string {
 		"here, in only this session)\n" +
 		"  signin: signs in Codex's own account, in a browser on this computer, or with device by a code typed on another device\n" +
 		"  signout: signs out Codex's own account\n" +
-		"The Codex app settings are in /codexapp."
+		"The Codex app settings are in Codex app settings in /providers."
 }
 
 // How the Codex app stands for the session's profile, as text

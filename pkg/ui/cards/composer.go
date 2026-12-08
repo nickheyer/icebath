@@ -566,6 +566,7 @@ func editorStyles(t theme.Theme) textarea.Styles {
 	st.Blurred.Text = st.Blurred.Text.Foreground(t.Text)
 	st.Blurred.Base = lipgloss.NewStyle()
 	st.Blurred.EndOfBuffer = lipgloss.NewStyle().Foreground(t.Surface)
+	st.Cursor.Color = nil
 	return st
 }
 
@@ -671,7 +672,7 @@ func (c *Composer) Holds(x, y int) bool {
 
 // onInputBar reports whether a composer cell lies on the input's scrollbar rail while the input's rows scroll.
 func (c *Composer) onInputBar(x, y int) bool {
-	return c.inBar.Scrolls() && x >= c.width-space.Rail && x < c.width && y >= c.top && y < c.top+c.shown
+	return c.width >= render.ScrollbarWidth && c.inBar.Scrolls() && x >= c.width-space.Rail && x < c.width && y >= c.top && y < c.top+c.shown
 }
 
 // Hover lights the part of the input's scrollbar under the pointer at a composer cell, and reports whether the lit part changed. A cell
@@ -963,21 +964,16 @@ func (c *Composer) SetMinRows(n int) {
 	c.ta.MinHeight = n
 }
 
-// Height returns the rows the composer wants at the width it was last fitted to: the rows the hint line above the input wraps to and
-// space.Gap rows under them, then the input, two rows at least unless set lower, growing with the wrapped text only up to maxInputRows,
-// past which the input scrolls. The completion popup floats over the rows above the composer (see Popup), so opening, narrowing or closing
-// it never moves the layout.
+// Height returns the rows the composer wants at the width it was last fitted to: the rows the hint line directly above the input wraps to,
+// then the input, two rows at least unless set lower, growing with the wrapped text only up to maxInputRows, past which the input scrolls.
+// The completion popup floats over the rows above the composer (see Popup), so opening, narrowing or closing it never moves the layout.
 func (c *Composer) Height() int {
 	return min(max(c.ta.Height(), c.minRows), maxInputRows) + c.above(len(c.noteRows(c.width)))
 }
 
-// above returns the rows over the input for a hint line that wraps to that many rows: the hint's rows and the gap under them, none without
-// a hint.
+// above returns the rows directly over the input for a hint line that wraps to that many rows, none without a hint.
 func (c *Composer) above(notes int) int {
-	if notes == 0 {
-		return 0
-	}
-	return notes + space.Gap
+	return notes
 }
 
 // Reports whether the input is empty with nothing attached
@@ -989,7 +985,8 @@ func (c *Composer) Empty() bool {
 func (c *Composer) SetFocus(on bool) tea.Cmd {
 	c.focused = on
 	if on {
-		return c.ta.Focus()
+		c.ta.Focus()
+		return nil
 	}
 	c.ta.Blur()
 	c.comp = nil
@@ -1819,14 +1816,14 @@ func (c *Composer) inputKey(w, h, iw int) inputKey {
 	return key
 }
 
-// View returns the composer h rows tall: the hint line and space.Gap rows under it, then the input beside the send button. An input with
+// View returns the composer h rows tall: the hint line directly above the input, then the input beside the send button. An input with
 // more rows of text than it shows scrolls beside its scrollbar in the composer's rail. It draws the input's rows again only when its text,
 // caret, scroll, selection, focus, search, size or theme changed, so a frame that only pulses the send button paints only the button.
 func (c *Composer) View(w, h int) string {
 	rows := max(h, 1)
 	button, bw := c.sendLabel()
 	iw := c.fit(w, bw)
-	// The hint takes its own rows above the input with a gap under them, and the input keeps at least one row
+	// The hint takes its own rows directly above the input, and the input keeps at least one row
 	notes := c.noteRows(w)
 	top := min(c.above(len(notes)), rows-1)
 	c.top, c.shown, c.button.y = top, rows-top, top
@@ -1852,7 +1849,7 @@ func (c *Composer) View(w, h int) string {
 	}
 	parts = parts[:h]
 	c.inBar = c.inGrip.On(Scrollbar{Height: c.shown, Total: c.drawn.total, Offset: c.cut, Visible: c.shown})
-	if !c.inBar.Scrolls() {
+	if !c.inBar.Scrolls() || w < render.ScrollbarWidth {
 		c.inGrip.Drop()
 		return strings.Join(parts, "\n")
 	}
@@ -1986,13 +1983,14 @@ func (c *Composer) barClick(y int) {
 	hit, top := c.popGrip.Press(c.popupBar(), y)
 	page := max(b.bar.Visible-1, 1)
 	if c.stash.Opened() {
+		maxTop := max(b.bar.Total-b.bar.Visible, 0)
 		switch hit {
 		case ScrollPageUp:
-			c.stashTop -= page
+			c.stashTop = max(c.stashTop-page, 0)
 		case ScrollPageDown:
-			c.stashTop += page
+			c.stashTop = min(c.stashTop+page, maxTop)
 		case ScrollJump:
-			c.stashTop = top
+			c.stashTop = min(max(top, 0), maxTop)
 		}
 		return
 	}
@@ -2074,23 +2072,27 @@ func (c *Composer) PopupHover(x, row int) bool {
 	return c.popGrip.Hover(c.popupBar(), row-b.first, on)
 }
 
-// PopupWheel takes a wheel step over the popup, down for a positive step: it scrolls the stash panel's lines one line, and moves the
-// completion highlight one candidate. It reports false while no popup shows, and true while a popup shows, so the step never scrolls the
-// transcript under the popup.
+// PopupWheel takes a wheel step over the popup, down for a positive step: it scrolls the stash panel's lines by step (clamped to valid
+// bounds), and moves the completion highlight by step. It reports false while no popup shows, and true while a popup shows, so the step
+// never scrolls the transcript under the popup.
 func (c *Composer) PopupWheel(step int) (tea.Cmd, bool) {
-	down := step > 0
 	switch {
 	case len(c.popItems) == 0:
 		return nil, false
+	case step == 0:
+		return nil, true
 	case c.stash.Opened():
-		c.stashTop += step
+		maxTop := max(c.popBar.bar.Total-c.popBar.bar.Visible, 0)
+		c.stashTop = min(max(c.stashTop+step, 0), maxTop)
 		return nil, true
 	case !c.Completing():
 		return nil, true
-	case down:
-		return c.Action("complete.next"), true
 	}
-	return c.Action("complete.prev"), true
+	if comp := c.live(); comp != nil && !comp.info && len(comp.items) > 0 {
+		comp.idx = min(max(comp.idx+step, 0), len(comp.items)-1)
+		comp.moved = true
+	}
+	return nil, true
 }
 
 // panelLine is a line in a surface panel's body: its styled text, which ends at the panel's text column, its plain text, the item it shows
@@ -2124,7 +2126,7 @@ func (c *Composer) panel(head []string, body []panelLine, foot []string, w, h, m
 	// The lines and a lit line's light end before the rail, and the rail's columns stay the surface's whether or not the bar shows
 	width := paneLine(w)
 	var bar panelBar
-	if len(body) > rows {
+	if len(body) > rows && w >= render.ScrollbarWidth {
 		bar = panelBar{shown: true, x: width, first: space.Gap + space.InsetY + len(head),
 			bar: c.popGrip.On(Scrollbar{Height: rows, Total: len(body), Offset: top, Visible: rows}), lines: make([]int, len(body))}
 		for i, l := range body {

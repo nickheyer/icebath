@@ -4,6 +4,9 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"unicode/utf8"
+
+	"github.com/charmbracelet/x/ansi"
 )
 
 // A style file sets marks by their names over those of its base, says its words and carries its banner art. A mark of no style, or of the
@@ -66,5 +69,26 @@ banner:
 	}
 	if _, ok := look.Part("nothing"); ok {
 		t.Error("a part of no name has a color")
+	}
+}
+
+func TestIcebathGlyphsBellAndChordsAreSingleCell(t *testing.T) {
+	g := IcebathGlyphs()
+	for name, mark := range map[string]string{
+		"Bell":   g.Bell,
+		"Muted":  g.Muted,
+		"pgup":   g.Chords["pgup"],
+		"pgdown": g.Chords["pgdown"],
+		"home":   g.Chords["home"],
+		"end":    g.Chords["end"],
+		"up":     g.Chords["up"],
+		"down":   g.Chords["down"],
+	} {
+		if utf8.RuneCountInString(mark) != 1 || ansi.StringWidth(mark) != 1 {
+			t.Errorf("%s glyph %q must be a single 1-cell code point (runes=%d width=%d)", name, mark, utf8.RuneCountInString(mark), ansi.StringWidth(mark))
+		}
+		if mark == "⍾" || mark == "⇞" || mark == "⇟" {
+			t.Errorf("%s glyph %q uses an unsupported tofu-prone symbol", name, mark)
+		}
 	}
 }

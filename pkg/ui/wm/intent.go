@@ -174,7 +174,16 @@ func (m *Model) Toast(text string, level Level, ttl time.Duration) tea.Cmd {
 	if m.silenced || narrow {
 		return m.wake()
 	}
-	t := &toast{note: n, until: m.now().Add(ttl), x: anim.NewValueWith(1, anim.Snappy), y: anim.NewValueWith(0, anim.Snappy)}
+	now := m.now()
+	for _, existing := range m.liveToasts() {
+		if existing.note != nil && existing.note.text == text && existing.note.level == level {
+			existing.until = now.Add(ttl)
+			existing.note.at = now
+			m.owed = true
+			return tea.Batch(m.wake(), m.armToasts())
+		}
+	}
+	t := &toast{note: n, until: now.Add(ttl), x: anim.NewValueWith(1, anim.Snappy), y: anim.NewValueWith(0, anim.Snappy)}
 	t.x.Set(0)
 	if m.motion == 0 {
 		t.x.Snap()

@@ -93,6 +93,9 @@ func pickIn(m map[string]any, part string, how match) (string, bool) {
 
 // Value under the path in a tree of settings, false when it holds nothing there
 func lookup(tree map[string]any, path keyPath) (any, bool) {
+	if tree == nil {
+		return nil, false
+	}
 	var node any = tree
 	for i, part := range path.parts {
 		m, ok := node.(map[string]any)
@@ -202,6 +205,8 @@ type finder struct {
 	made      bool
 	// Sections each registrant made, by its place among the registrants, none for a fixed one
 	madeBy [][]Section
+	// built tracks registrants whose Sections were already computed for single-key lookups on this finder.
+	built []bool
 	// Sections that come and go indexed by their keys, for a reading once they are made
 	movingIndex *index
 	// What a reading keeps: each section it found as the profile of the values reads it, for the whole reading, and what it read of the
@@ -242,7 +247,7 @@ func (c *Config) lookup() *finder {
 		look.values = c
 		return &look
 	}
-	return c.snapshot().finder(c)
+	return c.indexedSnapshot().finder(c)
 }
 
 // Finder whose sections that come and go are made already for these settings: the reading's, or that of the reading these settings were
@@ -274,7 +279,9 @@ func (f *finder) movingSections() []Section {
 		return f.moving
 	}
 	f.made = true
-	f.madeBy = make([][]Section, len(f.registrants))
+	if f.madeBy == nil {
+		f.madeBy = make([][]Section, len(f.registrants))
+	}
 	// The settings a reading hands the makers, and the other lookups of a reading made while sections are made, find what is made here once
 	// it all is
 	var after *handed
@@ -288,11 +295,20 @@ func (f *finder) movingSections() []Section {
 		if _, fixed := registrant.(Sections); fixed {
 			continue
 		}
-		values := f.values.makingSections()
-		values.handed = after
+		var sections []Section
+		if f.built != nil && f.built[i] {
+			sections = f.madeBy[i]
+		} else {
+			values := f.values.makingSections()
+			values.handed = after
+			sections = registrant.Sections(values)
+		}
 		start := len(f.moving)
-		f.moving = append(f.moving, registrant.Sections(values)...)
+		f.moving = append(f.moving, sections...)
 		f.madeBy[i] = f.moving[start:len(f.moving):len(f.moving)]
+		if f.built != nil {
+			f.built[i] = true
+		}
 	}
 	if after != nil {
 		f.movingIndex = indexOf(f.moving)
@@ -302,6 +318,48 @@ func (f *finder) movingSections() []Section {
 		after.look.CompareAndSwap(nil, &made)
 	}
 	return f.moving
+}
+
+// movingFor returns dynamic sections relevant to key, skipping Scoped registrants whose prefixes do not match key.
+func (f *finder) movingFor(key string) []Section {
+	if f.fixedOnly {
+		return nil
+	}
+	if f.made {
+		return f.moving
+	}
+	if key == "" || f.later != nil || f.stood != nil {
+		return f.movingSections()
+	}
+	if f.madeBy == nil {
+		f.madeBy = make([][]Section, len(f.registrants))
+		f.built = make([]bool, len(f.registrants))
+	}
+	var sections []Section
+	for i, registrant := range f.registrants {
+		if _, fixed := registrant.(Sections); fixed {
+			continue
+		}
+		if scoped, ok := registrant.(Scoped); ok && !scopedMatches(scoped.Prefixes(), key) {
+			continue
+		}
+		if !f.built[i] {
+			values := f.values.makingSections()
+			f.madeBy[i] = slices.Clip(registrant.Sections(values))
+			f.built[i] = true
+		}
+		sections = append(sections, f.madeBy[i]...)
+	}
+	return sections
+}
+
+func scopedMatches(prefixes []string, key string) bool {
+	for _, prefix := range prefixes {
+		if nearby(prefix, key) {
+			return true
+		}
+	}
+	return false
 }
 
 // Every section, the fixed ones as they were registered and those that come and go as they were made for the finder, in the order of their
@@ -345,7 +403,7 @@ func (f *finder) setting(key string) (Section, Setting, bool) {
 			return section, section.Settings[at.setting], true
 		}
 		if f.movingIndex == nil {
-			if section, setting, ok := find(f.movingSections(), key, how); ok {
+			if section, setting, ok := find(f.movingFor(key), key, how); ok {
 				return section.of(f.values), setting.of(f.values), true
 			}
 		} else if !f.fixedOnly {
@@ -358,6 +416,26 @@ func (f *finder) setting(key string) (Section, Setting, bool) {
 	return Section{}, Setting{}, false
 }
 
+// settingOnly finds the setting registered under key without cloning its whole Section slice.
+func (f *finder) settingOnly(key string) (Setting, bool) {
+	key = strings.TrimSpace(key)
+	for _, how := range []match{exact, spelled} {
+		if at, ok := f.fixed.setting(key, how); ok {
+			return f.fixed.sections[at.section].Settings[at.setting].of(f.values), true
+		}
+		if f.movingIndex == nil {
+			if _, setting, ok := find(f.movingFor(key), key, how); ok {
+				return setting.of(f.values), true
+			}
+		} else if !f.fixedOnly {
+			if at, ok := f.movingIndex.setting(key, how); ok {
+				return f.movingIndex.sections[at.section].Settings[at.setting].of(f.values), true
+			}
+		}
+	}
+	return Setting{}, false
+}
+
 // Section registered under the key, as the profile read through the finder reads it: one spelled exactly as the key first, then one that
 // matches it in any case
 func (f *finder) section(key string) (Section, bool) {
@@ -367,7 +445,7 @@ func (f *finder) section(key string) (Section, bool) {
 			return f.sectionOf(f.fixed, at), true
 		}
 		if f.movingIndex == nil {
-			if section, ok := findSection(f.movingSections(), key, how); ok {
+			if section, ok := findSection(f.movingFor(key), key, how); ok {
 				return section.of(f.values), true
 			}
 		} else if !f.fixedOnly {
@@ -566,7 +644,7 @@ func findSection(sections []Section, key string, how match) (Section, bool) {
 func (f *finder) under(key string) (Setting, string, bool) {
 	parts := strings.Split(strings.TrimSpace(key), ".")
 	for n := len(parts) - 1; n > 0; n-- {
-		if _, setting, ok := f.setting(strings.Join(parts[:n], ".")); ok {
+		if setting, ok := f.settingOnly(strings.Join(parts[:n], ".")); ok {
 			if setting.Kind() != Table {
 				break
 			}
@@ -583,7 +661,7 @@ func (f *finder) path(key string) keyPath {
 	if key == "" {
 		return keyPath{}
 	}
-	if _, setting, ok := f.setting(key); ok {
+	if setting, ok := f.settingOnly(key); ok {
 		return registered(setting.Key)
 	}
 	if table, rest, ok := f.under(key); ok {
@@ -995,7 +1073,7 @@ func (f *finder) related(key string, moving bool) (fixed, made []Section) {
 		if f.movingIndex != nil && !f.fixedOnly {
 			made = f.movingIndex.near(key)
 		} else {
-			made = near(f.movingSections(), key)
+			made = near(f.movingFor(key), key)
 		}
 	}
 	return fixed, made

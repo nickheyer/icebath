@@ -1,20 +1,27 @@
 package credentials
 
 import (
+	"cmp"
+	"context"
 	"fmt"
 	"net/url"
+	"os"
+	"runtime"
 	"strings"
 	"time"
 
 	"github.com/nickheyer/icebath/v2/internal/credentials"
+	"github.com/nickheyer/icebath/v2/internal/install"
 	openrouterconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/openrouter/config"
 	providerconfig "github.com/nickheyer/icebath/v2/internal/provider/config"
+	"github.com/nickheyer/icebath/v2/pkg/httpx"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 const (
 	authorize = "https://openrouter.ai/auth"
 	keys      = "https://openrouter.ai/api/v1/auth/keys"
+	keyInfo   = "https://openrouter.ai/api/v1/key"
 	docs      = "https://openrouter.ai/docs/guides/overview/auth/oauth"
 )
 
@@ -26,14 +33,29 @@ func failed(message, code string, relogin bool) *credentials.AuthError {
 	return credentials.Failed(openrouterconfig.Name, code, message, relogin, nil)
 }
 
+// browsable reports whether a local graphical browser can be opened and redirected back to loopback.
+func browsable(p *credentials.Prompter) bool {
+	if !p.Browser || p.Open == nil || credentials.Remote() || install.Contained() {
+		return false
+	}
+	getenv := p.Env
+	if getenv == nil {
+		getenv = os.Getenv
+	}
+	if runtime.GOOS == "linux" && getenv("DISPLAY") == "" && getenv("WAYLAND_DISPLAY") == "" && getenv("MIR_SOCKET") == "" {
+		return false
+	}
+	return getenv("BROWSER") != "www-browser"
+}
+
 func signIn(p *credentials.Prompter) (credentials.Signed, error) {
 	verifier, challenge := credentials.PKCE(64)
 	params := url.Values{"code_challenge": {challenge}, "code_challenge_method": {"S256"}}
 	var code string
-	if credentials.Remote() {
+	if !browsable(p) {
 		params.Set("key_label", "icebath-agent")
 		link := authorize + "?" + params.Encode()
-		p.Say("Your browser is on another computer, so OpenRouter shows a code instead of coming back here.")
+		p.Say("No local browser callback is available here, so OpenRouter shows a code instead of redirecting back.")
 		p.Say("Open this address in a browser on any computer, allow icebath, then paste the code it shows: %s\n", link)
 		if p.Show != nil {
 			p.Show(link, "")
@@ -46,12 +68,14 @@ func signIn(p *credentials.Prompter) (credentials.Signed, error) {
 			return credentials.Signed{}, failed("No code was entered, so the sign-in stopped.", "openrouter_auth_no_code", false)
 		}
 	} else {
+		state := strs.Token(32)
 		callback, err := credentials.Listen("127.0.0.1", 0, "/callback/"+strs.Token(16), "OpenRouter", "openrouter_callback_bind_failed")
 		if err != nil {
 			return credentials.Signed{}, err
 		}
 		defer callback.Close()
 		params.Set("callback_url", callback.Redirect)
+		params.Set("state", state)
 		link := authorize + "?" + params.Encode()
 		p.Say("Open this address in your browser to allow icebath in OpenRouter: %s\n", link)
 		p.Say("How this works: %s", docs)
@@ -60,7 +84,7 @@ func signIn(p *credentials.Prompter) (credentials.Signed, error) {
 		}
 		p.OpenBrowser(link, "The address is open in your browser.", "Your browser could not be opened, so open the address yourself.")
 		p.Pending("Waiting for your browser to come back from OpenRouter.")
-		if code, err = callback.Wait(p.Ctx, p.Wait(300*time.Second), "", openrouterconfig.Name); err != nil {
+		if code, err = callback.Wait(p.Ctx, p.Wait(300*time.Second), state, openrouterconfig.Name); err != nil {
 			return credentials.Signed{}, err
 		}
 	}
@@ -92,5 +116,33 @@ func signIn(p *credentials.Prompter) (credentials.Signed, error) {
 	if key == "" {
 		return credentials.Signed{}, failed("OpenRouter finished the sign-in without sending an API key. Start the sign-in again.", "openrouter_token_exchange_invalid", false)
 	}
-	return credentials.Signed{Fields: map[string]any{providerconfig.APIKeyField: key}}, nil
+	identity := cmp.Or(credentials.Text(payload["email"]), credentials.Text(payload["name"]), credentials.Text(payload["user_id"]),
+		keyIdentity(p.Ctx, p.Env, key), "OpenRouter")
+	return credentials.Signed{Fields: map[string]any{providerconfig.APIKeyField: key}, Identity: identity}, nil
+}
+
+// keyIdentity reads a non-secret label or account name for the newly minted OpenRouter key on a best-effort basis.
+func keyIdentity(ctx context.Context, env httpx.Env, key string) string {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	capped, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	reply, err := credentials.Get(capped, credentials.Client(env, 10*time.Second), keyInfo, map[string]string{
+		"Authorization": "Bearer " + key,
+		"Accept":        "application/json",
+	})
+	if err != nil || reply.Status < 200 || reply.Status >= 300 {
+		return ""
+	}
+	payload, err := reply.JSON()
+	if err != nil {
+		return ""
+	}
+	data, _ := payload["data"].(map[string]any)
+	label := credentials.Text(data["label"])
+	if label != "" && label == key {
+		label = ""
+	}
+	return cmp.Or(credentials.Text(data["email"]), credentials.Text(data["name"]), label)
 }

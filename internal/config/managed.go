@@ -404,10 +404,11 @@ func (c *Config) pinnedAt(key keyPath) (any, bool) {
 
 // Whether the administrator pins the key itself or a key above it to a value rather than a mapping of values
 func (c *Config) pinned(key keyPath) bool {
-	var node any = c.Pins()
-	if node == nil {
+	pins := c.Pins()
+	if pins == nil || len(key.parts) == 0 {
 		return false
 	}
+	var node any = pins
 	for i, part := range key.parts {
 		m, ok := node.(map[string]any)
 		if !ok {

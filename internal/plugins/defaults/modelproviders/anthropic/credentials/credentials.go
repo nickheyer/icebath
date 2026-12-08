@@ -172,9 +172,15 @@ func (s source) Renew(ctx context.Context, account credentials.Account) (bool, e
 			return false, nil
 		}
 		creds["expiresAt"] = float64(0)
-		if refreshClaudeCodeOAuthToken(env, creds) == "" {
+		if _, err := refreshClaudeCodeOAuthToken(env, creds); err != nil {
+			var failure *credentials.AuthError
+			if errors.As(err, &failure) {
+				failure.Message = "The Claude Code sign-in could not be renewed. Sign in to Claude Code again, or add an account of your own to " +
+					account.Provider.Label() + " in /providers."
+				return true, failure
+			}
 			return true, credentials.Failed(anthropicconfig.Name, "refresh_failed", "The Claude Code sign-in could not be renewed. Sign in to Claude Code again, "+
-				"or add an account of your own to "+account.Provider.Label()+" in /providers.", false, nil)
+				"or add an account of your own to "+account.Provider.Label()+" in /providers.", false, err)
 		}
 		return true, nil
 	}

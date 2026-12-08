@@ -570,8 +570,12 @@ func SkillLock(scope *skills.Scope, command, cwd string) string {
 	if err != nil || len(dirs) == 0 {
 		return ""
 	}
+	home := scope.Config.Dir()
+	if prof := scope.Config.Profile(); prof != "" {
+		home = scope.Config.ProfileDir(prof)
+	}
 	s := &lockScope{record: fsx.Resolved(filepath.Join(scope.Dir(), ".usage.json")), skills: fsx.Resolved(scope.Dir()),
-		home: scope.Config.ProfileDir(scope.Config.Profile()), base: map[string]string{}}
+		home: home, base: map[string]string{}}
 	for name, root := range dirs {
 		s.locked = append(s.locked, lockedSkill{name, fsx.Resolved(root)})
 	}

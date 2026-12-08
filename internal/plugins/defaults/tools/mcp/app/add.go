@@ -149,7 +149,7 @@ func (s *servers) signFirst(f *tui.Flow, name string, settings map[string]any, v
 			return func() tea.Cmd { return s.hub.Fail(said) }
 		})
 	}
-	return signin(s.kit, s.hub, s.service, request, notice, func(event *mcpv1.LoginEvent) tea.Cmd {
+	return signin(s.kit, s.hub, s.service, request, notice, true, func(event *mcpv1.LoginEvent) tea.Cmd {
 		switch {
 		case event.GetError() != "":
 			return forget("Couldn't sign in to " + name + ", so it was not added. " + strs.Full(event.GetError()))

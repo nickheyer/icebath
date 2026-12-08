@@ -298,7 +298,7 @@ func (p *page) create() tea.Cmd {
 		cards.Field{ID: "use", Label: "Use project", Kind: cards.FieldBool, Value: "true", Help: p.moves(nil)})
 	form := cards.NewForm(p.kit.Env, cards.FormSpec{
 		Title:  "New project",
-		Intro:  []string{"A project is a named group of folders. A session working in one of its folders is in the project."},
+		Intro:  []string{"Groups folders into a named project."},
 		Fields: fields,
 		Submit: "Create",
 		Pick:   p.choose,

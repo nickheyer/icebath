@@ -106,3 +106,33 @@ func TestARateLimitOfAModelIsTriedOnceMoreBeforeItIsSetAside(t *testing.T) {
 		t.Errorf("a second rate limit moved to %q, %v", next.Account, moved)
 	}
 }
+
+func TestModelEntitlementDenialDoesNotBenchEntireAccount(t *testing.T) {
+	creds, instance := limitedProvider(t)
+	ctx := context.Background()
+	route, err := creds.Route(ctx, instance, "pro", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	first := route.Account
+	denied := &provider.APIError{StatusCode: 403, Kind: provider.ErrAuth, Message: "Your subscription does not include model pro"}
+	next, moved := route.Keeper.Recover(ctx, denied)
+	if !moved || next.Account == first {
+		t.Fatalf("entitlement refusal moved to %q, %v", next.Account, moved)
+	}
+	account := Account{Name: first, Provider: instance, Fields: instance.AccountFields(first)}
+	status := creds.Status(account)
+	if status.State == Exhausted {
+		t.Fatalf("model-specific entitlement refusal benched entire account: %+v", status)
+	}
+	if status.Cooled("pro").IsZero() {
+		t.Fatalf("expected denied model 'pro' to be cooled on account %q", first)
+	}
+	// Requests for the denied model skip the first account, while other models still use it.
+	if again, err := creds.Route(ctx, instance, "pro", nil); err != nil || again.Account == first {
+		t.Errorf("denied model 'pro' routed to %q, %v", again.Account, err)
+	}
+	if other, err := creds.Route(ctx, instance, "flash", nil); err != nil || other.Account != first {
+		t.Errorf("other model 'flash' routed to %q instead of %q, %v", other.Account, first, err)
+	}
+}

@@ -50,9 +50,8 @@ type Request struct {
 	// Carries over where agent imports sync from
 	SyncImports bool
 	// NoSkills skips seeding the bundled skills
-	NoSkills    bool
-	Description string
-	Soul        string
+	NoSkills bool
+	Soul     string
 	// NoCredentials skips copying keys, sign-ins and the model: from the launch profile for a fresh profile, or from the source for a copy
 	NoCredentials bool
 	// Profile the request came from, the one in use when empty
@@ -417,7 +416,7 @@ func seedFile(path, text string, mode os.FileMode) error {
 	return fsx.Write(path, []byte(text), mode)
 }
 
-// Files a new profile has from the start: its .env, its SOUL.md, the opt out of bundled skills and its description
+// Files a new profile has from the start: its .env, its SOUL.md and the opt out of bundled skills
 func finish(dir string, r Request) error {
 	if r.Soul != "" {
 		if err := fsx.Write(filepath.Join(dir, "SOUL.md"), []byte(r.Soul), 0o644); err != nil {
@@ -439,10 +438,6 @@ func finish(dir string, r Request) error {
 			0o644); err != nil {
 			return err
 		}
-	}
-	if description := strings.TrimSpace(r.Description); description != "" {
-		auto := false
-		return WriteMeta(dir, MetaUpdate{Description: &description, DescriptionAuto: &auto})
 	}
 	return nil
 }

@@ -24,6 +24,7 @@ import (
 	lmstudioconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/lmstudio/config"
 	lmstudiomodels "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/lmstudio/models"
 	"github.com/nickheyer/icebath/v2/internal/provider"
+	providerconfig "github.com/nickheyer/icebath/v2/internal/provider/config"
 	"github.com/nickheyer/icebath/v2/pkg/httpx"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
@@ -54,7 +55,8 @@ const (
 // Loads the models of LM Studio the sessions of this process use, one load of a model at a time, and unloads those it loaded once nothing
 // asked them for Unload after
 type Loader struct {
-	mu sync.Mutex
+	providers *provider.Registry
+	mu        sync.Mutex
 	// Until when each model is taken as loaded, by server and model
 	loaded map[string]time.Time
 	// One load of a model at a time, by server and model
@@ -65,9 +67,19 @@ type Loader struct {
 	loads, unloads map[string]int
 }
 
-func New() *Loader {
-	return &Loader{loaded: map[string]time.Time{}, loading: map[string]*sync.Mutex{}, held: map[string]*instance{},
+func New(providers *provider.Registry) *Loader {
+	return &Loader{providers: providers, loaded: map[string]time.Time{}, loading: map[string]*sync.Mutex{}, held: map[string]*instance{},
 		loads: map[string]int{}, unloads: map[string]int{}}
+}
+
+// settings returns the LM Studio provider instance's configuration view.
+func (l *Loader) settings(cfg *config.Config, id string) config.View {
+	if l.providers != nil {
+		if instance, ok := l.providers.Instance(cfg, id); ok {
+			return instance.Settings
+		}
+	}
+	return cfg.View(providerconfig.Key).View(cmp.Or(id, lmstudioconfig.Name)).Within()
 }
 
 // A model icebath had LM Studio load
@@ -123,11 +135,12 @@ func (l *Loader) Prepare(ctx context.Context, cfg *config.Config, route provider
 		model = request.Model
 	}
 	root := lmstudiomodels.Root(route.BaseURL)
-	if model == "" || root == "" || strings.EqualFold(strings.TrimSpace(cfg.GetString(lmstudioconfig.Load)), lmstudioconfig.First) {
+	view := l.settings(cfg, route.Provider)
+	if model == "" || root == "" || strings.EqualFold(strings.TrimSpace(view.GetString(lmstudioconfig.Load)), lmstudioconfig.First) {
 		return route, nil
 	}
 	key := root + "\x00" + model
-	l.touch(cfg, key)
+	l.touch(view, key)
 	if l.fresh(key) {
 		return route, nil
 	}
@@ -148,7 +161,7 @@ func (l *Loader) Prepare(ctx context.Context, cfg *config.Config, route provider
 			wait("")
 		}
 	}()
-	if err := l.ensure(ctx, cfg, s, model, key, wait); err != nil {
+	if err := l.ensure(ctx, view, s, model, key, wait); err != nil {
 		if ctx.Err() != nil {
 			return route, ctx.Err()
 		}
@@ -159,7 +172,7 @@ func (l *Loader) Prepare(ctx context.Context, cfg *config.Config, route provider
 
 // The model loaded in LM Studio: found loaded, otherwise loaded with the options of the settings, other models unloaded to make room where
 // the load failed beside them and Make room says so
-func (l *Loader) ensure(ctx context.Context, cfg *config.Config, s *server, model, key string, wait func(string)) error {
+func (l *Loader) ensure(ctx context.Context, view config.View, s *server, model, key string, wait func(string)) error {
 	listed, status, err := s.list(ctx)
 	switch {
 	case status == http.StatusNotFound:
@@ -183,13 +196,13 @@ func (l *Loader) ensure(ctx context.Context, cfg *config.Config, s *server, mode
 		l.know(key)
 		return nil
 	}
-	options := l.options(cfg, entry, model, wait)
+	options := l.options(view, entry, model, wait)
 	name := cmp.Or(cast.ToString(entry["display_name"]), model)
 	size := ""
 	if weight := cast.ToFloat64(entry["size_bytes"]); weight > 0 {
 		size = ", " + strs.Size(weight)
 	}
-	loaded, words, err := s.load(ctx, cfg, model, options, func(spent time.Duration) {
+	loaded, words, err := s.load(ctx, view, model, options, func(spent time.Duration) {
 		text := "Loading " + name + size + " in LM Studio"
 		if spent >= time.Second {
 			text += ", " + strs.Span(spent.Truncate(time.Second)) + " so far"
@@ -198,7 +211,7 @@ func (l *Loader) ensure(ctx context.Context, cfg *config.Config, s *server, mode
 	})
 	if err != nil && words != "" {
 		others := othersLoaded(listed, model)
-		if len(others) > 0 && cfg.GetBool(lmstudioconfig.MakeRoom) {
+		if len(others) > 0 && view.GetBool(lmstudioconfig.MakeRoom) {
 			for _, other := range others {
 				wait("Unloading " + other.model + " from LM Studio to make room for " + name + "...")
 				if failed := s.unload(ctx, other.id); failed != nil {
@@ -208,7 +221,7 @@ func (l *Loader) ensure(ctx context.Context, cfg *config.Config, s *server, mode
 				l.released(s.root+"\x00"+other.model, Room)
 			}
 			l.count(Room)
-			loaded, words, err = s.load(ctx, cfg, model, options, func(spent time.Duration) {
+			loaded, words, err = s.load(ctx, view, model, options, func(spent time.Duration) {
 				wait("Loading " + name + size + " in LM Studio, " + strs.Span(spent.Truncate(time.Second)) + " so far...")
 			})
 		} else if len(others) > 0 && err != nil {
@@ -217,8 +230,8 @@ func (l *Loader) ensure(ctx context.Context, cfg *config.Config, s *server, mode
 				names[i] = other.model
 			}
 			l.count(Failed)
-			return refusal(model, fmt.Sprintf("LM Studio could not load %s: %s It holds %s now. Unload them in LM Studio, or turn on Make room "+
-				"in /settings lmstudio to have icebath unload them.", model, strs.Sentence(words), strs.And(names)), provider.ErrServer)
+			return refusal(model, fmt.Sprintf("LM Studio could not load %s: %s It holds %s now. Unload them in LM Studio, or enable "+
+				"\"Unload other models\" on the LM Studio provider in /providers.", model, strs.Sentence(words), strs.And(names)), provider.ErrServer)
 		}
 	}
 	if err != nil {
@@ -231,16 +244,16 @@ func (l *Loader) ensure(ctx context.Context, cfg *config.Config, s *server, mode
 	}
 	l.count(Loaded)
 	l.know(key)
-	l.hold(cfg, key, s, model, loaded)
+	l.hold(view, key, s, model, loaded)
 	log.Info().Str("model", model).Int("context", loaded.window).Msg("LM Studio loaded the model a session uses")
 	return nil
 }
 
 // Options of a load as the settings give them: the context clamped to the most the model takes, said when it is, and the runtime options
 // that are not left to LM Studio
-func (l *Loader) options(cfg *config.Config, entry map[string]any, model string, wait func(string)) map[string]any {
+func (l *Loader) options(view config.View, entry map[string]any, model string, wait func(string)) map[string]any {
 	out := map[string]any{"model": model, "echo_load_config": true}
-	if asked := cfg.GetInt(lmstudioconfig.Context); asked > 0 {
+	if asked := view.GetInt(lmstudioconfig.Context); asked > 0 {
 		if most := cast.ToInt(entry["max_context_length"]); most > 0 && asked > most {
 			wait(fmt.Sprintf("%s takes at most %s tokens, so it is loaded with %s rather than the %s of Context size.", model, strs.Thousands(most),
 				strs.Thousands(most), strs.Thousands(asked)))
@@ -249,22 +262,22 @@ func (l *Loader) options(cfg *config.Config, entry map[string]any, model string,
 		}
 		out["context_length"] = asked
 	}
-	switch strings.ToLower(strings.TrimSpace(cfg.GetString(lmstudioconfig.FlashAttention))) {
+	switch strings.ToLower(strings.TrimSpace(view.GetString(lmstudioconfig.FlashAttention))) {
 	case lmstudioconfig.On:
 		out["flash_attention"] = true
 	case lmstudioconfig.Off:
 		out["flash_attention"] = false
 	}
-	switch strings.ToLower(strings.TrimSpace(cfg.GetString(lmstudioconfig.KVCache))) {
+	switch strings.ToLower(strings.TrimSpace(view.GetString(lmstudioconfig.KVCache))) {
 	case lmstudioconfig.GPU:
 		out["offload_kv_cache_to_gpu"] = true
 	case lmstudioconfig.CPU:
 		out["offload_kv_cache_to_gpu"] = false
 	}
-	if n := cfg.GetInt(lmstudioconfig.BatchSize); n > 0 {
+	if n := view.GetInt(lmstudioconfig.BatchSize); n > 0 {
 		out["eval_batch_size"] = n
 	}
-	if n := cfg.GetInt(lmstudioconfig.Experts); n > 0 {
+	if n := view.GetInt(lmstudioconfig.Experts); n > 0 {
 		out["num_experts"] = n
 	}
 	return out
@@ -309,7 +322,7 @@ func (l *Loader) count(outcome string) {
 }
 
 // Keeps the instance icebath loaded, unloaded once Unload after passed with no request
-func (l *Loader) hold(cfg *config.Config, key string, s *server, model string, loaded instance) {
+func (l *Loader) hold(view config.View, key string, s *server, model string, loaded instance) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if was := l.held[key]; was != nil && was.timer != nil {
@@ -318,16 +331,16 @@ func (l *Loader) hold(cfg *config.Config, key string, s *server, model string, l
 	i := &loaded
 	i.server, i.model, i.loadedAt, i.usedAt = s, model, time.Now(), time.Now()
 	l.held[key] = i
-	l.arm(key, i, cfg.GetDuration(lmstudioconfig.UnloadAfter))
+	l.arm(key, i, view.GetDuration(lmstudioconfig.UnloadAfter))
 }
 
 // A request for the model: its instance, when icebath loaded it, is used now, and Unload after is read again
-func (l *Loader) touch(cfg *config.Config, key string) {
+func (l *Loader) touch(view config.View, key string) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if i := l.held[key]; i != nil {
 		i.usedAt = time.Now()
-		l.arm(key, i, cfg.GetDuration(lmstudioconfig.UnloadAfter))
+		l.arm(key, i, view.GetDuration(lmstudioconfig.UnloadAfter))
 	}
 }
 
@@ -421,14 +434,14 @@ func (s *server) list(ctx context.Context) ([]any, int, error) {
 
 // Loads the model with the options, telling how long it has taken every while: the instance as LM Studio answered it. On failure, LM
 // Studio's own words when it gave any
-func (s *server) load(ctx context.Context, cfg *config.Config, model string, options map[string]any, spent func(time.Duration)) (instance,
+func (s *server) load(ctx context.Context, view config.View, model string, options map[string]any, spent func(time.Duration)) (instance,
 	string, error) {
 	type result struct {
 		answer map[string]any
 		err    error
 	}
 	done := make(chan result, 1)
-	limit := cmp.Or(cfg.GetDuration(lmstudioconfig.LoadWait), 2*time.Minute)
+	limit := cmp.Or(view.GetDuration(lmstudioconfig.LoadWait), 2*time.Minute)
 	started := time.Now()
 	go func() {
 		answer, _, err := s.call(ctx, http.MethodPost, "/api/v1/models/load", options, limit)

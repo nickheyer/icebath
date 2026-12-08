@@ -517,7 +517,7 @@ func (m *Model) withSheets(st Status) (Status, map[*Workspace]Lane) {
 	var first *entry
 	waiting := 0
 	for _, ws := range m.spaces {
-		lane := Lane{}
+		lane := Lane{Label: spaceLabelOf(ws, m.theme.Glyphs.Ellipsis)}
 		for _, list := range [2][]*entry{ws.tiles, ws.floats} {
 			for _, e := range list {
 				if e.closing {
@@ -545,6 +545,25 @@ func (m *Model) withSheets(st Status) (Status, map[*Workspace]Lane) {
 		st.Notice = Notice{Text: m.sheetNotice(first), Signal: Blocked, More: waiting - 1, Action: "window.attention"}
 	}
 	return st, lanes
+}
+
+func spaceLabelOf(ws *Workspace, ell string) string {
+	if ws == nil || ws.focus == nil {
+		return ""
+	}
+	c := ws.focus.card
+	if g, ok := c.(*Tabs); ok && len(g.cards) > 0 && g.active >= 0 && g.active < len(g.cards) {
+		c = g.cards[g.active]
+	}
+	if s, ok := c.(SpaceLabeler); ok {
+		if label := strings.TrimSpace(s.SpaceLabel()); label != "" {
+			if ansi.StringWidth(label) > 14 {
+				return ansi.Truncate(label, 14, ell)
+			}
+			return label
+		}
+	}
+	return ""
 }
 
 // Signal the app reports for the card, the strongest of its tabs for a tab group

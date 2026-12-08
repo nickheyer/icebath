@@ -2,23 +2,12 @@ package doctor
 
 import (
 	"context"
-	"path/filepath"
 	"strings"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/doctor"
 	"github.com/nickheyer/icebath/v2/internal/shellpath"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
-
-// cleaned returns every file path cleaned and written in full.
-func cleaned(files []string) []string {
-	out := make([]string, len(files))
-	for i, file := range files {
-		out[i] = filepath.Clean(file)
-	}
-	return out
-}
 
 type checks struct {
 	shells *shellpath.ShellPath
@@ -33,13 +22,15 @@ func (c checks) Checks(*config.Config) []doctor.Check {
 	return []doctor.Check{{Name: "install.command", Title: "icebath command", Area: doctor.AreaInstall, Order: 50, Run: c.command}}
 }
 
-// command checks that the shells find icebath and run this program, with one finding for each fault.
-// It has no repair, as only /path shows each file before it changes one.
+// command checks that the icebath binary and launcher are healthy without nagging users to modify shell rc files.
 func (c checks) command(ctx context.Context, _ *config.Config) ([]doctor.Finding, error) {
 	report := c.shells.Report(ctx)
 	var out []doctor.Finding
 	var good string
 	for _, it := range report.Items {
+		if it.Group == shellpath.GroupShells || it.Group == shellpath.GroupCompletions {
+			continue
+		}
 		switch it.State {
 		case shellpath.Good:
 			if it.Key == "found" {
@@ -49,11 +40,15 @@ func (c checks) command(ctx context.Context, _ *config.Config) ([]doctor.Finding
 		case shellpath.Note:
 			continue
 		}
-		finding := doctor.Finding{Status: doctor.Warn, Text: strings.TrimSuffix(it.Detail, "."), Detail: it.Value, Fix: it.Fix, Key: it.Key}
+		fix := it.Fix
 		if it.Repairs && len(it.Files) > 0 {
-			finding.Fix = "Type /path to see each change to " + strs.And(cleaned(it.Files)) + " and make it."
+			fix = "Use /path if you want to inspect or configure PATH settings manually."
 		}
-		out = append(out, finding)
+		text := strings.TrimSuffix(it.Detail, ".")
+		if it.Title != "" && !strings.HasPrefix(strings.ToLower(text), strings.ToLower(it.Title)) {
+			text = it.Title + ": " + text
+		}
+		out = append(out, doctor.Finding{Status: doctor.Warn, Text: text, Detail: it.Value, Fix: fix, Key: it.Key})
 	}
 	if len(out) == 0 && good != "" {
 		out = append(out, doctor.Finding{Status: doctor.Good, Text: strings.TrimSuffix(good, ".")})

@@ -15,6 +15,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/config"
 	providerconfig "github.com/nickheyer/icebath/v2/internal/provider/config"
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
+	"github.com/nickheyer/icebath/v2/pkg/registry"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
@@ -67,6 +68,14 @@ type Spec struct {
 	Vision     bool
 	// VisionToolMessages reports whether the kind's API takes pictures inside tool results.
 	VisionToolMessages bool
+	// RefuseToolImages reports whether the kind refuses images inside tool results even for models that see images.
+	RefuseToolImages bool
+	// ForwardMaxTokens reports whether helper calls forward the caller's output token cap to this kind.
+	ForwardMaxTokens bool
+	// SkipEmptyRetry reports whether empty chat-completions replies should not trigger a toolless retry.
+	SkipEmptyRetry bool
+	// CacheHeader is an optional response header name that indicates a cache hit (e.g. "HIT").
+	CacheHeader string
 	// OmitTemperature sends no temperature with any request of the kind.
 	OmitTemperature bool
 	// DefaultMaxTokens is the output cap a request that asks none is sent with, 0 for none.
@@ -730,7 +739,7 @@ type Primary interface {
 }
 
 type Registry struct {
-	registrants []Registrant
+	registrants registry.List[Registrant]
 	// Followers notified of provider and account renames and removals.
 	followers []Follower
 	// Cached index built from fixed specs; invalidated when registrant count changes.
@@ -748,23 +757,23 @@ type kinds struct {
 // Register adds a registrant to the registry.
 func (r *Registry) Register(registrant Registrant) {
 	if registrant != nil {
-		r.registrants = append(r.registrants, registrant)
+		r.registrants.Register(registrant)
 	}
 }
 
 // Plugins returns the number of registered provider plugins.
 func (r *Registry) Plugins() int {
-	return len(r.registrants)
+	return r.registrants.Len()
 }
 
 // leaves returns all registered provider plugins in registration order.
 func (r *Registry) leaves() []Registrant {
-	return r.registrants
+	return r.registrants.All()
 }
 
 // kinds builds or returns the cached lookup table for fixed provider specs and aliases.
 func (r *Registry) kinds() *kinds {
-	count := len(r.registrants)
+	count := r.registrants.Len()
 	r.mu.Lock()
 	made := r.index
 	r.mu.Unlock()

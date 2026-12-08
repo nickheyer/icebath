@@ -12,6 +12,7 @@ import (
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 	"github.com/nickheyer/icebath/v2/pkg/ui/keys"
 	"github.com/nickheyer/icebath/v2/pkg/ui/space"
+	"github.com/nickheyer/icebath/v2/pkg/ui/wheel"
 )
 
 const (
@@ -153,6 +154,7 @@ func (c *chat) nudge() {
 // the dock shows.
 type dockPane struct {
 	scroll toolsapp.Scroller
+	wheel  *wheel.Wheel
 	// head is the number of head rows as last laid.
 	head int
 	// open opens the dock's page. It is nil when the dock has no page.
@@ -215,13 +217,15 @@ func (c *chat) dock(w, h int) []string {
 		}
 	}
 	room := max(1, left-plugins)
-	if head, items := c.agentDock(line, room, c.folded); len(head) > 0 {
-		shown := min(len(items), max(room-len(head), 1))
-		left = max(left-len(head)-shown, 1)
-		blocks = append(blocks, dockBlock{key: "agents", head: head, items: items, room: shown, open: func() tea.Cmd {
-			cmd, _ := c.agents("")
-			return cmd
-		}})
+	if !(c.follow && c.open("spawn", true)) {
+		if head, items := c.agentDock(line, room, c.folded); len(head) > 0 {
+			shown := min(len(items), max(room-len(head), 1))
+			left = max(left-len(head)-shown, 1)
+			blocks = append(blocks, dockBlock{key: "agents", head: head, items: items, room: shown, open: func() tea.Cmd {
+				cmd, _ := c.agents("")
+				return cmd
+			}})
+		}
 	}
 	if plugins > 0 {
 		// The plugins' docks share what the subagents left, a row each at least

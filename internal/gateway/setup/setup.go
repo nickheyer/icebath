@@ -26,7 +26,7 @@ func (s steps) Steps(*config.Config) []setup.Step {
 			"may write."}, Look: s.look}}
 }
 
-// Which chat apps of the profile are set up to connect, and those turned on that still lack what they connect with
+// Which chat apps of the profile are set up to connect, and those explicitly enabled that still lack credentials.
 func (s steps) look(_ context.Context, cfg *config.Config) firstrun.Found {
 	var set, half []string
 	for _, platform := range s.gateway.Platforms(cfg) {
@@ -35,21 +35,21 @@ func (s steps) look(_ context.Context, cfg *config.Config) firstrun.Found {
 		switch {
 		case on && ready:
 			set = append(set, platform.Title)
-		case on:
+		case on && cfg.Configured(gatewayconfig.Enabled(platform.Name)):
 			half = append(half, platform.Title)
 		}
 	}
 	switch {
 	case len(half) == 1:
-		return firstrun.Found{Lacks: true, Done: len(set) > 0, Offers: half,
-			Said: strs.Capital(half[0]) + " is turned on but lacks what it connects with."}
+		return firstrun.Found{Lacks: true, Done: len(set) > 0, Offers: set,
+			Said: strs.Capital(half[0]) + " is enabled but missing credentials."}
 	case len(half) > 1:
-		return firstrun.Found{Lacks: true, Done: len(set) > 0, Offers: half,
-			Said: strs.Capital(strs.And(half)) + " are turned on but lack what they connect with."}
+		return firstrun.Found{Lacks: true, Done: len(set) > 0, Offers: set,
+			Said: strs.Capital(strs.And(half)) + " are enabled but missing credentials."}
 	case len(set) == 1:
-		return firstrun.Found{Done: true, Said: strs.Capital(set[0]) + " is set up."}
+		return firstrun.Found{Done: true, Offers: set, Said: strs.Capital(set[0]) + " is configured."}
 	case len(set) > 1:
-		return firstrun.Found{Done: true, Said: strs.Capital(strs.And(set)) + " are set up."}
+		return firstrun.Found{Done: true, Offers: set, Said: strs.Capital(strs.And(set)) + " are configured."}
 	}
-	return firstrun.Found{Said: "No chat app is set up."}
+	return firstrun.Found{Said: "No chat apps configured yet."}
 }

@@ -36,7 +36,7 @@ func wheelStep(w **wheel.Wheel, msg tea.MouseWheelMsg) int {
 	if *w == nil {
 		*w = wheel.New()
 	}
-	return (*w).Step(dir, msg.Mod != 0, time.Now())
+	return (*w).Step(dir, msg.Mod&(tea.ModCtrl|tea.ModShift|tea.ModAlt) != 0, time.Now())
 }
 
 // DefaultScrollback is the number of scrollback rows a terminal window keeps when no setting gives a count.

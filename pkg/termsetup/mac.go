@@ -31,21 +31,25 @@ func plistOf(sys System, domain string) string {
 }
 
 // A copy of a domain's preferences to change through PlistBuddy, the commands that change it in between, and the import of it back,
-// which goes through the preferences daemon of macOS so the program reads it as it starts. The copy taken away after
+// which goes through the preferences daemon of macOS so the program reads it as it starts. The original preferences are exported to a
+// timestamped backup first, and the working copy is removed after.
 func throughCopy(sys System, domain string, commands []string, gives []string) []Change {
 	dir := sys.Env("TMPDIR")
 	if dir == "" {
 		dir = "/tmp"
 	}
+	plist := plistOf(sys, domain)
+	backup := backupOf(plist, sys.Now)
 	copied := filepath.Join(dir, "icebath-"+domain+".plist")
 	edit := []string{plistBuddy}
 	for _, command := range commands {
 		edit = append(edit, "-c", command)
 	}
 	return []Change{
+		{Run: []string{"defaults", "export", domain, backup}},
 		{Run: []string{"defaults", "export", domain, copied}},
 		{Run: append(edit, copied), Gives: gives},
-		{Run: []string{"defaults", "import", domain, copied}, Edits: plistOf(sys, domain)},
+		{Run: []string{"defaults", "import", domain, copied}, Edits: plist, Backup: backup},
 		{Path: copied},
 	}
 }
@@ -113,8 +117,9 @@ func appleProfile(sys System) string {
 	return "Basic"
 }
 
-// Setup of Terminal of macOS: Option as Meta in the profile it opens its windows with, so alt with every key reaches the app and
-// option+return breaks a line. It sends shift+enter as enter whatever is set
+// Setup of Terminal of macOS: icebath never modifies Terminal's global default profile (useOptionAsMetaKey), because turning Option into
+// Meta alters typing special characters across all Terminal sessions. Users who want Option as Meta can enable it manually in Terminal's
+// profile settings, or use ctrl+j for newline.
 func applePlan(t Terminal, sys System) Plan {
 	plan := Plan{Terminal: t}
 	profile := appleProfile(sys)
@@ -125,14 +130,9 @@ func applePlan(t Terminal, sys System) Plan {
 			"breaks a line.")
 		return plan
 	}
-	plan.Missing = []string{"alt with every key (Option types characters)"}
-	set := "Add " + at + ":useOptionAsMetaKey bool true"
-	if err == nil {
-		set = "Set " + at + ":useOptionAsMetaKey true"
-	}
-	plan.Changes = throughCopy(sys, appleApp, []string{set, "Add " + at + ":" + appleMark + " bool true"}, plan.Missing)
-	plan.Notes = append(plan.Notes, "Open a new Terminal window for it to take effect. Option+return then breaks a line, because Terminal sends "+
-		"shift+enter as enter.")
+	plan.Notes = append(plan.Notes,
+		"icebath does not modify Terminal's global "+profile+" profile (useOptionAsMetaKey), because enabling it changes how Option types characters across Terminal.",
+		"Use ctrl+j to break a line, or enable \"Use Option as Meta Key\" manually in Terminal -> Settings -> Profiles -> "+profile+" -> Keyboard.")
 	return plan
 }
 

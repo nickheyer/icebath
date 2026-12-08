@@ -134,7 +134,9 @@ func (m *Model) View() tea.View {
 	if m.overlay != nil {
 		m.paintBody(m.overlay, true, 0)
 	}
-	m.paintToasts()
+	if m.docked() == nil {
+		m.paintToasts()
+	}
 	m.paintTray()
 	m.paintLeader()
 	// A window in a right to left language shows the frame laid out from the right edge
@@ -256,14 +258,21 @@ func (s *strip[K]) set(m *Model, key K, text string, width int) {
 	s.cells = append(s.cells[:0], m.row.Lines[0][:s.width]...)
 }
 
-// Lays the strip onto the buffer from column x of row y the way drawing its text there does: the columns it covers cleared, then its cells
+// Lays the strip onto the buffer from column x of row y the way drawing its text there does: the columns it covers cleared, then its cells,
+// preserving the existing background color on any blank non-continuation cells so overlays never punch holes.
 func (s *strip[K]) draw(buf screen, x, y int) {
+	var fillBg color.Color
+	if c := buf.CellAt(x, y); c != nil {
+		fillBg = c.Style.Bg
+	}
 	for i := 0; i < s.width; i++ {
 		buf.SetCell(x+i, y, nil)
 	}
 	for i := range s.cells {
 		if c := &s.cells[i]; !c.IsZero() {
 			buf.SetCell(x+i, y, c)
+		} else if fillBg != nil && (i == 0 || s.cells[i-1].Width <= 1) {
+			buf.SetCell(x+i, y, &uv.Cell{Content: " ", Width: 1, Style: uv.Style{Bg: fillBg}})
 		}
 	}
 }
@@ -283,19 +292,12 @@ func (m *Model) ink(x, y int, c uv.Cell, alpha float64) {
 	}
 	t := m.theme
 	old := m.buf.CellAt(x, y)
-	oldBg, oldFg, keep := color.Color(t.Bg), color.Color(t.Text), false
+	oldBg := color.Color(t.Bg)
 	if old != nil {
-		oldBg, oldFg = cmp.Or(old.Style.Bg, t.Bg), cmp.Or(old.Style.Fg, t.Text)
-		keep = old.Width > 0 && old.Content != " " && old.Content != "" && !gfx.Pictured(old)
+		oldBg = cmp.Or(old.Style.Bg, t.Bg)
 	}
 	bg := theme.Mix(oldBg, cmp.Or(c.Style.Bg, t.Bg), alpha)
 	if c.Content == " " || c.Content == "" {
-		if keep {
-			out := *old
-			out.Style.Bg, out.Style.Fg = bg, theme.Mix(oldFg, bg, alpha)
-			m.buf.SetCell(x, y, &out)
-			return
-		}
 		m.buf.SetCell(x, y, &uv.Cell{Content: " ", Width: 1, Style: uv.Style{Bg: bg}})
 		return
 	}
@@ -343,26 +345,29 @@ func (m *Model) stamp(face screen, p placed) {
 		}
 		for x := 0; x < p.w; {
 			c := face.CellAt(x, y)
+			var cell uv.Cell
 			if c == nil || c.Width == 0 {
-				x++
-				continue
+				// Empty cells on face must still ink the opaque surface background during fades so underlying text never bleeds through.
+				cell = uv.Cell{Content: " ", Width: 1, Style: uv.Style{Bg: t.Surface}}
+			} else {
+				cell = *c
 			}
 			if sx := p.x + x; sx >= 0 && sx < len(under) && under[sx] {
 				if shown < m.band(p.y+y) {
-					x += c.Width
+					x += cell.Width
 					continue
 				}
 				m.buf.SetCell(sx, p.y+y, &uv.Cell{Content: " ", Width: 1, Style: uv.Style{Bg: ground}})
 			}
 			switch {
 			case picture == nil || !picture[x]:
-				m.ink(p.x+x, p.y+y, *c, p.alpha)
+				m.ink(p.x+x, p.y+y, cell, p.alpha)
 			case shown >= m.band(p.y+y):
-				m.ink(p.x+x, p.y+y, *c, 1-p.veil)
+				m.ink(p.x+x, p.y+y, cell, 1-p.veil)
 			default:
 				m.ink(p.x+x, p.y+y, uv.Cell{Content: " ", Width: 1, Style: uv.Style{Bg: t.Surface}}, p.alpha)
 			}
-			x += c.Width
+			x += cell.Width
 		}
 	}
 }
@@ -895,7 +900,7 @@ func wheelStep(w **wheel.Wheel, msg tea.MouseWheelMsg, now time.Time) int {
 	if *w == nil {
 		*w = wheel.New()
 	}
-	return (*w).Step(dir, msg.Mod != 0, now)
+	return (*w).Step(dir, msg.Mod&(tea.ModCtrl|tea.ModShift|tea.ModAlt) != 0, now)
 }
 
 // bar returns the scrollbar beside an overflowing view, lit where the pointer is on it.
@@ -934,13 +939,18 @@ func (m *Model) viewOf(e *entry, w, h int) string {
 	}
 	if !o.on {
 		view := e.card.View(w, h)
-		if w <= space.Rail || strings.Count(view, "\n") < h {
+		if w < render.ScrollbarWidth || strings.Count(view, "\n") < h {
 			o.total = 0
 			return view
 		}
 		o.on = true
 	}
 	lines := strings.Split(e.card.View(w-space.Rail, h), "\n")
+	if len(lines) <= h {
+		o.on, o.total, o.top = false, 0, 0
+		o.grip.Drop()
+		return e.card.View(w, h)
+	}
 	o.total = len(lines)
 	o.scrollTo(o.top)
 	return strings.Join(o.side.Lay(o.bar(), lines[o.top:], w, m.theme), "\n")
@@ -1257,6 +1267,10 @@ func (m *Model) tint(s screen, dim float64, from, to, top int) {
 			if gfx.Pictured(c) {
 				continue
 			}
+			if c.Width == 0 && c.Content == "" && (i == 0 || line[i-1].Width <= 1) {
+				c.Content = " "
+				c.Width = 1
+			}
 			c.Style.Fg = cmp.Or(c.Style.Fg, t.Text)
 			c.Style.Bg = cmp.Or(c.Style.Bg, t.Surface)
 			if fade == nil {
@@ -1545,6 +1559,7 @@ const (
 	toastTextLeast = 6
 	toastTextMin   = 32
 	toastTextMax   = 56
+	maxToastLines  = 3
 )
 
 // widestMark returns the level marks' maximum width in columns.
@@ -1580,7 +1595,7 @@ func (m *Model) noteWidth(extra int) int {
 // wrapNote returns a notification's text in rows of width columns: each of its lines wrapped at its spaces, and a word longer than a row
 // broken where the row ends, so no text is cut.
 func wrapNote(text string, width int) []string {
-	lines := strings.Split(ansi.Wrap(text, max(width, 1), ""), "\n")
+	lines := strings.Split(render.Wrap(text, max(width, 1)), "\n")
 	for i, line := range lines {
 		lines[i] = strings.TrimRight(line, " ")
 	}
@@ -1686,6 +1701,20 @@ func (m *Model) toastRows(tt *toast) *toastLook {
 	glyph, fg := levelLook(tt.note.level, t)
 	lead, textW := m.markLead(), m.noteWidth(0)
 	lines := m.noteLines(tt.note, textW)
+	if len(lines) > maxToastLines {
+		clipped := make([]string, maxToastLines)
+		copy(clipped, lines[:maxToastLines])
+		last := clipped[maxToastLines-1]
+		if textW <= 1 {
+			last = "…"
+		} else if ansi.StringWidth(last) >= textW {
+			last = ansi.Truncate(last, textW-1, "") + "…"
+		} else {
+			last += "…"
+		}
+		clipped[maxToastLines-1] = last
+		lines = clipped
+	}
 	d.px, d.py = m.insetX(), space.InsetY
 	d.w, d.h, d.chip = 2+2*d.px+lead+textW, 2+2*d.py+len(lines), false
 	if !m.toastFits(d.w, d.h) {
@@ -1912,8 +1941,11 @@ func (m *Model) ring(n int) []color.Color {
 	return r
 }
 
-// Terminal cursor of the palette input, otherwise of the overlay or focused card in screen space, nil when hidden
+// Terminal cursor of the palette input, otherwise of the overlay or focused card in screen space, nil when hidden or blurred
 func (m *Model) cursor() *tea.Cursor {
+	if m.blurred {
+		return nil
+	}
 	if m.docked() != nil {
 		if m.caret < 0 {
 			return nil
@@ -2459,6 +2491,11 @@ func (m *Model) paintLine(face screen, e *entry, l Line, forms []string, room, e
 		c.shown, c.form = fitLine(l, widths, room)
 		text := m.lineText(l, c.shown, room)
 		c.row.set(m, key, text, ansi.StringWidth(text))
+		for i := range c.row.cells {
+			if cell := &c.row.cells[i]; cell.Width > 0 && cell.Style.Bg == nil {
+				cell.Style.Bg = m.theme.Surface
+			}
+		}
 	}
 	title, kept := "", room
 	if c.form >= 0 && c.form < len(forms) {

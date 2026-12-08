@@ -1,6 +1,7 @@
 package gateway
 
 import (
+	"os"
 	"testing"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
@@ -54,5 +55,44 @@ func TestHowTheChatAppsStand(t *testing.T) {
 	}
 	if options := g.Options(cfg)(); len(options) != 1 || options[0].Value != "testapp" || options[0].Title != "Test App" {
 		t.Errorf("the chat apps as choices are %+v", options)
+	}
+}
+
+func TestWantedDefaultsOffAndAutoConnectsWithCredentials(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv(config.ManagedDirEnv, dir+"/managed")
+	t.Setenv(config.ManagedSystemEnv, "")
+	cfg := config.New(dir)
+	gatewayconfig.Register(cfg)
+	ready := false
+	cfg.Register(config.Sections{{
+		Key:      gatewayconfig.Platform("tg"),
+		Parent:   gatewayconfig.Key,
+		Title:    "Telegram",
+		Settings: gatewayconfig.Common("tg", "Telegram", gatewayconfig.Has{}),
+	}})
+	if err := cfg.Load(); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(cfg.ProfileDir("default"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := cfg.Use("default"); err != nil {
+		t.Fatal(err)
+	}
+	defer cfg.Close()
+	p := Platform{Name: "tg", Title: "Telegram", Ready: func(*config.Config) bool { return ready }}
+	if Wanted(cfg, p) {
+		t.Fatal("unconfigured platform should default to off")
+	}
+	ready = true
+	if !Wanted(cfg, p) {
+		t.Fatal("configured platform without explicit disable should auto-connect")
+	}
+	if err := cfg.Set(gatewayconfig.Enabled("tg"), false); err != nil {
+		t.Fatal(err)
+	}
+	if Wanted(cfg, p) {
+		t.Fatal("explicitly disabled platform should stay off even with credentials")
 	}
 }

@@ -173,7 +173,6 @@ func (p *page) open(target string) tea.Cmd {
 		Key:     Screen,
 		Context: cards.HubContext,
 		Primary: "hub.use",
-		Intro:   func() []string { return []string{"Load API keys from Bitwarden, 1Password or a command."} },
 		Columns: configapp.Columns,
 		Rows: func() [][]string {
 			shown = p.rows()

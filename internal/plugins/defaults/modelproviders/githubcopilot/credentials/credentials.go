@@ -1,6 +1,7 @@
 package credentials
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -69,6 +70,10 @@ func (e exchanged) fresh() bool {
 	return e.Token != "" && time.Now().Add(margin).Before(time.Unix(int64(e.Expires), 0))
 }
 
+func (e exchanged) valid() bool {
+	return e.Token != "" && time.Now().Before(time.Unix(int64(e.Expires), 0))
+}
+
 // GitHub tokens of accounts and variables, each exchanged for a Copilot API token kept in memory and in the cache of its profile until it
 // nears expiry. Every map is by the name id gives, so two profiles holding the same GitHub token never share an exchange
 type source struct {
@@ -76,9 +81,10 @@ type source struct {
 	mu       sync.Mutex
 	tokens   map[string]exchanged
 	failures map[string]time.Time
+	lastErr  map[string]string
 	// One exchange at a time for each GitHub token
 	locks map[string]*sync.Mutex
-	// Tokens whose exchange already warned that it fell back to the raw token
+	// Tokens whose exchange already warned
 	warned map[string]bool
 	// When each exchange the cache of a profile keeps expires, by the hash of its GitHub token, read again once the file changes, so a
 	// token with no fresh exchange there is told without reading the file
@@ -86,8 +92,8 @@ type source struct {
 }
 
 func Register(registry *credentials.Registry, cfg *config.Config) {
-	registry.Register(&source{config: cfg, tokens: map[string]exchanged{}, failures: map[string]time.Time{}, locks: map[string]*sync.Mutex{},
-		warned: map[string]bool{}})
+	registry.Register(&source{config: cfg, tokens: map[string]exchanged{}, failures: map[string]time.Time{}, lastErr: map[string]string{},
+		locks: map[string]*sync.Mutex{}, warned: map[string]bool{}})
 	registry.Register(acp{})
 }
 
@@ -200,7 +206,16 @@ func Headers() map[string]string {
 		"Openai-Intent": "conversation-edits", "x-initiator": "agent"}
 }
 
-// Copilot API token of the account's GitHub token while an exchange of it is fresh, otherwise the GitHub token itself until one is
+// authKind returns AuthOAuth for GitHub OAuth tokens (gho_/ghu_) and AuthAPIKey for fine-grained PATs.
+func authKind(token string) provider.AuthKind {
+	trimmed := strings.TrimSpace(token)
+	if strings.HasPrefix(trimmed, "gho_") || strings.HasPrefix(trimmed, "ghu_") {
+		return provider.AuthOAuth
+	}
+	return provider.AuthAPIKey
+}
+
+// Copilot API token of the account's GitHub token while an exchange of it is valid; never falls back to sending raw ghu_/gho_ OAuth tokens after exchange failure.
 func (s *source) Credential(account credentials.Account) (credentials.Credential, bool) {
 	if account.Spec() != githubcopilotconfig.CopilotName {
 		return credentials.Credential{}, false
@@ -209,14 +224,69 @@ func (s *source) Credential(account credentials.Account) (credentials.Credential
 	if !ok {
 		return credentials.Credential{}, false
 	}
-	found.Auth, found.Headers = provider.AuthAPIKey, Headers()
+	rawToken := found.APIKey
+	found.Auth, found.Headers = authKind(rawToken), Headers()
 	if !chosen(account) {
 		return found, true
 	}
-	if token, ok := s.cached(s.id(account, found.APIKey)); ok {
+	key := s.id(account, rawToken)
+	if token, ok := s.cached(key); ok {
 		found.APIKey, found.BaseURL, found.Expires = token.Token, token.BaseURL, time.Unix(int64(token.Expires), 0)
+		return found, true
+	}
+	if token, ok := s.usableCached(key); ok {
+		found.APIKey, found.BaseURL, found.Expires = token.Token, token.BaseURL, time.Unix(int64(token.Expires), 0)
+		return found, true
+	}
+	if found.Auth == provider.AuthOAuth {
+		if _, failed := s.failed(key); failed {
+			return credentials.Credential{}, false
+		}
 	}
 	return found, true
+}
+
+// usableCached returns a still-unexpired exchanged token even if it is within the renewal margin.
+func (s *source) usableCached(id string) (exchanged, bool) {
+	s.mu.Lock()
+	token, ok := s.tokens[id]
+	s.mu.Unlock()
+	if ok && token.valid() {
+		return token, true
+	}
+	profile, hash, _ := strings.Cut(id, "/")
+	if token, ok := s.load(profile)[hash]; ok && token.valid() {
+		s.mu.Lock()
+		s.tokens[id] = token
+		s.mu.Unlock()
+		return token, true
+	}
+	return exchanged{}, false
+}
+
+func (s *source) failed(id string) (string, bool) {
+	s.mu.Lock()
+	until := s.failures[id]
+	msg := s.lastErr[id]
+	s.mu.Unlock()
+	if time.Now().Before(until) {
+		return cmp.Or(msg, "GitHub refused Copilot token exchange."), true
+	}
+	return "", false
+}
+
+func (s *source) Why(account credentials.Account) (string, bool) {
+	if account.Spec() != githubcopilotconfig.CopilotName || !chosen(account) {
+		return "", false
+	}
+	found, ok := raw(account)
+	if !ok {
+		return "", false
+	}
+	if reason, failed := s.failed(s.id(account, found.APIKey)); failed {
+		return reason, true
+	}
+	return "", false
 }
 
 // Exchange of the GitHub token of the name kept in memory, otherwise in the cache of its profile, while fresh
@@ -292,7 +362,7 @@ func (s *source) save(id string, token exchanged) {
 	}
 }
 
-// Whether the account's GitHub token has no fresh exchange yet
+// Whether the account's GitHub token has no fresh exchange yet and is not waiting out a recent exchange failure
 func (s *source) Due(account credentials.Account) bool {
 	if account.Spec() != githubcopilotconfig.CopilotName || !chosen(account) {
 		return false
@@ -301,11 +371,17 @@ func (s *source) Due(account credentials.Account) bool {
 	if !ok {
 		return false
 	}
-	_, fresh := s.cached(s.id(account, found.APIKey))
-	return !fresh
+	key := s.id(account, found.APIKey)
+	if _, fresh := s.cached(key); fresh {
+		return false
+	}
+	if _, failed := s.failed(key); failed {
+		return false
+	}
+	return true
 }
 
-// Exchanges the account's GitHub token for a Copilot API token again, the one kept forgotten first
+// Exchanges the account's GitHub token for a Copilot API token, keeping any valid cached token intact until the new exchange succeeds
 func (s *source) Renew(ctx context.Context, account credentials.Account) (bool, error) {
 	if account.Spec() != githubcopilotconfig.CopilotName || !chosen(account) {
 		return false, nil
@@ -314,10 +390,12 @@ func (s *source) Renew(ctx context.Context, account credentials.Account) (bool, 
 	if !ok {
 		return false, nil
 	}
-	key := s.id(account, found.APIKey)
+	rawToken := found.APIKey
+	isOAuth := authKind(rawToken) == provider.AuthOAuth
+	key := s.id(account, rawToken)
 	s.mu.Lock()
-	delete(s.tokens, key)
 	delete(s.failures, key)
+	delete(s.lastErr, key)
 	lock, ok := s.locks[key]
 	if !ok {
 		lock = &sync.Mutex{}
@@ -326,21 +404,36 @@ func (s *source) Renew(ctx context.Context, account credentials.Account) (bool, 
 	s.mu.Unlock()
 	lock.Lock()
 	defer lock.Unlock()
-	s.save(key, exchanged{})
-	token, err := s.exchange(ctx, account.Fields.Getenv, found.APIKey, key)
+	token, permanent, err := s.exchange(ctx, account.Fields.Getenv, rawToken, key)
 	if err != nil {
 		s.mu.Lock()
+		s.lastErr[key] = err.Error()
+		if !time.Now().Before(s.failures[key]) {
+			s.failures[key] = time.Now().Add(transientMemo)
+		}
+		if permanent {
+			delete(s.tokens, key)
+		}
 		first := !s.warned[key]
 		s.warned[key] = true
 		s.mu.Unlock()
+		if permanent {
+			s.save(key, exchanged{})
+		}
 		if first {
-			log.Warn().Err(err).Msg("The Copilot token exchange failed, so requests go out with the GitHub token itself, which models of " +
-				"an enterprise plan refuse with model_not_available_for_integrator until the exchange works again")
+			if isOAuth {
+				log.Warn().Err(err).Msg("The Copilot token exchange failed; raw GitHub OAuth tokens are not sent directly for inference")
+			} else {
+				log.Warn().Err(err).Msg("The Copilot token exchange failed; falling back to the fine-grained GitHub token")
+			}
 		}
 		return true, err
 	}
 	s.mu.Lock()
 	s.tokens[key] = token
+	delete(s.failures, key)
+	delete(s.lastErr, key)
+	delete(s.warned, key)
 	s.mu.Unlock()
 	s.save(key, token)
 	return true, nil
@@ -365,27 +458,28 @@ func (s *source) Stale(account credentials.Account, failure *provider.APIError) 
 
 // One exchange of the GitHub token through the proxy of the environment, tried three times unless GitHub refuses it. A failure isn't
 // tried again for a while
-func (s *source) exchange(ctx context.Context, env httpx.Env, githubToken, key string) (exchanged, error) {
+func (s *source) exchange(ctx context.Context, env httpx.Env, githubToken, key string) (exchanged, bool, error) {
 	s.mu.Lock()
 	until := s.failures[key]
 	s.mu.Unlock()
 	if left := time.Until(until); left > 0 {
-		return exchanged{}, fmt.Errorf("GitHub refused Copilot access a moment ago, so icebath waits %s before it asks again.", strs.About(left))
+		return exchanged{}, false, fmt.Errorf("GitHub refused Copilot access a moment ago, so icebath waits %s before it asks again.", strs.About(left))
 	}
 	var last error
+	var lastStatus int
 	permanent := false
 	for attempt := 1; attempt <= attempts; attempt++ {
 		token, status, err := once(ctx, env, githubToken)
 		if err == nil {
-			return token, nil
+			return token, false, nil
 		}
-		last = err
+		last, lastStatus = err, status
 		if permanent = status == 401 || status == 403 || status == 404; permanent {
 			break
 		}
 		if attempt < attempts {
 			if err := credentials.Sleep(ctx, time.Duration(attempt)*backoff); err != nil {
-				return exchanged{}, err
+				return exchanged{}, false, err
 			}
 		}
 	}
@@ -396,7 +490,11 @@ func (s *source) exchange(ctx context.Context, env httpx.Env, githubToken, key s
 	s.mu.Lock()
 	s.failures[key] = time.Now().Add(memo)
 	s.mu.Unlock()
-	return exchanged{}, fmt.Errorf("GitHub did not grant Copilot access after %d tries: %w", attempts, last)
+	if permanent {
+		return exchanged{}, true, credentials.Failed(githubcopilotconfig.CopilotName, "copilot_exchange_denied",
+			fmt.Sprintf("GitHub refused Copilot token exchange: %v. Sign in to GitHub Copilot again in /providers.", last), lastStatus == 401, last)
+	}
+	return exchanged{}, false, fmt.Errorf("GitHub did not grant Copilot access after %d tries: %w", attempts, last)
 }
 
 func once(ctx context.Context, env httpx.Env, githubToken string) (exchanged, int, error) {
@@ -494,5 +592,28 @@ func signIn(p *credentials.Prompter) (credentials.Signed, error) {
 	if supported, why := Supported(token); !supported {
 		return credentials.Signed{}, credentials.Failed(githubcopilotconfig.CopilotName, "copilot_token_unsupported", why, false, nil)
 	}
-	return credentials.Signed{Fields: map[string]any{providerconfig.APIKeyField: token}}, nil
+	identity := githubIdentity(p.Ctx, p.Env, token)
+	return credentials.Signed{Fields: map[string]any{providerconfig.APIKeyField: token}, Identity: identity}, nil
+}
+
+// githubIdentity fetches the signed-in GitHub username from /user on a best-effort basis.
+func githubIdentity(ctx context.Context, env httpx.Env, token string) string {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	capped, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	reply, err := credentials.Get(capped, credentials.Client(env, 10*time.Second), "https://api.github.com/user", map[string]string{
+		"Authorization": "Bearer " + token,
+		"Accept":        "application/vnd.github+json",
+		"User-Agent":    RequestUserAgent,
+	})
+	if err != nil || reply.Status < 200 || reply.Status >= 300 {
+		return ""
+	}
+	user, err := reply.JSON()
+	if err != nil {
+		return ""
+	}
+	return cmp.Or(credentials.Text(user["login"]), credentials.Text(user["email"]))
 }

@@ -26,12 +26,15 @@ var ClaudeCode = credentials.SignIn{Spec: anthropicconfig.Name, Title: "Claude C
 const setupToken = "setup-token"
 
 func subscription(p *credentials.Prompter) (credentials.Signed, error) {
-	state := RunIcebathOAuthLoginTo(PoolEnv{Ctx: p.Ctx, Env: p.Env}, p.Out, func(label string) (string, bool) { return p.Ask(label, false) },
+	state, err := runIcebathOAuthLogin(PoolEnv{Ctx: p.Ctx, Env: p.Env}, p.Out, func(label string) (string, bool) { return p.Ask(label, false) },
 		func(link string) {
 			if p.Show != nil {
 				p.Show(link, "")
 			}
-		}, p.Browser)
+		}, p.Open, p.Browser)
+	if err != nil {
+		return credentials.Signed{}, err
+	}
 	token, _ := state["access_token"].(string)
 	if token == "" {
 		if p.Ctx.Err() != nil {
@@ -41,11 +44,12 @@ func subscription(p *credentials.Prompter) (credentials.Signed, error) {
 	}
 	refresh, _ := state["refresh_token"].(string)
 	expires, _ := state["expires_at_ms"].(float64)
+	identity, _ := state["identity"].(string)
 	fields := map[string]any{anthropicconfig.Token: token, anthropicconfig.OAuthToken: nil, anthropicconfig.RefreshToken: nil, anthropicconfig.TokenExpires: nil}
 	if refresh != "" {
 		fields[anthropicconfig.RefreshToken], fields[anthropicconfig.TokenExpires] = refresh, int64(expires)
 	}
-	return credentials.Signed{Fields: fields}, nil
+	return credentials.Signed{Fields: fields, Identity: identity}, nil
 }
 
 // Fields of an account holding a setup token, any sign-in of its own cleared so the token is the one used

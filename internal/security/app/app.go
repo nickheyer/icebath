@@ -52,6 +52,8 @@ func (screens) Screens(conn *connect.Client) []tui.Screen {
 				Default: []string{"F"}},
 			{ID: "security.dismiss", Context: context, Label: "dismiss", Doc: "Dismiss or restore the selected finding",
 				Default: []string{"x"}},
+			{ID: "security.passed", Context: context, Label: "show passed", Doc: "Show or hide checks that found nothing unsafe",
+				Default: []string{"tab"}},
 		},
 		Open: func(kit *tui.Kit, argument string) tea.Cmd {
 			name, rest := profile.Split(argument)
@@ -75,9 +77,10 @@ type screen struct {
 	hub     *cards.Hub
 	list    *cards.List
 	// The report as last read, and its rows in the order the page lists them
-	report *securityv1.Report
-	rows   []row
-	loaded bool
+	report  *securityv1.Report
+	rows    []row
+	showAll bool
+	loaded  bool
 	err    error
 	// Count of the reports shown, and the cells of the rows as last made from one, with the look they were made in
 	gen   int
@@ -124,7 +127,7 @@ func (s *screen) open(audit bool) tea.Cmd {
 			return facts(s.rows[i])
 		},
 		Empty: func() string { return tui.Waiting(s.loaded, s.err, "No audit yet.") },
-		Free:  map[string]bool{"hub.refresh": true, "security.all": true},
+		Free:  map[string]bool{"hub.refresh": true, "security.all": true, "security.passed": true},
 		Hints: func(_ *cards.List, i int) []wm.Hint {
 			var out []wm.Hint
 			if i >= 0 && i < len(s.rows) && s.rows[i].finding != nil {
@@ -141,7 +144,11 @@ func (s *screen) open(audit bool) tea.Cmd {
 			if s.repairable() > 0 {
 				out = append(out, wm.Hint{Action: "security.all", Label: "fix all"})
 			}
-			return append(out, wm.Hint{Action: "hub.refresh", Label: "audit"})
+			passed := "show passed"
+			if s.showAll {
+				passed = "issues only"
+			}
+			return append(out, wm.Hint{Action: "security.passed", Label: passed}, wm.Hint{Action: "hub.refresh", Label: "audit"})
 		},
 		Actions: map[string]func(*cards.List, int) tea.Cmd{
 			"hub.use":      func(l *cards.List, i int) tea.Cmd { return s.fix(l, i) },
@@ -160,6 +167,11 @@ func (s *screen) open(audit bool) tea.Cmd {
 					return nil
 				}
 				return s.dismiss(s.rows[i].finding)
+			},
+			"security.passed": func(*cards.List, int) tea.Cmd {
+				s.showAll = !s.showAll
+				s.show(s.report)
+				return nil
 			},
 			"hub.refresh": func(*cards.List, int) tea.Cmd { return s.audit() },
 		},
@@ -202,6 +214,21 @@ func (s *screen) status() string {
 	}
 	at := "Audited " + render.Relative(s.report.GetAt().AsTime())
 	if len(tally) == 0 {
+		var failed, passed int
+		for _, check := range s.report.GetChecks() {
+			switch {
+			case check.GetFailure() != "":
+				failed++
+			case check.GetSkipped() == "" && check.GetFindings() == 0:
+				passed++
+			}
+		}
+		if failed > 0 {
+			return at + " · Nothing unsafe found · " + strs.Count(failed, "check") + " could not run"
+		}
+		if passed > 0 {
+			return at + " · Nothing unsafe found · " + strs.Count(passed, "check") + " passed"
+		}
 		return at + " · Nothing unsafe found"
 	}
 	return at + " · " + strings.Join(tally, ", ")
@@ -316,8 +343,11 @@ func (s *screen) repairable() int {
 	return n
 }
 
-// Shows the report: the findings as it orders them, then the checks that could not look, those left out and those that found nothing
+// Shows the report: the findings as it orders them, then checks that could not run, plus skipped and passing checks when showAll is enabled
 func (s *screen) show(report *securityv1.Report) {
+	if report == nil {
+		return
+	}
 	s.report, s.loaded, s.err = report, true, nil
 	var rows, failed, skipped, passed []row
 	for _, finding := range report.GetFindings() {
@@ -333,7 +363,11 @@ func (s *screen) show(report *securityv1.Report) {
 			passed = append(passed, row{check: check})
 		}
 	}
-	s.rows = slices.Concat(rows, failed, skipped, passed)
+	if s.showAll {
+		s.rows = slices.Concat(rows, failed, skipped, passed)
+	} else {
+		s.rows = slices.Concat(rows, failed)
+	}
 	s.gen++
 	s.list.Refresh()
 }
@@ -351,7 +385,17 @@ func (s *screen) audit() tea.Cmd {
 				standing++
 			}
 		}
+		failed := 0
+		for _, check := range done.GetReport().GetChecks() {
+			if check.GetFailure() != "" {
+				failed++
+			}
+		}
 		if standing == 0 {
+			if failed > 0 {
+				s.hub.Quiet()
+				return s.kit.WM.Toast("Audited: nothing unsafe found, but "+strs.Count(failed, "check")+" could not run.", wm.Warn, wm.DefaultToastTTL)
+			}
 			return s.hub.Done("Audited, and nothing unsafe was found.")
 		}
 		return s.hub.Done("Audited, and " + strs.Agreeing(standing, "finding", "is open", "are open") + ".")

@@ -273,11 +273,13 @@ func (d *Diagnostics) facts(trigger Trigger) memoryFacts {
 	limits := &f.Limits
 	limits.GoMemoryLimit, limits.Memory, limits.HeapBudget, limits.BudgetSource = l.GoLimit, l.Memory, l.Budget, l.From
 	limits.WatchWarn, limits.WatchHigh, limits.WatchLast = l.Warn, l.High, l.Last
-	// Growth since the process started, never the average of the resident size over the uptime, which reads as growth for a steady
-	// process, and none before the process ran long enough for its start to stop weighing on the rate
-	if elapsed := now.Sub(d.baseline.at); !d.baseline.at.IsZero() && elapsed >= growthBase && d.baseline.resident > 0 {
-		f.MemoryGrowthRate.BytesPerSecond = float64(s.resident-d.baseline.resident) / elapsed.Seconds()
-		f.MemoryGrowthRate.MBPerHour = f.MemoryGrowthRate.BytesPerSecond * 3600 / (1 << 20)
+	d.mu.Lock()
+	samples := slices.Clone(d.samples)
+	d.mu.Unlock()
+	resBPS, _, sustained := growthRates(samples, memSample{at: now, heap: s.heap, resident: s.resident})
+	if resBPS != 0 {
+		f.MemoryGrowthRate.BytesPerSecond = resBPS
+		f.MemoryGrowthRate.MBPerHour = resBPS * 3600 / (1 << 20)
 	}
 	leaks := []string{}
 	if f.Goroutines > 1000 {
@@ -287,7 +289,7 @@ func (d *Diagnostics) facts(trigger Trigger) memoryFacts {
 	if held := int64(stats.Sys - stats.HeapReleased); self.Anonymous > held && uint64(self.Anonymous-held) > stats.HeapAlloc {
 		leaks = append(leaks, "More memory outside the Go runtime than in its heap, which may be held by mappings or by C code")
 	}
-	if f.MemoryGrowthRate.MBPerHour > 100 {
+	if sustained {
 		leaks = append(leaks, fmt.Sprintf("Memory grows by %.1f MB an hour", f.MemoryGrowthRate.MBPerHour))
 	}
 	if f.OpenFileDescriptors > 500 {
@@ -299,4 +301,49 @@ func (d *Diagnostics) facts(trigger Trigger) memoryFacts {
 		f.Analysis.Recommendation = fmt.Sprintf("%d possible leaks, listed above. The heap profile shows where the memory is used.", len(leaks))
 	}
 	return f
+}
+
+// growthRates computes the post-warmup ordinary least-squares slope (bytes/second) for resident and heap memory and reports whether
+// growth is sustained above threshold rather than a transient spike or warmup artifact.
+func growthRates(samples []memSample, now memSample) (resBPS, heapBPS float64, sustained bool) {
+	points := make([]memSample, 0, len(samples)+1)
+	points = append(points, samples...)
+	if now.resident > 0 && (len(points) == 0 || now.at.After(points[len(points)-1].at)) {
+		points = append(points, now)
+	}
+	if len(points) < 3 || points[len(points)-1].at.Sub(points[0].at) < growthBase {
+		return 0, 0, false
+	}
+	t0 := points[0].at
+	n := float64(len(points))
+	var tSum, resSum, heapSum float64
+	for _, p := range points {
+		tSum += p.at.Sub(t0).Seconds()
+		resSum += float64(p.resident)
+		heapSum += float64(p.heap)
+	}
+	tMean, resMean, heapMean := tSum/n, resSum/n, heapSum/n
+	var den, resNum, heapNum float64
+	for _, p := range points {
+		dt := p.at.Sub(t0).Seconds() - tMean
+		den += dt * dt
+		resNum += dt * (float64(p.resident) - resMean)
+		heapNum += dt * (float64(p.heap) - heapMean)
+	}
+	if den <= 0 {
+		return 0, 0, false
+	}
+	resBPS = resNum / den
+	heapBPS = heapNum / den
+	resMBHr := resBPS * 3600 / (1 << 20)
+	heapMBHr := heapBPS * 3600 / (1 << 20)
+	var peak int64
+	for _, p := range points[:len(points)-1] {
+		if p.resident > peak {
+			peak = p.resident
+		}
+	}
+	latest := points[len(points)-1]
+	sustained = resMBHr > 100 && (heapMBHr > 50 || float64(latest.resident) >= float64(peak)*0.95)
+	return resBPS, heapBPS, sustained
 }

@@ -201,6 +201,10 @@ func displays(given *structpb.Struct) map[string]any {
 
 // Sections of the settings of the chat apps of the extensions of the profile that run now: whether each is on, where it delivers to,
 // what of the settings every chat app shares it has, and who may write there
+func (sections) Prefixes() []string {
+	return []string{gatewayconfig.Key}
+}
+
 func (s sections) Sections(values *config.Config) []config.Section {
 	var out []config.Section
 	for _, app := range offered(values, s.host.Running(values.Profile())) {

@@ -12,9 +12,9 @@ const DefaultPort = 18434
 // ModelsFolder is the default models folder, relative to the settings folder.
 const ModelsFolder = "models"
 
-// Settings of the local models, kept once for every profile, as the server and the models are
+// Settings of llama.cpp, kept once for every profile, as the server and the models are
 const (
-	Key = "local_runtime"
+	Key = Name
 	// icebath starts the server by itself when a session uses a local model
 	Enabled = Key + ".enabled"
 	// Backend the server runs on: auto, or one by name

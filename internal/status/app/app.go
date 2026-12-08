@@ -31,8 +31,8 @@ const systemContext = "system"
 const debugScreen = "debug"
 
 var systemKeys = []keys.Action{
-	{ID: "system.all", Context: systemContext, Label: "all", Doc: "Show every section, or the one screen again", Default: []string{"a"}},
-	{ID: "system.deep", Context: systemContext, Label: "deep", Doc: "Ask services how they answer too, or read this computer alone",
+	{ID: "system.all", Context: systemContext, Label: "all", Doc: "Show all sections, or summary only", Default: []string{"a"}},
+	{ID: "system.deep", Context: systemContext, Label: "deep", Doc: "Include live service checks, or read local state only",
 		Default: []string{"d"}},
 	{ID: "system.copy", Context: systemContext, Label: "copy", Doc: "Copy the report as text", Default: []string{"c"}},
 	{ID: "system.summary", Context: systemContext, Label: "summary", Doc: "Show the setup summary to paste when you ask for help",
@@ -159,13 +159,13 @@ func (p *page) open(words string) tea.Cmd {
 			all, deep := "all", "deep"
 			switch p.request.GetDepth() {
 			case statusv1.Depth_DEPTH_FULL:
-				all = "one screen"
+				all = "summary"
 			case statusv1.Depth_DEPTH_DEEP:
-				all, deep = "one screen", "not deep"
+				all, deep = "summary", "local only"
 			}
 			return []wm.Hint{{Action: "system.all", Label: all}, {Action: "system.deep", Label: deep}, {Action: "system.copy", Label: "copy"},
 				{Action: "system.summary", Label: "summary"}, {Action: "system.debug", Label: "report"},
-				{Action: "hub.refresh", Label: "again"}}
+				{Action: "hub.refresh", Label: "refresh"}}
 		},
 		Actions: map[string]func(*cards.List, int) tea.Cmd{
 			"system.all": func(*cards.List, int) tea.Cmd {
@@ -253,9 +253,9 @@ func (p *page) read(request *statusv1.ReportRequest) tea.Cmd {
 	p.asks++
 	at := p.asks
 	p.request, p.reading = request, true
-	busy := "Reading the install status..."
+	busy := "Checking system status..."
 	if request.GetDepth() == statusv1.Depth_DEPTH_DEEP {
-		busy = "Asking services how they answer..."
+		busy = "Probing live services..."
 	}
 	p.hub.Busy(busy)
 	return tui.AsyncTo(p.hub, func() func() tea.Cmd {
@@ -349,15 +349,15 @@ func (p *page) detail(r row) []string {
 // intro returns the line above the rows: how deep the report goes.
 func (p *page) intro() []string {
 	if section := p.request.GetSection(); section != "" {
-		return []string{"Only the " + section + " section."}
+		return []string{"Section: " + section + "."}
 	}
 	switch p.request.GetDepth() {
 	case statusv1.Depth_DEPTH_FULL:
-		return []string{"Every section, read from this computer."}
+		return []string{"All sections (local state)."}
 	case statusv1.Depth_DEPTH_DEEP:
-		return []string{"Every section, with services asked how they answer."}
+		return []string{"All sections (including live service checks)."}
 	}
-	return []string{"A line or two from each part."}
+	return []string{"System overview."}
 }
 
 // Trailer of the frame: when the report was read

@@ -134,17 +134,17 @@ func (s *search) open(words string) tea.Cmd {
 			} else {
 				snippet = Snippet(hit.GetSnippet(), s.kit.Env.Theme)
 			}
-			who := "You wrote this"
+			who := "User"
 			switch hit.GetRole() {
 			case sessionsv1.Role_ROLE_ASSISTANT:
-				who = "The agent wrote this"
+				who = "Assistant"
 			case sessionsv1.Role_ROLE_TOOL:
-				who = "A tool gave this back"
+				who = "Tool"
 				if title := cmp.Or(s.titles[hit.GetToolName()], hit.GetToolName()); title != "" {
-					who = title + " gave this back"
+					who = title
 				}
 			}
-			lines := []string{who + " in " + s.title(hit) + ".", snippet}
+			lines := []string{who + " in " + s.title(hit), snippet}
 			if said := s.runBy(hit); said != "" {
 				lines = append(lines, render.Warm(said+" You can view it or clone it.", s.kit.Env.Theme))
 			}

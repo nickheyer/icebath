@@ -44,7 +44,7 @@ func (e *Refusal) Error() string {
 
 // Registrants that stand on the wire, those of the registries nested in this one in their place, in the order they were registered
 func (r *Registry) exchangers(into []Exchanger) []Exchanger {
-	for _, registrant := range r.registrants {
+	for _, registrant := range r.registrants.All() {
 		if nested, ok := registrant.(*Registry); ok {
 			into = nested.exchangers(into)
 			continue

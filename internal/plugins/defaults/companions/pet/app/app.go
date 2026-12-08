@@ -81,7 +81,7 @@ func (s *screens) Screens(conn *connect.Client) []tui.Screen {
 			Title:   "Pets",
 			Short:   "Choose, install, preview and create pets",
 			Slash:   []string{"pet", "pets"},
-			Usage:   "[show|off|list|install <name or address>|<name>|size <n>|draw <way>|rename [name] <title>|remove [name]|export [name] [file]|preview [name]|info]",
+			Usage:   "[show|off|list|install <name or address>|<name>|size <n>|draw <way>|rename [<name>] <title>|remove [<name>]|export [<name>] [<file>]|preview [<name>]|info]",
 			Actions: petKeys,
 			Where:   map[string]string{petsContext: "Pets"},
 			Start:   c.start,

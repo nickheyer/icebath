@@ -308,11 +308,11 @@ func afterTools(history []*sessionsv1.Message) bool {
 	return false
 }
 
-// answersInReasoning reports whether the route's model gives its answer only as its reasoning on a clean stop, over chat completions and not
-// through OpenRouter. It is true when the model's facts state it, and when the model did it again right after a request to continue to
-// its answer, and the model's facts then keep it. The parameter again marks a reply that follows such a request.
+// answersInReasoning reports whether the route's model gives its answer only as its reasoning on a clean stop, over chat completions when
+// the provider does not set SkipEmptyRetry. It is true when the model's facts state it, and when the model did it again right after a
+// request to continue to its answer, and the model's facts then keep it. The parameter again marks a reply that follows such a request.
 func (a *Agent) answersInReasoning(ctx context.Context, settings *config.Config, route provider.Route, again bool) bool {
-	if route.Mode != provider.ModeChatCompletions || route.Spec == "openrouter" || provider.Hostname(route.BaseURL) == "openrouter.ai" {
+	if spec, ok := a.providers.RouteSpec(route); route.Mode != provider.ModeChatCompletions || ok && spec.SkipEmptyRetry {
 		return false
 	}
 	if answers, known := a.facts(ctx, settings, route).Extra[reasoningCapability].(bool); known {

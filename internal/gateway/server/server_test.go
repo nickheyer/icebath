@@ -66,6 +66,9 @@ func TestTheChatAppsAreServed(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { cfg.Close() })
+	if err := cfg.Set(gatewayconfig.Enabled("smoke"), true); err != nil {
+		t.Fatal(err)
+	}
 	if err := cfg.Set(gatewayconfig.Enabled("flag"), false); err != nil {
 		t.Fatal(err)
 	}

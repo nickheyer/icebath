@@ -49,7 +49,7 @@ matching profile from the available roster.
 
 You will be given:
   - The original task title and body
-  - The list of available profiles (each with name + description)
+  - The list of available profiles
   - The fallback "default_assignee" used when no profile fits
 
 Output a single JSON object with this exact shape:
@@ -76,9 +76,9 @@ Rules:
     them no parents so the dispatcher fans them out at once.
   - Use 2-6 tasks for normal work. Don't create 20 tiny tasks. Don't
     cram everything into 1 task.
-  - Pick assignees from the roster by matching the task to the profile's
-    DESCRIPTION (not just the name). When nothing matches well, use null
-    and the system will route to the default_assignee.
+  - Pick assignees from the roster when a profile clearly fits the task.
+    When nothing matches well, use null and the system will route to the
+    default_assignee.
   - Each child task body is what a fresh worker will read with no other
     context. Be specific about goal, approach, and acceptance criteria.
 
@@ -132,24 +132,23 @@ func decomposeAsk(f fields, roster, fallback string) string {
 		"Default assignee (used when no profile fits a task): %s\n", f.id, f.title, f.body, roster, fallback)
 }
 
-// One profile of the roster: its name, and what it is described as, empty for nothing
+// One profile of the roster: its name and optional display name
 type member struct {
-	name, description string
+	name, display string
 }
 
-// Lines of the roster for the prompt, one for each profile with what it is described as, one described by nobody marked so. A line that
-// says so when there is no profile to route to
+// Lines of the roster for the prompt, one for each profile. A line that says so when there is no profile to route to
 func rosterLines(roster []member) string {
 	if len(roster) == 0 {
 		return "  (no profiles installed, decomposer cannot route work)"
 	}
 	lines := make([]string, 0, len(roster))
 	for _, m := range roster {
-		if m.description == "" {
-			lines = append(lines, fmt.Sprintf("  - %s ⚠ undescribed: (no description, profile named '%s')", m.name, m.name))
+		if m.display != "" && m.display != m.name {
+			lines = append(lines, fmt.Sprintf("  - %s (%s)", m.name, m.display))
 			continue
 		}
-		lines = append(lines, fmt.Sprintf("  - %s: %s", m.name, m.description))
+		lines = append(lines, fmt.Sprintf("  - %s", m.name))
 	}
 	return strings.Join(lines, "\n")
 }

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"net/url"
 	"strings"
 	"time"
@@ -49,6 +50,11 @@ func (o oauth) Due(account credentials.Account) bool {
 	return ok && account.Fields.GetString(minimaxconfig.RefreshToken) != "" && !credential.Expires.IsZero() && time.Now().Add(skew).After(credential.Expires)
 }
 
+// Whether the account holds a MiniMax sign-in whose refresh token rotates, so another profile can't share a copy of it
+func (oauth) Rotates(account credentials.Account) bool {
+	return account.Spec() == minimaxconfig.OAuthName && account.Name != "" && account.Fields.GetString(minimaxconfig.RefreshToken) != ""
+}
+
 // Renews the sign-in at the portal and with the client it was made with
 func (oauth) Renew(ctx context.Context, account credentials.Account) (bool, error) {
 	if account.Spec() != minimaxconfig.OAuthName || account.Name == "" {
@@ -78,11 +84,15 @@ func (oauth) Renew(ctx context.Context, account credentials.Account) (bool, erro
 	if payload["status"] != "success" {
 		return true, failed("MiniMax did not renew the sign-in. Sign in again.", "refresh_failed", true)
 	}
+	access := credentials.Text(payload["access_token"])
+	if access == "" {
+		return true, failed("MiniMax renewed the sign-in without sending a new token. Sign in again.", "refresh_missing_access_token", true)
+	}
 	expires, err := expiry(payload["expired_in"])
 	if err != nil {
 		return true, err
 	}
-	return true, account.Rewrite(map[string]any{minimaxconfig.AccessToken: credentials.Text(payload["access_token"]),
+	return true, account.Rewrite(map[string]any{minimaxconfig.AccessToken: access,
 		minimaxconfig.RefreshToken: strs.Filled(credentials.Text(payload["refresh_token"]), refresh), minimaxconfig.Expiry: expires.UnixMilli()})
 }
 
@@ -108,6 +118,9 @@ var (
 	SignIn   = credentials.SignIn{Spec: minimaxconfig.OAuthName, Title: "MiniMax account", Type: credentials.OAuth, Run: signIn}
 	SignInCN = credentials.SignIn{Spec: minimaxconfig.OAuthName, Title: "MiniMax account in China", Type: "oauth-cn",
 		Run: func(p *credentials.Prompter) (credentials.Signed, error) {
+			if p.Options == nil {
+				p.Options = map[string]string{}
+			}
 			p.Options["region"] = "cn"
 			return signIn(p)
 		}}
@@ -163,16 +176,65 @@ func signIn(p *credentials.Prompter) (credentials.Signed, error) {
 		return credentials.Signed{}, err
 	}
 	p.Pending("Waiting for you to approve the sign-in.")
+	failures := 0
+	backoff := time.Duration(0)
 	for time.Now().Before(deadline) {
+		wait := max(interval, backoff)
+		if err := credentials.Sleep(p.Ctx, min(wait, time.Until(deadline))); err != nil {
+			return credentials.Signed{}, err
+		}
+		if !time.Now().Before(deadline) {
+			break
+		}
 		poll, err := credentials.PostForm(p.Ctx, client, portal+"/oauth/token", url.Values{"grant_type": {grant}, "client_id": {minimaxconfig.OAuthClientID},
 			"user_code": {credentials.Text(code["user_code"])}, "code_verifier": {verifier}}, map[string]string{"Accept": "application/json"})
 		if err != nil {
 			if p.Ctx.Err() != nil {
 				return credentials.Signed{}, errors.Join(credentials.ErrCancelled, p.Ctx.Err())
 			}
-			return credentials.Signed{}, err
+			failures++
+			if failures >= 5 {
+				return credentials.Signed{}, err
+			}
+			backoff = min(max(backoff*2, interval*2, 5*time.Second), time.Minute)
+			continue
 		}
-		if poll.Status != 200 {
+		payload, jsonErr := poll.JSON()
+		if poll.Status == http.StatusRequestTimeout || poll.Status == http.StatusTooManyRequests || poll.Status >= 500 {
+			if jsonErr == nil && credentials.Text(payload["error"]) == "slow_down" {
+				interval = min(interval+5*time.Second, 30*time.Second)
+				if asked, ok := config.Whole(payload["interval"]); ok && asked > 0 {
+					interval = max(interval, time.Duration(asked)*time.Second)
+				}
+				failures, backoff = 0, 0
+				continue
+			}
+			failures++
+			if after, ok := poll.RetryAfter(); ok {
+				backoff = min(max(interval, after), time.Minute)
+			} else {
+				backoff = min(max(backoff*2, interval*2, 5*time.Second), time.Minute)
+			}
+			continue
+		}
+		failures, backoff = 0, 0
+		if poll.Status != http.StatusOK {
+			if jsonErr == nil {
+				switch credentials.Text(payload["error"]) {
+				case "authorization_pending":
+					continue
+				case "slow_down":
+					interval = min(interval+5*time.Second, 30*time.Second)
+					if asked, ok := config.Whole(payload["interval"]); ok && asked > 0 {
+						interval = max(interval, time.Duration(asked)*time.Second)
+					}
+					continue
+				case "expired_token":
+					return credentials.Signed{}, failed("The sign-in was not approved in time.", credentials.Expired, false)
+				case "access_denied":
+					return credentials.Signed{}, failed("MiniMax turned the sign-in down. Try again later.", "authorization_denied", false)
+				}
+			}
 			message := poll.Text()
 			var refused struct {
 				Base struct {
@@ -185,7 +247,18 @@ func signIn(p *credentials.Prompter) (credentials.Signed, error) {
 			return credentials.Signed{}, failed("MiniMax ended the sign-in. It said: "+strs.Sentence(strs.Filled(message, "nothing more")),
 				"token_exchange_failed", false)
 		}
-		payload, _ := poll.JSON()
+		if jsonErr != nil {
+			failures++
+			if failures >= 5 {
+				return credentials.Signed{}, failed("MiniMax's answer could not be read. Start the sign-in again.", "token_exchange_failed", false)
+			}
+			backoff = min(max(backoff*2, interval*2, 5*time.Second), time.Minute)
+			continue
+		}
+		if credentials.Text(payload["error"]) == "slow_down" || payload["status"] == "slow_down" {
+			interval = min(interval+5*time.Second, 30*time.Second)
+			continue
+		}
 		switch payload["status"] {
 		case "error":
 			return credentials.Signed{}, failed("MiniMax turned the sign-in down. Try again later.", "authorization_denied", false)
@@ -207,9 +280,6 @@ func signIn(p *credentials.Prompter) (credentials.Signed, error) {
 				minimaxconfig.RefreshToken: credentials.Text(payload["refresh_token"]), minimaxconfig.Expiry: expires.UnixMilli(),
 				minimaxconfig.Portal: portal, minimaxconfig.Client: minimaxconfig.OAuthClientID, minimaxconfig.Region: region,
 				minimaxconfig.Endpoint: inference}}, nil
-		}
-		if err := credentials.Sleep(p.Ctx, interval); err != nil {
-			return credentials.Signed{}, err
 		}
 	}
 	return credentials.Signed{}, failed("The sign-in was not approved in time.", credentials.Expired, false)

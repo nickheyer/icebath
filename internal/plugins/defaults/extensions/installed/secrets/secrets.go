@@ -132,6 +132,10 @@ type sections struct {
 	host   *secrets.Secrets
 }
 
+func (sections) Prefixes() []string {
+	return []string{secretsconfig.Key}
+}
+
 func (s sections) Sections(values *config.Config) []config.Section {
 	var out []config.Section
 	for _, offered := range s.stores.offered(values.Profile()) {

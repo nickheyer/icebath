@@ -15,6 +15,7 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	statusconfig "github.com/nickheyer/icebath/v2/internal/status/config"
+	"github.com/nickheyer/icebath/v2/pkg/registry"
 )
 
 // How much of the install a report says
@@ -160,13 +161,13 @@ type Log struct {
 }
 
 type Registry struct {
-	registrants []Registrant
+	registrants registry.List[Registrant]
 	// Host the registry is nested in, nil for the host's own
 	host *Status
 }
 
 func (r *Registry) Register(registrant Registrant) {
-	r.registrants = append(r.registrants, registrant)
+	r.registrants.Register(registrant)
 }
 
 // Host the registry is nested in, through which plugins read the report of the install
@@ -177,7 +178,7 @@ func (r *Registry) Host() *Status {
 // Every section the registrants report, in the order they were registered
 func (r *Registry) Sections(ctx context.Context, ask Ask) []Section {
 	var sections []Section
-	for _, registrant := range r.registrants {
+	for _, registrant := range r.registrants.All() {
 		sections = append(sections, registrant.Sections(ctx, ask)...)
 	}
 	return sections
@@ -201,7 +202,7 @@ func (r *Registry) Logs(cfg *config.Config) []Log {
 // Every registrant, those of nested registries in their place
 func (r *Registry) all() []Registrant {
 	var out []Registrant
-	for _, registrant := range r.registrants {
+	for _, registrant := range r.registrants.All() {
 		if nested, ok := registrant.(*Registry); ok {
 			out = append(out, nested.all()...)
 			continue

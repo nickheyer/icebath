@@ -119,6 +119,53 @@ func TestEditors(t *testing.T) {
 			t.Fatalf("plan %+v", plan)
 		}
 	})
+	t.Run("legacy cmd+c cleanup removes only icebath's old override and keeps hand-written bindings", func(t *testing.T) {
+		file := "/home/u/Library/Application Support/Code/User/keybindings.json"
+		legacyAndCustom := strings.Join([]string{
+			`[`,
+			`  {"key": "cmd+c", "command": "workbench.action.terminal.sendSequence", "when": "terminalFocus && terminalTextSelected", "args": {"text": "\u001b[99;13u"}},`,
+			`  {"key": "cmd+c", "command": "workbench.action.terminal.sendSequence", "when": "terminalFocus", "args": {"text": "\u0003"}},`,
+			`  {"key": "cmd+c", "command": "workbench.action.terminal.sendSequence", "when": "terminalFocus && terminalTextSelected", "args": {"text": "\u0003"}},`,
+			`  {"key": "cmd+c", "command": "workbench.action.terminal.sendSequence", "when": "terminalFocus && terminalTextSelected"}`,
+			`]`,
+			"",
+		}, "\n")
+		plan := Setup(vscode, system("darwin", nil, map[string]string{file: legacyAndCustom}, nil))
+		if plan.Refused != "" || len(plan.Changes) != 1 {
+			t.Fatalf("setup plan %+v", plan)
+		}
+		got := bindingsIn(t, plan.Changes[0].After)
+		// 2 new icebath bindings (shift+enter, ctrl+enter) + 3 hand-written cmd+c bindings preserved.
+		if len(got) != 5 {
+			t.Fatalf("expected 5 bindings after setup, got %d:\n%s", len(got), plan.Changes[0].After)
+		}
+		for _, b := range got {
+			if args, _ := b["args"].(map[string]any); args != nil && args["text"] == legacyCopyKey {
+				t.Fatalf("legacy cmd+c override was not removed:\n%s", plan.Changes[0].After)
+			}
+		}
+		// Undo removes only icebath's marked bindings and any unmarked legacy cmd+c override, keeping all 3 hand-written ones.
+		undone := Undo(vscode, system("darwin", nil, map[string]string{file: string(plan.Changes[0].After)}, nil))
+		if len(undone.Changes) != 1 {
+			t.Fatalf("undo plan %+v", undone)
+		}
+		afterUndo := bindingsIn(t, undone.Changes[0].After)
+		if len(afterUndo) != 3 {
+			t.Fatalf("expected 3 hand-written cmd+c bindings preserved after undo, got %d:\n%s", len(afterUndo), undone.Changes[0].After)
+		}
+		// Undo on a file with ONLY hand-written cmd+c bindings does nothing.
+		customOnly := strings.Join([]string{
+			`[`,
+			`  {"key": "cmd+c", "command": "workbench.action.terminal.sendSequence", "when": "terminalFocus", "args": {"text": "\u0003"}},`,
+			`  {"key": "cmd+c", "command": "workbench.action.terminal.sendSequence", "when": "terminalFocus && terminalTextSelected", "args": {"text": "\u0003"}}`,
+			`]`,
+			"",
+		}, "\n")
+		untouched := Undo(vscode, system("darwin", nil, map[string]string{file: customOnly}, nil))
+		if len(untouched.Changes) != 0 {
+			t.Fatalf("undo should not modify hand-written cmd+c bindings: %+v", untouched)
+		}
+	})
 }
 
 func TestOtherTerminals(t *testing.T) {
@@ -183,30 +230,32 @@ func TestOtherTerminals(t *testing.T) {
 			}
 		}
 	})
-	t.Run("iTerm2: its key map through a copy of its preferences", func(t *testing.T) {
+	t.Run("iTerm2: its key map through a backed-up copy of its preferences", func(t *testing.T) {
 		plist := "/home/u/Library/Preferences/com.googlecode.iterm2.plist"
+		backup := plist + ".backup.2026-12-01T10-04-05-006Z"
 		plan := Setup(find("iterm2"), system("darwin", map[string]string{"TMPDIR": "/tmp/x"}, nil,
 			map[string]string{plistBuddy + " -c Print :GlobalKeyMap " + plist: "Dict {}"}))
 		copied := "/tmp/x/icebath-com.googlecode.iterm2.plist"
-		if len(plan.Changes) != 4 || !slices.Equal(plan.Changes[0].Run, []string{"defaults", "export", itermApp, copied}) ||
-			!slices.Equal(plan.Changes[1].Run, []string{plistBuddy, "-c", "Add :GlobalKeyMap:0xd-0x20000-0x24 dict", "-c",
+		if len(plan.Changes) != 5 || !slices.Equal(plan.Changes[0].Run, []string{"defaults", "export", itermApp, backup}) ||
+			!slices.Equal(plan.Changes[1].Run, []string{"defaults", "export", itermApp, copied}) ||
+			!slices.Equal(plan.Changes[2].Run, []string{plistBuddy, "-c", "Add :GlobalKeyMap:0xd-0x20000-0x24 dict", "-c",
 				"Add :GlobalKeyMap:0xd-0x20000-0x24:Action integer 10", "-c", "Add :GlobalKeyMap:0xd-0x20000-0x24:Text string [13;2u", "-c",
 				"Add :GlobalKeyMap:0xd-0x40000-0x24 dict", "-c", "Add :GlobalKeyMap:0xd-0x40000-0x24:Action integer 10", "-c",
 				"Add :GlobalKeyMap:0xd-0x40000-0x24:Text string [13;5u", copied}) ||
-			!slices.Equal(plan.Changes[2].Run, []string{"defaults", "import", itermApp, copied}) || plan.Changes[3].Path != copied {
+			!slices.Equal(plan.Changes[3].Run, []string{"defaults", "import", itermApp, copied}) || plan.Changes[3].Backup != backup ||
+			plan.Changes[4].Path != copied {
 			t.Fatalf("plan %+v", plan)
 		}
 		if elsewhere := Setup(find("iterm2"), system("linux", nil, nil, nil)); elsewhere.Refused == "" {
 			t.Fatal("iTerm2 was set up off macOS")
 		}
 	})
-	t.Run("Terminal: Option as Meta on its default profile, marked so undo turns off only that", func(t *testing.T) {
+	t.Run("Terminal: never mutates global default profile Option as Meta, undo still cleans legacy mark", func(t *testing.T) {
 		plist := "/home/u/Library/Preferences/com.apple.Terminal.plist"
 		asked := map[string]string{"defaults read com.apple.Terminal Default Window Settings": "Pro\n",
 			plistBuddy + " -c Print :'Window Settings':'Pro':useOptionAsMetaKey " + plist: "false"}
 		plan := Setup(find("apple"), system("darwin", nil, nil, asked))
-		if len(plan.Changes) != 4 || !slices.Contains(plan.Changes[1].Run, "Set :'Window Settings':'Pro':useOptionAsMetaKey true") ||
-			!slices.Contains(plan.Changes[1].Run, "Add :'Window Settings':'Pro':"+appleMark+" bool true") {
+		if len(plan.Changes) != 0 || len(plan.Notes) == 0 || !strings.Contains(plan.Notes[0], "useOptionAsMetaKey") {
 			t.Fatalf("plan %+v", plan)
 		}
 		if undone := Undo(find("apple"), system("darwin", nil, nil, asked)); len(undone.Changes) != 0 {

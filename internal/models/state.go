@@ -13,9 +13,10 @@ import (
 // state is what one profile's caches keep in memory, beside the files they keep in its folder.
 type state struct {
 	dir string
-	dev registry
 
 	mu sync.Mutex
+	// warned records the override values and catalog_provider settings already warned of as unusable.
+	warned map[string]bool
 	// servers maps the root of a local address to the kind of server found there, and when.
 	servers map[string]verdict
 	// blackholed maps a host to when a probe of it timed out connecting.
@@ -39,7 +40,7 @@ type state struct {
 }
 
 func newState(dir string) *state {
-	return &state{dir: dir, dev: registry{warned: map[string]bool{}}, servers: map[string]verdict{}, blackholed: map[string]time.Time{},
+	return &state{dir: dir, warned: map[string]bool{}, servers: map[string]verdict{}, blackholed: map[string]time.Time{},
 		probes: map[probeKey]probeHit{}, defaulted: map[string]bool{}, windows: map[windowKey]windowHit{}, usage: map[usageKey]*usageSlot{},
 		refreshing: map[string]bool{}}
 }
