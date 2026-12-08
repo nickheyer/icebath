@@ -28,6 +28,7 @@ const (
 
 	startNothing  = "nothing"
 	startSettings = "settings"
+	startBare     = "bare"
 	startAll      = "all"
 )
 
@@ -38,8 +39,8 @@ type adding struct {
 }
 
 // Adds a profile in steps: how, then its name, then for a new one what it starts from, which profile it copies when there are several, and
-// after a copy whether its keys and sign-ins come too and whether its chat apps do. For a file the file, for a distribution where it comes
-// from and what it brings. The profile is made by the last step alone, with a shell command of its own, and is in hand on the list once it is
+// whether its chat apps come too. For a file the file, for a distribution where it comes from and what it brings. The profile is made by the
+// last step alone, with a shell command of its own, and is in hand on the list once it is
 func (p *profiles) add() tea.Cmd {
 	flow := p.kit.Flow(p.hub, "Add a profile")
 	a := &adding{}
@@ -92,17 +93,19 @@ func (p *profiles) checkName(optional bool) func(string) string {
 func (p *profiles) askStart(flow *tui.Flow, a *adding) tea.Cmd {
 	starts := []tui.Choice{
 		{ID: startNothing, Title: "Nothing", Detail: "Default settings and no keys"},
-		{ID: startSettings, Title: "Settings copy", Detail: "A profile's settings, skills and extensions"},
-		{ID: startAll, Title: "Full copy", Detail: "Copy a profile without its history"},
+		{ID: startSettings, Title: "Settings and keys", Detail: "Copy settings, skills, sign-ins and keys"},
+		{ID: startBare, Title: "Settings only", Detail: "Copy settings and skills without keys or sign-ins"},
+		{ID: startAll, Title: "Full copy", Detail: "Copy settings, keys and files without session history"},
 	}
 	return flow.Pick("What "+a.name+" starts from.", starts, startNothing, func(choice tui.Choice) tea.Cmd {
 		a.start = choice.ID
 		if a.start == startNothing {
 			return p.askSkills(flow, a)
 		}
+		bare := a.start == startBare
 		if len(p.rows) < 2 {
 			a.from = p.active().GetName()
-			return p.askKeys(flow, a)
+			return p.askChannels(flow, a, bare)
 		}
 		var sources []tui.Choice
 		for _, row := range p.rows {
@@ -116,19 +119,8 @@ func (p *profiles) askStart(flow *tui.Flow, a *adding) tea.Cmd {
 		}
 		return flow.Pick("Copy "+a.name+" from", sources, p.active().GetName(), func(choice tui.Choice) tea.Cmd {
 			a.from = choice.ID
-			return p.askKeys(flow, a)
+			return p.askChannels(flow, a, bare)
 		})
-	})
-}
-
-// askKeys asks whether a copy gets the source profile's keys and sign-ins, then asks about its chat apps
-func (p *profiles) askKeys(flow *tui.Flow, a *adding) tea.Cmd {
-	keys := []tui.Choice{
-		{ID: "copy", Title: "Copy", Detail: "API keys and sign-ins from " + a.from + ", copied once"},
-		{ID: "none", Title: "None", Detail: "No keys or sign-ins. Add them in the new profile"},
-	}
-	return flow.Pick("Keys and sign-ins for "+a.name+".", keys, "copy", func(choice tui.Choice) tea.Cmd {
-		return p.askChannels(flow, a, choice.ID == "none")
 	})
 }
 

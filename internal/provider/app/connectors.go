@@ -8,6 +8,7 @@ import (
 
 	providerv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/provider/v1"
 	"github.com/nickheyer/icebath/v2/pkg/httpx"
+	"github.com/nickheyer/icebath/v2/pkg/registry"
 	"github.com/nickheyer/icebath/v2/pkg/tui"
 	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
@@ -51,11 +52,20 @@ type Way struct {
 	Open func(kit *tui.Kit, target Target) tea.Cmd
 }
 
-// Ways a plugin adds to connect the accounts of one kind of provider
+// Page a plugin adds to its provider's page in /providers, such as a local engine and model manager.
+type Page struct {
+	Title string
+	About string
+	Keys  []string
+	Open  func(kit *tui.Kit, hub *cards.Hub, profile string, provider *providerv1.Provider) tea.Cmd
+}
+
+// Connector defines the ways a plugin adds to connect the accounts or open subpages of one kind of provider.
 type Connector struct {
 	// Kind of provider, by the name of its spec
-	Spec string
-	Ways []Way
+	Spec  string
+	Ways  []Way
+	Pages []Page
 }
 
 type Registrant interface {
@@ -63,16 +73,16 @@ type Registrant interface {
 }
 
 type Registry struct {
-	registrants []Registrant
+	registrants registry.List[Registrant]
 }
 
 func (r *Registry) Register(registrant Registrant) {
-	r.registrants = append(r.registrants, registrant)
+	r.registrants.Register(registrant)
 }
 
 func (r *Registry) Connectors(conn *connect.Client) []Connector {
 	var connectors []Connector
-	for _, registrant := range r.registrants {
+	for _, registrant := range r.registrants.All() {
 		connectors = append(connectors, registrant.Connectors(conn)...)
 	}
 	return connectors

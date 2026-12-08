@@ -44,7 +44,7 @@ func (screens) Screens(conn *connect.Client) []tui.Screen {
 	settings := configv1connect.NewConfigServiceClient(conn)
 	return []tui.Screen{{
 		ID:    Screen,
-		Group: tui.GroupMore,
+		Group: tui.GroupApp,
 		Order: 90,
 		Title: title,
 		Short: "Uninstall icebath or delete profile data",
@@ -335,7 +335,7 @@ func (p *page) read(scope *uninstallv1.Scope, then func(read reading) tea.Cmd) t
 				return nil
 			}
 			if err != nil {
-				if from == nil {
+				if from == nil && p.opening != nil {
 					p.err = err
 					p.opening.Refresh()
 				}

@@ -22,7 +22,7 @@ func Kind(picks string) string {
 }
 
 // Picks of a model of the kinds of provider, or of the providers named, alone, as a setting declares it: model:openrouter for the models of
-// OpenRouter, model:xai,xai-oauth for those of either kind of xAI provider
+// OpenRouter, model:openai,xai for those of either provider kind
 func ModelOf(kinds ...string) string {
 	return PickModel + ":" + strings.Join(kinds, ",")
 }

@@ -25,9 +25,9 @@ func Register(cfg *config.Config, voices, streamers, recognizers, engines func(v
 	cfg.Register(config.Sections{
 		{Key: Voice, Title: "Voice", About: "Talk to the agent and hear its replies", Group: config.GroupVoice, Order: 10, Settings: []config.Setting{
 			{Key: Input, Title: "Input", About: "Talk to the agent instead of typing.",
-				Help: "Press the record key to start and stop a recording. What you say is sent as your message.", Default: false, Slash: "voice"},
-			{Key: SpeakReplies, Title: "Speak", About: "Read the agent's replies aloud, or send them as voice messages in chat apps.",
-				Help:    "The reply to a message you send, typed or spoken, is read aloud while its session is focused. A chat app keeps its own choice once /voice is used there.",
+				Help: "Press the record key to start and stop.", Default: false, Slash: "voice"},
+			{Key: SpeakReplies, Title: "Speak", About: "Read replies aloud or send voice messages in chats.",
+				Help:    "Reads replies aloud while focused; chats remember /voice.",
 				Default: false, Slash: "voice"},
 			{Key: SubmitMode, Title: "Submit", About: "What to do with the transcript when recording stops.", Default: SubmitDirect,
 				Options: config.Options(
@@ -91,14 +91,14 @@ func Register(cfg *config.Config, voices, streamers, recognizers, engines func(v
 						Entry: &config.Entry{Noun: "variable"}},
 				}}},
 			{Key: LocalCommand, Title: "Command", About: "Speech recognition command for Local command.",
-				Help: "Available placeholders: {input_path}, {output_dir}, {language}, {model}. Write a .txt file to {output_dir}. Leave empty to use the bundled engine.", Default: "",
+				Help: "Placeholders: {input_path}, {output_dir}, {language}, {model}.", Default: "",
 				Empty: true, Env: []string{LocalCommandEnv}, Advanced: true},
 		}},
 		{Key: TTS, Title: "Text to speech", About: "The voice that reads replies aloud", Into: Voice, Order: 30, Settings: []config.Setting{
 			{Key: TTSProvider, Title: "Service", About: "Service used to read replies aloud.", Default: DefaultVoice, OptionsOf: voices, Slash: "speech",
 				Custom: true},
 			{Key: Speed, Title: "Speed", About: "Default speech speed.",
-				Help:    "1 is normal speed. Service-specific speeds take priority. Leave empty to use each service's default.",
+				Help:    "1 is normal; leave empty for each service's default.",
 				Default: 0.0, Empty: true, Least: config.Num(0.1)},
 			{Key: TTSCommands, Title: "Programs", About: "Custom speech synthesis programs.",
 				Help: "Programs can also be configured directly under tts.", Default: map[string]any{}, Custom: true,

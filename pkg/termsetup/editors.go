@@ -173,6 +173,183 @@ func bindingJSON(b binding) string {
 		encode(*b.text) + `}}`
 }
 
+const (
+	// legacyCopyKey and legacyCopyWhen are the exact payload and when clause written by older /terminal-setup releases for cmd+c.
+	legacyCopyKey  = "\x1b[99;13u"
+	legacyCopyWhen = "terminalFocus && terminalTextSelected"
+)
+
+// isLegacyCmdC reports whether an entry is the exact legacy cmd+c sendSequence override written by an older /terminal-setup.
+func isLegacyCmdC(b binding) bool {
+	if b.key == nil || b.command == nil || b.when == nil || b.text == nil {
+		return false
+	}
+	return strings.EqualFold(strings.TrimSpace(*b.key), "cmd+c") &&
+		*b.command == sendSequence &&
+		strings.Join(strings.Fields(*b.when), " ") == legacyCopyWhen &&
+		*b.text == legacyCopyKey
+}
+
+// stripPrecedingComma removes a dangling top-level comma right before pos inside a JSONC array.
+func stripPrecedingComma(s string, pos int) string {
+	open := codeIndex(s, '[')
+	if open < 0 || open >= pos {
+		return s
+	}
+	lastComma := -1
+	depth := 1
+	for i := open + 1; i < pos && depth > 0; {
+		switch {
+		case s[i] == '"':
+			i = stringEnd(s, i)
+			if depth == 1 {
+				lastComma = -1
+			}
+		case strings.HasPrefix(s[i:], "//"):
+			if eol := strings.IndexByte(s[i:], '\n'); eol >= 0 {
+				i += eol + 1
+			} else {
+				i = pos
+			}
+		case strings.HasPrefix(s[i:], "/*"):
+			if end := strings.Index(s[i+2:], "*/"); end >= 0 {
+				i += end + 4
+			} else {
+				i = pos
+			}
+		case s[i] == ' ' || s[i] == '\t' || s[i] == '\r' || s[i] == '\n':
+			i++
+		case s[i] == '{' || s[i] == '[':
+			if depth == 1 {
+				lastComma = -1
+			}
+			depth++
+			i++
+		case s[i] == '}' || s[i] == ']':
+			depth--
+			i++
+			if depth == 1 {
+				lastComma = -1
+			}
+		case s[i] == ',' && depth == 1:
+			lastComma = i
+			i++
+		default:
+			if depth == 1 {
+				lastComma = -1
+			}
+			i++
+		}
+	}
+	if lastComma >= 0 {
+		return s[:lastComma] + s[lastComma+1:]
+	}
+	return s
+}
+
+// stripLegacyCmdC removes legacy cmd+c sendSequence overrides from a JSONC keybindings array while preserving comments and other entries.
+func stripLegacyCmdC(content string) (string, int) {
+	open := codeIndex(content, '[')
+	if open < 0 {
+		return content, 0
+	}
+	type span struct{ start, end int }
+	var drop []span
+	depth := 1
+	objStart := -1
+	for i := open + 1; i < len(content) && depth > 0; {
+		switch {
+		case content[i] == '"':
+			i = stringEnd(content, i)
+		case strings.HasPrefix(content[i:], "//"):
+			if eol := strings.IndexByte(content[i:], '\n'); eol >= 0 {
+				i += eol + 1
+			} else {
+				i = len(content)
+			}
+		case strings.HasPrefix(content[i:], "/*"):
+			if end := strings.Index(content[i+2:], "*/"); end >= 0 {
+				i += end + 4
+			} else {
+				i = len(content)
+			}
+		case content[i] == '{' || content[i] == '[':
+			if depth == 1 && content[i] == '{' {
+				objStart = i
+			}
+			depth++
+			i++
+		case content[i] == '}' || content[i] == ']':
+			depth--
+			i++
+			if depth == 1 && objStart >= 0 && content[i-1] == '}' {
+				raw := strings.TrimSpace(stripComments(content[objStart:i]))
+				if b, ok := readBinding(json.RawMessage(raw)); ok && isLegacyCmdC(b) {
+					drop = append(drop, span{objStart, i})
+				}
+				objStart = -1
+			}
+		default:
+			i++
+		}
+	}
+	if len(drop) == 0 {
+		return content, 0
+	}
+	out := content
+	for k := len(drop) - 1; k >= 0; k-- {
+		start, end := drop[k].start, drop[k].end
+		comma := -1
+		for j := end; j < len(out); {
+			switch {
+			case out[j] == ' ' || out[j] == '\t' || out[j] == '\r' || out[j] == '\n':
+				j++
+			case strings.HasPrefix(out[j:], "//"):
+				if eol := strings.IndexByte(out[j:], '\n'); eol >= 0 {
+					j += eol + 1
+				} else {
+					j = len(out)
+				}
+			case strings.HasPrefix(out[j:], "/*"):
+				if closeAt := strings.Index(out[j+2:], "*/"); closeAt >= 0 {
+					j += closeAt + 4
+				} else {
+					j = len(out)
+				}
+			case out[j] == ',':
+				comma = j
+				j = len(out)
+			default:
+				j = len(out)
+			}
+		}
+		if comma >= 0 {
+			end = comma + 1
+		}
+		lineStart := start
+		for lineStart > 0 && (out[lineStart-1] == ' ' || out[lineStart-1] == '\t') {
+			lineStart--
+		}
+		lineEnd := end
+		for lineEnd < len(out) && (out[lineEnd] == ' ' || out[lineEnd] == '\t') {
+			lineEnd++
+		}
+		if lineStart > 0 && out[lineStart-1] == '\n' {
+			if lineEnd < len(out) && out[lineEnd] == '\r' {
+				lineEnd++
+			}
+			if lineEnd < len(out) && out[lineEnd] == '\n' {
+				start, end = lineStart, lineEnd+1
+			}
+		}
+		out = out[:start] + out[end:]
+		if comma < 0 {
+			out = stripPrecedingComma(out, start)
+		}
+	}
+	return out, len(drop)
+}
+
 // Setup of the terminal of an editor of the VS Code family: alpha's bindings put into its keybindings.json between the marks, right after
 // the list opens, the user's comments and entries left as they are. Refused for a file that holds no list, and for a key the user bound
 // to something else in the terminal
@@ -223,36 +400,60 @@ func editorPlan(t Terminal, sys System) Plan {
 			"Change or remove them, then run /terminal-setup again."
 		return plan
 	}
-	if len(missing) == 0 {
+	cleaned, legacy := stripLegacyCmdC(content)
+	if legacy > 0 {
+		plan.Missing = append(plan.Missing, "remove legacy cmd+c override")
+	}
+	if len(missing) == 0 && legacy == 0 {
 		plan.Notes = append(plan.Notes, "The "+t.Name+" terminal sends every key the app needs.")
 		return plan
 	}
-	lines := make([]string, len(missing))
-	for i, b := range missing {
-		lines[i] = bindingJSON(b)
-	}
-	var after string
-	switch open := codeIndex(content, '['); {
-	case stripped != "" && open >= 0:
-		after = content[:open+1] + entriesBlock(lines, len(entries) > 0) + content[open+1:]
-	case strings.TrimSpace(content) != "":
-		// A file of comments alone keeps them, the list after them
-		after = strings.TrimRight(content, "\n") + "\n[" + entriesBlock(lines, false) + "\n]\n"
-	default:
-		after = "[" + entriesBlock(lines, false) + "\n]\n"
+	after := cleaned
+	if len(missing) > 0 {
+		lines := make([]string, len(missing))
+		for i, b := range missing {
+			lines[i] = bindingJSON(b)
+		}
+		remaining := max(len(entries)-legacy, 0)
+		switch open := codeIndex(after, '['); {
+		case stripped != "" && open >= 0:
+			after = after[:open+1] + entriesBlock(lines, remaining > 0) + after[open+1:]
+		case strings.TrimSpace(after) != "":
+			// A file of comments alone keeps them, the list after them
+			after = strings.TrimRight(after, "\n") + "\n[" + entriesBlock(lines, false) + "\n]\n"
+		default:
+			after = "[" + entriesBlock(lines, false) + "\n]\n"
+		}
 	}
 	plan.Changes = []Change{rewrite(file, before, []byte(after), sys.Now, plan.Missing)}
+	if legacy > 0 {
+		plan.Notes = append(plan.Notes, "Removes legacy cmd+c terminal override left by an older /terminal-setup so Command+C copies normally.")
+	}
 	plan.Notes = append(plan.Notes, "Open a new terminal in "+t.Name+", or restart it, for the keys to take effect.")
 	return plan
 }
 
-// Undo of the setup of an editor: what the setup put into its keybindings.json taken out, the rest as it is
+// Undo of the setup of an editor: what the setup put into its keybindings.json and any legacy cmd+c override taken out, the rest as it is
 func editorUndo(t Terminal, sys System) Plan {
 	dir := editorDir(editors[t.ID], sys)
 	if dir == "" {
 		return Plan{Terminal: t, Refused: "icebath can't tell where " + t.Name + " keeps its settings here because APPDATA is not set."}
 	}
-	return undoFile(t, sys, filepath.Join(dir, "keybindings.json"))
+	file := filepath.Join(dir, "keybindings.json")
+	plan := Plan{Terminal: t}
+	before, err := read(sys, file)
+	if err != nil {
+		plan.Refused = file + " could not be read. " + strs.Full(err.Error())
+		return plan
+	}
+	after, found := unmarked(string(before))
+	after, legacy := stripLegacyCmdC(after)
+	if !found && legacy == 0 {
+		plan.Notes = append(plan.Notes, "/terminal-setup added nothing to "+file+".")
+		return plan
+	}
+	plan.Changes = []Change{rewrite(file, before, []byte(after), sys.Now, nil)}
+	return plan
 }
 
 // Undo of what the setup added to a file of text between its marks, the file backed up first. A note when it added nothing there

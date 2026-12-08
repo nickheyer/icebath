@@ -78,8 +78,12 @@ func (d *detailPane) lit(env *Env) ScrollPart { return d.gutter(env).Lit() }
 // wrap returns the lines of a detail wrapped to the text width of a pane w columns wide, each set at the pane's text column. Tabs become
 // blanks first, because a tab has no width until the terminal draws it and would push the text past its column.
 func (d *detailPane) wrap(lines []string, w int) []string {
+	src := lines
+	if len(lines) > 1 && slices.ContainsFunc(lines, func(s string) bool { return strings.Contains(s, "\x1b[") }) {
+		src = render.Carry(slices.Clone(lines))
+	}
 	var body []string
-	for _, line := range lines {
+	for _, line := range src {
 		for _, part := range strings.Split(render.Wrap(render.Untab(line), textWidth(w)), "\n") {
 			body = append(body, leadPad+part)
 		}

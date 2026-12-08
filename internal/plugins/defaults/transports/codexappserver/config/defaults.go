@@ -4,6 +4,7 @@ import (
 	"time"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
+	transportconfig "github.com/nickheyer/icebath/v2/internal/transport/config"
 )
 
 func Register(cfg *config.Config) {
@@ -11,7 +12,7 @@ func Register(cfg *config.Config) {
 		Key:   Key,
 		Title: "Codex app",
 		About: "Run agent sessions through Codex",
-		Group: config.GroupModels,
+		Into:  transportconfig.Key,
 		Order: 70,
 		Settings: []config.Setting{
 			{Key: SignIn, Title: "Sign-in", About: "Account source for Codex authentication.", Default: ByIcebath, Apply: config.NextMessage,

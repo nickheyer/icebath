@@ -550,13 +550,13 @@ func (p *Palette) Update(msg tea.Msg) (Card, tea.Cmd) {
 		case msg.Button != tea.MouseLeft:
 		case p.onBar(msg.X, msg.Y):
 			p.pressBar(msg.Y)
-		case msg.X < p.w && p.onRow(msg.Y):
+		case msg.X >= 0 && msg.X < p.w && p.onRow(msg.Y):
 			p.sel, _ = p.matchAt(p.top + msg.Y)
 			return p, p.pick()
 		}
 	case tea.MouseMotionMsg:
 		if top, held := p.grip.Drag(p.scrollbar(), msg.Y, msg.Button == tea.MouseLeft); held {
-			p.scroll(top-p.top, -1)
+			p.scroll(top - p.top)
 			return p, nil
 		}
 		if msg.Button == tea.MouseNone && msg.X >= 0 && msg.X < p.w && p.onRow(msg.Y) {
@@ -567,7 +567,7 @@ func (p *Palette) Update(msg tea.Msg) (Card, tea.Cmd) {
 		p.grip.Hover(p.scrollbar(), msg.Y, p.onBar(msg.X, msg.Y))
 	case tea.MouseWheelMsg:
 		if step := wheelStep(&p.turns, msg, time.Now()); step != 0 {
-			p.scroll(step, msg.Y)
+			p.scroll(step)
 		}
 	}
 	return p, nil
@@ -612,17 +612,14 @@ func (p *Palette) onRow(y int) bool {
 	return y >= 0 && y < p.limit() && ok
 }
 
-// Scrolls the list by d rows, leaving selection untouched unless the pointer hovers a visible row.
-func (p *Palette) scroll(d, y int) {
+// Scrolls the list viewport by d rows without jumping selection on wheel ticks.
+func (p *Palette) scroll(d int) {
 	if len(p.matches) == 0 {
 		return
 	}
 	limit := p.limit()
 	p.top = min(max(p.top+d, 0), max(len(p.lines)-limit, 0))
 	p.revealOn = false
-	if y >= 0 && p.onRow(y) {
-		p.sel, _ = p.matchAt(p.top + y)
-	}
 }
 
 // reveal scrolls the matches just enough to show every line of the selection within the matches' lines, or its first lines when it is
@@ -712,11 +709,11 @@ func (p *Palette) barCells() []string {
 func (p *Palette) pressBar(y int) {
 	switch hit, top := p.grip.Press(p.scrollbar(), y); hit {
 	case render.ScrollPageUp:
-		p.scroll(-max(p.limit()-1, 1), -1)
+		p.scroll(-max(p.limit()-1, 1))
 	case render.ScrollPageDown:
-		p.scroll(max(p.limit()-1, 1), -1)
+		p.scroll(max(p.limit()-1, 1))
 	case render.ScrollJump:
-		p.scroll(top-p.top, -1)
+		p.scroll(top - p.top)
 	}
 }
 
@@ -928,6 +925,7 @@ func (m *Model) builtin() []Command {
 // ownCommands returns the manager's own commands, which builtin makes once.
 func (m *Model) ownCommands() []Command {
 	hasTiles := func() bool { return m.Active() != nil && len(m.Active().tiles) > 1 }
+	hasMultiple := func() bool { ws := m.Active(); return ws != nil && len(ws.tiles)+len(ws.floats) > 1 }
 	hasFocus := func() bool { return m.focused() != nil }
 	hasGroup := func() bool {
 		e := m.focused()
@@ -941,16 +939,16 @@ func (m *Model) ownCommands() []Command {
 		{ID: "palette", Run: m.OpenPalette},
 		{ID: "workspace.next", Group: GroupSpaces, Title: "Next space", When: func() bool { return len(m.spaces) > 1 }, Run: func() tea.Cmd { return m.Switch((m.active + 1) % len(m.spaces)) }},
 		{ID: "workspace.prev", Group: GroupSpaces, Title: "Previous space", When: func() bool { return len(m.spaces) > 1 }, Run: func() tea.Cmd { return m.Switch((m.active - 1 + len(m.spaces)) % len(m.spaces)) }},
-		{ID: "window.focus.left", Group: GroupWindows, Title: "Focus left", When: hasFocus, Run: func() tea.Cmd { return m.FocusDir(Left) }},
-		{ID: "window.focus.right", Group: GroupWindows, Title: "Focus right", When: hasFocus, Run: func() tea.Cmd { return m.FocusDir(Right) }},
-		{ID: "window.focus.up", Group: GroupWindows, Title: "Focus up", When: hasFocus, Run: func() tea.Cmd { return m.FocusDir(Up) }},
-		{ID: "window.focus.down", Group: GroupWindows, Title: "Focus down", When: hasFocus, Run: func() tea.Cmd { return m.FocusDir(Down) }},
-		{ID: "window.cycle", Group: GroupWindows, Title: "Focus next", When: hasFocus, Run: func() tea.Cmd { return m.Cycle(1) }},
-		{ID: "window.cycle.back", Group: GroupWindows, Title: "Focus previous", When: hasFocus, Run: func() tea.Cmd { return m.Cycle(-1) }},
-		{ID: "window.move.left", Group: GroupWindows, Title: "Move left", When: hasFocus, Run: func() tea.Cmd { return m.Move(Left) }},
-		{ID: "window.move.right", Group: GroupWindows, Title: "Move right", When: hasFocus, Run: func() tea.Cmd { return m.Move(Right) }},
-		{ID: "window.move.up", Group: GroupWindows, Title: "Move up", When: hasFocus, Run: func() tea.Cmd { return m.Move(Up) }},
-		{ID: "window.move.down", Group: GroupWindows, Title: "Move down", When: hasFocus, Run: func() tea.Cmd { return m.Move(Down) }},
+		{ID: "window.focus.left", Group: GroupWindows, Title: "Focus left", When: hasMultiple, Run: func() tea.Cmd { return m.FocusDir(Left) }},
+		{ID: "window.focus.right", Group: GroupWindows, Title: "Focus right", When: hasMultiple, Run: func() tea.Cmd { return m.FocusDir(Right) }},
+		{ID: "window.focus.up", Group: GroupWindows, Title: "Focus up", When: hasMultiple, Run: func() tea.Cmd { return m.FocusDir(Up) }},
+		{ID: "window.focus.down", Group: GroupWindows, Title: "Focus down", When: hasMultiple, Run: func() tea.Cmd { return m.FocusDir(Down) }},
+		{ID: "window.cycle", Group: GroupWindows, Title: "Focus next", When: hasMultiple, Run: func() tea.Cmd { return m.Cycle(1) }},
+		{ID: "window.cycle.back", Group: GroupWindows, Title: "Focus previous", When: hasMultiple, Run: func() tea.Cmd { return m.Cycle(-1) }},
+		{ID: "window.move.left", Group: GroupWindows, Title: "Move left", When: hasMultiple, Run: func() tea.Cmd { return m.Move(Left) }},
+		{ID: "window.move.right", Group: GroupWindows, Title: "Move right", When: hasMultiple, Run: func() tea.Cmd { return m.Move(Right) }},
+		{ID: "window.move.up", Group: GroupWindows, Title: "Move up", When: hasMultiple, Run: func() tea.Cmd { return m.Move(Up) }},
+		{ID: "window.move.down", Group: GroupWindows, Title: "Move down", When: hasMultiple, Run: func() tea.Cmd { return m.Move(Down) }},
 		{ID: "window.master", Group: GroupWindows, Title: "Make main", When: hasTiles, Run: m.SwapMaster},
 		{ID: "window.zoom", Group: GroupWindows, Title: "Fullscreen", When: hasFocus, Run: m.ToggleZoom},
 		{ID: "window.float", Group: GroupWindows, Title: "Float", When: hasFocus, Run: m.ToggleFloat},
@@ -969,13 +967,13 @@ func (m *Model) ownCommands() []Command {
 		}, Run: m.CloseFocused},
 		{ID: "window.grow", Group: GroupWindows, Title: "Grow", When: hasTiles, Run: func() tea.Cmd { return m.Resize(0.05) }},
 		{ID: "window.shrink", Group: GroupWindows, Title: "Shrink", When: hasTiles, Run: func() tea.Cmd { return m.Resize(-0.05) }},
-		{ID: "layout.reset", Group: GroupLayout, Title: "Reset sizes", When: func() bool { return m.Active() != nil }, Run: m.ResetLayout},
-		{ID: "layout.toggle", Group: GroupLayout, Title: "Switch layout", When: func() bool { return m.Active() != nil }, Run: m.ToggleLayout},
-		{ID: "layout.dwindle", Group: GroupLayout, Title: "Spiral", When: func() bool { ws := m.Active(); return ws != nil && ws.mode != Dwindle }, Run: func() tea.Cmd { return m.SetLayout(Dwindle) }},
-		{ID: "layout.main.more", Group: GroupLayout, Title: "More main windows", When: func() bool { ws := m.Active(); return ws != nil && ws.mode == Master }, Run: func() tea.Cmd { return m.SetMainCount(1) }},
+		{ID: "layout.reset", Group: GroupLayout, Title: "Reset sizes", When: hasTiles, Run: m.ResetLayout},
+		{ID: "layout.toggle", Group: GroupLayout, Title: "Switch layout", When: hasTiles, Run: m.ToggleLayout},
+		{ID: "layout.dwindle", Group: GroupLayout, Title: "Spiral", When: func() bool { return hasTiles() && m.Active().mode != Dwindle }, Run: func() tea.Cmd { return m.SetLayout(Dwindle) }},
+		{ID: "layout.main.more", Group: GroupLayout, Title: "More main windows", When: func() bool { return hasTiles() && m.Active().mode == Master }, Run: func() tea.Cmd { return m.SetMainCount(1) }},
 		{ID: "layout.main.fewer", Group: GroupLayout, Title: "Fewer main windows", When: func() bool { ws := m.Active(); return ws != nil && ws.mode == Master && ws.MainCount() > 1 }, Run: func() tea.Cmd { return m.SetMainCount(-1) }},
-		{ID: "layout.split", Group: GroupLayout, Title: "Flip split", When: func() bool { ws := m.Active(); return ws != nil && ws.mode == Dwindle }, Run: m.FlipSplit},
-		{ID: "layout.master", Group: GroupLayout, Title: "Main column", When: func() bool { ws := m.Active(); return ws != nil && ws.mode != Master }, Run: func() tea.Cmd { return m.SetLayout(Master) }},
+		{ID: "layout.split", Group: GroupLayout, Title: "Flip split", When: func() bool { return hasTiles() && m.Active().mode == Dwindle }, Run: m.FlipSplit},
+		{ID: "layout.master", Group: GroupLayout, Title: "Main column", When: func() bool { return hasTiles() && m.Active().mode != Master }, Run: func() tea.Cmd { return m.SetLayout(Master) }},
 		{ID: "select.all", Group: GroupWindows, Title: "Select all", Detail: "Select all text in this window", When: m.selects, Run: m.selectAll},
 		{ID: "notify.tray", Group: GroupNotifications, Title: "Notifications", Run: m.ToggleTray},
 		{ID: "notify.clear", Group: GroupNotifications, Title: "Clear notifications", When: func() bool { return len(m.notes) > 0 }, Run: m.ClearNotifications},
@@ -983,7 +981,7 @@ func (m *Model) ownCommands() []Command {
 	}
 	for i := 1; i <= 9; i++ {
 		n := i
-		out = append(out, Command{ID: "workspace." + strconv.Itoa(n), Group: GroupSpaces, Title: "Space " + strconv.Itoa(n), When: func() bool { return n <= len(m.spaces) }, Run: func() tea.Cmd { return m.Switch(n - 1) }})
+		out = append(out, Command{ID: "workspace." + strconv.Itoa(n), Group: GroupSpaces, Title: "Space " + strconv.Itoa(n), When: func() bool { return len(m.spaces) > 1 && n <= len(m.spaces) && n-1 != m.active }, Run: func() tea.Cmd { return m.Switch(n - 1) }})
 	}
 	return out
 }

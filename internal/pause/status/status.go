@@ -20,7 +20,8 @@ func Register(host *status.Status, ps *pause.Pause) {
 // report every stop in force and what each feature holds while one does
 func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 	row := status.Row{Label: "Emergency stop", Value: "Not paused", Mark: status.Off}
-	if stop, held := r.pause.Paused(ask.Config.Profile()); held {
+	stop, paused := r.pause.Paused(ask.Config.Profile())
+	if paused {
 		row.Value, row.Mark = strs.Capital(stop.Scope())+" is paused", status.Warn
 		if since := stop.Since(); since != "" {
 			row.Value += " " + since
@@ -28,10 +29,14 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 		row.Notes = []string{"Nothing starts automatically and chat app messages are dropped. /unpause lifts it."}
 	}
 	if ask.Depth != status.Brief {
-		for _, stop := range r.pause.Stops() {
+		stops := r.pause.Stops()
+		for _, stop := range stops {
 			row.Rows = append(row.Rows, status.Row{Label: strs.Capital(stop.Scope()), Value: "Paused " + stop.Since(), Mark: status.Warn})
 		}
 		for _, hold := range r.pause.Holds(ask.Config) {
+			if !paused && len(stops) == 0 && hold.Waiting == 0 {
+				continue
+			}
 			held := status.Row{Label: hold.Title, Value: hold.Resume}
 			if hold.Waiting > 0 {
 				held.Value = strs.Number(float64(hold.Waiting)) + " waiting. " + hold.Resume

@@ -252,3 +252,129 @@ func TestRowsTakeAFadeInBandsFromTheLastOneUp(t *testing.T) {
 		}
 	}
 }
+
+func TestFadingOverlayDoesNotBleedUnderlyingTextIntoBlanks(t *testing.T) {
+	m := stage(t, 40, 10)
+	m.View()
+	// Fill underlying buffer with visible text
+	for y := barHeight; y < m.height; y++ {
+		for x := 0; x < m.width; x++ {
+			m.buf.SetCell(x, y, &uv.Cell{Content: "X", Width: 1, Style: uv.Style{Fg: m.theme.Text, Bg: m.theme.Surface}})
+		}
+	}
+	// Stamp a blank overlay cell at alpha = 0.5
+	m.ink(10, barHeight+2, uv.Cell{Content: " ", Width: 1, Style: uv.Style{Bg: m.theme.Surface}}, 0.5)
+	got := m.buf.CellAt(10, barHeight+2)
+	if got == nil || got.Content != " " {
+		t.Fatalf("fading blank overlay cell = %+v, want clean space without underlying text bleed", got)
+	}
+}
+
+type wallOfText struct{ title string }
+
+func (c *wallOfText) Title() string                  { return c.title }
+func (c *wallOfText) Init() tea.Cmd                  { return nil }
+func (c *wallOfText) Update(tea.Msg) (Card, tea.Cmd) { return c, nil }
+func (c *wallOfText) View(w, h int) string {
+	row := strings.Repeat("Z", w)
+	lines := make([]string, h)
+	for i := range lines {
+		lines[i] = row
+	}
+	return strings.Join(lines, "\n")
+}
+
+func TestFadingOverlayDoesNotBleedBackgroundText(t *testing.T) {
+	m := stage(t, 80, 25)
+	m.Open(m.Active(), &wallOfText{title: "chat"})
+	m.settleCounting(t)
+
+	m.ShowOverlay(&canvas{title: "Settings > Local models"})
+	m.placeOverlay()
+	m.overlay.rect.Snap()
+	// Advance to mid-fade (alpha < 1)
+	m.Advance(0.05)
+	m.owed = true
+	m.View()
+
+	x, y, w, h := m.overlay.rect.Cells()
+	y += barHeight
+	for oy := y; oy < y+h; oy++ {
+		for ox := x; ox < x+w; ox++ {
+			c := m.buf.CellAt(ox, oy)
+			if c != nil && c.Content == "Z" {
+				t.Fatalf("background text 'Z' bled into fading overlay at (%d,%d)", ox, oy)
+			}
+		}
+	}
+}
+
+func TestToastClampsOversizedTextWhilePreservingTrayLog(t *testing.T) {
+	m := stage(t, 120, 40)
+	longMsg := strings.Join([]string{
+		"line 1 of a very long error message",
+		"line 2 with https://example.com/some/very/long/url",
+		"line 3 with more network error details",
+		"line 4 dial tcp: lookup github.com: Temporary failure in name resolution",
+		"line 5 suggestion to check settings",
+		"line 6 extra detail",
+	}, "\n")
+	m.Toast(longMsg, Error, DefaultToastTTL)
+	if len(m.toasts) != 1 {
+		t.Fatalf("toasts = %d, want 1", len(m.toasts))
+	}
+	look := m.toastRows(m.toasts[0])
+	if look.chip {
+		t.Fatal("expected full toast, got chip")
+	}
+	if len(look.rows) != maxToastLines {
+		t.Fatalf("toast rows = %d, want %d", len(look.rows), maxToastLines)
+	}
+	// Verify the last rendered row ends with ellipsis and the notification tray retains all lines.
+	lastRow := look.rows[len(look.rows)-1].cells
+	var lastText strings.Builder
+	for _, cell := range lastRow {
+		lastText.WriteString(cell.Content)
+	}
+	if !strings.Contains(lastText.String(), "…") {
+		t.Fatalf("last clamped toast line %q missing ellipsis", lastText.String())
+	}
+	if len(m.notes) != 1 || m.notes[0].text != longMsg {
+		t.Fatalf("tray note text was altered or missing: %+v", m.notes)
+	}
+	if fullLines := m.noteLines(m.notes[0], m.noteWidth(0)); len(fullLines) < 6 {
+		t.Fatalf("noteLines cache mutated: got %d lines, want >= 6", len(fullLines))
+	}
+}
+
+func TestToastsDoNotPaintOverOpenCommandPalette(t *testing.T) {
+	m := stage(t, 120, 40)
+	m.Toast("TOAST_SENTINEL", Warn, DefaultToastTTL)
+	m.settleCounting(t)
+
+	screenText := func() string {
+		var b strings.Builder
+		for _, line := range m.buf.Lines {
+			b.WriteString(line.Render())
+			b.WriteByte('\n')
+		}
+		return b.String()
+	}
+
+	if !strings.Contains(screenText(), "TOAST_SENTINEL") {
+		t.Fatal("expected toast sentinel on screen before opening palette")
+	}
+
+	pal := NewPalette(m.theme, []Item{{ID: "cmd1", Title: "Command One"}})
+	m.ShowOverlay(pal)
+	m.settleCounting(t)
+	if strings.Contains(screenText(), "TOAST_SENTINEL") {
+		t.Fatal("toast painted over open command palette")
+	}
+
+	m.DismissCard(pal)
+	m.settleCounting(t)
+	if !strings.Contains(screenText(), "TOAST_SENTINEL") {
+		t.Fatal("expected toast sentinel to reappear after closing palette")
+	}
+}

@@ -82,8 +82,6 @@ func (p *page) open() tea.Cmd {
 		Key:     Screen,
 		Context: cards.HubContext,
 		Primary: "hub.use",
-		// The intro is static and the sizes sit in the frame's trailer, so no row moves when the size is read
-		Intro:   func() []string { return []string{"Text sent to each new session before your first message."} },
 		Status:  p.status,
 		Columns: []render.Column{{Flex: 1}, {Right: true}, {Right: true}},
 		Rows:    p.table,

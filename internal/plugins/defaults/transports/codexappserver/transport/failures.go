@@ -58,7 +58,7 @@ func (p *pass) failed(e *appserver.TurnError) error {
 	switch kind {
 	case "sandboxError":
 		failure.Kind, failure.Own = provider.ErrInvalidRequest, true
-		failure.Message = "The sandbox of Codex failed: " + strs.Full(failure.Message) + " Sandbox in /codexapp chooses another."
+		failure.Message = "The sandbox of Codex failed: " + strs.Full(failure.Message) + " Sandbox in Codex app settings in /providers chooses another."
 	case "tooManyDenials":
 		failure.Kind, failure.Own = provider.ErrInvalidRequest, true
 		failure.Message = "Codex stopped, as too many of the actions it asked leave for were refused."
@@ -111,7 +111,7 @@ func (p *pass) signedOut(failure *provider.APIError) error {
 	if p.cfg.GetString(codexappconfig.SignIn) == codexappconfig.ByCodex {
 		failure.Own = true
 		failure.Message = "Codex's own sign-in was refused or expired. Sign in again with /codex signin, or use the " + p.route.Provider +
-			" account by setting Sign-in to The provider's account in /codexapp."
+			" account by setting Sign-in to The provider's account in Codex app settings in /providers."
 	}
 	return failure
 }

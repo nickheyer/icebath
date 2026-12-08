@@ -193,6 +193,8 @@ type Slot struct {
 // Holes of a usage written as a word alone in its brackets, such as [name] or [n], rather than in angle brackets: every other word alone
 // in brackets is a word typed as it is, such as [all] or [setup]
 var holeWords = map[string]bool{"n": true, "name": true, "title": true, "id": true, "text": true, "words": true, "reason": true,
+	"description": true, "goal": true, "style": true, "concept": true, "target": true, "channel": true, "store": true, "port": true,
+	"tag": true, "branch": true, "dir": true,
 	"file": true, "filename": true, "folder": true, "path": true, "prompt": true, "message": true, "question": true, "task": true,
 	"notes": true, "instruction": true, "instructions": true, "profile": true, "program": true, "place": true, "page": true, "lines": true,
 	"days": true, "section": true, "interval": true, "focus": true, "topic": true, "label": true, "address": true, "source": true,

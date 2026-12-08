@@ -2,8 +2,10 @@ package credentials
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
@@ -31,6 +33,7 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/credentials"
+	"github.com/nickheyer/icebath/v2/internal/install"
 	"github.com/nickheyer/icebath/v2/internal/packages"
 	anthropicconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/anthropic/config"
 	browserutil "github.com/nickheyer/icebath/v2/pkg/browser"
@@ -570,9 +573,9 @@ func (e *AnthropicOAuthError) Error() string {
 	return message
 }
 
-// ReloginRequired is a 400 or 401 whose code says the grant is dead
+// ReloginRequired is true when the grant is dead (HTTP 401/403 or a terminal OAuth error code).
 func (e *AnthropicOAuthError) ReloginRequired() bool {
-	return (e.Status == 400 || e.Status == 401) && oauthGrantDeadCodes[e.Code]
+	return e.Status == 401 || e.Status == 403 || oauthGrantDeadCodes[e.Code]
 }
 
 // IsTerminalAnthropicRefreshError is true when retrying the same refresh token cannot succeed
@@ -692,7 +695,7 @@ var (
 )
 
 // Refreshes an expired Claude Code token under the path keyed lock, adopting an already rotated one first
-func refreshClaudeCodeOAuthToken(env PoolEnv, creds map[string]any) string {
+func refreshClaudeCodeOAuthToken(env PoolEnv, creds map[string]any) (string, error) {
 	refreshTimeout := env.envFloat("ICEBATH_ANTHROPIC_REFRESH_TIMEOUT_SECONDS", 20)
 	lockTimeout := time.Duration((refreshTimeout + 5) * float64(time.Second))
 	if lockTimeout < AuthLockTimeout {
@@ -702,7 +705,7 @@ func refreshClaudeCodeOAuthToken(env PoolEnv, creds map[string]any) string {
 	unlock, err := env.fileLock(credPath, lockTimeout)
 	if err != nil {
 		env.log().Debug().Msgf("Failed to acquire Claude Code refresh lock: %v", err)
-		return ""
+		return "", err
 	}
 	defer unlock()
 	// Another process may have renewed the sign-in while the lock was waited for, so it is read as it is now
@@ -715,7 +718,7 @@ func refreshClaudeCodeOAuthToken(env PoolEnv, creds map[string]any) string {
 	curExp, _ := anyFloat(current["expiresAt"])
 	if currentToken != "" && currentToken != anyString(creds["accessToken"]) && curExp > 0 && IsClaudeCodeTokenValid(current) {
 		env.log().Debug().Msg("Adopted Claude Code's already-refreshed OAuth token")
-		return currentToken
+		return currentToken, nil
 	}
 	refreshToken := anyString(current["refreshToken"])
 	if refreshToken == "" {
@@ -723,16 +726,16 @@ func refreshClaudeCodeOAuthToken(env PoolEnv, creds map[string]any) string {
 	}
 	if refreshToken == "" {
 		env.log().Debug().Msg("No refresh token is kept, so the sign-in can't be renewed")
-		return ""
+		return "", credentials.Failed(anthropicconfig.Name, "missing_refresh_token", "No refresh token is kept for Claude Code.", true, nil)
 	}
 	if IsRotationConsumedUncommitted(refreshToken, credPath) {
 		env.log().Debug().Msg("Refresh token was already used by an unsaved rotation, so it is not sent again. Sign in again.")
-		return ""
+		return "", credentials.Failed(anthropicconfig.Name, "refresh_token_reused", "The Claude Code refresh token was already consumed.", true, nil)
 	}
 	fingerprint := refreshPrint(refreshToken)
 	if refreshDead(refreshToken) {
 		env.log().Debug().Msg("Claude Code's refresh token was already refused for good, so it is not sent again")
-		return ""
+		return "", credentials.Failed(anthropicconfig.Name, "invalid_grant", "The Claude Code refresh token is no longer valid.", true, nil)
 	}
 	refreshed, err := refreshAnthropicOAuthPureFn(env, refreshToken, false)
 	if err != nil {
@@ -742,20 +745,25 @@ func refreshClaudeCodeOAuthToken(env PoolEnv, creds map[string]any) string {
 			spentRotationMu.Unlock()
 			env.log().Warn().Msgf("The Claude Code refresh token is no longer valid (%v), so icebath can't use that sign-in. Sign in to "+
 				"Anthropic again.", err)
-		} else {
-			env.log().Debug().Msgf("Failed to refresh Claude Code token: %v", err)
+			code := "invalid_grant"
+			var oe *AnthropicOAuthError
+			if errors.As(err, &oe) && oe.Code != "" {
+				code = oe.Code
+			}
+			return "", credentials.Failed(anthropicconfig.Name, code, err.Error(), true, err)
 		}
-		return ""
+		env.log().Debug().Msgf("Failed to refresh Claude Code token: %v", err)
+		return "", err
 	}
 	ms, _ := anyFloat(refreshed["expires_at_ms"])
 	if err := writeClaudeCodeCredentialsFn(env, anyString(refreshed["access_token"]), anyString(refreshed["refresh_token"]), int64(ms), nil, refreshToken); err != nil {
 		env.log().Error().Msgf("Anthropic sign-in refresh rotated the token but couldn't save it to %s (%v), so the refresh failed. Sign "+
 			"in again.", credPath, err)
 		MarkRotationConsumedUncommitted(credPath, refreshToken, anyString(creds["accessToken"]), anyString(current["accessToken"]), anyString(current["refreshToken"]))
-		return ""
+		return "", credentials.Failed(anthropicconfig.Name, "refresh_persist_failed", err.Error(), true, err)
 	}
 	env.log().Debug().Msg("Successfully refreshed Claude Code OAuth token")
-	return anyString(refreshed["access_token"])
+	return anyString(refreshed["access_token"]), nil
 }
 
 // WriteClaudeCodeCredentials commits refreshed credentials to the Claude Code file and mirrors them into the Keychain
@@ -963,8 +971,124 @@ func generatePKCE() (string, string) {
 	return verifier, base64.RawURLEncoding.EncodeToString(sum[:])
 }
 
+// parseAnthropicCallback parses either a pasted callback URL (?code=...&state=... or ?code=...#state) or Claude's code#state copy format.
+func parseAnthropicCallback(input string) (code, state, oauthErr, oauthErrDesc string) {
+	trimmed := strings.TrimSpace(input)
+	if trimmed == "" {
+		return "", "", "", ""
+	}
+	if strings.Contains(trimmed, "://") || strings.Contains(trimmed, "?") || strings.HasPrefix(trimmed, "code=") || strings.HasPrefix(trimmed, "error=") {
+		if parsed, err := url.Parse(trimmed); err == nil && (parsed.RawQuery != "" || parsed.Fragment != "") {
+			q := parsed.Query()
+			if e := strings.TrimSpace(q.Get("error")); e != "" {
+				return "", strings.TrimSpace(q.Get("state")), e, strings.TrimSpace(q.Get("error_description"))
+			}
+			if c := strings.TrimSpace(q.Get("code")); c != "" {
+				st := strings.TrimSpace(q.Get("state"))
+				if st == "" && parsed.Fragment != "" {
+					if fq, err := url.ParseQuery(parsed.Fragment); err == nil && strings.TrimSpace(fq.Get("state")) != "" {
+						st = strings.TrimSpace(fq.Get("state"))
+					} else {
+						st = strings.TrimSpace(parsed.Fragment)
+					}
+				}
+				return c, st, "", ""
+			}
+			if parsed.Fragment != "" {
+				if fq, err := url.ParseQuery(parsed.Fragment); err == nil {
+					if e := strings.TrimSpace(fq.Get("error")); e != "" {
+						return "", strings.TrimSpace(fq.Get("state")), e, strings.TrimSpace(fq.Get("error_description"))
+					}
+					if c := strings.TrimSpace(fq.Get("code")); c != "" {
+						return c, strings.TrimSpace(fq.Get("state")), "", ""
+					}
+				}
+			}
+		}
+		if !strings.Contains(trimmed, "://") && !strings.Contains(trimmed, "?") {
+			if q, err := url.ParseQuery(trimmed); err == nil {
+				if e := strings.TrimSpace(q.Get("error")); e != "" {
+					return "", strings.TrimSpace(q.Get("state")), e, strings.TrimSpace(q.Get("error_description"))
+				}
+				if c := strings.TrimSpace(q.Get("code")); c != "" {
+					return c, strings.TrimSpace(q.Get("state")), "", ""
+				}
+			}
+		}
+	}
+	c, st, _ := strings.Cut(trimmed, "#")
+	return strings.TrimSpace(c), strings.TrimSpace(st), "", ""
+}
+
+// extractAnthropicIdentity extracts an account email, name, or org identifier from an OAuth token or profile payload.
+func extractAnthropicIdentity(payload map[string]any) string {
+	if payload == nil {
+		return ""
+	}
+	account, _ := payload["account"].(map[string]any)
+	user, _ := payload["user"].(map[string]any)
+	org, _ := payload["organization"].(map[string]any)
+	return cmp.Or(
+		credentials.Text(account["email_address"]),
+		credentials.Text(account["email"]),
+		credentials.Text(user["email_address"]),
+		credentials.Text(user["email"]),
+		credentials.Text(payload["email_address"]),
+		credentials.Text(payload["email"]),
+		credentials.Identity(credentials.Text(payload["id_token"])),
+		credentials.Identity(credentials.Text(payload["access_token"])),
+		credentials.Text(account["display_name"]),
+		credentials.Text(user["name"]),
+		credentials.Text(org["name"]),
+		credentials.Text(account["uuid"]),
+		credentials.Text(org["uuid"]),
+	)
+}
+
+// anthropicOAuthIdentity resolves a human-readable identity for a Claude OAuth sign-in from the token response or, if absent, the OAuth profile endpoint.
+func anthropicOAuthIdentity(env PoolEnv, result map[string]any, accessToken string) string {
+	if id := extractAnthropicIdentity(result); id != "" {
+		return id
+	}
+	if strings.TrimSpace(accessToken) == "" {
+		return ""
+	}
+	ctx, cancel := context.WithTimeout(env.ctx(), 5*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://api.anthropic.com/api/oauth/profile", nil)
+	if err != nil {
+		return ""
+	}
+	req.Header.Set("Authorization", "Bearer "+accessToken)
+	req.Header.Set("Accept", "application/json")
+	req.Header.Set("anthropic-beta", "oauth-2025-04-20")
+	req.Header.Set("User-Agent", "claude-code/2.1.0")
+	resp, err := env.httpClient().Do(req)
+	if err != nil {
+		return ""
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return ""
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if err != nil {
+		return ""
+	}
+	var profile map[string]any
+	if json.Unmarshal(body, &profile) != nil {
+		return ""
+	}
+	return extractAnthropicIdentity(profile)
+}
+
 // RunIcebathOAuthLoginTo runs the Claude Pro/Max PKCE sign in, printing its link and messages to out and opening a browser only when asked
 func RunIcebathOAuthLoginTo(env PoolEnv, out io.Writer, prompt func(label string) (string, bool), show func(link string), openBrowser bool) map[string]any {
+	state, _ := runIcebathOAuthLogin(env, out, prompt, show, nil, openBrowser)
+	return state
+}
+
+func runIcebathOAuthLogin(env PoolEnv, out io.Writer, prompt func(label string) (string, bool), show func(link string), open func(link string) error, openBrowser bool) (map[string]any, error) {
 	verifier, challenge := generatePKCE()
 	oauthState := strs.Token(32)
 	authURL := "https://claude.ai/oauth/authorize?" + encodeQuery([][2]string{
@@ -977,47 +1101,66 @@ func RunIcebathOAuthLoginTo(env PoolEnv, out io.Writer, prompt func(label string
 	if show != nil {
 		show(authURL)
 	}
-	if openBrowser && canOpenGraphicalBrowser() {
-		if err := browserutil.Open(context.Background(), authURL); err == nil {
+	if openBrowser && canOpenGraphicalBrowser(env) {
+		opener := open
+		if opener == nil {
+			opener = func(target string) error { return browserutil.Open(context.Background(), target) }
+		}
+		if err := opener(authURL); err == nil {
 			fmt.Fprintln(out, "The address is open in your browser.")
+		} else {
+			fmt.Fprintln(out, "Your browser could not be opened, so open the address yourself.")
 		}
 	}
-	fmt.Fprint(out, "\nOnce you allow icebath, Claude shows a code. Paste that code here.\n\n")
-	authCode, ok := prompt("Code: ")
+	fmt.Fprint(out, "\nOnce you allow icebath, Claude shows a code (code#state) or redirects to a callback URL. Paste either the code#state or full callback URL here.\n\n")
+	rawInput, ok := prompt("Code or callback URL: ")
 	if !ok {
-		return nil
+		if env.ctx().Err() != nil {
+			return nil, errors.Join(credentials.ErrCancelled, env.ctx().Err())
+		}
+		return nil, credentials.ErrCancelled
 	}
-	authCode = strings.TrimSpace(authCode)
-	if authCode == "" {
-		fmt.Fprintln(out, "No code was entered, so the sign-in stopped.")
-		return nil
+	rawInput = strings.TrimSpace(rawInput)
+	if rawInput == "" {
+		return nil, credentials.Failed(anthropicconfig.Name, "no_code", "No code was entered, so the sign-in stopped.", false, nil)
 	}
-	splits := strings.Split(authCode, "#")
-	code, receivedState := splits[0], ""
-	if len(splits) > 1 {
-		receivedState = splits[1]
+	code, receivedState, oauthErr, oauthErrDesc := parseAnthropicCallback(rawInput)
+	if oauthErr != "" {
+		return nil, credentials.Failed(anthropicconfig.Name, "authorization_denied", "Claude refused the sign-in. It said: "+
+			strings.TrimSuffix(strs.Filled(oauthErrDesc, oauthErr), ".")+".", false, nil)
 	}
-	if receivedState != oauthState {
+	if code == "" {
+		return nil, credentials.Failed(anthropicconfig.Name, "no_code", "The pasted text did not include an authorization code. Paste the code#state or full callback URL and try again.", false, nil)
+	}
+	if receivedState == "" {
+		return nil, credentials.Failed(anthropicconfig.Name, "state_mismatch", "The pasted text did not include the state value. Paste the complete code#state or full callback URL from Claude.", false, nil)
+	}
+	if subtle.ConstantTimeCompare([]byte(receivedState), []byte(oauthState)) != 1 {
 		env.log().Warn().Msg("The OAuth state of the code does not match this sign-in, which may be a forged request, so it was refused")
-		fmt.Fprintln(out, "That code did not come from this sign-in, so it was refused.")
-		return nil
+		return nil, credentials.Failed(anthropicconfig.Name, "state_mismatch", "That code did not come from this sign-in, so it was refused. Start the sign-in again.", false, nil)
 	}
 	exchangeBody, err := json.Marshal(map[string]string{"grant_type": "authorization_code", "client_id": anthropicOAuthClientID,
 		"code": code, "state": receivedState, "redirect_uri": anthropicOAuthRedirectURI, "code_verifier": verifier})
 	if err != nil {
-		fmt.Fprintf(out, "The code could not be sent to Claude: %v\n", err)
-		return nil
+		return nil, credentials.Failed(anthropicconfig.Name, "token_exchange_failed", fmt.Sprintf("The code could not be sent to Claude: %v", err), false, err)
 	}
 	result, err := postAnthropicOAuthToken(env, exchangeBody, "application/json", 15*time.Second, "exchange", anthropicOAuthTokenUserAgent)
 	if err != nil {
-		fmt.Fprintln(out, err)
-		return nil
+		var oe *AnthropicOAuthError
+		if errors.As(err, &oe) {
+			return nil, credentials.Failed(anthropicconfig.Name, cmp.Or(oe.Code, "token_exchange_error"), oe.Error(), oe.ReloginRequired(), err)
+		}
+		return nil, err
 	}
-	if anyString(result["access_token"]) == "" {
-		fmt.Fprintln(out, "Claude finished the sign-in without sending a token.")
-		return nil
+	access := anyString(result["access_token"])
+	if access == "" {
+		return nil, credentials.Failed(anthropicconfig.Name, "token_exchange_no_access_token", "Claude finished the sign-in without sending a token. Start the sign-in again.", false, nil)
 	}
-	return oauthTokenState(result, "")
+	state := oauthTokenState(result, "")
+	if id := anthropicOAuthIdentity(env, result, access); id != "" {
+		state["identity"] = id
+	}
+	return state, nil
 }
 
 // Error wrapped by every failure to hand a URL to a browser
@@ -1126,7 +1269,7 @@ func (env PoolEnv) fileLock(authPath string, timeout time.Duration) (func(), err
 const AuthLockTimeout = 15 * time.Second
 
 // OAuth error codes after which replaying the same refresh token can never succeed
-var oauthGrantDeadCodes = map[string]bool{"invalid_grant": true, "invalid_token": true, "refresh_token_reused": true}
+var oauthGrantDeadCodes = map[string]bool{"invalid_grant": true, "invalid_token": true, "refresh_token_reused": true, "unauthorized_client": true}
 
 var nowFunc = time.Now
 
@@ -1259,8 +1402,26 @@ func namesConsoleBrowser(program string) bool {
 	return consoleBrowserNames[strings.TrimSuffix(strings.ToLower(filepath.Base(program)), ".exe")]
 }
 
-// True only when the first launcher a browser open tries is a graphical one rather than a console browser taking the terminal
-func canOpenGraphicalBrowser() bool {
+// True only when not remote/contained/headless and the first launcher a browser open tries is a graphical one rather than a console browser taking the terminal
+func canOpenGraphicalBrowser(env PoolEnv) bool {
+	if credentials.Remote() || install.Contained() {
+		return false
+	}
+	getenv := func(name string) string {
+		if env.Env != nil {
+			return env.Env(name)
+		}
+		if v, ok := env.Account.LookupEnv(name); ok {
+			return v
+		}
+		return os.Getenv(name)
+	}
+	if runtime.GOOS == "linux" && getenv("DISPLAY") == "" && getenv("WAYLAND_DISPLAY") == "" && getenv("MIR_SOCKET") == "" {
+		return false
+	}
+	if getenv("BROWSER") == "www-browser" {
+		return false
+	}
 	launchers := browserutil.Launchers()
 	if len(launchers) == 0 {
 		return false

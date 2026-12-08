@@ -167,15 +167,12 @@ type Profile struct {
 	HasEnv   bool   `protobuf:"varint,9,opt,name=has_env,json=hasEnv,proto3" json:"has_env,omitempty"`
 	HasSoul  bool   `protobuf:"varint,10,opt,name=has_soul,json=hasSoul,proto3" json:"has_soul,omitempty"`
 	// Distribution it was installed from, empty for one made here
-	Distribution        string `protobuf:"bytes,11,opt,name=distribution,proto3" json:"distribution,omitempty"`
-	DistributionVersion string `protobuf:"bytes,12,opt,name=distribution_version,json=distributionVersion,proto3" json:"distribution_version,omitempty"`
-	DistributionSource  string `protobuf:"bytes,13,opt,name=distribution_source,json=distributionSource,proto3" json:"distribution_source,omitempty"`
-	Description         string `protobuf:"bytes,14,opt,name=description,proto3" json:"description,omitempty"`
-	// The description was written by the helper model
-	DescriptionAuto bool     `protobuf:"varint,15,opt,name=description_auto,json=descriptionAuto,proto3" json:"description_auto,omitempty"`
-	DisplayName     string   `protobuf:"bytes,16,opt,name=display_name,json=displayName,proto3" json:"display_name,omitempty"`
-	BotTitle        string   `protobuf:"bytes,17,opt,name=bot_title,json=botTitle,proto3" json:"bot_title,omitempty"`
-	PreviousNames   []string `protobuf:"bytes,18,rep,name=previous_names,json=previousNames,proto3" json:"previous_names,omitempty"`
+	Distribution        string   `protobuf:"bytes,11,opt,name=distribution,proto3" json:"distribution,omitempty"`
+	DistributionVersion string   `protobuf:"bytes,12,opt,name=distribution_version,json=distributionVersion,proto3" json:"distribution_version,omitempty"`
+	DistributionSource  string   `protobuf:"bytes,13,opt,name=distribution_source,json=distributionSource,proto3" json:"distribution_source,omitempty"`
+	DisplayName         string   `protobuf:"bytes,16,opt,name=display_name,json=displayName,proto3" json:"display_name,omitempty"`
+	BotTitle            string   `protobuf:"bytes,17,opt,name=bot_title,json=botTitle,proto3" json:"bot_title,omitempty"`
+	PreviousNames       []string `protobuf:"bytes,18,rep,name=previous_names,json=previousNames,proto3" json:"previous_names,omitempty"`
 	// It gets every skill that comes with icebath, not only the essential ones
 	Bundled bool `protobuf:"varint,19,opt,name=bundled,proto3" json:"bundled,omitempty"`
 	// It keeps pulling what another profile imports from other agents
@@ -308,20 +305,6 @@ func (x *Profile) GetDistributionSource() string {
 		return x.DistributionSource
 	}
 	return ""
-}
-
-func (x *Profile) GetDescription() string {
-	if x != nil {
-		return x.Description
-	}
-	return ""
-}
-
-func (x *Profile) GetDescriptionAuto() bool {
-	if x != nil {
-		return x.DescriptionAuto
-	}
-	return false
 }
 
 func (x *Profile) GetDisplayName() string {
@@ -562,7 +545,6 @@ type CreateRequest struct {
 	Channels    bool   `protobuf:"varint,5,opt,name=channels,proto3" json:"channels,omitempty"`
 	SyncImports bool   `protobuf:"varint,6,opt,name=sync_imports,json=syncImports,proto3" json:"sync_imports,omitempty"`
 	NoSkills    bool   `protobuf:"varint,7,opt,name=no_skills,json=noSkills,proto3" json:"no_skills,omitempty"`
-	Description string `protobuf:"bytes,8,opt,name=description,proto3" json:"description,omitempty"`
 	Soul        string `protobuf:"bytes,9,opt,name=soul,proto3" json:"soul,omitempty"`
 	// no_credentials skips copying keys, sign-ins and the model: from the terminal's profile for a new profile, or from the source for a
 	// copy.
@@ -650,13 +632,6 @@ func (x *CreateRequest) GetNoSkills() bool {
 		return x.NoSkills
 	}
 	return false
-}
-
-func (x *CreateRequest) GetDescription() string {
-	if x != nil {
-		return x.Description
-	}
-	return ""
 }
 
 func (x *CreateRequest) GetSoul() string {
@@ -1067,216 +1042,6 @@ func (x *RenameResponse) GetWindows() int32 {
 	return 0
 }
 
-type DescribeRequest struct {
-	state protoimpl.MessageState `protogen:"open.v1"`
-	// Profile to describe, none with all
-	Name string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
-	// Description to keep, as a user wrote it
-	Text string `protobuf:"bytes,2,opt,name=text,proto3" json:"text,omitempty"`
-	// Has the helper model write it
-	Auto bool `protobuf:"varint,3,opt,name=auto,proto3" json:"auto,omitempty"`
-	// Replaces a description a user wrote
-	Overwrite bool `protobuf:"varint,4,opt,name=overwrite,proto3" json:"overwrite,omitempty"`
-	// Every profile without a description a user wrote, with auto
-	All           bool `protobuf:"varint,5,opt,name=all,proto3" json:"all,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *DescribeRequest) Reset() {
-	*x = DescribeRequest{}
-	mi := &file_icebath_profile_v1_profile_proto_msgTypes[13]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *DescribeRequest) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*DescribeRequest) ProtoMessage() {}
-
-func (x *DescribeRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_profile_v1_profile_proto_msgTypes[13]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use DescribeRequest.ProtoReflect.Descriptor instead.
-func (*DescribeRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_profile_v1_profile_proto_rawDescGZIP(), []int{13}
-}
-
-func (x *DescribeRequest) GetName() string {
-	if x != nil {
-		return x.Name
-	}
-	return ""
-}
-
-func (x *DescribeRequest) GetText() string {
-	if x != nil {
-		return x.Text
-	}
-	return ""
-}
-
-func (x *DescribeRequest) GetAuto() bool {
-	if x != nil {
-		return x.Auto
-	}
-	return false
-}
-
-func (x *DescribeRequest) GetOverwrite() bool {
-	if x != nil {
-		return x.Overwrite
-	}
-	return false
-}
-
-func (x *DescribeRequest) GetAll() bool {
-	if x != nil {
-		return x.All
-	}
-	return false
-}
-
-type Outcome struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Name          string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
-	Ok            bool                   `protobuf:"varint,2,opt,name=ok,proto3" json:"ok,omitempty"`
-	Reason        string                 `protobuf:"bytes,3,opt,name=reason,proto3" json:"reason,omitempty"`
-	Description   string                 `protobuf:"bytes,4,opt,name=description,proto3" json:"description,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *Outcome) Reset() {
-	*x = Outcome{}
-	mi := &file_icebath_profile_v1_profile_proto_msgTypes[14]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *Outcome) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*Outcome) ProtoMessage() {}
-
-func (x *Outcome) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_profile_v1_profile_proto_msgTypes[14]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use Outcome.ProtoReflect.Descriptor instead.
-func (*Outcome) Descriptor() ([]byte, []int) {
-	return file_icebath_profile_v1_profile_proto_rawDescGZIP(), []int{14}
-}
-
-func (x *Outcome) GetName() string {
-	if x != nil {
-		return x.Name
-	}
-	return ""
-}
-
-func (x *Outcome) GetOk() bool {
-	if x != nil {
-		return x.Ok
-	}
-	return false
-}
-
-func (x *Outcome) GetReason() string {
-	if x != nil {
-		return x.Reason
-	}
-	return ""
-}
-
-func (x *Outcome) GetDescription() string {
-	if x != nil {
-		return x.Description
-	}
-	return ""
-}
-
-type DescribeResponse struct {
-	state    protoimpl.MessageState `protogen:"open.v1"`
-	Outcomes []*Outcome             `protobuf:"bytes,1,rep,name=outcomes,proto3" json:"outcomes,omitempty"`
-	// Description the profile has, when asked for neither text nor auto
-	Description     string `protobuf:"bytes,2,opt,name=description,proto3" json:"description,omitempty"`
-	DescriptionAuto bool   `protobuf:"varint,3,opt,name=description_auto,json=descriptionAuto,proto3" json:"description_auto,omitempty"`
-	unknownFields   protoimpl.UnknownFields
-	sizeCache       protoimpl.SizeCache
-}
-
-func (x *DescribeResponse) Reset() {
-	*x = DescribeResponse{}
-	mi := &file_icebath_profile_v1_profile_proto_msgTypes[15]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *DescribeResponse) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*DescribeResponse) ProtoMessage() {}
-
-func (x *DescribeResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_profile_v1_profile_proto_msgTypes[15]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use DescribeResponse.ProtoReflect.Descriptor instead.
-func (*DescribeResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_profile_v1_profile_proto_rawDescGZIP(), []int{15}
-}
-
-func (x *DescribeResponse) GetOutcomes() []*Outcome {
-	if x != nil {
-		return x.Outcomes
-	}
-	return nil
-}
-
-func (x *DescribeResponse) GetDescription() string {
-	if x != nil {
-		return x.Description
-	}
-	return ""
-}
-
-func (x *DescribeResponse) GetDescriptionAuto() bool {
-	if x != nil {
-		return x.DescriptionAuto
-	}
-	return false
-}
-
 type ExportRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Profile to export, the terminal's when empty
@@ -1287,7 +1052,7 @@ type ExportRequest struct {
 
 func (x *ExportRequest) Reset() {
 	*x = ExportRequest{}
-	mi := &file_icebath_profile_v1_profile_proto_msgTypes[16]
+	mi := &file_icebath_profile_v1_profile_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1299,7 +1064,7 @@ func (x *ExportRequest) String() string {
 func (*ExportRequest) ProtoMessage() {}
 
 func (x *ExportRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_profile_v1_profile_proto_msgTypes[16]
+	mi := &file_icebath_profile_v1_profile_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1312,7 +1077,7 @@ func (x *ExportRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ExportRequest.ProtoReflect.Descriptor instead.
 func (*ExportRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_profile_v1_profile_proto_rawDescGZIP(), []int{16}
+	return file_icebath_profile_v1_profile_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *ExportRequest) GetName() string {
@@ -1334,7 +1099,7 @@ type ExportResponse struct {
 
 func (x *ExportResponse) Reset() {
 	*x = ExportResponse{}
-	mi := &file_icebath_profile_v1_profile_proto_msgTypes[17]
+	mi := &file_icebath_profile_v1_profile_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1346,7 +1111,7 @@ func (x *ExportResponse) String() string {
 func (*ExportResponse) ProtoMessage() {}
 
 func (x *ExportResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_profile_v1_profile_proto_msgTypes[17]
+	mi := &file_icebath_profile_v1_profile_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1359,7 +1124,7 @@ func (x *ExportResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ExportResponse.ProtoReflect.Descriptor instead.
 func (*ExportResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_profile_v1_profile_proto_rawDescGZIP(), []int{17}
+	return file_icebath_profile_v1_profile_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *ExportResponse) GetArchive() []byte {
@@ -1394,7 +1159,7 @@ type ImportRequest struct {
 
 func (x *ImportRequest) Reset() {
 	*x = ImportRequest{}
-	mi := &file_icebath_profile_v1_profile_proto_msgTypes[18]
+	mi := &file_icebath_profile_v1_profile_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1406,7 +1171,7 @@ func (x *ImportRequest) String() string {
 func (*ImportRequest) ProtoMessage() {}
 
 func (x *ImportRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_profile_v1_profile_proto_msgTypes[18]
+	mi := &file_icebath_profile_v1_profile_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1419,7 +1184,7 @@ func (x *ImportRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ImportRequest.ProtoReflect.Descriptor instead.
 func (*ImportRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_profile_v1_profile_proto_rawDescGZIP(), []int{18}
+	return file_icebath_profile_v1_profile_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *ImportRequest) GetArchive() []byte {
@@ -1446,7 +1211,7 @@ type ImportResponse struct {
 
 func (x *ImportResponse) Reset() {
 	*x = ImportResponse{}
-	mi := &file_icebath_profile_v1_profile_proto_msgTypes[19]
+	mi := &file_icebath_profile_v1_profile_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1458,7 +1223,7 @@ func (x *ImportResponse) String() string {
 func (*ImportResponse) ProtoMessage() {}
 
 func (x *ImportResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_profile_v1_profile_proto_msgTypes[19]
+	mi := &file_icebath_profile_v1_profile_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1471,7 +1236,7 @@ func (x *ImportResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ImportResponse.ProtoReflect.Descriptor instead.
 func (*ImportResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_profile_v1_profile_proto_rawDescGZIP(), []int{19}
+	return file_icebath_profile_v1_profile_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *ImportResponse) GetName() string {
@@ -1503,7 +1268,7 @@ type Requirement struct {
 
 func (x *Requirement) Reset() {
 	*x = Requirement{}
-	mi := &file_icebath_profile_v1_profile_proto_msgTypes[20]
+	mi := &file_icebath_profile_v1_profile_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1515,7 +1280,7 @@ func (x *Requirement) String() string {
 func (*Requirement) ProtoMessage() {}
 
 func (x *Requirement) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_profile_v1_profile_proto_msgTypes[20]
+	mi := &file_icebath_profile_v1_profile_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1528,7 +1293,7 @@ func (x *Requirement) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Requirement.ProtoReflect.Descriptor instead.
 func (*Requirement) Descriptor() ([]byte, []int) {
-	return file_icebath_profile_v1_profile_proto_rawDescGZIP(), []int{20}
+	return file_icebath_profile_v1_profile_proto_rawDescGZIP(), []int{17}
 }
 
 func (x *Requirement) GetName() string {
@@ -1584,7 +1349,7 @@ type Manifest struct {
 
 func (x *Manifest) Reset() {
 	*x = Manifest{}
-	mi := &file_icebath_profile_v1_profile_proto_msgTypes[21]
+	mi := &file_icebath_profile_v1_profile_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1596,7 +1361,7 @@ func (x *Manifest) String() string {
 func (*Manifest) ProtoMessage() {}
 
 func (x *Manifest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_profile_v1_profile_proto_msgTypes[21]
+	mi := &file_icebath_profile_v1_profile_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1609,7 +1374,7 @@ func (x *Manifest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Manifest.ProtoReflect.Descriptor instead.
 func (*Manifest) Descriptor() ([]byte, []int) {
-	return file_icebath_profile_v1_profile_proto_rawDescGZIP(), []int{21}
+	return file_icebath_profile_v1_profile_proto_rawDescGZIP(), []int{18}
 }
 
 func (x *Manifest) GetName() string {
@@ -1699,7 +1464,7 @@ type Plan struct {
 
 func (x *Plan) Reset() {
 	*x = Plan{}
-	mi := &file_icebath_profile_v1_profile_proto_msgTypes[22]
+	mi := &file_icebath_profile_v1_profile_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1711,7 +1476,7 @@ func (x *Plan) String() string {
 func (*Plan) ProtoMessage() {}
 
 func (x *Plan) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_profile_v1_profile_proto_msgTypes[22]
+	mi := &file_icebath_profile_v1_profile_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1724,7 +1489,7 @@ func (x *Plan) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Plan.ProtoReflect.Descriptor instead.
 func (*Plan) Descriptor() ([]byte, []int) {
-	return file_icebath_profile_v1_profile_proto_rawDescGZIP(), []int{22}
+	return file_icebath_profile_v1_profile_proto_rawDescGZIP(), []int{19}
 }
 
 func (x *Plan) GetManifest() *Manifest {
@@ -1786,7 +1551,7 @@ type PlanRequest struct {
 
 func (x *PlanRequest) Reset() {
 	*x = PlanRequest{}
-	mi := &file_icebath_profile_v1_profile_proto_msgTypes[23]
+	mi := &file_icebath_profile_v1_profile_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1798,7 +1563,7 @@ func (x *PlanRequest) String() string {
 func (*PlanRequest) ProtoMessage() {}
 
 func (x *PlanRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_profile_v1_profile_proto_msgTypes[23]
+	mi := &file_icebath_profile_v1_profile_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1811,7 +1576,7 @@ func (x *PlanRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PlanRequest.ProtoReflect.Descriptor instead.
 func (*PlanRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_profile_v1_profile_proto_rawDescGZIP(), []int{23}
+	return file_icebath_profile_v1_profile_proto_rawDescGZIP(), []int{20}
 }
 
 func (x *PlanRequest) GetSource() string {
@@ -1837,7 +1602,7 @@ type PlanResponse struct {
 
 func (x *PlanResponse) Reset() {
 	*x = PlanResponse{}
-	mi := &file_icebath_profile_v1_profile_proto_msgTypes[24]
+	mi := &file_icebath_profile_v1_profile_proto_msgTypes[21]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1849,7 +1614,7 @@ func (x *PlanResponse) String() string {
 func (*PlanResponse) ProtoMessage() {}
 
 func (x *PlanResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_profile_v1_profile_proto_msgTypes[24]
+	mi := &file_icebath_profile_v1_profile_proto_msgTypes[21]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1862,7 +1627,7 @@ func (x *PlanResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PlanResponse.ProtoReflect.Descriptor instead.
 func (*PlanResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_profile_v1_profile_proto_rawDescGZIP(), []int{24}
+	return file_icebath_profile_v1_profile_proto_rawDescGZIP(), []int{21}
 }
 
 func (x *PlanResponse) GetPlan() *Plan {
@@ -1883,7 +1648,7 @@ type InstallRequest struct {
 
 func (x *InstallRequest) Reset() {
 	*x = InstallRequest{}
-	mi := &file_icebath_profile_v1_profile_proto_msgTypes[25]
+	mi := &file_icebath_profile_v1_profile_proto_msgTypes[22]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1895,7 +1660,7 @@ func (x *InstallRequest) String() string {
 func (*InstallRequest) ProtoMessage() {}
 
 func (x *InstallRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_profile_v1_profile_proto_msgTypes[25]
+	mi := &file_icebath_profile_v1_profile_proto_msgTypes[22]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1908,7 +1673,7 @@ func (x *InstallRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use InstallRequest.ProtoReflect.Descriptor instead.
 func (*InstallRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_profile_v1_profile_proto_rawDescGZIP(), []int{25}
+	return file_icebath_profile_v1_profile_proto_rawDescGZIP(), []int{22}
 }
 
 func (x *InstallRequest) GetSource() string {
@@ -1941,7 +1706,7 @@ type InstallResponse struct {
 
 func (x *InstallResponse) Reset() {
 	*x = InstallResponse{}
-	mi := &file_icebath_profile_v1_profile_proto_msgTypes[26]
+	mi := &file_icebath_profile_v1_profile_proto_msgTypes[23]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1953,7 +1718,7 @@ func (x *InstallResponse) String() string {
 func (*InstallResponse) ProtoMessage() {}
 
 func (x *InstallResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_profile_v1_profile_proto_msgTypes[26]
+	mi := &file_icebath_profile_v1_profile_proto_msgTypes[23]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1966,7 +1731,7 @@ func (x *InstallResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use InstallResponse.ProtoReflect.Descriptor instead.
 func (*InstallResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_profile_v1_profile_proto_rawDescGZIP(), []int{26}
+	return file_icebath_profile_v1_profile_proto_rawDescGZIP(), []int{23}
 }
 
 func (x *InstallResponse) GetPlan() *Plan {
@@ -1986,7 +1751,7 @@ type UpdateRequest struct {
 
 func (x *UpdateRequest) Reset() {
 	*x = UpdateRequest{}
-	mi := &file_icebath_profile_v1_profile_proto_msgTypes[27]
+	mi := &file_icebath_profile_v1_profile_proto_msgTypes[24]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1998,7 +1763,7 @@ func (x *UpdateRequest) String() string {
 func (*UpdateRequest) ProtoMessage() {}
 
 func (x *UpdateRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_profile_v1_profile_proto_msgTypes[27]
+	mi := &file_icebath_profile_v1_profile_proto_msgTypes[24]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2011,7 +1776,7 @@ func (x *UpdateRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UpdateRequest.ProtoReflect.Descriptor instead.
 func (*UpdateRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_profile_v1_profile_proto_rawDescGZIP(), []int{27}
+	return file_icebath_profile_v1_profile_proto_rawDescGZIP(), []int{24}
 }
 
 func (x *UpdateRequest) GetName() string {
@@ -2037,7 +1802,7 @@ type UpdateResponse struct {
 
 func (x *UpdateResponse) Reset() {
 	*x = UpdateResponse{}
-	mi := &file_icebath_profile_v1_profile_proto_msgTypes[28]
+	mi := &file_icebath_profile_v1_profile_proto_msgTypes[25]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2049,7 +1814,7 @@ func (x *UpdateResponse) String() string {
 func (*UpdateResponse) ProtoMessage() {}
 
 func (x *UpdateResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_profile_v1_profile_proto_msgTypes[28]
+	mi := &file_icebath_profile_v1_profile_proto_msgTypes[25]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2062,7 +1827,7 @@ func (x *UpdateResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UpdateResponse.ProtoReflect.Descriptor instead.
 func (*UpdateResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_profile_v1_profile_proto_rawDescGZIP(), []int{28}
+	return file_icebath_profile_v1_profile_proto_rawDescGZIP(), []int{25}
 }
 
 func (x *UpdateResponse) GetPlan() *Plan {
@@ -2081,7 +1846,7 @@ type InfoRequest struct {
 
 func (x *InfoRequest) Reset() {
 	*x = InfoRequest{}
-	mi := &file_icebath_profile_v1_profile_proto_msgTypes[29]
+	mi := &file_icebath_profile_v1_profile_proto_msgTypes[26]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2093,7 +1858,7 @@ func (x *InfoRequest) String() string {
 func (*InfoRequest) ProtoMessage() {}
 
 func (x *InfoRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_profile_v1_profile_proto_msgTypes[29]
+	mi := &file_icebath_profile_v1_profile_proto_msgTypes[26]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2106,7 +1871,7 @@ func (x *InfoRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use InfoRequest.ProtoReflect.Descriptor instead.
 func (*InfoRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_profile_v1_profile_proto_rawDescGZIP(), []int{29}
+	return file_icebath_profile_v1_profile_proto_rawDescGZIP(), []int{26}
 }
 
 func (x *InfoRequest) GetName() string {
@@ -2127,7 +1892,7 @@ type InfoResponse struct {
 
 func (x *InfoResponse) Reset() {
 	*x = InfoResponse{}
-	mi := &file_icebath_profile_v1_profile_proto_msgTypes[30]
+	mi := &file_icebath_profile_v1_profile_proto_msgTypes[27]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2139,7 +1904,7 @@ func (x *InfoResponse) String() string {
 func (*InfoResponse) ProtoMessage() {}
 
 func (x *InfoResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_profile_v1_profile_proto_msgTypes[30]
+	mi := &file_icebath_profile_v1_profile_proto_msgTypes[27]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2152,7 +1917,7 @@ func (x *InfoResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use InfoResponse.ProtoReflect.Descriptor instead.
 func (*InfoResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_profile_v1_profile_proto_rawDescGZIP(), []int{30}
+	return file_icebath_profile_v1_profile_proto_rawDescGZIP(), []int{27}
 }
 
 func (x *InfoResponse) GetFound() bool {
@@ -2179,7 +1944,7 @@ type BundledRequest struct {
 
 func (x *BundledRequest) Reset() {
 	*x = BundledRequest{}
-	mi := &file_icebath_profile_v1_profile_proto_msgTypes[31]
+	mi := &file_icebath_profile_v1_profile_proto_msgTypes[28]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2191,7 +1956,7 @@ func (x *BundledRequest) String() string {
 func (*BundledRequest) ProtoMessage() {}
 
 func (x *BundledRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_profile_v1_profile_proto_msgTypes[31]
+	mi := &file_icebath_profile_v1_profile_proto_msgTypes[28]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2204,7 +1969,7 @@ func (x *BundledRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BundledRequest.ProtoReflect.Descriptor instead.
 func (*BundledRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_profile_v1_profile_proto_rawDescGZIP(), []int{31}
+	return file_icebath_profile_v1_profile_proto_rawDescGZIP(), []int{28}
 }
 
 func (x *BundledRequest) GetName() string {
@@ -2231,7 +1996,7 @@ type BundledResponse struct {
 
 func (x *BundledResponse) Reset() {
 	*x = BundledResponse{}
-	mi := &file_icebath_profile_v1_profile_proto_msgTypes[32]
+	mi := &file_icebath_profile_v1_profile_proto_msgTypes[29]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2243,7 +2008,7 @@ func (x *BundledResponse) String() string {
 func (*BundledResponse) ProtoMessage() {}
 
 func (x *BundledResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_profile_v1_profile_proto_msgTypes[32]
+	mi := &file_icebath_profile_v1_profile_proto_msgTypes[29]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2256,7 +2021,7 @@ func (x *BundledResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BundledResponse.ProtoReflect.Descriptor instead.
 func (*BundledResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_profile_v1_profile_proto_rawDescGZIP(), []int{32}
+	return file_icebath_profile_v1_profile_proto_rawDescGZIP(), []int{29}
 }
 
 func (x *BundledResponse) GetNote() string {
@@ -2276,7 +2041,7 @@ type SyncImportsRequest struct {
 
 func (x *SyncImportsRequest) Reset() {
 	*x = SyncImportsRequest{}
-	mi := &file_icebath_profile_v1_profile_proto_msgTypes[33]
+	mi := &file_icebath_profile_v1_profile_proto_msgTypes[30]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2288,7 +2053,7 @@ func (x *SyncImportsRequest) String() string {
 func (*SyncImportsRequest) ProtoMessage() {}
 
 func (x *SyncImportsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_profile_v1_profile_proto_msgTypes[33]
+	mi := &file_icebath_profile_v1_profile_proto_msgTypes[30]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2301,7 +2066,7 @@ func (x *SyncImportsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SyncImportsRequest.ProtoReflect.Descriptor instead.
 func (*SyncImportsRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_profile_v1_profile_proto_rawDescGZIP(), []int{33}
+	return file_icebath_profile_v1_profile_proto_rawDescGZIP(), []int{30}
 }
 
 func (x *SyncImportsRequest) GetName() string {
@@ -2327,7 +2092,7 @@ type SyncImportsResponse struct {
 
 func (x *SyncImportsResponse) Reset() {
 	*x = SyncImportsResponse{}
-	mi := &file_icebath_profile_v1_profile_proto_msgTypes[34]
+	mi := &file_icebath_profile_v1_profile_proto_msgTypes[31]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2339,7 +2104,7 @@ func (x *SyncImportsResponse) String() string {
 func (*SyncImportsResponse) ProtoMessage() {}
 
 func (x *SyncImportsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_profile_v1_profile_proto_msgTypes[34]
+	mi := &file_icebath_profile_v1_profile_proto_msgTypes[31]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2352,7 +2117,7 @@ func (x *SyncImportsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SyncImportsResponse.ProtoReflect.Descriptor instead.
 func (*SyncImportsResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_profile_v1_profile_proto_rawDescGZIP(), []int{34}
+	return file_icebath_profile_v1_profile_proto_rawDescGZIP(), []int{31}
 }
 
 func (x *SyncImportsResponse) GetNote() string {
@@ -2371,7 +2136,7 @@ type SwitchRequest struct {
 
 func (x *SwitchRequest) Reset() {
 	*x = SwitchRequest{}
-	mi := &file_icebath_profile_v1_profile_proto_msgTypes[35]
+	mi := &file_icebath_profile_v1_profile_proto_msgTypes[32]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2383,7 +2148,7 @@ func (x *SwitchRequest) String() string {
 func (*SwitchRequest) ProtoMessage() {}
 
 func (x *SwitchRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_profile_v1_profile_proto_msgTypes[35]
+	mi := &file_icebath_profile_v1_profile_proto_msgTypes[32]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2396,7 +2161,7 @@ func (x *SwitchRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SwitchRequest.ProtoReflect.Descriptor instead.
 func (*SwitchRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_profile_v1_profile_proto_rawDescGZIP(), []int{35}
+	return file_icebath_profile_v1_profile_proto_rawDescGZIP(), []int{32}
 }
 
 func (x *SwitchRequest) GetName() string {
@@ -2415,7 +2180,7 @@ type SwitchResponse struct {
 
 func (x *SwitchResponse) Reset() {
 	*x = SwitchResponse{}
-	mi := &file_icebath_profile_v1_profile_proto_msgTypes[36]
+	mi := &file_icebath_profile_v1_profile_proto_msgTypes[33]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2427,7 +2192,7 @@ func (x *SwitchResponse) String() string {
 func (*SwitchResponse) ProtoMessage() {}
 
 func (x *SwitchResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_profile_v1_profile_proto_msgTypes[36]
+	mi := &file_icebath_profile_v1_profile_proto_msgTypes[33]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2440,7 +2205,7 @@ func (x *SwitchResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SwitchResponse.ProtoReflect.Descriptor instead.
 func (*SwitchResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_profile_v1_profile_proto_rawDescGZIP(), []int{36}
+	return file_icebath_profile_v1_profile_proto_rawDescGZIP(), []int{33}
 }
 
 func (x *SwitchResponse) GetProfile() *Profile {
@@ -2460,7 +2225,7 @@ type SetOpeningRequest struct {
 
 func (x *SetOpeningRequest) Reset() {
 	*x = SetOpeningRequest{}
-	mi := &file_icebath_profile_v1_profile_proto_msgTypes[37]
+	mi := &file_icebath_profile_v1_profile_proto_msgTypes[34]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2472,7 +2237,7 @@ func (x *SetOpeningRequest) String() string {
 func (*SetOpeningRequest) ProtoMessage() {}
 
 func (x *SetOpeningRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_profile_v1_profile_proto_msgTypes[37]
+	mi := &file_icebath_profile_v1_profile_proto_msgTypes[34]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2485,7 +2250,7 @@ func (x *SetOpeningRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SetOpeningRequest.ProtoReflect.Descriptor instead.
 func (*SetOpeningRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_profile_v1_profile_proto_rawDescGZIP(), []int{37}
+	return file_icebath_profile_v1_profile_proto_rawDescGZIP(), []int{34}
 }
 
 func (x *SetOpeningRequest) GetName() string {
@@ -2504,7 +2269,7 @@ type SetOpeningResponse struct {
 
 func (x *SetOpeningResponse) Reset() {
 	*x = SetOpeningResponse{}
-	mi := &file_icebath_profile_v1_profile_proto_msgTypes[38]
+	mi := &file_icebath_profile_v1_profile_proto_msgTypes[35]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2516,7 +2281,7 @@ func (x *SetOpeningResponse) String() string {
 func (*SetOpeningResponse) ProtoMessage() {}
 
 func (x *SetOpeningResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_profile_v1_profile_proto_msgTypes[38]
+	mi := &file_icebath_profile_v1_profile_proto_msgTypes[35]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2529,7 +2294,7 @@ func (x *SetOpeningResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SetOpeningResponse.ProtoReflect.Descriptor instead.
 func (*SetOpeningResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_profile_v1_profile_proto_rawDescGZIP(), []int{38}
+	return file_icebath_profile_v1_profile_proto_rawDescGZIP(), []int{35}
 }
 
 func (x *SetOpeningResponse) GetProfile() *Profile {
@@ -2549,7 +2314,7 @@ const file_icebath_profile_v1_profile_proto_rawDesc = "" +
 	"\x0eAttendResponse\x12\x1a\n" +
 	"\arenamed\x18\x01 \x01(\tH\x00R\arenamed\x12\x1a\n" +
 	"\adeleted\x18\x02 \x01(\bH\x00R\adeletedB\b\n" +
-	"\x06change\"\xa8\x05\n" +
+	"\x06change\"\xe7\x04\n" +
 	"\aProfile\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x16\n" +
 	"\x06active\x18\x02 \x01(\bR\x06active\x12\x18\n" +
@@ -2564,16 +2329,14 @@ const file_icebath_profile_v1_profile_proto_rawDesc = "" +
 	" \x01(\bR\ahasSoul\x12\"\n" +
 	"\fdistribution\x18\v \x01(\tR\fdistribution\x121\n" +
 	"\x14distribution_version\x18\f \x01(\tR\x13distributionVersion\x12/\n" +
-	"\x13distribution_source\x18\r \x01(\tR\x12distributionSource\x12 \n" +
-	"\vdescription\x18\x0e \x01(\tR\vdescription\x12)\n" +
-	"\x10description_auto\x18\x0f \x01(\bR\x0fdescriptionAuto\x12!\n" +
+	"\x13distribution_source\x18\r \x01(\tR\x12distributionSource\x12!\n" +
 	"\fdisplay_name\x18\x10 \x01(\tR\vdisplayName\x12\x1b\n" +
 	"\tbot_title\x18\x11 \x01(\tR\bbotTitle\x12%\n" +
 	"\x0eprevious_names\x18\x12 \x03(\tR\rpreviousNames\x12\x18\n" +
 	"\abundled\x18\x13 \x01(\bR\abundled\x12!\n" +
 	"\fsync_imports\x18\x14 \x01(\bR\vsyncImports\x12\x18\n" +
 	"\awindows\x18\x15 \x01(\x05R\awindows\x12\x1a\n" +
-	"\bunusable\x18\x16 \x01(\tR\bunusable\"\r\n" +
+	"\bunusable\x18\x16 \x01(\tR\bunusableJ\x04\b\x0e\x10\x0fJ\x04\b\x0f\x10\x10\"\r\n" +
 	"\vListRequest\"_\n" +
 	"\fListResponse\x127\n" +
 	"\bprofiles\x18\x01 \x03(\v2\x1b.icebath.profile.v1.ProfileR\bprofiles\x12\x16\n" +
@@ -2581,7 +2344,7 @@ const file_icebath_profile_v1_profile_proto_rawDesc = "" +
 	"\vShowRequest\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\"E\n" +
 	"\fShowResponse\x125\n" +
-	"\aprofile\x18\x01 \x01(\v2\x1b.icebath.profile.v1.ProfileR\aprofile\"\xca\x02\n" +
+	"\aprofile\x18\x01 \x01(\v2\x1b.icebath.profile.v1.ProfileR\aprofile\"\xae\x02\n" +
 	"\rCreateRequest\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x12\n" +
 	"\x04from\x18\x02 \x01(\tR\x04from\x12\x14\n" +
@@ -2589,13 +2352,12 @@ const file_icebath_profile_v1_profile_proto_rawDesc = "" +
 	"\x03all\x18\x04 \x01(\bR\x03all\x12\x1a\n" +
 	"\bchannels\x18\x05 \x01(\bR\bchannels\x12!\n" +
 	"\fsync_imports\x18\x06 \x01(\bR\vsyncImports\x12\x1b\n" +
-	"\tno_skills\x18\a \x01(\bR\bnoSkills\x12 \n" +
-	"\vdescription\x18\b \x01(\tR\vdescription\x12\x12\n" +
+	"\tno_skills\x18\a \x01(\bR\bnoSkills\x12\x12\n" +
 	"\x04soul\x18\t \x01(\tR\x04soul\x12%\n" +
 	"\x0eno_credentials\x18\n" +
 	" \x01(\bR\rnoCredentials\x12\x14\n" +
 	"\x05model\x18\v \x01(\tR\x05model\x12\x1a\n" +
-	"\bprovider\x18\f \x01(\tR\bprovider\"\xe9\x01\n" +
+	"\bprovider\x18\f \x01(\tR\bproviderJ\x04\b\b\x10\t\"\xe9\x01\n" +
 	"\x0eCreateResponse\x125\n" +
 	"\aprofile\x18\x01 \x01(\v2\x1b.icebath.profile.v1.ProfileR\aprofile\x12\x12\n" +
 	"\x04path\x18\x02 \x01(\tR\x04path\x12\x16\n" +
@@ -2623,22 +2385,7 @@ const file_icebath_profile_v1_profile_proto_rawDesc = "" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x12\n" +
 	"\x04done\x18\x03 \x03(\tR\x04done\x12\x16\n" +
 	"\x06failed\x18\x04 \x03(\tR\x06failed\x12\x18\n" +
-	"\awindows\x18\x06 \x01(\x05R\awindows\"}\n" +
-	"\x0fDescribeRequest\x12\x12\n" +
-	"\x04name\x18\x01 \x01(\tR\x04name\x12\x12\n" +
-	"\x04text\x18\x02 \x01(\tR\x04text\x12\x12\n" +
-	"\x04auto\x18\x03 \x01(\bR\x04auto\x12\x1c\n" +
-	"\toverwrite\x18\x04 \x01(\bR\toverwrite\x12\x10\n" +
-	"\x03all\x18\x05 \x01(\bR\x03all\"g\n" +
-	"\aOutcome\x12\x12\n" +
-	"\x04name\x18\x01 \x01(\tR\x04name\x12\x0e\n" +
-	"\x02ok\x18\x02 \x01(\bR\x02ok\x12\x16\n" +
-	"\x06reason\x18\x03 \x01(\tR\x06reason\x12 \n" +
-	"\vdescription\x18\x04 \x01(\tR\vdescription\"\x98\x01\n" +
-	"\x10DescribeResponse\x127\n" +
-	"\boutcomes\x18\x01 \x03(\v2\x1b.icebath.profile.v1.OutcomeR\boutcomes\x12 \n" +
-	"\vdescription\x18\x02 \x01(\tR\vdescription\x12)\n" +
-	"\x10description_auto\x18\x03 \x01(\bR\x0fdescriptionAuto\"#\n" +
+	"\awindows\x18\x06 \x01(\x05R\awindows\"#\n" +
 	"\rExportRequest\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\"[\n" +
 	"\x0eExportResponse\x12\x18\n" +
@@ -2717,14 +2464,14 @@ const file_icebath_profile_v1_profile_proto_rawDesc = "" +
 	"\x11SetOpeningRequest\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\"K\n" +
 	"\x12SetOpeningResponse\x125\n" +
-	"\aprofile\x18\x01 \x01(\v2\x1b.icebath.profile.v1.ProfileR\aprofile2\x82\v\n" +
+	"\aprofile\x18\x01 \x01(\v2\x1b.icebath.profile.v1.ProfileR\aprofile2\xab\n" +
+	"\n" +
 	"\x0eProfileService\x12I\n" +
 	"\x04List\x12\x1f.icebath.profile.v1.ListRequest\x1a .icebath.profile.v1.ListResponse\x12I\n" +
 	"\x04Show\x12\x1f.icebath.profile.v1.ShowRequest\x1a .icebath.profile.v1.ShowResponse\x12O\n" +
 	"\x06Create\x12!.icebath.profile.v1.CreateRequest\x1a\".icebath.profile.v1.CreateResponse\x12O\n" +
 	"\x06Delete\x12!.icebath.profile.v1.DeleteRequest\x1a\".icebath.profile.v1.DeleteResponse\x12O\n" +
-	"\x06Rename\x12!.icebath.profile.v1.RenameRequest\x1a\".icebath.profile.v1.RenameResponse\x12U\n" +
-	"\bDescribe\x12#.icebath.profile.v1.DescribeRequest\x1a$.icebath.profile.v1.DescribeResponse\x12O\n" +
+	"\x06Rename\x12!.icebath.profile.v1.RenameRequest\x1a\".icebath.profile.v1.RenameResponse\x12O\n" +
 	"\x06Export\x12!.icebath.profile.v1.ExportRequest\x1a\".icebath.profile.v1.ExportResponse\x12O\n" +
 	"\x06Import\x12!.icebath.profile.v1.ImportRequest\x1a\".icebath.profile.v1.ImportResponse\x12I\n" +
 	"\x04Plan\x12\x1f.icebath.profile.v1.PlanRequest\x1a .icebath.profile.v1.PlanResponse\x12R\n" +
@@ -2751,7 +2498,7 @@ func file_icebath_profile_v1_profile_proto_rawDescGZIP() []byte {
 	return file_icebath_profile_v1_profile_proto_rawDescData
 }
 
-var file_icebath_profile_v1_profile_proto_msgTypes = make([]protoimpl.MessageInfo, 39)
+var file_icebath_profile_v1_profile_proto_msgTypes = make([]protoimpl.MessageInfo, 36)
 var file_icebath_profile_v1_profile_proto_goTypes = []any{
 	(*AttendRequest)(nil),       // 0: icebath.profile.v1.AttendRequest
 	(*AttendResponse)(nil),      // 1: icebath.profile.v1.AttendResponse
@@ -2766,85 +2513,79 @@ var file_icebath_profile_v1_profile_proto_goTypes = []any{
 	(*DeleteResponse)(nil),      // 10: icebath.profile.v1.DeleteResponse
 	(*RenameRequest)(nil),       // 11: icebath.profile.v1.RenameRequest
 	(*RenameResponse)(nil),      // 12: icebath.profile.v1.RenameResponse
-	(*DescribeRequest)(nil),     // 13: icebath.profile.v1.DescribeRequest
-	(*Outcome)(nil),             // 14: icebath.profile.v1.Outcome
-	(*DescribeResponse)(nil),    // 15: icebath.profile.v1.DescribeResponse
-	(*ExportRequest)(nil),       // 16: icebath.profile.v1.ExportRequest
-	(*ExportResponse)(nil),      // 17: icebath.profile.v1.ExportResponse
-	(*ImportRequest)(nil),       // 18: icebath.profile.v1.ImportRequest
-	(*ImportResponse)(nil),      // 19: icebath.profile.v1.ImportResponse
-	(*Requirement)(nil),         // 20: icebath.profile.v1.Requirement
-	(*Manifest)(nil),            // 21: icebath.profile.v1.Manifest
-	(*Plan)(nil),                // 22: icebath.profile.v1.Plan
-	(*PlanRequest)(nil),         // 23: icebath.profile.v1.PlanRequest
-	(*PlanResponse)(nil),        // 24: icebath.profile.v1.PlanResponse
-	(*InstallRequest)(nil),      // 25: icebath.profile.v1.InstallRequest
-	(*InstallResponse)(nil),     // 26: icebath.profile.v1.InstallResponse
-	(*UpdateRequest)(nil),       // 27: icebath.profile.v1.UpdateRequest
-	(*UpdateResponse)(nil),      // 28: icebath.profile.v1.UpdateResponse
-	(*InfoRequest)(nil),         // 29: icebath.profile.v1.InfoRequest
-	(*InfoResponse)(nil),        // 30: icebath.profile.v1.InfoResponse
-	(*BundledRequest)(nil),      // 31: icebath.profile.v1.BundledRequest
-	(*BundledResponse)(nil),     // 32: icebath.profile.v1.BundledResponse
-	(*SyncImportsRequest)(nil),  // 33: icebath.profile.v1.SyncImportsRequest
-	(*SyncImportsResponse)(nil), // 34: icebath.profile.v1.SyncImportsResponse
-	(*SwitchRequest)(nil),       // 35: icebath.profile.v1.SwitchRequest
-	(*SwitchResponse)(nil),      // 36: icebath.profile.v1.SwitchResponse
-	(*SetOpeningRequest)(nil),   // 37: icebath.profile.v1.SetOpeningRequest
-	(*SetOpeningResponse)(nil),  // 38: icebath.profile.v1.SetOpeningResponse
+	(*ExportRequest)(nil),       // 13: icebath.profile.v1.ExportRequest
+	(*ExportResponse)(nil),      // 14: icebath.profile.v1.ExportResponse
+	(*ImportRequest)(nil),       // 15: icebath.profile.v1.ImportRequest
+	(*ImportResponse)(nil),      // 16: icebath.profile.v1.ImportResponse
+	(*Requirement)(nil),         // 17: icebath.profile.v1.Requirement
+	(*Manifest)(nil),            // 18: icebath.profile.v1.Manifest
+	(*Plan)(nil),                // 19: icebath.profile.v1.Plan
+	(*PlanRequest)(nil),         // 20: icebath.profile.v1.PlanRequest
+	(*PlanResponse)(nil),        // 21: icebath.profile.v1.PlanResponse
+	(*InstallRequest)(nil),      // 22: icebath.profile.v1.InstallRequest
+	(*InstallResponse)(nil),     // 23: icebath.profile.v1.InstallResponse
+	(*UpdateRequest)(nil),       // 24: icebath.profile.v1.UpdateRequest
+	(*UpdateResponse)(nil),      // 25: icebath.profile.v1.UpdateResponse
+	(*InfoRequest)(nil),         // 26: icebath.profile.v1.InfoRequest
+	(*InfoResponse)(nil),        // 27: icebath.profile.v1.InfoResponse
+	(*BundledRequest)(nil),      // 28: icebath.profile.v1.BundledRequest
+	(*BundledResponse)(nil),     // 29: icebath.profile.v1.BundledResponse
+	(*SyncImportsRequest)(nil),  // 30: icebath.profile.v1.SyncImportsRequest
+	(*SyncImportsResponse)(nil), // 31: icebath.profile.v1.SyncImportsResponse
+	(*SwitchRequest)(nil),       // 32: icebath.profile.v1.SwitchRequest
+	(*SwitchResponse)(nil),      // 33: icebath.profile.v1.SwitchResponse
+	(*SetOpeningRequest)(nil),   // 34: icebath.profile.v1.SetOpeningRequest
+	(*SetOpeningResponse)(nil),  // 35: icebath.profile.v1.SetOpeningResponse
 }
 var file_icebath_profile_v1_profile_proto_depIdxs = []int32{
 	2,  // 0: icebath.profile.v1.ListResponse.profiles:type_name -> icebath.profile.v1.Profile
 	2,  // 1: icebath.profile.v1.ShowResponse.profile:type_name -> icebath.profile.v1.Profile
 	2,  // 2: icebath.profile.v1.CreateResponse.profile:type_name -> icebath.profile.v1.Profile
-	14, // 3: icebath.profile.v1.DescribeResponse.outcomes:type_name -> icebath.profile.v1.Outcome
-	20, // 4: icebath.profile.v1.Manifest.env:type_name -> icebath.profile.v1.Requirement
-	21, // 5: icebath.profile.v1.Plan.manifest:type_name -> icebath.profile.v1.Manifest
-	22, // 6: icebath.profile.v1.PlanResponse.plan:type_name -> icebath.profile.v1.Plan
-	22, // 7: icebath.profile.v1.InstallResponse.plan:type_name -> icebath.profile.v1.Plan
-	22, // 8: icebath.profile.v1.UpdateResponse.plan:type_name -> icebath.profile.v1.Plan
-	21, // 9: icebath.profile.v1.InfoResponse.manifest:type_name -> icebath.profile.v1.Manifest
-	2,  // 10: icebath.profile.v1.SwitchResponse.profile:type_name -> icebath.profile.v1.Profile
-	2,  // 11: icebath.profile.v1.SetOpeningResponse.profile:type_name -> icebath.profile.v1.Profile
-	3,  // 12: icebath.profile.v1.ProfileService.List:input_type -> icebath.profile.v1.ListRequest
-	5,  // 13: icebath.profile.v1.ProfileService.Show:input_type -> icebath.profile.v1.ShowRequest
-	7,  // 14: icebath.profile.v1.ProfileService.Create:input_type -> icebath.profile.v1.CreateRequest
-	9,  // 15: icebath.profile.v1.ProfileService.Delete:input_type -> icebath.profile.v1.DeleteRequest
-	11, // 16: icebath.profile.v1.ProfileService.Rename:input_type -> icebath.profile.v1.RenameRequest
-	13, // 17: icebath.profile.v1.ProfileService.Describe:input_type -> icebath.profile.v1.DescribeRequest
-	16, // 18: icebath.profile.v1.ProfileService.Export:input_type -> icebath.profile.v1.ExportRequest
-	18, // 19: icebath.profile.v1.ProfileService.Import:input_type -> icebath.profile.v1.ImportRequest
-	23, // 20: icebath.profile.v1.ProfileService.Plan:input_type -> icebath.profile.v1.PlanRequest
-	25, // 21: icebath.profile.v1.ProfileService.Install:input_type -> icebath.profile.v1.InstallRequest
-	27, // 22: icebath.profile.v1.ProfileService.Update:input_type -> icebath.profile.v1.UpdateRequest
-	29, // 23: icebath.profile.v1.ProfileService.Info:input_type -> icebath.profile.v1.InfoRequest
-	31, // 24: icebath.profile.v1.ProfileService.Bundled:input_type -> icebath.profile.v1.BundledRequest
-	33, // 25: icebath.profile.v1.ProfileService.SyncImports:input_type -> icebath.profile.v1.SyncImportsRequest
-	0,  // 26: icebath.profile.v1.ProfileService.Attend:input_type -> icebath.profile.v1.AttendRequest
-	35, // 27: icebath.profile.v1.ProfileService.Switch:input_type -> icebath.profile.v1.SwitchRequest
-	37, // 28: icebath.profile.v1.ProfileService.SetOpening:input_type -> icebath.profile.v1.SetOpeningRequest
-	4,  // 29: icebath.profile.v1.ProfileService.List:output_type -> icebath.profile.v1.ListResponse
-	6,  // 30: icebath.profile.v1.ProfileService.Show:output_type -> icebath.profile.v1.ShowResponse
-	8,  // 31: icebath.profile.v1.ProfileService.Create:output_type -> icebath.profile.v1.CreateResponse
-	10, // 32: icebath.profile.v1.ProfileService.Delete:output_type -> icebath.profile.v1.DeleteResponse
-	12, // 33: icebath.profile.v1.ProfileService.Rename:output_type -> icebath.profile.v1.RenameResponse
-	15, // 34: icebath.profile.v1.ProfileService.Describe:output_type -> icebath.profile.v1.DescribeResponse
-	17, // 35: icebath.profile.v1.ProfileService.Export:output_type -> icebath.profile.v1.ExportResponse
-	19, // 36: icebath.profile.v1.ProfileService.Import:output_type -> icebath.profile.v1.ImportResponse
-	24, // 37: icebath.profile.v1.ProfileService.Plan:output_type -> icebath.profile.v1.PlanResponse
-	26, // 38: icebath.profile.v1.ProfileService.Install:output_type -> icebath.profile.v1.InstallResponse
-	28, // 39: icebath.profile.v1.ProfileService.Update:output_type -> icebath.profile.v1.UpdateResponse
-	30, // 40: icebath.profile.v1.ProfileService.Info:output_type -> icebath.profile.v1.InfoResponse
-	32, // 41: icebath.profile.v1.ProfileService.Bundled:output_type -> icebath.profile.v1.BundledResponse
-	34, // 42: icebath.profile.v1.ProfileService.SyncImports:output_type -> icebath.profile.v1.SyncImportsResponse
-	1,  // 43: icebath.profile.v1.ProfileService.Attend:output_type -> icebath.profile.v1.AttendResponse
-	36, // 44: icebath.profile.v1.ProfileService.Switch:output_type -> icebath.profile.v1.SwitchResponse
-	38, // 45: icebath.profile.v1.ProfileService.SetOpening:output_type -> icebath.profile.v1.SetOpeningResponse
-	29, // [29:46] is the sub-list for method output_type
-	12, // [12:29] is the sub-list for method input_type
-	12, // [12:12] is the sub-list for extension type_name
-	12, // [12:12] is the sub-list for extension extendee
-	0,  // [0:12] is the sub-list for field type_name
+	17, // 3: icebath.profile.v1.Manifest.env:type_name -> icebath.profile.v1.Requirement
+	18, // 4: icebath.profile.v1.Plan.manifest:type_name -> icebath.profile.v1.Manifest
+	19, // 5: icebath.profile.v1.PlanResponse.plan:type_name -> icebath.profile.v1.Plan
+	19, // 6: icebath.profile.v1.InstallResponse.plan:type_name -> icebath.profile.v1.Plan
+	19, // 7: icebath.profile.v1.UpdateResponse.plan:type_name -> icebath.profile.v1.Plan
+	18, // 8: icebath.profile.v1.InfoResponse.manifest:type_name -> icebath.profile.v1.Manifest
+	2,  // 9: icebath.profile.v1.SwitchResponse.profile:type_name -> icebath.profile.v1.Profile
+	2,  // 10: icebath.profile.v1.SetOpeningResponse.profile:type_name -> icebath.profile.v1.Profile
+	3,  // 11: icebath.profile.v1.ProfileService.List:input_type -> icebath.profile.v1.ListRequest
+	5,  // 12: icebath.profile.v1.ProfileService.Show:input_type -> icebath.profile.v1.ShowRequest
+	7,  // 13: icebath.profile.v1.ProfileService.Create:input_type -> icebath.profile.v1.CreateRequest
+	9,  // 14: icebath.profile.v1.ProfileService.Delete:input_type -> icebath.profile.v1.DeleteRequest
+	11, // 15: icebath.profile.v1.ProfileService.Rename:input_type -> icebath.profile.v1.RenameRequest
+	13, // 16: icebath.profile.v1.ProfileService.Export:input_type -> icebath.profile.v1.ExportRequest
+	15, // 17: icebath.profile.v1.ProfileService.Import:input_type -> icebath.profile.v1.ImportRequest
+	20, // 18: icebath.profile.v1.ProfileService.Plan:input_type -> icebath.profile.v1.PlanRequest
+	22, // 19: icebath.profile.v1.ProfileService.Install:input_type -> icebath.profile.v1.InstallRequest
+	24, // 20: icebath.profile.v1.ProfileService.Update:input_type -> icebath.profile.v1.UpdateRequest
+	26, // 21: icebath.profile.v1.ProfileService.Info:input_type -> icebath.profile.v1.InfoRequest
+	28, // 22: icebath.profile.v1.ProfileService.Bundled:input_type -> icebath.profile.v1.BundledRequest
+	30, // 23: icebath.profile.v1.ProfileService.SyncImports:input_type -> icebath.profile.v1.SyncImportsRequest
+	0,  // 24: icebath.profile.v1.ProfileService.Attend:input_type -> icebath.profile.v1.AttendRequest
+	32, // 25: icebath.profile.v1.ProfileService.Switch:input_type -> icebath.profile.v1.SwitchRequest
+	34, // 26: icebath.profile.v1.ProfileService.SetOpening:input_type -> icebath.profile.v1.SetOpeningRequest
+	4,  // 27: icebath.profile.v1.ProfileService.List:output_type -> icebath.profile.v1.ListResponse
+	6,  // 28: icebath.profile.v1.ProfileService.Show:output_type -> icebath.profile.v1.ShowResponse
+	8,  // 29: icebath.profile.v1.ProfileService.Create:output_type -> icebath.profile.v1.CreateResponse
+	10, // 30: icebath.profile.v1.ProfileService.Delete:output_type -> icebath.profile.v1.DeleteResponse
+	12, // 31: icebath.profile.v1.ProfileService.Rename:output_type -> icebath.profile.v1.RenameResponse
+	14, // 32: icebath.profile.v1.ProfileService.Export:output_type -> icebath.profile.v1.ExportResponse
+	16, // 33: icebath.profile.v1.ProfileService.Import:output_type -> icebath.profile.v1.ImportResponse
+	21, // 34: icebath.profile.v1.ProfileService.Plan:output_type -> icebath.profile.v1.PlanResponse
+	23, // 35: icebath.profile.v1.ProfileService.Install:output_type -> icebath.profile.v1.InstallResponse
+	25, // 36: icebath.profile.v1.ProfileService.Update:output_type -> icebath.profile.v1.UpdateResponse
+	27, // 37: icebath.profile.v1.ProfileService.Info:output_type -> icebath.profile.v1.InfoResponse
+	29, // 38: icebath.profile.v1.ProfileService.Bundled:output_type -> icebath.profile.v1.BundledResponse
+	31, // 39: icebath.profile.v1.ProfileService.SyncImports:output_type -> icebath.profile.v1.SyncImportsResponse
+	1,  // 40: icebath.profile.v1.ProfileService.Attend:output_type -> icebath.profile.v1.AttendResponse
+	33, // 41: icebath.profile.v1.ProfileService.Switch:output_type -> icebath.profile.v1.SwitchResponse
+	35, // 42: icebath.profile.v1.ProfileService.SetOpening:output_type -> icebath.profile.v1.SetOpeningResponse
+	27, // [27:43] is the sub-list for method output_type
+	11, // [11:27] is the sub-list for method input_type
+	11, // [11:11] is the sub-list for extension type_name
+	11, // [11:11] is the sub-list for extension extendee
+	0,  // [0:11] is the sub-list for field type_name
 }
 
 func init() { file_icebath_profile_v1_profile_proto_init() }
@@ -2862,7 +2603,7 @@ func file_icebath_profile_v1_profile_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_icebath_profile_v1_profile_proto_rawDesc), len(file_icebath_profile_v1_profile_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   39,
+			NumMessages:   36,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

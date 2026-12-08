@@ -374,7 +374,7 @@ func (c *Client) mayAnswer(ctx context.Context, route provider.Route) bool {
 
 // main returns the session's main model, replaced by the task's model when the task sets a model that the main provider serves. A vision
 // task without a model uses the main provider's image model: the main model when it sees images, otherwise the listed model that sees
-// images.
+// images. When Free models only is on, a non-local model not priced at zero is rejected so automatic helpers and fallbacks never bill.
 func (c *Client) main(ctx context.Context, model string, vision bool) (candidate, bool) {
 	route := c.Main
 	if route.Model == "" {
@@ -382,18 +382,43 @@ func (c *Client) main(ctx context.Context, model string, vision bool) (candidate
 	}
 	catalog := c.Tasks.catalog()
 	if vision && model == "" && catalog != nil {
-		if seen, ok := catalog.VisionModel(ctx, c.Config, route); ok {
+		seeing := route
+		if c.Config.GetBool(auxiliaryconfig.FreeOnly) {
+			if spec, ok := c.Providers.RouteSpec(route); !ok || !spec.Local {
+				seeing.Model = ""
+			}
+		}
+		if seen, ok := catalog.VisionModel(ctx, c.Config, seeing); ok {
 			model = seen
 		}
 	}
-	if model == "" || model == route.Model || !c.serves(ctx, route, model) {
-		return candidate{route: route}, true
+	if model != "" && model != route.Model && c.serves(ctx, route, model) {
+		route.Model = model
+		if instance, ok := c.Providers.Instance(c.Config, route.Provider); ok {
+			route.Mode = c.Credentials.Mode(ctx, instance, route)
+		}
 	}
-	route.Model = model
-	if instance, ok := c.Providers.Instance(c.Config, route.Provider); ok {
-		route.Mode = c.Credentials.Mode(ctx, instance, route)
+	if !c.freeRoute(ctx, route) {
+		return candidate{}, false
 	}
 	return candidate{route: route}, true
+}
+
+// freeRoute reports whether route satisfies Free models only (or the setting is off).
+func (c *Client) freeRoute(ctx context.Context, route provider.Route) bool {
+	if !c.Config.GetBool(auxiliaryconfig.FreeOnly) {
+		return true
+	}
+	if c.Providers != nil {
+		if instance, ok := c.Providers.Instance(c.Config, route.Provider); ok {
+			return c.free(ctx, instance, route) == nil
+		}
+		if spec, ok := c.Providers.RouteSpec(route); ok && spec.Local {
+			return true
+		}
+	}
+	catalog := c.Tasks.catalog()
+	return catalog != nil && models.Free(catalog.Facts(ctx, c.Config, route).Price)
 }
 
 // serves reports whether the route's provider serves the model: its listing has the model, or its listing is unreadable and the provider's
@@ -432,23 +457,20 @@ func (c *Client) fallbacks(ctx context.Context, task Task, s settings, explicit 
 			routes = append(routes, candidate{route: route})
 		}
 	}
-	if c.Chosen && c.Main.Model != "" {
+	if c.Chosen && c.Main.Model != "" && !c.Config.GetBool(auxiliaryconfig.FreeOnly) {
 		return routes
 	}
 	return append(routes, c.discover(ctx, model, task.Vision)...)
 }
 
-// Providers of the profile a task can fall back to when the user chose no provider: OpenRouter first, then servers on this computer, then
-// the first provider with a model for side jobs
+// Providers of the profile a task can fall back to when the user chose no provider: local servers first, then the first configured
+// ready provider with a model for side jobs.
 func (c *Client) discover(ctx context.Context, model string, vision bool) []candidate {
 	var routes []candidate
 	add := func(id, model string) {
 		if route, err := c.named(ctx, id, model, vision, false); err == nil {
 			routes = append(routes, candidate{route: route})
 		}
-	}
-	if instance, _, ok := c.Credentials.Adopt(c.Providers, c.Config, "openrouter"); ok {
-		add(instance.ID, model)
 	}
 	instances := c.Providers.Instances(c.Config)
 	for _, instance := range instances {
@@ -520,45 +542,37 @@ func (c *Client) named(ctx context.Context, id, model string, vision, mainModel 
 }
 
 // helper returns the model that a provider runs side jobs on when the task's model is empty, on its account's route. For an image job it is
-// the listed model that sees images. Otherwise it is the OpenRouter model setting on OpenRouter, then the cheapest listed model that calls
-// tools and accepts a long enough context, then the route's own model.
+// the listed model that sees images. Otherwise it is the cheapest listed model that calls tools and accepts a long enough context, then
+// the route's own model.
 func (c *Client) helper(ctx context.Context, instance provider.Instance, route provider.Route, vision bool) string {
-	var set string
-	if instance.Spec.Name == openRouter {
-		set = strings.TrimSpace(c.Config.GetString(auxiliaryconfig.OpenRouterModel))
-	}
 	catalog := c.Tasks.catalog()
 	if catalog == nil {
-		return cmp.Or(set, route.Model)
+		return route.Model
 	}
 	route.Spec = instance.Spec.Name
-	if vision && set == "" {
+	if vision {
 		seeing := route
 		// Held to free models, the route's own model gives way to the cheapest that sees images
-		if instance.Spec.Name == openRouter && c.Config.GetBool(auxiliaryconfig.FreeOnly) {
+		if !instance.Spec.Local && c.Config.GetBool(auxiliaryconfig.FreeOnly) {
 			seeing.Model = ""
 		}
 		if model, named := catalog.VisionModel(ctx, c.Config, seeing); named {
 			return model
 		}
 	}
-	return catalog.HelperModel(ctx, c.Config, route, set)
+	return catalog.HelperModel(ctx, c.Config, route, "")
 }
 
-// openRouter is the only kind that Free models only restricts.
-const openRouter = "openrouter"
-
-// free refuses an OpenRouter model that OpenRouter does not price at zero while Free models only is on. It returns nil for any other
-// route.
+// free refuses a non-local model that the provider does not price at zero while Free models only is on.
 func (c *Client) free(ctx context.Context, instance provider.Instance, route provider.Route) error {
-	if instance.Spec.Name != openRouter || !c.Config.GetBool(auxiliaryconfig.FreeOnly) {
+	if instance.Spec.Local || !c.Config.GetBool(auxiliaryconfig.FreeOnly) {
 		return nil
 	}
 	if catalog := c.Tasks.catalog(); catalog != nil && models.Free(catalog.Facts(ctx, c.Config, route).Price) {
 		return nil
 	}
-	return fmt.Errorf("Free models only is on, but OpenRouter does not list %s as free, so OpenRouter was skipped. Set OpenRouter model "+
-		"under Helper models in /settings to a free model, or turn off Free models only there.", route.Model)
+	return fmt.Errorf("Free models only is on, but %s does not list %s as free, so it was skipped. Pick a free model under Helper models in "+
+		"/settings, or turn off Free models only there.", instance.Label(), route.Model)
 }
 
 // Error of a provider the task names that can't take the call, the provider named as a user knows it

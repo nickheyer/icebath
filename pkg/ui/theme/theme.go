@@ -570,11 +570,11 @@ func IcebathGlyphs() Glyphs {
 		Read: "◇", Write: "◆", Edit: "◈", Glob: "✶", Grep: "⚲", Shell: "⌁", Output: "⇩", Kill: "⊗", Fetch: "⇶", Spawn: "⟁", Record: "⌖", Plan: "≔", Server: "⇆", Tool: "⊳",
 		Steer: "⤷", Thinking: "∴", Compact: "⇊", Hook: "↯", Note: "◦", Error: "✘", Flag: "!", Ask: "?", Child: "⟁", Attach: "⎘", Cursor: "▍", Marked: "▮",
 		Live: "◉", Hollow: "○", Check: "✓", Skip: "⊠", Todo: "□", Done: "■", Active: "◈", Bullet: "▹", Mask: "∙", Fork: "⋔", Send: "➤", Voice: "∿", Speak: "♪",
-		Sep: "│", Ellipsis: "...", Close: "✕", Prompt: "$", Notch: "▍", Grip: "⊹", Back: "❮", Forward: "❯", Info: "◈", Success: "✓", Warn: "◬", Fail: "✘", Search: "⚲", Bell: "⍾", Muted: "⊘", None: "∅",
+		Sep: "│", Ellipsis: "...", Close: "✕", Prompt: "›", Notch: "▍", Grip: "⊹", Back: "❮", Forward: "❯", Info: "◈", Success: "✓", Warn: "◬", Fail: "✘", Search: "⚲", Bell: "✦", Muted: "⊘", None: "∅",
 		Rule: "─", Dashed: "┈", Bar: "▎", Fill: "━", Slide: "┈", Thumb: "◆", SwitchOn: "━━●", SwitchOff: "●┈┈", Caret: "▎", Up: "⌃", Down: "⌄", Track: "┊", Heavy: "┃", Tick: "╂", HeavyTick: "╋", Hit: "◈", Full: "━", Empty: "─",
 		Ramp:    []rune("▁▂▃▄▅▆▇█"),
 		Spinner: []string{"⣾", "⣽", "⣻", "⢿", "⡿", "⣟", "⣯", "⣷"},
-		Chords:  map[string]string{"pgup": "⇞", "pgdown": "⇟", "home": "⇱", "end": "⇲", "up": "⇡", "down": "⇣"},
+		Chords:  map[string]string{"pgup": "▲", "pgdown": "▼", "home": "↖", "end": "↘", "up": "↑", "down": "↓"},
 	}
 }
 
@@ -586,7 +586,7 @@ func ASCIIGlyphs() Glyphs {
 		Read: "r", Write: "w", Edit: "e", Glob: "*", Grep: "/", Shell: "$", Output: "v", Kill: "x", Fetch: "@", Spawn: "&", Record: "!", Plan: ":", Server: "=", Tool: ">",
 		Steer: "~", Thinking: ":", Compact: "v", Hook: "!", Note: "-", Error: "x", Flag: "!", Ask: "?", Child: "&", Attach: "+", Cursor: ">", Marked: "#",
 		Live: "*", Hollow: "o", Check: "+", Skip: "x", Todo: "_", Done: "#", Active: ">", Bullet: "-", Mask: "*", Fork: "Y", Send: ">", Voice: "~", Speak: "*",
-		Sep: "|", Ellipsis: "...", Close: "x", Prompt: "$", Notch: "|", Grip: "+", Back: "<", Forward: ">", Info: "*", Success: "+", Warn: "!", Fail: "x", Search: "/", Bell: "!", Muted: "z", None: "-",
+		Sep: "|", Ellipsis: "...", Close: "x", Prompt: ">", Notch: "|", Grip: "+", Back: "<", Forward: ">", Info: "*", Success: "+", Warn: "!", Fail: "x", Search: "/", Bell: "!", Muted: "z", None: "-",
 		Rule: "-", Dashed: "-", Bar: "|", Fill: "=", Slide: "-", Thumb: "O", SwitchOn: "==O", SwitchOff: "O--", Caret: "|", Up: "^", Down: "v", Track: "|", Heavy: "#", Tick: "+", HeavyTick: "#", Hit: "*", Full: "#", Empty: "-",
 		Ramp:    []rune(".:-=+*#%"),
 		Spinner: []string{"|", "/", "-", "\\"},

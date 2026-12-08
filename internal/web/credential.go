@@ -53,9 +53,12 @@ func ViewCredentialAuth(providers *provider.Registry, creds *credentials.Registr
 
 // Credential of the account the route of the profile's provider of the kind carries, with the key the route goes out with
 func carried(providers *provider.Registry, creds *credentials.Registry, cfg *config.Config, kind string, route provider.Route) (credentials.Credential, bool) {
-	instance, ok := providers.First(cfg, kind)
+	instance, ok := providers.Instance(cfg, route.Provider)
 	if !ok {
-		return credentials.Credential{}, false
+		instance, ok = providers.First(cfg, kind)
+		if !ok {
+			return credentials.Credential{}, false
+		}
 	}
 	credential, ok := creds.Credential(credentials.Carried(instance, route))
 	credential.APIKey = route.APIKey
@@ -64,13 +67,19 @@ func carried(providers *provider.Registry, creds *credentials.Registry, cfg *con
 
 // RenewXAI renews the profile's xAI sign-in now, after xAI refused a call made with it.
 func RenewXAI(ctx context.Context, providers *provider.Registry, creds *credentials.Registry, cfg *config.Config) error {
-	instance, ok := providers.First(cfg, XAIOAuth)
+	route, ok := creds.KindViewAuth(providers, cfg, XAIOAuth, provider.AuthOAuth)
 	if !ok {
-		return credentials.ErrNotRenewable
+		route, ok = creds.KindAuth(ctx, providers, cfg, XAIOAuth, provider.AuthOAuth)
+		if !ok {
+			return credentials.ErrNotRenewable
+		}
 	}
-	route, err := creds.Route(ctx, instance, "", nil)
-	if err != nil {
-		return err
+	instance, ok := providers.Instance(cfg, route.Provider)
+	if !ok {
+		instance, ok = providers.First(cfg, XAIOAuth)
+		if !ok {
+			return credentials.ErrNotRenewable
+		}
 	}
 	return creds.Refresh(ctx, credentials.Carried(instance, route), true)
 }

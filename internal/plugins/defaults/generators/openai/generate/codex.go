@@ -27,20 +27,34 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-const codexNoAuth = "No Codex/ChatGPT OAuth credentials available. Sign in to OpenAI Codex in /providers."
+const codexNoAuth = "No Codex/ChatGPT OAuth credentials available. Sign in with your ChatGPT account under OpenAI in /providers."
 
 // codexTypes lists the picture types the edits endpoint accepts as data URLs.
 var codexTypes = strs.Set("image/png", "image/jpeg", "image/gif", "image/webp")
 
 // codex returns the Codex sign-in route. It is false without a sign-in that has a token.
 func (s *Services) codex(ctx context.Context, cfg *config.Config) (provider.Route, bool) {
+	var getenv func(string) string
+	if cfg != nil {
+		getenv = cfg.Getenv
+	}
+	if name := strings.TrimSpace(cfg.GetString(openaiconfig.Provider)); name != "" {
+		if instance, ok := s.providers.Instance(cfg, name); ok {
+			if instance.Spec.Name != openaiprovider.Name {
+				return provider.Route{}, false
+			}
+			if route, err := s.creds.Route(ctx, instance, "", nil); err == nil && route.Auth == provider.AuthOAuth {
+				route.BaseURL = openaiprovider.CodexBase(route.BaseURL, getenv)
+				return route, true
+			}
+		}
+		return provider.Route{}, false
+	}
 	route, ok := s.creds.KindAuth(ctx, s.providers, cfg, openaiprovider.Name, provider.AuthOAuth)
 	if !ok {
 		return provider.Route{}, false
 	}
-	if strings.TrimSpace(route.BaseURL) == "" {
-		route.BaseURL = openaiprovider.CodexBaseURL
-	}
+	route.BaseURL = openaiprovider.CodexBase(route.BaseURL, getenv)
 	return route, true
 }
 
@@ -60,11 +74,11 @@ func (s *Services) drawCodex(ctx context.Context, job *generation.Job, request g
 	cfg := job.Config
 	prompt, aspect := strings.TrimSpace(request.Prompt), generation.Aspect(request.Aspect)
 	if prompt == "" {
-		return generation.Call{Provider: openaiconfig.Codex, Aspect: aspect}.Fail("Prompt is required and must be a non-empty string", "invalid_argument")
+		return generation.Call{Provider: openaiconfig.Name, Aspect: aspect}.Fail("Prompt is required and must be a non-empty string", "invalid_argument")
 	}
 	route, ok := s.codex(ctx, cfg)
 	if !ok {
-		return generation.Call{Provider: openaiconfig.Codex, Aspect: aspect}.Fail(codexNoAuth, "auth_required")
+		return generation.Call{Provider: openaiconfig.Name, Aspect: aspect}.Fail(codexNoAuth, "auth_required")
 	}
 	list := codexList()
 	model := strings.TrimSpace(request.Model)
@@ -72,7 +86,7 @@ func (s *Services) drawCodex(ctx context.Context, job *generation.Job, request g
 	if chosen {
 		model = generation.Default(ctx, cfg, list, nil)
 	}
-	call := generation.Call{Provider: openaiconfig.Codex, Model: model, Prompt: prompt, Aspect: aspect}
+	call := generation.Call{Provider: openaiconfig.Name, Model: model, Prompt: prompt, Aspect: aspect}
 	var sources [][]byte
 	for _, source := range request.Sources(-1) {
 		data, err := codexInput(ctx, job, source)
@@ -88,8 +102,8 @@ func (s *Services) drawCodex(ctx context.Context, job *generation.Job, request g
 	var notes []string
 	used := 0
 	for attempt := 0; ; attempt++ {
-		known := generation.Known(cfg, openaiconfig.Codex, generation.Model{ID: model})
-		asked, note := quality(cfg, openaiconfig.CodexQuality, known)
+		known := generation.Known(cfg, openaiconfig.CodexAlias, generation.Model{ID: model})
+		asked, note := quality(cfg, openaiconfig.Quality, known)
 		notes = nil
 		if note != "" {
 			notes = append(notes, note)
@@ -113,7 +127,7 @@ func (s *Services) drawCodex(ctx context.Context, job *generation.Job, request g
 		}
 		var images []any
 		for _, data := range picked {
-			if most := shaping.LargestImage(cfg, openaiconfig.Codex, model); most > 0 && int64(len(data)) > most {
+			if most := shaping.LargestImage(cfg, openaiconfig.CodexAlias, model); most > 0 && int64(len(data)) > most {
 				return call.Fail(fmt.Sprintf("A source image is over the %s limit the Codex images API accepts.", strs.Size(float64(most))), "invalid_image_input")
 			}
 			images = append(images, map[string]any{"image_url": generation.DataURL(generation.Sniff(data), data)})
@@ -144,10 +158,10 @@ func (s *Services) drawCodex(ctx context.Context, job *generation.Job, request g
 				}
 			case ok && field == "model" && model == "":
 				return call.Fail("The ChatGPT images endpoint needs a model and did not list the models it accepts: "+refusal.Message+
-					" Set Model (image_gen.openai-codex.model) in /images.", "no_model_available")
+					" Set Model (image_gen.openai.model) in /images.", "no_model_available")
 			case ok && field == "model":
-				generation.Refuse(cfg, openaiconfig.Codex, model, "model", "")
-			case ok && shaping.Teach(cfg, openaiconfig.Codex, model, body, refusal, field):
+				generation.Refuse(cfg, openaiconfig.CodexAlias, model, "model", "")
+			case ok && shaping.Teach(cfg, openaiconfig.CodexAlias, model, body, refusal, field):
 				continue
 			}
 		}
@@ -176,7 +190,7 @@ func (s *Services) drawCodex(ctx context.Context, job *generation.Job, request g
 	if err != nil {
 		return call.Fail("Could not save image to cache: "+err.Error(), "io_error")
 	}
-	shaping.Worked(cfg, openaiconfig.Codex, call.Model, generation.Image, time.Since(started))
+	shaping.Worked(cfg, openaiconfig.CodexAlias, call.Model, generation.Image, time.Since(started))
 	modality := "text"
 	if used > 0 {
 		modality = "image"
@@ -226,7 +240,7 @@ func postCodex(ctx context.Context, env httpx.Env, route provider.Route, body ma
 	if err != nil {
 		return nil, "", 0, err
 	}
-	base := strings.TrimRight(strings.TrimSpace(route.BaseURL), "/")
+	base := openaiprovider.CodexBase(route.BaseURL, env)
 	request, err := http.NewRequestWithContext(ctx, http.MethodPost, base+"/"+path, bytes.NewReader(encoded))
 	if err != nil {
 		return nil, "", 0, err

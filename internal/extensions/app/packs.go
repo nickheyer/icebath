@@ -64,7 +64,7 @@ func (s *extensions) packsPage() tea.Cmd {
 			cells := make([][]string, len(rows))
 			for i, e := range rows {
 				if e.pack != nil {
-					cells[i] = []string{e.label, render.Dim(e.pack.GetVersion(), s.kit.Env.Theme), e.value}
+					cells[i] = []string{e.label, "", e.value}
 					continue
 				}
 				cells[i] = s.entryCells(e, nil)
@@ -270,29 +270,39 @@ func (s *extensions) packPart(part *extensionsv1.PackPart) entry {
 		return e
 	}
 	r := part.GetReview()
-	about := []string{strings.TrimSpace(r.GetVersion()+" at "+pin) + ", " + strs.Filled(r.GetUrl(), part.GetShown()) + "."}
-	if tier := r.GetTier(); tier != "" {
-		about = append(about, "The catalog lists it as "+tier+".")
+	var blocks [][]string
+	if source := strs.Filled(r.GetUrl(), part.GetShown()); source != "" {
+		blocks = append(blocks, []string{source})
 	}
-	about = append(about, r.GetGrants()...)
-	about = append(about, r.GetNotes()...)
+	if grants := r.GetGrants(); len(grants) > 0 {
+		blocks = append(blocks, grants)
+	}
+	if notes := r.GetNotes(); len(notes) > 0 {
+		blocks = append(blocks, notes)
+	}
+	var missing []string
 	for _, need := range r.GetMissing() {
-		about = append(about, "Requires "+need.GetName()+", which is not set. You'll be prompted during installation.")
+		missing = append(missing, "Needs "+need.GetName()+" (prompted on install).")
+	}
+	if len(missing) > 0 {
+		blocks = append(blocks, missing)
 	}
 	if report := r.GetReport(); report != "" {
-		about = append(about, strings.Split(report, "\n")...)
+		blocks = append(blocks, strings.Split(report, "\n"))
 	}
 	e.value = tierWord(strs.Filled(r.GetTier(), "community"), t)
 	if asks := part.GetAsks(); len(asks) > 0 {
 		e.value = render.Warm("Approval required", t)
+		var confirm []string
 		for _, ask := range asks {
-			about = append(about, "Requires confirmation: "+ask)
+			confirm = append(confirm, render.Warm("Requires confirmation: "+ask, t))
 		}
+		blocks = append(blocks, confirm)
 	}
 	if r.GetDangerous() {
 		e.value = render.Bad("Dangerous", t)
 	}
-	e.about = about
+	e.about = render.Blocks(blocks...)
 	return e
 }
 

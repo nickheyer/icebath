@@ -35,12 +35,16 @@ const (
 )
 
 // pageRows returns the ordered row kinds shown for a profile.
-func pageRows(row *profilev1.Profile) []string {
+func pageRows(row *profilev1.Profile, hasOthers bool) []string {
 	var rows []string
 	if !row.GetActive() {
 		rows = append(rows, rowSwitch)
 	}
-	rows = append(rows, rowStartup, rowRename, rowExport, rowShell, rowBundled, rowSync, rowDetails)
+	rows = append(rows, rowStartup, rowRename, rowExport, rowShell, rowBundled)
+	if row.GetSyncImports() || hasOthers {
+		rows = append(rows, rowSync)
+	}
+	rows = append(rows, rowDetails)
 	if row.GetDistribution() != "" {
 		rows = append(rows, rowDist, rowUpdate)
 	}
@@ -101,7 +105,7 @@ func (p *profiles) pageList(name string) *cards.List {
 				shown, drawn, of = nil, nil, nil
 				return nil
 			}
-			kinds := pageRows(row)
+			kinds := pageRows(row, len(p.rows) > 1)
 			cells := make([][]string, len(kinds))
 			for i, kind := range kinds {
 				cells[i] = p.pageCells(row, kind, t)
@@ -172,7 +176,7 @@ func (p *profiles) pageCells(row *profilev1.Profile, kind string, t theme.Theme)
 	case rowDetails:
 		return []string{"Details", "", render.Dim(filepath.Clean(row.GetPath()), t)}
 	case rowDist:
-		return []string{"Distribution details", opens, render.Dim(row.GetDistribution()+version(row.GetDistributionVersion()), t)}
+		return []string{"Distribution details", opens, render.Dim(row.GetDistribution(), t)}
 	case rowUpdate:
 		return []string{"Update", "", ""}
 	}
@@ -198,19 +202,20 @@ func (p *profiles) pageDetail(row *profilev1.Profile, kind string) []string {
 	case rowShell:
 		return []string{"A command named " + name + " that opens icebath on this profile."}
 	case rowBundled:
-		return []string{"Install and update all bundled skills, including optional ones.",
-			render.Dim("Takes effect after icebath restarts", t)}
+		return render.Blocks(
+			[]string{"Install and update bundled skills, including optional ones."},
+			[]string{render.Dim("Takes effect after restart.", t)},
+		)
 	case rowSync:
 		return []string{"Keep imported settings synced with other agents."}
 	case rowDetails:
 		return nil
 	case rowDist:
-		return []string{"Version, requirements and source."}
+		return []string{"Requirements and source."}
 	case rowUpdate:
-		return []string{"Update " + row.GetDistribution() + " from its original source. You keep your sessions, memories and keys. " +
-			"You can keep your settings or replace them with the distribution's settings."}
+		return []string{"Update " + row.GetDistribution() + " while keeping sessions, memories and keys."}
 	}
-	return []string{"Delete " + name + " with its settings, keys, sessions, skills and files. Sessions running on it in any terminal stop."}
+	return []string{"Delete " + name + " and all its data, stopping active sessions."}
 }
 
 // pageFacts returns the labeled values under a profile page's rows: the switch and export rows' slash commands, and the profile's facts on
@@ -239,10 +244,7 @@ func (p *profiles) facts(row *profilev1.Profile) []render.Fact {
 	if model != "" && row.GetProvider() != "" {
 		model += " · " + row.GetProvider()
 	}
-	dist := ""
-	if row.GetDistribution() != "" {
-		dist = row.GetDistribution() + version(row.GetDistributionVersion())
-	}
+	dist := row.GetDistribution()
 	command := p.aliases[row.GetName()]
 	if path, err := profile.AliasPath(command); command != "" && err == nil {
 		command += " in " + filepath.Clean(path)

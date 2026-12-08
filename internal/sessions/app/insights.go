@@ -57,13 +57,13 @@ func insightsScreen(service sessionsv1connect.SessionServiceClient) tui.Screen {
 		Title: "Insights",
 		Short: "View recent agent usage",
 		Slash: []string{"insights"},
-		Usage: "[@profile] [days] [place]",
+		Usage: "[@profile] [days] [source]",
 		Where: map[string]string{insightsContext: "insights page"},
 		Actions: []keys.Action{
 			{ID: "insights.days", Context: insightsContext, Label: "days", Doc: "Show a longer or shorter stretch of days", Default: []string{"d"}},
-			{ID: "insights.place", Context: insightsContext, Label: "place", Doc: "Filter sessions by source",
+			{ID: "insights.place", Context: insightsContext, Label: "source", Doc: "Filter sessions by source",
 				Default: []string{"s"}},
-			{ID: "insights.open", Context: insightsContext, Label: "longest", Doc: "Open the longest session in the period",
+			{ID: "insights.open", Context: insightsContext, Label: "longest session", Doc: "Open the longest session in the period",
 				Default: []string{"o"}},
 			{ID: "insights.export", Context: insightsContext, Label: "export", Doc: "Save the insights to a text or JSON file",
 				Default: []string{"e"}},
@@ -80,7 +80,7 @@ func insightsScreen(service sessionsv1connect.SessionServiceClient) tui.Screen {
 					continue
 				}
 				if place != everyPlace {
-					return kit.WM.Toast("/insights takes one place after the days.", wm.Warn, wm.DefaultToastTTL)
+					return kit.WM.Toast("/insights accepts only one source filter.", wm.Warn, wm.DefaultToastTTL)
 				}
 				place = word
 			}
@@ -122,9 +122,9 @@ func (p *insightsPage) open() tea.Cmd {
 		Context: insightsContext,
 		Lines:   p.lines,
 		Hints: func(*cards.Page) []wm.Hint {
-			hints := []wm.Hint{{Action: "insights.days", Label: "last " + strs.Count(p.next(), "day")}, {Action: "insights.place", Label: "place"}}
+			hints := []wm.Hint{{Action: "insights.days", Label: "last " + strs.Count(p.next(), "day")}, {Action: "insights.place", Label: "source"}}
 			if p.found.GetLongest() != nil {
-				hints = append(hints, wm.Hint{Action: "insights.open", Label: "longest"})
+				hints = append(hints, wm.Hint{Action: "insights.open", Label: "longest session"})
 			}
 			if p.found != nil {
 				hints = append(hints, wm.Hint{Action: "insights.export", Label: "export"})
@@ -217,7 +217,7 @@ func (p *insightsPage) pickPlace() tea.Cmd {
 		return p.load()
 	}
 	ask := tui.Ask{Empty: func() tea.Cmd { return show(everyPlace) }}
-	return p.kit.PickAsked(p.hub, ask, "Place", nil, "show", choices, p.place, func(choice tui.Choice) tea.Cmd { return show(choice.ID) })
+	return p.kit.PickAsked(p.hub, ask, "Source", nil, "show", choices, p.place, func(choice tui.Choice) tea.Cmd { return show(choice.ID) })
 }
 
 // load reads the stretch's insights off the UI thread, with a busy note in the foot in the meantime. A read that still runs is stopped,
@@ -227,7 +227,7 @@ func (p *insightsPage) load() tea.Cmd {
 	gen, days, place := p.gen, p.days, p.place
 	ctx, stop := context.WithCancel(p.kit.Env.Ctx)
 	p.stop = stop
-	p.reading = p.hub.Busy("Reading sessions from the last " + strs.Count(days, "day") + "...")
+	p.reading = p.hub.Busy("Loading insights for the last " + strs.Count(days, "day") + "...")
 	return tui.Async(func() func() tea.Cmd {
 		defer stop()
 		found, err := p.service.Insights(ctx, &sessionsv1.InsightsRequest{Profile: p.profile, Days: int32(days), Source: place})
@@ -265,44 +265,44 @@ func (p *insightsPage) body(found *sessionsv1.InsightsResponse, w int, t theme.T
 	if found == nil {
 		return nil
 	}
-	scope := found.GetProfile() + ", the last " + strs.Count(int(found.GetDays()), "day")
+	scope := found.GetProfile() + ", last " + strs.Count(int(found.GetDays()), "day")
 	if found.GetSource() != "" {
 		scope += ", " + p.placeTitle(found.GetSource()) + " only"
 	}
 	head := []string{render.Heading(scope, t)}
 	if found.GetSessions() == 0 {
-		return render.Blocks(head, []string{"No sessions in these days."})
+		return render.Blocks(head, []string{"No sessions in this period."})
 	}
 	lines := []string{
-		fmt.Sprintf("%s on %s, with %s and %s.", strs.Count(int(found.GetSessions()), "session"), strs.Count(int(found.GetActiveDays()), "day"),
+		fmt.Sprintf("%s across %s · %s · %s", strs.Count(int(found.GetSessions()), "session"), strs.Count(int(found.GetActiveDays()), "day"),
 			strs.Count(int(found.GetMessages()), "message"), strs.Count(int(found.GetToolCalls()), "tool call")),
-		fmt.Sprintf("%s tokens in and %s out over %s, %s of them read from the cache and %s written to it, %s of reasoning.",
+		fmt.Sprintf("Tokens: %s in, %s out (%s · %s cache read, %s cache write, %s reasoning)",
 			render.Tokens(int(found.GetInput())), render.Tokens(int(found.GetOutput())), strs.Count(int(found.GetCalls()), "model call"),
 			render.Tokens(int(found.GetCached())), render.Tokens(int(found.GetCacheWrite())), render.Tokens(int(found.GetReasoning())))}
 	if by := found.GetUserMessages() + found.GetAssistantMessages() + found.GetToolMessages(); by > 0 {
-		said := fmt.Sprintf("You wrote %s, the agent %s, and tools gave %s.", strs.Count(int(found.GetUserMessages()), "message"),
-			strs.Count(int(found.GetAssistantMessages()), "message"), strs.Count(int(found.GetToolMessages()), "result"))
+		said := fmt.Sprintf("Messages: %s user, %s assistant, %s tool results", strs.Number(float64(found.GetUserMessages())),
+			strs.Number(float64(found.GetAssistantMessages())), strs.Number(float64(found.GetToolMessages())))
 		if found.GetSkillsRead() < found.GetSessions() {
-			said += " Read from the newest " + strs.Count(int(found.GetSkillsRead()), "session") + "."
+			said += " (sampled from newest " + strs.Count(int(found.GetSkillsRead()), "session") + ")"
 		}
 		lines = append(lines, said)
 	}
 	if finished := found.GetFinished(); finished > 0 {
 		active := time.Duration(found.GetActiveHours() * float64(time.Hour))
-		lines = append(lines, fmt.Sprintf("The sessions that ended ran %s in all, %s on average.", render.Elapsed(active),
+		lines = append(lines, fmt.Sprintf("Completed duration: %s total, %s avg", render.Elapsed(active),
 			render.Elapsed(active/time.Duration(finished))))
 	}
 	lines = append(lines, costLines(found, t)...)
 	if longest := found.GetLongest(); longest != nil {
-		lines = append(lines, render.Dim("The one with the most messages was "+cmp.Or(longest.GetTitle(), longest.GetId())+", with "+
-			strs.Count(int(longest.GetMessages()), "message")+".", t))
+		lines = append(lines, render.Dim("Most messages: "+cmp.Or(longest.GetTitle(), longest.GetId())+" ("+
+			strs.Count(int(longest.GetMessages()), "message")+")", t))
 	}
 	days := weekdays(found.GetWeekdays(), w, t)
 	if found.GetStreak() > 1 {
-		days = append(days, render.Dim("The best streak was "+strs.Count(int(found.GetStreak()), "day")+" in a row.", t))
+		days = append(days, render.Dim("Longest streak: "+strs.Count(int(found.GetStreak()), "day")+" consecutive", t))
 	}
-	blocks := [][]string{head, lines, render.Section("Sessions a day", perDay(found.GetPerDay(), w, t), t),
-		render.Section("Hour they started", hours(found.GetHours(), t), t), render.Section("Day of the week", days, t),
+	blocks := [][]string{head, lines, render.Section("Daily sessions", perDay(found.GetPerDay(), w, t), t),
+		render.Section("Start hour", hours(found.GetHours(), t), t), render.Section("Day of the week", days, t),
 		modelTable(found.GetModels(), w, t)}
 	places := make([]*sessionsv1.Tally, len(found.GetSources()))
 	for i, source := range found.GetSources() {
@@ -311,9 +311,9 @@ func (p *insightsPage) body(found *sessionsv1.InsightsResponse, w int, t theme.T
 	}
 	tools := tallied("Tools", found.GetTools(), "Tool", false, w, t)
 	if len(tools) > 0 && found.GetToolsRead() < found.GetSessions() {
-		tools = append(tools, render.Dim("Read from the newest "+strs.Count(int(found.GetToolsRead()), "session")+".", t))
+		tools = append(tools, render.Dim("Sampled from the newest "+strs.Count(int(found.GetToolsRead()), "session")+".", t))
 	}
-	blocks = append(blocks, tallied("Places", places, "From", true, w, t), tools)
+	blocks = append(blocks, tallied("Sources", places, "Source", true, w, t), tools)
 	blocks = append(blocks, skillLines(found.GetSkills(), w, t)...)
 	folders := make([]*sessionsv1.Tally, len(found.GetDirectories()))
 	for i, folder := range found.GetDirectories() {
@@ -328,13 +328,13 @@ func (p *insightsPage) body(found *sessionsv1.InsightsResponse, w int, t theme.T
 func costLines(found *sessionsv1.InsightsResponse, t theme.Theme) []string {
 	var lines []string
 	if found.GetCost() > 0 {
-		lines = append(lines, "About "+render.Money(found.GetCost())+" spent, at the model prices in effect for each call.")
+		lines = append(lines, "Estimated cost: "+render.Money(found.GetCost())+" (at per-call model rates)")
 	}
 	if found.GetActual() > 0 {
-		lines = append(lines, "The providers billed "+render.Money(found.GetActual())+" where they said.")
+		lines = append(lines, "Provider billed: "+render.Money(found.GetActual())+" (reported)")
 	}
 	if n := found.GetUnpriced(); n > 0 {
-		lines = append(lines, render.Warm("Prices are unknown for "+strs.Count(int(n), "call")+" in "+
+		lines = append(lines, render.Dim("Prices are unknown for "+strs.Count(int(n), "call")+" in "+
 			strs.Count(int(found.GetUnpricedSessions()), "session")+", so these sums leave out their cost.", t))
 	}
 	if n := found.GetIncluded(); n > 0 {
@@ -420,7 +420,7 @@ func skillLines(skills *sessionsv1.SkillsInsight, w int, t theme.Theme) [][]stri
 		rows = append(rows, []string{skill.GetName(), render.Dim(last, t)})
 	}
 	idle := strings.Split(render.Table([]render.Column{{}, {Flex: 1}}, rows, w, t), "\n")
-	return [][]string{render.Section("Skills", lines, t), render.Section("Skills not used in these days", idle, t)}
+	return [][]string{render.Section("Skills", lines, t), render.Section("Unused skills", idle, t)}
 }
 
 // The sessions that stood out, laid out as a table: the longest, and those with the most messages, tokens and tool calls
@@ -450,7 +450,7 @@ func notableLines(notable []*sessionsv1.NotableSession, w int, t theme.Theme) []
 		return nil
 	}
 	columns := []render.Column{{}, {}, {Flex: 1}}
-	return render.Section("Sessions that stood out", strings.Split(render.Table(columns, rows, w, t), "\n"), t)
+	return render.Section("Notable sessions", strings.Split(render.Table(columns, rows, w, t), "\n"), t)
 }
 
 // Asks where to save the insights read, then saves them: as JSON as the service answered for a file ending in .json, otherwise as the page

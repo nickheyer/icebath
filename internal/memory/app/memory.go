@@ -223,21 +223,21 @@ func (p *memoryPage) detail(r memoryRow) []string {
 	t := p.kit.Env.Theme
 	switch {
 	case r.file != nil:
-		lines := []string{r.file.GetAbout() + ", " + strs.Count(len(r.file.GetEntries()), "entry") + "."}
+		var off []string
 		if !r.file.GetEnabled() {
-			lines = append(lines, render.Dim("Off. Turn it on below to let the agent read and write it.", t))
+			off = []string{render.Dim("Disabled. Turn it on below to enable.", t)}
 		}
-		return lines
+		return render.Blocks([]string{r.file.GetAbout() + ", " + strs.Count(len(r.file.GetEntries()), "entry") + "."}, off)
 	case r.pending:
-		return []string{"Changes the agent or a review wants to make, which wait until you approve or drop them."}
+		return []string{"Pending memory changes waiting for review."}
 	case r.none:
-		return []string{"The agent keeps only its notes and what it knows about you."}
+		return []string{"Use built-in memory files only."}
 	case r.service != nil:
-		lines := []string{strs.Full(r.service.GetAbout())}
-		if lacks := r.service.GetLacks(); lacks != "" {
-			lines = append(lines, render.Warm(lacks, t))
+		var lacks []string
+		if why := r.service.GetLacks(); why != "" {
+			lacks = []string{render.Warm(why, t)}
 		}
-		return lines
+		return render.Blocks([]string{strs.Full(r.service.GetAbout())}, lacks)
 	case r.setting != nil:
 		return p.options.Detail(r.setting)
 	}

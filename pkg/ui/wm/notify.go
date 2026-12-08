@@ -151,12 +151,21 @@ func (m *Model) bellWidth() int {
 	return 1 + max(ansi.StringWidth(g.Bell), ansi.StringWidth(g.Muted)) + 1 + len(bellCount(bellMost+1)) + 1
 }
 
-// bellSlot returns the columns the bar keeps for the bell at its right end: the bell's widest box, and none when the fit removed the bell.
+// bellActualWidth returns the columns the bell's box takes right now (without reserving room for unseen counts when unseen == 0).
+func (m *Model) bellActualWidth() int {
+	w := 1 + ansi.StringWidth(m.bellGlyph()) + 1
+	if count, _ := m.unseen(); count > 0 {
+		w += 1 + len(bellCount(count))
+	}
+	return w
+}
+
+// bellSlot returns the columns the bar keeps for the bell at its right end, and none when the fit removed the bell.
 func (m *Model) bellSlot() int {
 	if m.cut().bell {
 		return 0
 	}
-	return m.bellWidth()
+	return m.bellActualWidth()
 }
 
 // bellSlotX returns the bell slot's first column. The slot ends edgeX columns from the screen's right side.
@@ -169,10 +178,7 @@ func (m *Model) bellBox() (x, w int) {
 	if m.cut().bell {
 		return 0, 0
 	}
-	w = 1 + ansi.StringWidth(m.bellGlyph()) + 1
-	if count, _ := m.unseen(); count > 0 {
-		w += 1 + len(bellCount(count))
-	}
+	w = m.bellActualWidth()
 	if x = m.width - m.edgeX() - w; x < 0 {
 		return 0, 0
 	}
@@ -745,6 +751,9 @@ func (m *Model) notifyMouse(msg tea.MouseMsg) (tea.Cmd, bool) {
 		if cmd, done := m.trayMouse(msg, mo.X, mo.Y); done {
 			return cmd, true
 		}
+	}
+	if m.docked() != nil {
+		return nil, false
 	}
 	t := m.toastAt(mo.X, mo.Y)
 	if t == nil {

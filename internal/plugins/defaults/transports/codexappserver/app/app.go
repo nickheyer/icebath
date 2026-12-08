@@ -9,14 +9,14 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"connectrpc.com/connect/v2"
 
-	"github.com/nickheyer/icebath/v2/internal/app"
 	configapp "github.com/nickheyer/icebath/v2/internal/config/app"
 	codexappconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/transports/codexappserver/config"
-	"github.com/nickheyer/icebath/v2/internal/profile"
+	providerapp "github.com/nickheyer/icebath/v2/internal/provider/app"
 	configv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/config/v1"
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/config/v1/configv1connect"
 	codexappserverv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/codexappserver/v1"
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/codexappserver/v1/codexappserverv1connect"
+	providerv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/provider/v1"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 	"github.com/nickheyer/icebath/v2/pkg/tui"
 	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
@@ -32,28 +32,28 @@ const (
 	optionsGroup   = "Options"
 )
 
-type screens struct{}
+// PageTitle is the provider subpage title for Codex app under OpenAI in /providers.
+const PageTitle = "Codex app"
 
-func Register(registry *app.Registry) {
-	registry.Register(screens{})
+type connector struct{}
+
+func Register(connectors *providerapp.Registry) {
+	connectors.Register(connector{})
 }
 
-func (screens) Screens(conn *connect.Client) []tui.Screen {
+func (connector) Connectors(conn *connect.Client) []providerapp.Connector {
 	service := codexappserverv1connect.NewCodexAppServiceClient(conn)
 	settings := configv1connect.NewConfigServiceClient(conn)
-	return []tui.Screen{{
-		ID:    codexappconfig.Screen,
-		Group: tui.GroupModels,
-		Order: 70,
-		Title: "Codex app",
-		Short: "Run the agent through Codex",
-		Slash: []string{codexappconfig.Screen},
-		Usage: "[@profile]",
-		Area:  codexappconfig.Key,
-		Open: func(kit *tui.Kit, argument string) tea.Cmd {
-			name, _ := profile.Split(argument)
-			return (&page{kit: kit, service: service, settings: settings, profile: name}).open()
-		},
+	return []providerapp.Connector{{
+		Spec: "openai",
+		Pages: []providerapp.Page{{
+			Title: PageTitle,
+			About: "Run agent sessions through Codex",
+			Keys:  []string{codexappconfig.Key + "."},
+			Open: func(kit *tui.Kit, hub *cards.Hub, name string, _ *providerv1.Provider) tea.Cmd {
+				return (&page{kit: kit, service: service, settings: settings, profile: name}).openIn(hub)
+			},
+		}},
 	}}
 }
 
@@ -98,10 +98,10 @@ type act struct {
 	run                func(l *cards.List) tea.Cmd
 }
 
-func (p *page) open() tea.Cmd {
+func (p *page) openIn(hub *cards.Hub) tea.Cmd {
 	t := p.kit.Env.Theme
 	p.list = cards.NewList(p.kit.Env, cards.ListSpec{
-		Title:   "Codex app",
+		Title:   PageTitle,
 		Glyph:   t.Glyphs.Models,
 		Key:     codexappconfig.Screen,
 		Context: cards.HubContext,
@@ -140,7 +140,12 @@ func (p *page) open() tea.Cmd {
 		},
 	})
 	p.list.ToggleDetail()
-	hub, cmd := p.kit.Show(codexappconfig.Screen, p.list)
+	var cmd tea.Cmd
+	if hub == nil {
+		hub, cmd = p.kit.Show(codexappconfig.Screen, p.list)
+	} else {
+		cmd = hub.Push(p.list)
+	}
 	p.hub = hub
 	p.options = configapp.NewRows(p.kit, hub, p.settings, p.profile)
 	p.options.Watch(p.list)
@@ -318,30 +323,31 @@ func (p *page) accountLines() []string {
 	t := p.kit.Env.Theme
 	switch {
 	case p.account == nil:
-		return []string{"Codex stores its sign-in details in its own folder."}
+		return []string{"Codex stores its sign-in in its own folder."}
 	case !p.account.GetSigned():
-		return []string{"Codex is not signed in, so sessions on the Codex app can't run.", render.Dim("Sign in below.", t)}
+		return render.Blocks([]string{"Codex is not signed in."}, []string{render.Dim("Sign in below.", t)})
 	}
-	var lines []string
+	var head []string
 	switch {
 	case p.account.GetKind() == "apiKey":
-		lines = append(lines, "Signed in with an API key.")
+		head = []string{"Signed in with an API key."}
 	case p.account.GetPlan() != "":
-		lines = append(lines, "Signed in to ChatGPT "+p.account.GetPlan()+".")
+		head = []string{"Signed in to ChatGPT " + p.account.GetPlan() + "."}
 	default:
-		lines = append(lines, "Signed in to ChatGPT.")
+		head = []string{"Signed in to ChatGPT."}
 	}
+	var limits []string
 	for _, limit := range p.account.GetLimits() {
 		line := fmt.Sprintf("%d%% of the limit used", limit.GetUsed())
 		if minutes := limit.GetMinutes(); minutes > 0 {
 			line = fmt.Sprintf("%d%% of the %s limit used", limit.GetUsed(), strs.Span(time.Duration(minutes)*time.Minute))
 		}
 		if resets := limit.GetResets(); resets != nil {
-			line += ", starting again " + resets.AsTime().Local().Format("Jan 2 15:04")
+			line += ", resets " + resets.AsTime().Local().Format("Jan 2 15:04")
 		}
-		lines = append(lines, render.Dim(line+".", t))
+		limits = append(limits, render.Dim(line+".", t))
 	}
-	return lines
+	return render.Blocks(head, limits)
 }
 
 func (p *page) hints(i int) []wm.Hint {

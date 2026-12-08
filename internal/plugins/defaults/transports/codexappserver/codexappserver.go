@@ -24,7 +24,7 @@ func Register(registries *plugins.Registries) {
 	server.Register(registries.Server, registries.Config, codex, registries.Provider)
 	slash.Register(registries.Slash, codex, registries.Provider)
 	views.Register(registries.Views)
-	app.Register(registries.App)
+	app.Register(registries.Connectors)
 	registerPrograms(registries.Programs)
 	doctor.Register(registries.Doctor, codex, registries.Provider, registries.Credentials)
 	status.Register(registries.Status, codex)

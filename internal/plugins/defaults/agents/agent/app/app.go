@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"encoding/json"
 	"maps"
+	"os"
 	"slices"
 	"strconv"
 	"strings"
@@ -32,6 +33,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1/sessionsv1connect"
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/slash/v1/slashv1connect"
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/tools/v1/toolsv1connect"
+	"github.com/nickheyer/icebath/v2/pkg/proc"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 	"github.com/nickheyer/icebath/v2/pkg/tui"
 	"github.com/nickheyer/icebath/v2/pkg/ui/keys"
@@ -39,11 +41,10 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// Screens of the sessions list, of the session that waits for the user, and of the tree of this terminal's sessions
+// Screens of the sessions list and of the session that waits for the user
 const (
 	sessionsScreen = "sessions"
 	waitingScreen  = "waiting"
-	ongoingScreen  = "ongoing"
 )
 
 // Keymap context of a window whose session another terminal or the server runs
@@ -88,11 +89,20 @@ type desk struct {
 	windows  int
 	restated uint64
 	// The sessions the server runs, and those of this terminal whose reply finished while no window in front showed them, by id. owned has
-	// the id of each session that ever belonged to this terminal (ours)
-	registry *registry
-	fresh    map[string]bool
-	owned    map[string]bool
-	kept     map[string]*agentv1.LiveSession
+	// the id of each active session that belongs to this terminal (ours), hidden holds sessions the user explicitly hid from the top bar,
+	// ending holds sessions being ended by /clear so Ongoing doesn't re-insert them while End settles, and familyID assigns each root
+	// conversation a stable monotonic color slot.
+	registry   *registry
+	fresh      map[string]bool
+	owned      map[string]bool
+	kept       map[string]*agentv1.LiveSession
+	hidden     map[string]bool
+	ending     map[string]bool
+	familyID   map[string]int
+	nextFamily int
+	// Identity of this terminal process so concurrent terminals do not reopen each other's active chat windows while a relaunch reopens its own
+	processID    string
+	processStart int64
 	// The first window was opened, or the windows of the last run came back, and whether the first window shows the newest session of the
 	// profile (resume.go)
 	booted, resumeLast bool
@@ -141,13 +151,32 @@ func (d *desk) Screens(conn *connect.Client) []tui.Screen {
 	d.liners = d.views.Lines(conn)
 	d.around = toolsapp.NewSurround(d.views.Ambients(conn))
 	d.shown = map[string]string{}
-	d.registry, d.fresh, d.numbers, d.owned, d.kept = newRegistry(d), map[string]bool{}, map[string]int{}, map[string]bool{}, map[string]*agentv1.LiveSession{}
+	d.registry = newRegistry(d)
+	d.fresh, d.numbers, d.owned = map[string]bool{}, map[string]int{}, map[string]bool{}
+	d.kept, d.hidden, d.ending = map[string]*agentv1.LiveSession{}, map[string]bool{}, map[string]bool{}
+	d.familyID = map[string]int{}
+	d.processID = strconv.Itoa(os.Getpid()) + "-" + strs.Random(6)
+	d.processStart, _ = proc.StartTime(os.Getpid())
 	d.host = hostName()
 	d.stashes = stashFolder()
 	d.voice = d.voicing(conn, d.speech)
 	follows := map[string]func(*tui.Kit, string) tea.Cmd{sessionsconfig.TerminalContinue: d.follow, sessionsconfig.ResumeLast: d.followResume,
 		speechconfig.Input:      func(kit *tui.Kit, value string) tea.Cmd { return d.at(kit).voice.follow(value) },
 		agentconfig.TurnSummary: d.followSummary, profileconfig.Active: d.started}
+	// Empty or stranded session windows re-check provider readiness immediately when a provider or default model changes.
+	refreshStranded := func(kit *tui.Kit, _ string) tea.Cmd {
+		desk := d.at(kit)
+		var cmds []tea.Cmd
+		for _, c := range desk.chats {
+			if c.id == "" || c.stranded != "" {
+				cmds = append(cmds, c.check())
+			}
+		}
+		return tea.Batch(cmds...)
+	}
+	for _, key := range []string{agentconfig.Provider, agentconfig.Model, agentconfig.Aliases} {
+		follows[key] = refreshStranded
+	}
 	// Voice input follows the settings it reads as they change
 	for _, key := range []string{speechconfig.SpeakReplies, speechconfig.SubmitMode, speechconfig.BargeIn, speechconfig.BargeInGrace,
 		speechconfig.BargeInMultiplier, speechconfig.Beep, speechconfig.BeepVolume, speechconfig.Debug, speechconfig.MaxRecording,
@@ -209,10 +238,14 @@ func (d *desk) Screens(conn *connect.Client) []tui.Screen {
 				}
 				return kit.WM.OpenHere(d.start(nil, name))
 			},
-			// A window of the last run, made again on the session it showed. One that showed none comes back as no window
+			// A window from a previous launch (or an in-process reconnect), made again on the session it showed. Chat windows that belong to
+			// another terminal process still running right now are skipped so concurrent terminals stay isolated.
 			Reopen: func(kit *tui.Kit, key string, state json.RawMessage) wm.Card {
 				var st chatState
 				if json.Unmarshal(state, &st) != nil || st.Session == "" {
+					return nil
+				}
+				if d.heldByAnotherLiveProcess(st) {
 					return nil
 				}
 				d.at(kit)
@@ -258,7 +291,7 @@ func (d *desk) Screens(conn *connect.Client) []tui.Screen {
 			Title:   "Sessions",
 			Short:   "Find a session and open, rename or archive it",
 			Slash:   []string{"sessions", "switch", "session"},
-			Usage:   "[@profile] [words to search]",
+			Usage:   "[@profile] [active | words to search]",
 			Actions: sessionsKeys,
 			Where:   map[string]string{sessionsContext: "sessions"},
 			Suggest: true,
@@ -287,14 +320,6 @@ func (d *desk) Screens(conn *connect.Client) []tui.Screen {
 				}
 				return nil
 			},
-		},
-		{
-			ID:    ongoingScreen,
-			Group: tui.GroupSessions,
-			Order: 21,
-			Title: "Sessions in this terminal",
-			Short: "See every session running in this terminal",
-			Open:  func(kit *tui.Kit, _ string) tea.Cmd { return d.at(kit).ongoing() },
 		},
 		d.goalList(),
 		d.agentArea(),
@@ -349,9 +374,21 @@ func (d *desk) closed(c *chat) tea.Cmd {
 	d.windows++
 	if c.id != "" {
 		if c.swapping && !c.readOnly() && c.log.state.GetRelation() != relationSubagent {
-			d.kept[c.id] = c.live()
+			d.owned[c.id] = true
+			if c.conversation != "" {
+				d.owned[c.conversation] = true
+			}
+			if live := d.registry.of(c.id); live != nil {
+				d.kept[c.id] = live
+			} else {
+				// Keep an idle fallback until the next Ongoing update settles so stale busy/waiting flags never freeze.
+				snap := c.live()
+				snap.Busy, snap.Waiting = false, false
+				d.kept[c.id] = snap
+			}
 		} else {
-			delete(d.kept, c.id)
+			ids := append([]string{c.id, c.conversation}, c.lineage...)
+			d.forget(ids...)
 		}
 	}
 	if d.front == c {
@@ -373,13 +410,13 @@ func (d *desk) Close() error {
 	return nil
 }
 
-// The window that shows the session, by its id or its conversation's, nil for none
+// The window that shows the session, by its id, conversation id, or draft key, nil for none
 func (d *desk) showing(id string) *chat {
 	if id == "" {
 		return nil
 	}
 	for _, c := range d.chats {
-		if c.id == id || c.conversation == id {
+		if c.id == id || c.conversation == id || c.Key() == id {
 			return c
 		}
 	}
@@ -404,25 +441,56 @@ func (d *desk) openSession(name, id string) tea.Cmd {
 	})
 }
 
-// show focuses an open window for the session, shares the active chat window when one is open, or opens a new window.
+// openSessionBeside opens the session in its own tiled window beside existing windows (used when inspecting a subagent so the parent stays visible).
+func (d *desk) openSessionBeside(name, id string) tea.Cmd {
+	if c := d.showing(id); c != nil {
+		return d.kit.WM.Focus(c)
+	}
+	ctx := d.kit.Env.Ctx
+	return tui.Async(func() func() tea.Cmd {
+		response, err := d.sessions.Resolve(ctx, &sessionsv1.ResolveRequest{Ref: id, Tip: true, Profile: name})
+		return func() tea.Cmd {
+			if err != nil {
+				return d.kit.WM.Toast("The session could not be opened. "+tui.Reason(err), wm.Warn, wm.DefaultToastTTL)
+			}
+			return d.openBeside(response.GetSession())
+		}
+	})
+}
+
+// show focuses an open window for the session, opens subagents beside their parent, reuses empty draft windows, or opens a new window.
 func (d *desk) show(session *sessionsv1.Session) tea.Cmd {
+	if session != nil {
+		delete(d.ending, session.GetId())
+		delete(d.ending, session.GetConversationId())
+		if d.unhide(session.GetId(), session.GetConversationId()) {
+			d.restatus()
+		}
+	}
 	if c := d.showing(session.GetId()); c != nil {
 		return d.kit.WM.Focus(c)
 	}
 	if c := d.showing(session.GetConversationId()); c != nil {
 		return d.kit.WM.Focus(c)
 	}
-	if from, ok := d.kit.Focused().(*chat); ok && d.kit.WM.Has(from.Key()) {
-		return d.swap(from, session, "")
+	if session.GetRelation() == relationSubagent {
+		return d.openBeside(session)
 	}
-	if d.front != nil && d.kit.WM.Has(d.front.Key()) {
-		return d.swap(d.front, session, "")
+	if from, ok := d.kit.Focused().(*chat); ok && d.kit.WM.Has(from.Key()) && from.id == "" && strings.TrimSpace(from.composer.Value()) == "" {
+		return d.swap(from, session, "")
 	}
 	return d.kit.WM.OpenOrFocus(d.start(session, ""))
 }
 
 // openBeside opens the session in a window of its own beside existing windows, or focuses the window already showing it.
 func (d *desk) openBeside(session *sessionsv1.Session) tea.Cmd {
+	if session != nil {
+		delete(d.ending, session.GetId())
+		delete(d.ending, session.GetConversationId())
+		if d.unhide(session.GetId(), session.GetConversationId()) {
+			d.restatus()
+		}
+	}
 	return d.kit.WM.OpenOrFocus(d.start(session, ""))
 }
 
@@ -469,6 +537,9 @@ func (d *desk) runnerOf(id string, owner *sessionsv1.Owner) string {
 		return runner(owner, live.GetHolder())
 	}
 	if c := d.showing(id); c != nil && c.readOnly() {
+		if c.log.state == nil && c.foreign {
+			return runner(c.foreignOwner, c.foreignHolder)
+		}
 		return runner(c.log.state.GetOwner(), c.log.state.GetHolder())
 	}
 	return ""

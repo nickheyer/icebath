@@ -26,6 +26,7 @@ func (specs) Specs() []provider.Spec {
 		KeyEnv:             []string{minimaxconfig.GlobalAPIKeyEnv},
 		Aliases:            []string{"mini-max"},
 		VisionToolMessages: true,
+		ForwardMaxTokens:   true,
 		ModelsDevID:        "minimax",
 		MetadataHostnames:  []string{"api.minimax"},
 	}, {
@@ -41,6 +42,7 @@ func (specs) Specs() []provider.Spec {
 		KeyEnv:             []string{minimaxconfig.CNAPIKeyEnv},
 		Aliases:            []string{"minimax-china", "minimax_cn"},
 		VisionToolMessages: true,
+		ForwardMaxTokens:   true,
 		ModelsDevID:        "minimax-cn",
 	}, {
 		Name:               minimaxconfig.OAuthName,
@@ -56,6 +58,7 @@ func (specs) Specs() []provider.Spec {
 		Auth:               provider.AuthOAuth,
 		Aliases:            []string{"minimax_oauth", "minimax-portal", "minimax-global", "minimax-oauth-io"},
 		VisionToolMessages: true,
+		ForwardMaxTokens:   true,
 		ModelsDevID:        "minimax",
 		Extra:              map[string]any{"region": "global", "cn_portal_base_url": minimaxconfig.OAuthCNPortal, "cn_inference_base_url": minimaxconfig.OAuthCNBaseURL},
 		Account: []config.Setting{

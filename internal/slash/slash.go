@@ -8,6 +8,7 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
+	"github.com/nickheyer/icebath/v2/pkg/registry"
 )
 
 type Command struct {
@@ -81,11 +82,11 @@ type Registrant interface {
 }
 
 type Registry struct {
-	registrants []Registrant
+	registrants registry.List[Registrant]
 }
 
 func (r *Registry) Register(registrant Registrant) {
-	r.registrants = append(r.registrants, registrant)
+	r.registrants.Register(registrant)
 }
 
 // Every command of the profile of the settings, in the order they were registered, a name or alias an earlier command took never given to
@@ -93,7 +94,7 @@ func (r *Registry) Register(registrant Registrant) {
 // is left out. Those of projects come last, so a repository's command never takes a name from one every session has
 func (r *Registry) Commands(cfg *config.Config) []Command {
 	var commands, own, projects []Command
-	for _, registrant := range r.registrants {
+	for _, registrant := range r.registrants.All() {
 		for _, command := range registrant.Commands(cfg) {
 			switch {
 			case len(command.Folders) > 0:

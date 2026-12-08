@@ -26,6 +26,10 @@ var (
 // through these sections
 type sections struct{}
 
+func (sections) Prefixes() []string {
+	return []string{lspconfig.Servers}
+}
+
 func (sections) Sections(values *config.Config) []config.Section {
 	stored, _ := values.Stored(lspconfig.Servers).(map[string]any)
 	var out []config.Section

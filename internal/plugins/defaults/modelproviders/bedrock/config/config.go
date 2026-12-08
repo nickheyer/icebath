@@ -1,5 +1,7 @@
 package config
 
+import "github.com/nickheyer/icebath/v2/internal/config"
+
 const (
 	Name    = "bedrock"
 	Title   = "AWS Bedrock"
@@ -20,6 +22,10 @@ const (
 	Region = "region"
 	// AWS shared config profile for the provider's sign-in
 	Profile = "aws_profile"
+	// Explicit AWS credentials file path for an account
+	CredentialsPath = "credentials_path"
+	// Explicit marker recording how a scanned AWS account authenticates
+	Source = "aws_source"
 	// Whether every call goes to AWS's FIPS hosts and to its dual-stack hosts, each true or false, or empty for what AWS's own variables
 	// and the AWS profile say
 	FIPS      = "use_fips_endpoint"
@@ -31,3 +37,7 @@ const (
 	GuardrailStreaming = "guardrail_stream_processing_mode"
 	GuardrailTrace     = "guardrail_trace"
 )
+
+// KeyFile is the account setting for an explicit AWS credentials file path.
+var KeyFile = config.Setting{Key: CredentialsPath, Title: "Credentials file", About: "Path to an AWS credentials file for this account.",
+	Default: "", Empty: true, Path: &config.Path{Kind: config.PathFile, Exists: true}}

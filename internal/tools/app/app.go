@@ -2,6 +2,7 @@ package app
 
 import (
 	"cmp"
+	"fmt"
 	"slices"
 	"strconv"
 	"strings"
@@ -28,9 +29,10 @@ import (
 // Screen of the tools
 const Screen = "tools"
 
-// Headings of the page: the groups of tools, then the options
+// Headings of the page: ready groups first, then groups needing setup, then places, sets, and options
 const (
-	groupsHeading  = "Groups"
+	readyHeading   = "Ready"
+	setupHeading   = "Needs setup"
 	optionsHeading = "Options"
 )
 
@@ -142,7 +144,6 @@ func (c *catalog) open(argument string) tea.Cmd {
 		Context: cards.HubContext,
 		Primary: "hub.use",
 		Pick:    true,
-		Intro:   func() []string { return []string{"Turn tools on or off and limit what they return."} },
 		Columns: configapp.Columns,
 		Rows: func() [][]string {
 			searching := c.list.Query() != ""
@@ -163,7 +164,7 @@ func (c *catalog) open(argument string) tea.Cmd {
 			case r.place != nil:
 				return placeFacts(r.place)
 			case r.set != nil:
-				return []render.Fact{{Label: "Made of", Value: strings.Join(r.set.GetMembers(), ", ")}}
+				return setFacts(r.set)
 			}
 			return c.options.Facts(c.rows[i].setting)
 		},
@@ -283,7 +284,18 @@ func (c *catalog) order(searching bool) []row {
 		}
 		return rows
 	}
+	var readyGroups, setupGroups []*toolsv1.Group
 	for _, group := range c.groups {
+		if group.GetNote() != "" {
+			setupGroups = append(setupGroups, group)
+		} else {
+			readyGroups = append(readyGroups, group)
+		}
+	}
+	for _, group := range readyGroups {
+		rows = append(rows, row{group: group})
+	}
+	for _, group := range setupGroups {
 		rows = append(rows, row{group: group})
 	}
 	for _, place := range c.places {
@@ -321,7 +333,10 @@ func same[R comparable](rows, before []R, cells, was [][]string) [][]string {
 func (c *catalog) heading(r row) string {
 	switch {
 	case r.group != nil:
-		return groupsHeading
+		if r.group.GetNote() != "" {
+			return setupHeading
+		}
+		return readyHeading
 	case r.place != nil:
 		return placesHeading
 	case r.set != nil:
@@ -363,18 +378,18 @@ func (c *catalog) state(group *toolsv1.Group) string {
 	}
 	said := group.GetState()
 	if note := group.GetNote(); note != "" {
-		said += render.Warm(" · "+note, t)
+		said += render.Dim(" · "+note, t)
 	}
 	return said
 }
 
-// Switch of a tool: On or Off, and that it can't run when it is on and lacks something
+// Switch of a tool: On or Off, and a dim note when it lacks something to run
 func toolState(tool *toolsv1.Tool, t theme.Theme) string {
 	switch {
 	case tool.GetDisabled():
 		return "Off"
 	case tool.GetLacks() != "":
-		return "On" + render.Warm(" · can't run", t)
+		return "On" + render.Dim(" · can't run", t)
 	}
 	return "On"
 }
@@ -404,11 +419,7 @@ func (c *catalog) detail(r row) []string {
 	t := c.kit.Env.Theme
 	switch {
 	case r.group != nil:
-		var blocked []string
-		for _, item := range r.group.GetBlocked() {
-			blocked = append(blocked, render.Warm(item.GetTool()+": "+item.GetWhy(), t))
-		}
-		if len(blocked) > 0 {
+		if blocked := blockedSummary(r.group, t); len(blocked) > 0 {
 			return blocked
 		}
 		if r.group.GetElsewhere() {
@@ -420,23 +431,80 @@ func (c *catalog) detail(r row) []string {
 	case r.set != nil:
 		return c.setDetail(r.set)
 	case r.tool != nil:
-		var about, meta []string
-		if text := strs.Full(r.tool.GetAbout()); text != "" {
-			about = []string{text}
-		}
-		if lacks := r.tool.GetLacks(); lacks != "" && !r.tool.GetDisabled() {
-			meta = append(meta, render.Warm("Unavailable: "+lacks, t))
-		}
-		if line := c.reached(r.tool); line != "" {
-			meta = append(meta, render.Dim(line, t))
-		}
-		return render.Blocks(about, meta)
+		return c.toolDetail(r.tool)
 	case r.setting != nil:
 		return c.options.Detail(r.setting)
 	case r.search:
 		return c.searchDetail()
 	}
 	return nil
+}
+
+// toolDetail formats a tool's description, unavailability reason, and active places cleanly.
+func (c *catalog) toolDetail(tool *toolsv1.Tool) []string {
+	t := c.kit.Env.Theme
+	var about, lacks, reached []string
+	if text := strs.Full(tool.GetAbout()); text != "" {
+		about = []string{text}
+	}
+	if reason := tool.GetLacks(); reason != "" && !tool.GetDisabled() {
+		lacks = []string{render.Warm("Unavailable: "+reason, t)}
+	}
+	if line := c.reached(tool); line != "" {
+		reached = []string{render.Dim(line, t)}
+	}
+	return render.Blocks(about, lacks, reached)
+}
+
+// setFacts summarizes a composite toolset's members without dumping a huge slug list.
+func setFacts(set *toolsv1.Set) []render.Fact {
+	members := set.GetMembers()
+	if len(members) == 0 {
+		return nil
+	}
+	const limit = 5
+	shown := members
+	suffix := ""
+	if len(members) > limit {
+		shown = members[:limit]
+		suffix = fmt.Sprintf(", +%d more", len(members)-limit)
+	}
+	return []render.Fact{{Label: "Includes", Value: strings.Join(shown, ", ") + suffix}}
+}
+
+// blockedSummary groups blocked tools in a group by shared reason without listing walls of tool names.
+func blockedSummary(group *toolsv1.Group, t theme.Theme) []string {
+	items := group.GetBlocked()
+	if len(items) == 0 {
+		return nil
+	}
+	var order []string
+	toolsByWhy := map[string][]string{}
+	for _, item := range items {
+		why := item.GetWhy()
+		if _, seen := toolsByWhy[why]; !seen {
+			order = append(order, why)
+		}
+		toolsByWhy[why] = append(toolsByWhy[why], item.GetTool())
+	}
+	if len(order) == 1 && len(items) >= int(group.GetTotal()) {
+		return []string{render.Warm(order[0], t)}
+	}
+	blocks := make([][]string, 0, len(order))
+	for _, why := range order {
+		tools := toolsByWhy[why]
+		var line string
+		switch {
+		case len(tools) == 1:
+			line = tools[0] + ": " + why
+		case len(tools) <= 3:
+			line = why + " (" + strings.Join(tools, ", ") + ")"
+		default:
+			line = fmt.Sprintf("%s (%s, +%d more)", why, strings.Join(tools[:3], ", "), len(tools)-3)
+		}
+		blocks = append(blocks, []string{render.Warm(line, t)})
+	}
+	return render.Blocks(blocks...)
 }
 
 // Buttons for the row in hand

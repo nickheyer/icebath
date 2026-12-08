@@ -105,7 +105,7 @@ func (c *Config) followed(setting Setting, value any, shown bool) (any, string) 
 			return value, ""
 		}
 		followed := setting.Follows
-		_, next, ok := c.Setting(followed)
+		next, ok := c.lookup().settingOnly(followed)
 		switch {
 		case !ok:
 			if c.once("follows", key, followed) {

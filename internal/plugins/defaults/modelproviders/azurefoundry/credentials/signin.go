@@ -5,6 +5,8 @@ import (
 	"errors"
 	"strings"
 
+	"go.yaml.in/yaml/v3"
+
 	"github.com/nickheyer/icebath/v2/internal/credentials"
 	azurefoundryconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/azurefoundry/config"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
@@ -13,6 +15,18 @@ import (
 // Sign-in of an Azure Foundry account with Microsoft Entra ID: a service principal the account keeps, or the Azure sign-ins this machine
 // already has (az login, azd, Azure PowerShell, a managed identity, the AZURE_ variables), checked by minting a token
 var Entra = credentials.SignIn{Spec: azurefoundryconfig.Name, Title: "Microsoft Entra ID", Type: credentials.OAuth, Run: signInEntra}
+
+func settingString(raw string) string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return ""
+	}
+	var decoded string
+	if yaml.Unmarshal([]byte(raw), &decoded) == nil {
+		return strings.TrimSpace(decoded)
+	}
+	return raw
+}
 
 func signInEntra(p *credentials.Prompter) (credentials.Signed, error) {
 	ask := func(label string, secret bool) (string, error) {
@@ -77,7 +91,7 @@ func signInEntra(p *credentials.Prompter) (credentials.Signed, error) {
 		value := p.Env(name)
 		return value, value != ""
 	})
-	m := &minter{scope: scopeOf(p.Settings[azurefoundryconfig.EntraScope]), own: tenant != ""}
+	m := &minter{scope: scopeOf(settingString(p.Settings[azurefoundryconfig.EntraScope])), own: tenant != ""}
 	if m.own {
 		m.credential, m.failed = own(e)
 	} else {

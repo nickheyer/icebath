@@ -133,7 +133,7 @@ func (c *companion) hatchScreen() tui.Screen {
 		Title:   "Hatch",
 		Short:   "Create a pet from a description",
 		Slash:   []string{"hatch"},
-		Usage:   "[description|cancel|status]",
+		Usage:   "[<description>|cancel|status]",
 		Actions: hatchKeys,
 		Where:   map[string]string{hatchContext: "Hatch"},
 		Open: func(kit *tui.Kit, argument string) tea.Cmd {

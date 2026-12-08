@@ -262,7 +262,10 @@ func (c *Config) Layers() (over, fill map[string]string) {
 func (c *Config) loadLayers() envLayers {
 	name := c.Profile()
 	path := c.EnvPath()
-	op, project := filepath.Join(filepath.Dir(path), opFile), ProjectEnvPath()
+	op, project := "", ProjectEnvPath()
+	if path != "" {
+		op = filepath.Join(filepath.Dir(path), opFile)
+	}
 	stamp, settled := versions(path, op, project)
 	c.envMu.Lock()
 	defer c.envMu.Unlock()
@@ -274,15 +277,17 @@ func (c *Config) loadLayers() envLayers {
 		log.Warn().Str("path", project).Err(err).Msg("The .env beside icebath could not be read, so its variables are skipped")
 	}
 	over, fill := map[string]string{}, map[string]string{}
-	dotenv, _ := ReadDotenv(path)
-	if os.Getenv(opToken) == "" && dotenv[opToken] == "" {
-		vars, err := ReadDotenv(op)
-		if err != nil && c.once("dotenv", op, version(op)) {
-			log.Warn().Err(err).Msg("The profile's .op.env could not be read, so its variables are skipped")
+	if path != "" {
+		dotenv, _ := ReadDotenv(path)
+		if os.Getenv(opToken) == "" && dotenv[opToken] == "" {
+			vars, err := ReadDotenv(op)
+			if err != nil && c.once("dotenv", op, version(op)) {
+				log.Warn().Err(err).Msg("The profile's .op.env could not be read, so its variables are skipped")
+			}
+			maps.Copy(fill, vars)
 		}
-		maps.Copy(fill, vars)
 	}
-	if fsx.Exists(path) {
+	if path != "" && fsx.Exists(path) {
 		for key, value := range read {
 			if _, ok := fill[key]; !ok {
 				fill[key] = value
@@ -321,7 +326,11 @@ func Process() map[string]string {
 
 // .env of the profile, the variables only it reads, kept beside its config.yaml
 func (c *Config) EnvPath() string {
-	return filepath.Join(c.ProfileDir(c.Profile()), ".env")
+	name := c.Profile()
+	if name == "" {
+		return ""
+	}
+	return filepath.Join(c.ProfileDir(name), ".env")
 }
 
 // .env of a profile as last read, by the version of the file it was read from and whether it was settled then
@@ -334,6 +343,9 @@ type envFile struct {
 // Variables the profile's .env assigns, read again whenever the version of the file changes. Read once for a reading
 func (c *Config) Dotenv() map[string]string {
 	path := c.EnvPath()
+	if path == "" {
+		return nil
+	}
 	return keep(c.standing(), topic{kind: "dotenv", name: path}, func() map[string]string { return c.loadDotenv(path) })
 }
 
@@ -365,6 +377,9 @@ const pinnedBackend = "terminal.backend"
 // may not read and the administrator pins terminal.backend, which loads it as absent and says so once
 func (c *Config) readableEnv() error {
 	path := c.EnvPath()
+	if path == "" {
+		return nil
+	}
 	_, err := ReadDotenv(path)
 	if err == nil {
 		return nil
@@ -534,7 +549,8 @@ func NonASCII(name, value string) (string, string) {
 		if i > 0 {
 			b.WriteString("\n")
 		}
-		b.WriteString("  " + line)
+		b.WriteString("  ")
+		b.WriteString(line)
 	}
 	b.WriteString("\n  If the key is refused, copy it again from the provider's website.")
 	return cleaned.String(), b.String()
@@ -552,6 +568,9 @@ func (c *Config) SaveEnv(name, value string) error {
 	c.readAgain()
 	defer c.readAgain()
 	path := c.EnvPath()
+	if path == "" {
+		return errors.New("No profile is active, so there is no .env file to save to.")
+	}
 	if locked := c.envLock(name); locked != nil {
 		return envRefusal(locked)
 	}
@@ -591,7 +610,7 @@ func (c *Config) RemoveEnv(name string) (bool, error) {
 		return false, envRefusal(locked)
 	}
 	path := c.EnvPath()
-	if !fsx.Exists(path) {
+	if path == "" || !fsx.Exists(path) {
 		return false, nil
 	}
 	removed := false

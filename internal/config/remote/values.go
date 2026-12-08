@@ -144,10 +144,9 @@ var (
 		"passwd", "authorization", "private_key", "bearer", "jwt"}
 	secretSuffixes    = []string{"_api_key", "_token", "_secret", "_password", "_key", "_access_key"}
 	nonSecretSuffixes = []string{"_url", "_host", "_user", "_id", "_domain", "_scheme"}
-	envKeys           = []string{"OPENROUTER_API_KEY", "OPENAI_API_KEY", "ANTHROPIC_API_KEY", "VOICE_TOOLS_OPENAI_KEY", "EXA_API_KEY", "PARALLEL_API_KEY",
-		"FIRECRAWL_API_KEY", "FIRECRAWL_API_URL", "TAVILY_API_KEY", "PERPLEXITY_API_KEY", "API_SERVER_KEY", "BROWSERBASE_API_KEY",
-		"BROWSERBASE_PROJECT_ID", "BROWSER_USE_API_KEY", "FAL_KEY", "TELEGRAM_BOT_TOKEN", "DISCORD_BOT_TOKEN", "TERMINAL_SSH_HOST",
-		"TERMINAL_SSH_USER", "TERMINAL_SSH_KEY", "SUDO_PASSWORD", "SLACK_BOT_TOKEN", "SLACK_APP_TOKEN", "GITHUB_TOKEN"}
+	envKeys           = []string{"VOICE_TOOLS_OPENAI_KEY", "FIRECRAWL_API_URL", "API_SERVER_KEY",
+		"BROWSERBASE_PROJECT_ID", "FAL_KEY", "TERMINAL_SSH_HOST",
+		"TERMINAL_SSH_USER", "TERMINAL_SSH_KEY", "SUDO_PASSWORD"}
 	envSuffixes    = []string{"_API_KEY", "_TOKEN", "_SECRET"}
 	envPrefixes    = []string{"TERMINAL_SSH"}
 	nonSecretPaths = [][]string{{"voice", "record_key"}, {"terminal", "docker_shared_container_key"}, {"browser", "camofox", "session_key"}}

@@ -75,7 +75,7 @@ func (c checks) graphics(_ context.Context, cfg *config.Config) ([]doctor.Findin
 			driver := cmp.Or(gpu.DriverTitle(), "The driver")
 			fix := fmt.Sprintf("Install NVIDIA's driver %d or newer from nvidia.com, which runs CUDA %d.", cudaDrivers[want], want)
 			if want == 13 && gpu.CUDAMajor() == 12 {
-				fix += " Until then the CUDA 12 engine runs on this driver: install it in /local."
+				fix += " Until then the CUDA 12 engine runs on this driver: install it in /llamacpp."
 			}
 			out = append(out, doctor.Finding{Status: doctor.Fail, Text: "The NVIDIA driver is too old for the " + pick.Backend.Title +
 				" engine installed", Detail: fmt.Sprintf("%s runs CUDA %s, and the engine needs CUDA %d", driver, gpu.CUDA, want),
@@ -113,7 +113,7 @@ func (c checks) graphics(_ context.Context, cfg *config.Config) ([]doctor.Findin
 				Detail: strings.Join(why, " "), Fix: "The detail says what each engine of it lacks. Meanwhile the processor runs the models, more slowly."})
 		case chosen && !choice.GPU:
 			out = append(out, doctor.Finding{Status: doctor.Note, Text: gpu.Title() + " is left unused, as the settings name the " + choice.Title +
-				" engine", Key: "unused:" + key, Fix: "Set the engine to automatic in /local, and " + runs.Backend.Title + " runs the models on it."})
+				" engine", Key: "unused:" + key, Fix: "Set the engine to automatic in /llamacpp, and " + runs.Backend.Title + " runs the models on it."})
 		default:
 			out = append(out, doctor.Finding{Status: doctor.Good, Text: gpu.Title() + " can run local models with " + runs.Backend.Title,
 				Key: "usable:" + key, Detail: runs.Why})
@@ -128,7 +128,7 @@ func (c checks) engineCheck(ctx context.Context, cfg *config.Config) ([]doctor.F
 	installed := c.engine.Installed()
 	if len(installed) == 0 {
 		return []doctor.Finding{{Status: doctor.Warn, Text: "No engine of llama.cpp is installed, so no local model runs", Key: "none",
-			Fix:    "Install the one for this computer in /local, or let the repair install it.",
+			Fix:    "Install the one for this computer in /llamacpp, or let the repair install it.",
 			Repair: func(ctx context.Context) (string, error) { return c.engine.InstallNow(ctx, cfg) }}}, nil
 	}
 	failures := c.engine.Failures()
@@ -150,7 +150,7 @@ func (c checks) engineCheck(ctx context.Context, cfg *config.Config) ([]doctor.F
 	}
 	if starts == 0 {
 		return append(out, doctor.Finding{Status: doctor.Fail, Text: "No installed engine of llama.cpp starts on this computer", Key: "nothing-starts",
-			Fix:    "Install another engine in /local, which picks the next one down for this computer.",
+			Fix:    "Install another engine in /llamacpp, which picks the next one down for this computer.",
 			Repair: func(ctx context.Context) (string, error) { return c.engine.InstallNow(ctx, cfg) }}), nil
 	}
 	if pick, ok := c.engine.Pick(); ok {
@@ -168,7 +168,7 @@ func (c checks) server(ctx context.Context, cfg *config.Config) ([]doctor.Findin
 	case running:
 		if _, err := c.engine.Listed(ctx, r); err != nil {
 			out = append(out, doctor.Finding{Status: doctor.Fail, Text: "The local model server runs and does not answer", Detail: err.Error(),
-				Key: "silent", Fix: "Stop it and start it again in /local, or let the repair do it.",
+				Key: "silent", Fix: "Stop it and start it again in /llamacpp, or let the repair do it.",
 				Repair: func(ctx context.Context) (string, error) {
 					c.engine.Stop(cfg)
 					started, err := c.engine.Start(ctx, cfg, nil)
@@ -194,11 +194,11 @@ func (c checks) server(ctx context.Context, cfg *config.Config) ([]doctor.Findin
 	if restarts >= restartsWorthALook {
 		out = append(out, doctor.Finding{Status: doctor.Warn, Text: fmt.Sprintf("The local model server ended by itself %s in the last day",
 			strs.Counted(float64(restarts), "time")), Detail: c.engine.LogPath(), Key: "restarts",
-			Fix: "Its log says why. A model too large for the graphics is a usual cause: set a smaller Context size in /local."})
+			Fix: "Its log says why. A model too large for the graphics is a usual cause: set a smaller Context size in /llamacpp."})
 	}
 	if why := c.engine.Unready(); why != "" {
 		out = append(out, doctor.Finding{Status: doctor.Warn, Text: strings.TrimSuffix(why, "."), Key: "unready",
-			Fix: "Start the server in /local, where the engine and the models are."})
+			Fix: "Start the server in /llamacpp, where the engine and the models are."})
 	}
 	return out, nil
 }
@@ -212,7 +212,7 @@ func (c checks) models(_ context.Context, _ *config.Config) ([]doctor.Finding, e
 	for _, m := range c.engine.Models() {
 		if m.Problem != "" {
 			out = append(out, doctor.Finding{Status: doctor.Fail, Text: m.ID + " can't be loaded", Detail: strs.Sentence(m.Problem),
-				Key: "broken:" + m.ID, Fix: "Delete it and download it again in /local."})
+				Key: "broken:" + m.ID, Fix: "Delete it and download it again in /llamacpp."})
 			continue
 		}
 		if m.Needs != "" {
@@ -227,17 +227,17 @@ func (c checks) models(_ context.Context, _ *config.Config) ([]doctor.Finding, e
 				switch {
 				case err != nil:
 					out = append(out, doctor.Finding{Status: doctor.Fail, Text: filepath.Base(f.Path) + " of " + m.ID + " is missing",
-						Detail: f.Path, Key: "missing:" + f.Path, Fix: "Download " + m.ID + " again in /local."})
+						Detail: f.Path, Key: "missing:" + f.Path, Fix: "Download " + m.ID + " again in /llamacpp."})
 				case info.Size() != f.Size:
 					out = append(out, doctor.Finding{Status: doctor.Fail, Text: filepath.Base(f.Path) + " of " + m.ID + " is not the file downloaded",
 						Detail: fmt.Sprintf("%s where it was %s", engine.Size(info.Size()), engine.Size(f.Size)), Key: "changed:" + f.Path,
-						Fix: "Delete " + m.ID + " and download it again in /local."})
+						Fix: "Delete " + m.ID + " and download it again in /llamacpp."})
 				}
 			}
 		}
 		if c.engine.Reach(m, b) == 0 {
 			out = append(out, doctor.Finding{Status: doctor.Note, Text: m.ID + " is too large for this computer", Key: "large:" + m.ID,
-				Detail: engine.Size(m.Size), Fix: "Pick a smaller model in /local, which says what fits."})
+				Detail: engine.Size(m.Size), Fix: "Pick a smaller model in /llamacpp, which says what fits."})
 		}
 	}
 	return out, nil
@@ -262,7 +262,7 @@ func (c checks) files(ctx context.Context, _ *config.Config) ([]doctor.Finding, 
 			case digest != f.SHA256:
 				out = append(out, doctor.Finding{Status: doctor.Fail, Text: filepath.Base(f.Path) + " of " + model + " is damaged",
 					Detail: "its sha256 is not the one it was downloaded with", Key: "damaged:" + f.Path,
-					Fix: "Delete " + model + " and download it again in /local."})
+					Fix: "Delete " + model + " and download it again in /llamacpp."})
 			}
 		}
 	}
@@ -282,7 +282,7 @@ func (c checks) disk(ctx context.Context, cfg *config.Config) ([]doctor.Finding,
 	}
 	if free < almostFull {
 		return []doctor.Finding{{Status: doctor.Fail, Text: "The disk of the models folder is almost full", Key: "full",
-			Detail: engine.Size(free) + " free", Fix: "Delete unused models in /local, or move the models folder to a larger disk."}}, nil
+			Detail: engine.Size(free) + " free", Fix: "Delete unused models in /llamacpp, or move the models folder to a larger disk."}}, nil
 	}
 	for _, f := range c.engine.Fits(ctx, cfg, false) {
 		if !f.Recommended || f.Downloaded != "" {
@@ -291,7 +291,7 @@ func (c checks) disk(ctx context.Context, cfg *config.Config) ([]doctor.Finding,
 		if need := f.Size; need+almostFull > free {
 			return []doctor.Finding{{Status: doctor.Warn, Text: "Not enough disk space for the recommended model",
 				Key: "small", Detail: fmt.Sprintf("%s needs %s, and %s is free", f.Offer.Title(), engine.Size(need), engine.Size(free)),
-				Fix: "Delete unused models in /local, or move the models folder to a larger disk."}}, nil
+				Fix: "Delete unused models in /llamacpp, or move the models folder to a larger disk."}}, nil
 		}
 	}
 	return []doctor.Finding{{Status: doctor.Good, Text: "The models folder has enough disk space", Key: "room",

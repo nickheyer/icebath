@@ -120,7 +120,7 @@ func (p *page) open(target string) tea.Cmd {
 		Context: cards.HubContext,
 		Primary: "hub.use",
 		Intro: func() []string {
-			return []string{"The agent can fill web forms with saved accounts, cards and addresses without seeing your passwords or card numbers."}
+			return []string{"Autofill forms without exposing passwords or card numbers."}
 		},
 		Columns: configapp.Columns,
 		Rows: func() [][]string {
@@ -294,22 +294,23 @@ func (p *page) detail(r row) []string {
 	switch {
 	case r.item != nil:
 		item := r.item
-		lines := []string{withArticle(kinds[item.GetKind()]) + " the agent may fill in on " + item.GetOrigin() + "."}
+		var blocks [][]string
+		blocks = append(blocks, []string{withArticle(kinds[item.GetKind()]) + " for " + item.GetOrigin() + "."})
 		if item.GetOtp() {
-			lines = append(lines, "Autofill can also enter the authenticator code.")
+			blocks = append(blocks, []string{"Includes authenticator code autofill."})
 		}
 		if !item.GetLocal() {
-			lines = append(lines, render.Dim("Edit this item in "+item.GetSource()+".", t))
+			blocks = append(blocks, []string{render.Dim("Edit in "+item.GetSource()+".", t)})
 		}
-		return lines
+		return render.Blocks(blocks...)
 	case r.add:
 		return []string{"Save an account, card or address for autofill."}
 	case r.source != nil:
-		return []string{"Manage autofill for accounts saved in " + r.source.GetDisplayName() + "."}
+		return []string{"Manage autofill for " + r.source.GetDisplayName() + "."}
 	case r.lock:
-		return []string{"Lock all password managers. The agent will ask you to unlock them when needed."}
+		return []string{"Lock all password managers until unlocked again."}
 	}
-	return []string{"Choose where to store the key that encrypts this vault."}
+	return []string{"Choose where to store the vault encryption key."}
 }
 
 func (p *page) hints(r row) []wm.Hint {

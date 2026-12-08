@@ -15,7 +15,7 @@ type Stepper interface {
 // Steps of the first run every registrant offers of the window's own computer, in the order they registered. Called off the UI loop
 func (r *Registry) Steps(kit *tui.Kit) []firstrun.Step {
 	var steps []firstrun.Step
-	for _, registrant := range r.registrants {
+	for _, registrant := range r.registrants.All() {
 		if stepper, ok := registrant.(Stepper); ok {
 			steps = append(steps, stepper.Steps(kit)...)
 		}

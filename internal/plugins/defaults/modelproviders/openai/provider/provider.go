@@ -1,8 +1,6 @@
 package provider
 
 import (
-	"cmp"
-	"strings"
 	"time"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
@@ -24,7 +22,6 @@ func (specs) Specs() []provider.Spec {
 		Name:               openaiconfig.Name,
 		SignIn:             true,
 		DisplayName:        openaiconfig.Title,
-		Rank:               1,
 		Description:        "OpenAI's models, with an API key or your ChatGPT plan",
 		BaseURL:            base,
 		BaseURLEnv:         openaiconfig.BaseURLEnv,
@@ -81,17 +78,27 @@ func routeHook(route provider.Route, settings config.View) provider.Route {
 	if route.Auth != provider.AuthOAuth {
 		return route
 	}
-	if !route.Address.Set {
-		base := strings.TrimRight(cmp.Or(strings.TrimSpace(settings.Getenv(openaiconfig.CodexBaseURLEnv)), openaiconfig.CodexBaseURL), "/")
-		route.BaseURL = base
+	base, custom := openaiconfig.OAuthBaseURL(route.BaseURL, route.Address, settings, settings.Getenv)
+	route.BaseURL = base
+	if !custom {
 		route.Address = provider.Written{As: base, Read: base}
 	}
 	if route.Resolved != nil {
 		resolved := *route.Resolved
 		resolved.Included = true
+		resolved.Auth = provider.AuthOAuth
 		resolved.ResponsesIssuer = "codex_backend"
 		resolved.BaseURL = route.BaseURL
 		resolved.ModelsURL = provider.ModelsURL(route.BaseURL)
+		if len(resolved.HeaderSources) > 0 {
+			filtered := make([]provider.HeaderSource, 0, len(resolved.HeaderSources))
+			for _, source := range resolved.HeaderSources {
+				if !source.APIKeyOnly {
+					filtered = append(filtered, source)
+				}
+			}
+			resolved.HeaderSources = filtered
+		}
 		route.Resolved = &resolved
 	}
 	return route

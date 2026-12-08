@@ -50,14 +50,18 @@ func (c *Config) Example(global bool) ([]byte, error) {
 		for _, setting := range shown {
 			b.WriteString("\n")
 			for _, line := range setting.described() {
-				b.WriteString("# " + line + "\n")
+				b.WriteString("# ")
+				b.WriteString(line)
+				b.WriteString("\n")
 			}
 			text, err := snippet(setting.Key, setting.DefaultValue())
 			if err != nil {
 				return nil, fmt.Errorf("%s: %w", setting.Key, err)
 			}
 			for _, line := range strings.Split(strings.TrimRight(text, "\n"), "\n") {
-				b.WriteString("# " + line + "\n")
+				b.WriteString("# ")
+				b.WriteString(line)
+				b.WriteString("\n")
 			}
 		}
 	}

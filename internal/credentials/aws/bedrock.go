@@ -14,6 +14,8 @@ import (
 	"time"
 
 	"github.com/rs/zerolog/log"
+
+	"github.com/nickheyer/icebath/v2/pkg/httpx"
 )
 
 // Bedrock's runtime, which serves the models. FIPS hosts in the regions AWS lists, no dual-stack host
@@ -220,4 +222,23 @@ func Signer(keys Provider, service, region string) func(request *http.Request, b
 		}
 		return Sign(request, body, current, service, signing, time.Now())
 	}
+}
+
+// VerifyBedrock confirms that the AWS credentials can reach the Bedrock control plane and list models in region.
+func VerifyBedrock(ctx context.Context, env httpx.Env, chain *Chain, region string) (int, error) {
+	control, err := chain.Endpoint(BedrockControl, region)
+	if err != nil {
+		return 0, err
+	}
+	var reply struct {
+		ModelSummaries []struct {
+			ModelID string `json:"modelId"`
+		} `json:"modelSummaries"`
+	}
+	client := httpx.Client(env, 15*time.Second)
+	address := strings.TrimRight(control.URL, "/") + "/foundation-models?byOutputModality=TEXT"
+	if err := Call(ctx, client, "ListFoundationModels", http.MethodGet, address, nil, Signer(chain, "bedrock", region), "", &reply); err != nil {
+		return 0, err
+	}
+	return len(reply.ModelSummaries), nil
 }

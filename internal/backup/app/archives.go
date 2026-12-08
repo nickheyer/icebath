@@ -237,10 +237,6 @@ func (a *archives) facts(one *backupv1.Archive) []render.Fact {
 	if !one.GetSecrets() {
 		secrets = "Not included"
 	}
-	made := ""
-	if one.GetVersion() != "" {
-		made = "icebath " + one.GetVersion() + " on " + one.GetHost()
-	}
 	return []render.Fact{
 		path,
 		{Label: "Contents", Value: strs.Capital(strs.And(parts))},
@@ -249,7 +245,7 @@ func (a *archives) facts(one *backupv1.Archive) []render.Fact {
 		{Label: "Keys", Value: secrets},
 		{Label: "Left out", Value: strs.Capital(strs.And(one.GetLeft()))},
 		{Label: "Not saved", Value: render.Warm(strs.And(one.GetFailed()), a.kit.Env.Theme)},
-		{Label: "Made by", Value: made},
+		{Label: "Host", Value: one.GetHost()},
 	}
 }
 

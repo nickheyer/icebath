@@ -22,6 +22,10 @@ func Register(cfg *config.Config, backends methods, own config.Registrant) {
 // Section of the subagents, made for the profile of the values
 type sections methods
 
+func (sections) Prefixes() []string {
+	return []string{Key}
+}
+
 func (backends sections) Sections(values *config.Config) []config.Section {
 	return []config.Section{{
 		Key:   Key,

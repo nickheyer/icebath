@@ -67,7 +67,7 @@ type Guard interface {
 // Registrants that guard picks
 func (r *Registry) guards() []Guard {
 	var out []Guard
-	for _, registrant := range r.root().registrants {
+	for _, registrant := range r.root().registrants.All() {
 		if guard, ok := registrant.(Guard); ok {
 			out = append(out, guard)
 		}

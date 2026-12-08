@@ -28,11 +28,12 @@ import (
 type pageRow struct {
 	account *providerv1.Account
 	// Variable or program of a credential found outside the accounts, and whether the provider leaves it out
-	outside string
-	off     bool
-	adds    bool
-	option  string
-	setting *configv1.Setting
+	outside    string
+	off        bool
+	adds       bool
+	option     string
+	setting    *configv1.Setting
+	pluginPage *Page
 }
 
 // Options of a provider's page, and the rows after them that open a page or act
@@ -72,7 +73,20 @@ type pageKey struct {
 func (e pageRow) thing() bool { return e.account != nil || e.outside != "" || e.adds }
 
 // Whether the row opens a page inside this one
-func (e pageRow) opens() bool { return e.option == optionUsage || e.option == optionAdvanced }
+func (e pageRow) opens() bool {
+	return e.option == optionUsage || e.option == optionAdvanced || e.pluginPage != nil
+}
+
+// pages returns any extra pages registered for the provider's spec.
+func (p *providers) pages(spec string) []Page {
+	var out []Page
+	for _, connector := range p.connectors {
+		if connector.Spec == spec {
+			out = append(out, connector.Pages...)
+		}
+	}
+	return out
+}
 
 // Setting of the provider the option stands for, nil for an option that stands for none
 func (p *providers) settingOf(entry *providerv1.Provider, option string) *configv1.Setting {
@@ -111,6 +125,10 @@ func (p *providers) entries(entry *providerv1.Provider, everyday []*configv1.Set
 	}
 	for _, setting := range everyday {
 		rows = append(rows, pageRow{setting: setting})
+	}
+	for _, pg := range p.pages(entry.GetSpec()) {
+		pg := pg
+		rows = append(rows, pageRow{pluginPage: &pg})
 	}
 	if entry.GetUsage() {
 		rows = append(rows, pageRow{option: optionUsage})
@@ -213,7 +231,7 @@ func (p *providers) show(name string) tea.Cmd {
 			case entry == nil || i < 0 || i >= len(rows):
 				return nil
 			case rows[i].account != nil:
-				return append(accountFacts(entry, rows[i].account), p.signedFacts(name)...)
+				return append(accountFacts(entry, rows[i].account), p.accountSignedFacts(name, rows[i].account)...)
 			case rows[i].outside != "", i == 0 && !slices.ContainsFunc(rows, func(row pageRow) bool {
 				return row.account != nil || row.outside != ""
 			}):
@@ -332,6 +350,24 @@ func (p *providers) signedFacts(name string) []render.Fact {
 	facts := make([]render.Fact, 0, len(order))
 	for _, label := range order {
 		facts = append(facts, render.Fact{Label: label, Value: shown[label]})
+	}
+	return facts
+}
+
+// accountSignedFacts returns active sign-in facts for an in-use account without duplicating fields shown in the row or accountFacts.
+func (p *providers) accountSignedFacts(name string, account *providerv1.Account) []render.Fact {
+	if !account.GetActive() {
+		return nil
+	}
+	var facts []render.Fact
+	for _, fact := range p.signedFacts(name) {
+		switch {
+		case fact.Label == "Account":
+		case fact.Label == "Expires" && account.GetExpires() != nil:
+		case fact.Label == "Identity" && strings.EqualFold(fact.Value, account.GetTitle()):
+		default:
+			facts = append(facts, fact)
+		}
 	}
 	return facts
 }
@@ -462,6 +498,8 @@ func (p *providers) cells(entry *providerv1.Provider, row pageRow) []string {
 		return []string{"Add an account", opens, ""}
 	case row.setting != nil:
 		return p.options.Cells(row.setting)
+	case row.pluginPage != nil:
+		return []string{row.pluginPage.Title, opens, ""}
 	}
 	switch row.option {
 	case optionOffered:
@@ -521,6 +559,11 @@ func (p *providers) entryDetail(entry *providerv1.Provider, row pageRow) []strin
 		return nil
 	case row.setting != nil:
 		return p.options.Detail(row.setting)
+	case row.pluginPage != nil:
+		if row.pluginPage.About != "" {
+			return []string{row.pluginPage.About}
+		}
+		return nil
 	case row.option == optionOffered:
 		return []string{"Show " + entry.GetDisplayName() + " models in the model list."}
 	}
@@ -541,7 +584,7 @@ func (p *providers) rowSetting(entry *providerv1.Provider, row pageRow) *configv
 	switch {
 	case row.setting != nil:
 		return row.setting
-	case row.account != nil, row.outside != "", row.adds:
+	case row.pluginPage != nil, row.account != nil, row.outside != "", row.adds:
 		return nil
 	}
 	switch row.option {
@@ -612,6 +655,8 @@ func (p *providers) use(l *cards.List, entry *providerv1.Provider, row pageRow) 
 		return p.addAccount(entry)
 	case row.setting != nil:
 		return p.options.Change(row.setting)
+	case row.pluginPage != nil:
+		return row.pluginPage.Open(p.kit, p.hub, p.profile, entry)
 	}
 	switch row.option {
 	case optionName:

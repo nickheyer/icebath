@@ -4,6 +4,7 @@ import (
 	"os"
 
 	"github.com/nickheyer/icebath/v2/internal/credentials"
+	"github.com/nickheyer/icebath/v2/pkg/registry"
 )
 
 // Ways a plugin adds to sign the accounts of its kinds in from the command line
@@ -18,16 +19,16 @@ type Chooser interface {
 }
 
 type Registry struct {
-	registrants []Registrant
+	registrants registry.List[Registrant]
 }
 
 func (r *Registry) Register(registrant Registrant) {
-	r.registrants = append(r.registrants, registrant)
+	r.registrants.Register(registrant)
 }
 
 func (r *Registry) SignIns() []credentials.SignIn {
 	var ways []credentials.SignIn
-	for _, registrant := range r.registrants {
+	for _, registrant := range r.registrants.All() {
 		ways = append(ways, registrant.SignIns()...)
 	}
 	return ways
@@ -36,7 +37,7 @@ func (r *Registry) SignIns() []credentials.SignIn {
 // Keys of the settings the registrants keep a profile's choice of provider in, in the order they registered
 func (r *Registry) Choices() []string {
 	var keys []string
-	for _, registrant := range r.registrants {
+	for _, registrant := range r.registrants.All() {
 		if chooser, ok := registrant.(Chooser); ok {
 			keys = append(keys, chooser.Choice())
 		}

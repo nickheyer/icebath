@@ -29,7 +29,7 @@ const (
 	backdropDim   = 0.45
 	slideFade     = 0.55
 	maxFloatPile  = 8
-	maxToasts     = 5
+	maxToasts     = 2
 	cascadeSpeed  = 6.0
 	cascadeTail   = 6.0
 	cascadeBreath = 0.85
@@ -204,8 +204,14 @@ type Model struct {
 	dialWidths map[dialKey]dialWidth
 	dialGen    uint64
 	// barGen counts the changes to the bar's status and layout, and barGate lists the bar's other inputs as last fitted.
-	barGen  uint64
-	barGate barGate
+	barGen   uint64
+	barGate  barGate
+	barWheel struct {
+		dir      int
+		acc      int
+		last     time.Time
+		switched time.Time
+	}
 	// sessions are this terminal's sessions as placed on the bar, sessionOpen opens one by its key, and sessionMore is the command that lists
 	// them all.
 	sessions    []sessionSpot
@@ -402,8 +408,12 @@ func (m *Model) after(cmd tea.Cmd) tea.Cmd {
 	return tea.Batch(cmd, wake)
 }
 
-// canRest reports whether the clock can stop immediately at rest: true whenever motion is off, blurred, or nothing busy is running.
+// canRest reports whether the clock can stop immediately at rest: true whenever motion is off, blurred, an overlay text/search cursor is
+// focused (and the overlay itself is not animating), or nothing busy is running.
 func (m *Model) canRest() bool {
+	if m.overlay != nil && m.cursor() != nil {
+		return !wakes(m.overlay.card)
+	}
 	if m.awake() || m.beating() {
 		return false
 	}
@@ -464,16 +474,17 @@ func (m *Model) flow() flowLook {
 		return out
 	}
 	t := m.theme
-	if m.beating() {
+	overlayTyping := m.overlay != nil && m.cursor() != nil
+	if !overlayTyping && m.beating() {
 		out.live, out.busy = true, true
-	} else if m.cascade && m.focused() != nil && !t.Plain {
+	} else if !overlayTyping && m.cascade && m.focused() != nil && !t.Plain {
 		out.live = true
 	}
 	lit := m.overlay
 	if lit == nil {
 		lit = m.focused()
 	}
-	if lit != nil && m.flowing && stepped(lit.lit.Pos, fadeSteps) > 0 {
+	if !overlayTyping && lit != nil && m.flowing && stepped(lit.lit.Pos, fadeSteps) > 0 {
 		if _, _, w, h := lit.rect.Cells(); w >= 3 && h >= 3 {
 			out.turn = m.turn(2*(w+h) - 4)
 		}
@@ -871,6 +882,9 @@ func (m *Model) WorkspaceOf(c Card) *Workspace {
 	return nil
 }
 
+// HasOverlay reports whether an overlay (such as Settings, Palette, or a modal dialog) is currently shown over the stage.
+func (m *Model) HasOverlay() bool { return m.overlay != nil }
+
 // Covered reports whether the card is out of view on its workspace: a tile behind another card zoomed to fill the stage, or a tab that its
 // group does not show.
 func (m *Model) Covered(c Card) bool {
@@ -1106,10 +1120,10 @@ func (m *Model) margins() (top, bottom int) {
 // frame's top edge keeps before its first piece and after its last, so the bar lines up with the top edge of a window spanning the screen.
 func (m *Model) edgeX() int { return edgeLead }
 
-// toastTop returns the screen row the first toast starts at: the stage's top row, under the blank rows the stage keeps below the bar.
+// toastTop returns the screen row the first toast starts at: one row below the window top border so toasts never slice across headers or close marks.
 func (m *Model) toastTop() int {
 	top, _ := m.margins()
-	return barHeight + top
+	return min(barHeight+top+1, max(m.height-1, barHeight))
 }
 
 // gap is the number of blank columns between windows side by side and the number of blank rows between windows one over the other.

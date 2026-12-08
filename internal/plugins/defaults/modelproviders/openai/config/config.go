@@ -1,6 +1,13 @@
 package config
 
-import "github.com/nickheyer/icebath/v2/internal/provider"
+import (
+	"cmp"
+	"strings"
+
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/provider"
+	providerconfig "github.com/nickheyer/icebath/v2/internal/provider/config"
+)
 
 const (
 	Name         = "openai"
@@ -46,7 +53,61 @@ const RefreshTimeoutEnv = "ICEBATH_CODEX_REFRESH_TIMEOUT_SECONDS"
 const Host = "api.openai.com"
 
 // Headers OpenAI's API takes from environment variables and provider settings.
+// These apply only to API-key requests, never to ChatGPT OAuth / Codex backend requests.
 var Headers = []provider.HeaderSource{
-	{Header: "OpenAI-Organization", Variable: OrganizationEnv, Setting: Organization, Hosts: []string{Host}},
-	{Header: "OpenAI-Project", Variable: ProjectEnv, Setting: Project, Hosts: []string{Host}},
+	{Header: "OpenAI-Organization", Variable: OrganizationEnv, Setting: Organization, Hosts: []string{Host}, APIKeyOnly: true},
+	{Header: "OpenAI-Project", Variable: ProjectEnv, Setting: Project, Hosts: []string{Host}, APIKeyOnly: true},
+}
+
+// IsAPIHost reports whether base points at OpenAI's API-key host (api.openai.com),
+// which does not accept ChatGPT OAuth tokens.
+func IsAPIHost(base string) bool {
+	return provider.BaseHostMatches(base, Host)
+}
+
+// CodexBase resolves a Codex backend base URL for an OpenAI OAuth route.
+// ICEBATH_CODEX_BASE_URL always wins when set; api.openai.com and empty values fall back to CodexBaseURL.
+func CodexBase(base string, getenv func(string) string) string {
+	if getenv != nil {
+		if override := strings.TrimRight(strings.TrimSpace(getenv(CodexBaseURLEnv)), "/"); override != "" {
+			return override
+		}
+	}
+	base = strings.TrimRight(strings.TrimSpace(base), "/")
+	if base == "" || IsAPIHost(base) {
+		return CodexBaseURL
+	}
+	return base
+}
+
+// OAuthBaseURL resolves the inference base URL for an OpenAI ChatGPT OAuth account.
+// It always prefers ICEBATH_CODEX_BASE_URL when set. Otherwise it defaults to CodexBaseURL,
+// honoring a provider-configured base_url only when explicitly configured in settings (not
+// inherited from OPENAI_BASE_URL) and not pointing at api.openai.com.
+func OAuthBaseURL(base string, address provider.Written, settings config.View, getenv func(string) string) (resolved string, custom bool) {
+	if getenv == nil && settings.Config() != nil {
+		getenv = settings.Getenv
+	}
+	if getenv != nil {
+		if override := strings.TrimRight(strings.TrimSpace(getenv(CodexBaseURLEnv)), "/"); override != "" {
+			return override, false
+		}
+	}
+	candidate := strings.TrimRight(strings.TrimSpace(cmp.Or(address.Read, base)), "/")
+	if address.Set && candidate != "" && !IsAPIHost(candidate) {
+		fromEnv := strings.Contains(address.As, "${"+BaseURLEnv+"}")
+		if !fromEnv {
+			if settings.Config() != nil {
+				stored, _ := settings.Stored(providerconfig.BaseURL).(string)
+				fromEnv = strings.TrimSpace(stored) == ""
+			} else if getenv != nil {
+				envBase := strings.TrimRight(strings.TrimSpace(getenv(BaseURLEnv)), "/")
+				fromEnv = envBase != "" && candidate == envBase
+			}
+		}
+		if !fromEnv {
+			return candidate, true
+		}
+	}
+	return CodexBaseURL, false
 }

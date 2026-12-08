@@ -9,6 +9,7 @@ import (
 	modelsconfig "github.com/nickheyer/icebath/v2/internal/models/config"
 	"github.com/nickheyer/icebath/v2/internal/provider"
 	providerconfig "github.com/nickheyer/icebath/v2/internal/provider/config"
+	pkgregistry "github.com/nickheyer/icebath/v2/pkg/registry"
 )
 
 // Registrant is what a plugin registers with the host: a Lister that reads a provider's listing, a Guard that judges a pick, or both. A
@@ -31,7 +32,7 @@ func (e *Env) Cache(name string) string {
 
 // Registry holds the registrants of the host.
 type Registry struct {
-	registrants []Registrant
+	registrants pkgregistry.List[Registrant]
 	// host is the host the registry belongs to, set on the host's own registry.
 	host *Models
 	// into is the registry this one was registered into, which holds its registrants. It is nil for the host's own.
@@ -46,12 +47,12 @@ func (r *Registry) Register(registrant Registrant) {
 		if nested.root() == root {
 			return
 		}
-		held := nested.registrants
-		nested.registrants, nested.into = nil, root
-		root.registrants = append(root.registrants, held...)
+		held := nested.registrants.All()
+		nested.into = root
+		root.registrants.Register(held...)
 		return
 	}
-	root.registrants = append(root.registrants, registrant)
+	root.registrants.Register(registrant)
 }
 
 // root returns the registry that has every registrant: the host's own, which every registry registered into it answers through.
@@ -92,10 +93,15 @@ type EndpointEnricher interface {
 	EnrichEndpoint(ctx context.Context, cfg *config.Config, rows []provider.Facts, root string, headers map[string]string, items []any, serverKind string)
 }
 
+// ModelProber reads facts for a single model from an identified local server kind.
+type ModelProber interface {
+	ProbeModel(ctx context.Context, env *Env, serverKind string) (provider.Facts, bool)
+}
+
 // list returns the listing of the route: from the Former of its request format that answers, otherwise from the first other Lister that
 // answers for its kind.
 func (r *Registry) list(ctx context.Context, env *Env) ([]provider.Facts, bool) {
-	registrants := r.root().registrants
+	registrants := r.root().registrants.All()
 	for _, registrant := range registrants {
 		if former, ok := registrant.(Former); ok && former.Format() == env.Route.Mode {
 			if rows, ok := former.List(ctx, env); ok {
@@ -118,7 +124,7 @@ func (r *Registry) list(ctx context.Context, env *Env) ([]provider.Facts, bool) 
 
 func (r *Registry) serverProbers() []ServerProber {
 	var out []ServerProber
-	for _, registrant := range r.root().registrants {
+	for _, registrant := range r.root().registrants.All() {
 		if prober, ok := registrant.(ServerProber); ok {
 			out = append(out, prober)
 		}
@@ -128,7 +134,7 @@ func (r *Registry) serverProbers() []ServerProber {
 
 func (r *Registry) endpointListers() []EndpointLister {
 	var out []EndpointLister
-	for _, registrant := range r.root().registrants {
+	for _, registrant := range r.root().registrants.All() {
 		if lister, ok := registrant.(EndpointLister); ok {
 			out = append(out, lister)
 		}
@@ -138,9 +144,19 @@ func (r *Registry) endpointListers() []EndpointLister {
 
 func (r *Registry) endpointEnrichers() []EndpointEnricher {
 	var out []EndpointEnricher
-	for _, registrant := range r.root().registrants {
+	for _, registrant := range r.root().registrants.All() {
 		if enricher, ok := registrant.(EndpointEnricher); ok {
 			out = append(out, enricher)
+		}
+	}
+	return out
+}
+
+func (r *Registry) modelProbers() []ModelProber {
+	var out []ModelProber
+	for _, registrant := range r.root().registrants.All() {
+		if prober, ok := registrant.(ModelProber); ok {
+			out = append(out, prober)
 		}
 	}
 	return out
@@ -155,6 +171,7 @@ type Models struct {
 
 	mu       sync.Mutex
 	profiles map[string]*state
+	devs     map[string]*devRegistry
 	// kinds caches the kind each address was found to be of.
 	kinds map[string]kindOf
 	// tally counts what the guards said and were answered in this process.
@@ -164,7 +181,7 @@ type Models struct {
 // New returns the host, its settings registered.
 func New(cfg *config.Config, providers *provider.Registry) *Models {
 	modelsconfig.Register(cfg, providerconfig.PickProvider)
-	m := &Models{providers: providers, profiles: map[string]*state{}}
+	m := &Models{providers: providers, profiles: map[string]*state{}, devs: map[string]*devRegistry{}}
 	m.Registry.host = m
 	m.registerGuards(cfg)
 	return m

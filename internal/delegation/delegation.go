@@ -349,6 +349,10 @@ func (d *Delegation) checkMethod(cfg *config.Config, _ string, value any) error 
 // Sections of the settings each backend declares of its own, under delegation.backends and its name
 type owned struct{ d *Delegation }
 
+func (owned) Prefixes() []string {
+	return []string{delegationconfig.Backends}
+}
+
 func (o owned) Sections(*config.Config) []config.Section {
 	var out []config.Section
 	for _, backend := range o.d.Backends() {

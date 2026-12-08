@@ -70,7 +70,7 @@ func message(info profile.Info, active string, windows map[string]int) *profilev
 	return &profilev1.Profile{Name: info.Name, Active: info.Name == active, Default: info.Default, Path: info.Path, Sticky: info.Sticky,
 		Model: info.Model, Provider: info.Provider, Skills: int32(info.Skills), HasEnv: info.HasEnv, HasSoul: info.HasSoul,
 		Distribution: info.Distribution, DistributionVersion: info.DistributionVersion, DistributionSource: info.DistributionSource,
-		Description: info.Description, DescriptionAuto: info.DescriptionAuto, DisplayName: info.DisplayName, BotTitle: info.BotTitle,
+		DisplayName: info.DisplayName, BotTitle: info.BotTitle,
 		PreviousNames: info.PreviousNames, Bundled: info.Bundled, SyncImports: info.SyncImports, Windows: int32(windows[info.Name]),
 		Unusable: info.Unusable}
 }
@@ -108,7 +108,7 @@ func (s *service) Create(ctx context.Context, request *profilev1.CreateRequest) 
 	// A profile made fresh or as a copy without a source named comes from the profile of the window that asks
 	active := s.active(ctx)
 	made, err := s.profiles.Create(profile.Request{Name: request.GetName(), Clone: request.GetClone(), From: request.GetFrom(), All: request.GetAll(),
-		Channels: request.GetChannels(), SyncImports: request.GetSyncImports(), NoSkills: request.GetNoSkills(), Description: request.GetDescription(),
+		Channels: request.GetChannels(), SyncImports: request.GetSyncImports(), NoSkills: request.GetNoSkills(),
 		Soul: request.GetSoul(), NoCredentials: request.GetNoCredentials(), Model: request.GetModel(), Provider: request.GetProvider(),
 		Launch: active})
 	if err != nil {

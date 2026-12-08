@@ -327,6 +327,7 @@ func (p *picker) open() tea.Cmd {
 		Shared:  []string{pickerContext},
 		Primary: "hub.use",
 		Pick:    true,
+		OnFocus: func(*cards.List) tea.Cmd { return p.read(true) },
 		Intro:   func() []string { return p.ask.Intro },
 		Columns: modelColumns,
 		Layout: func() []render.Column {
@@ -353,7 +354,7 @@ func (p *picker) open() tea.Cmd {
 		Words:  func(i int) string { return p.words(p.rows[i]) },
 		Detail: func(i int) []string { return p.lines(p.rows[i]) },
 		Facts:  func(i int) []render.Fact { return p.facts(p.rows[i]) },
-		Empty:  func() string { return tui.Waiting(p.visible(), p.err, "No models yet.") },
+		Empty:  func() string { return tui.Waiting(p.visible(), p.err, "No model providers connected yet. Press Enter to add one.") },
 		Free:   map[string]bool{"hub.add": true, "hub.refresh": true, "providers.model.logins": true},
 		Hints: func(_ *cards.List, i int) []wm.Hint {
 			if i < 0 || i >= len(p.rows) {
@@ -411,6 +412,7 @@ func (p *picker) open() tea.Cmd {
 	var shown tea.Cmd
 	if p.hub == nil {
 		p.hub, p.own = p.kit.Hub("model", p.list), true
+		p.hub.Stick()
 		shown = p.kit.WM.ShowOverlay(p.hub)
 	} else {
 		shown = p.hub.Push(p.list)

@@ -18,15 +18,12 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
-// File in a profile's folder that tells about the profile: what it is for, the name it shows, the names it had
+// File in a profile's folder that tells about the profile: the name it shows and the names it had
 const metaFile = "profile.yaml"
 
 // What profile.yaml tells about a profile
 type Meta struct {
-	Description string
-	// Description written by the helper model rather than a person
-	DescriptionAuto bool
-	DisplayName     string
+	DisplayName string
 	// It is one of the bots of icebath, and the title its bot shows, kept by the bots of icebath
 	Bot      bool
 	BotTitle string
@@ -36,10 +33,8 @@ type Meta struct {
 
 // Fields of profile.yaml to change, nil keeping what it holds
 type MetaUpdate struct {
-	Description     *string
-	DescriptionAuto *bool
-	DisplayName     *string
-	PreviousNames   *[]string
+	DisplayName   *string
+	PreviousNames *[]string
 	// Whether it is one of the bots of icebath, false taking the block of the bots out, and the title its bot shows
 	Bot      *bool
 	BotTitle *string
@@ -119,8 +114,7 @@ func ReadMeta(dir string) Meta {
 	path := filepath.Join(dir, metaFile)
 	meta, _ := keptMeta.of(path, func() (Meta, error) {
 		data := readYAML(path)
-		meta := Meta{Description: strings.TrimSpace(text(data["description"])), DescriptionAuto: truthy(data["description_auto"]),
-			DisplayName: strings.TrimSpace(text(data["display_name"])), PreviousNames: cleanNames(data["previous_names"])}
+		meta := Meta{DisplayName: strings.TrimSpace(text(data["display_name"])), PreviousNames: cleanNames(data["previous_names"])}
 		if ui, ok := data[uiMeta].(map[string]any); ok {
 			if bots, ok := ui[botMeta].(map[string]any); ok {
 				meta.Bot, meta.BotTitle = true, strings.TrimSpace(text(bots["title"]))
@@ -268,12 +262,6 @@ func WriteMeta(dir string, update MetaUpdate) error {
 func changedMeta(data []byte, update MetaUpdate) ([]byte, error) {
 	mapping := mappingNode(data)
 	var errs []error
-	if update.Description != nil {
-		errs = append(errs, put(mapping, "description", strings.TrimSpace(*update.Description)))
-	}
-	if update.DescriptionAuto != nil {
-		errs = append(errs, put(mapping, "description_auto", *update.DescriptionAuto))
-	}
 	if update.DisplayName != nil {
 		var value any
 		if name := strings.TrimSpace(*update.DisplayName); name != "" {

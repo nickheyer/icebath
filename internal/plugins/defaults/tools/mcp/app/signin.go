@@ -87,8 +87,10 @@ type signing struct {
 	code    string
 	// Where the browser comes back to once the user approved
 	redirect string
-	ended    bool
-	cancel   context.CancelFunc
+	ended       bool
+	failed      string
+	keepOnError bool
+	cancel      context.CancelFunc
 	// Run once the user closed the page before the sign-in ended
 	stopped []func() tea.Cmd
 	// The sign-in was stopped because its page left the screen
@@ -101,10 +103,10 @@ type signing struct {
 // this computer's browser, copied, or the address the browser ended on pasted, until the server approves it or it fails. Done gets the
 // last event, closing the page stops it, and stopped then runs, for a caller with something to take back
 func signin(kit *tui.Kit, hub *cards.Hub, service mcpv1connect.McpServiceClient, request *mcpv1.LoginRequest, note string,
-	done func(event *mcpv1.LoginEvent) tea.Cmd, stopped ...func() tea.Cmd) tea.Cmd {
+	keepOnError bool, done func(event *mcpv1.LoginEvent) tea.Cmd, stopped ...func() tea.Cmd) tea.Cmd {
 	ctx, cancel := context.WithCancel(kit.Env.Ctx)
-	s := &signing{kit: kit, hub: hub, service: service, profile: request.GetProfile(), name: request.GetName(), cancel: cancel, stopped: stopped,
-		since: time.Now()}
+	s := &signing{kit: kit, hub: hub, service: service, profile: request.GetProfile(), name: request.GetName(),
+		keepOnError: keepOnError, cancel: cancel, stopped: stopped, since: time.Now()}
 	var noted []string
 	if note != "" {
 		noted = strings.Split(note, "\n")
@@ -118,6 +120,9 @@ func signin(kit *tui.Kit, hub *cards.Hub, service mcpv1connect.McpServiceClient,
 			// The sign-in stopped as this page left the screen, which a toast said. Shown again, the page says what to do
 			if s.halted {
 				return []string{render.Dim("Go back and sign in again.", t)}
+			}
+			if s.failed != "" {
+				return render.Blocks(noted, []string{render.Bad("Sign-in failed.", t), s.failed}, []string{render.Dim("Go back and try again.", t)})
 			}
 			if s.link == "" {
 				return render.Blocks(noted, []string{cards.Spinning("Starting the sign-in...", s.since, t)})
@@ -150,7 +155,7 @@ func signin(kit *tui.Kit, hub *cards.Hub, service mcpv1connect.McpServiceClient,
 		// The page leaving the hub, by the way back or with the hub leaving the screen, stops the sign-in at once
 		Closed: func(*cards.Page) tea.Cmd { return s.halt() },
 		Hints: func(*cards.Page) []wm.Hint {
-			if s.halted {
+			if s.halted || s.ended || s.link == "" {
 				return nil
 			}
 			hints := []wm.Hint{{Action: "mcp.signin.open"}, {Action: "mcp.signin.copy"}}
@@ -189,6 +194,16 @@ func (s *signing) run(ctx context.Context, request *mcpv1.LoginRequest, done fun
 				return nil
 			}
 			s.ended = true
+			if event.GetError() != "" || event.GetNoToken() {
+				s.failed = event.GetError()
+				if s.failed == "" {
+					s.failed = "The sign-in did not complete."
+				}
+				if s.keepOnError {
+					cards.Stir()
+					return tea.Batch(done(event), s.kit.WM.Touch(s.hub))
+				}
+			}
 			return tea.Batch(s.hub.Close(s.page), done(event))
 		})
 	}

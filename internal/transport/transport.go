@@ -9,6 +9,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/provider"
 	transportconfig "github.com/nickheyer/icebath/v2/internal/transport/config"
+	"github.com/nickheyer/icebath/v2/pkg/registry"
 )
 
 type Registrant interface {
@@ -16,7 +17,7 @@ type Registrant interface {
 }
 
 type Registry struct {
-	registrants []Registrant
+	registrants registry.List[Registrant]
 	// What the host gives every client it and the registries nested in it make, nil in a registry of no host
 	host *host
 	// What the host and the registries nested in it share
@@ -46,12 +47,12 @@ type host struct {
 }
 
 func (r *Registry) Register(registrant Registrant) {
-	r.registrants = append(r.registrants, registrant)
+	r.registrants.Register(registrant)
 }
 
 func (r *Registry) Factories() map[provider.APIMode]provider.Factory {
 	factories := map[provider.APIMode]provider.Factory{}
-	for _, registrant := range r.registrants {
+	for _, registrant := range r.registrants.All() {
 		maps.Copy(factories, registrant.Factories())
 	}
 	return factories
@@ -72,7 +73,7 @@ func (r *Registry) holder(route provider.Route) Holder {
 	if r == nil {
 		return nil
 	}
-	for _, registrant := range r.registrants {
+	for _, registrant := range r.registrants.All() {
 		if nested, ok := registrant.(*Registry); ok {
 			if found := nested.holder(route); found != nil {
 				return found

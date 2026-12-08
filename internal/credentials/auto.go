@@ -12,56 +12,35 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/provider"
 )
 
-// First chooses which provider a new session uses when settings name none: the first signed-in provider of the profile in registration
-// order (unless an explicit profile env API key overrides it), then any ready configured provider, preferring keys kept inside the
-// profile rather than ambient process environment variables.
+// First chooses which configured provider of the profile a new session uses when settings name none.
+// It inspects only providers explicitly added to the profile, in the profile's own order, without preferring any vendor or silently
+// adopting unadded providers.
 func (r *Registry) First(cfg *config.Config, providers *provider.Registry, wires map[provider.APIMode]provider.Factory) (provider.Instance,
 	string, error) {
 	instances := providers.Instances(cfg)
-	// The credential a provider sends requests with now, false while it is not ready, runs on this computer, needs none, or takes a key
-	// only the environment of this process holds
+	// The credential a provider sends requests with now, false while it is not ready or takes a key only the environment of this process holds
 	ready := func(instance provider.Instance) (Credential, bool) {
 		if instance.Spec.Local || instance.Spec.Auth == provider.AuthNone {
 			return Credential{}, false
+		}
+		if wires != nil {
+			if _, wired := wires[instance.Spec.Mode]; !wired {
+				return Credential{}, false
+			}
 		}
 		viewed, err := r.View(instance, "", "", wires)
 		credential := viewed.Credential
 		return credential, err == nil && (credential.APIKey != "" || credential.Sign != nil) && own(cfg, credential)
 	}
-	// The profile's provider of the kind when it is ready, otherwise the kind added to the profile when its credential is found and icebath
-	// can send its requests
-	take := func(spec provider.Spec) (provider.Instance, string, bool) {
-		for _, instance := range instances {
-			if instance.Spec.Name == spec.Name {
-				_, ok := ready(instance)
-				return instance, "", ok
-			}
-		}
-		if _, wired := wires[spec.Mode]; spec.Local || spec.Hidden || spec.Auth == provider.AuthNone || wires != nil && !wired {
-			return provider.Instance{}, "", false
-		}
-		if credential, found := r.Detect(cfg, spec); !found || credential.APIKey == "" && credential.Sign == nil || !own(cfg, credential) {
-			return provider.Instance{}, "", false
-		}
-		return r.Adopt(providers, cfg, spec.Name)
-	}
-	specs := providers.Specs()
 	signedIn, found := provider.Instance{}, false
-	for _, spec := range specs {
-		for _, instance := range instances {
-			if instance.Spec.Name != spec.Name {
-				continue
-			}
-			if credential, ok := ready(instance); ok && (credential.Origin == Saved || credential.Origin == External) {
-				signedIn, found = instance, true
-				break
-			}
-		}
-		if found {
+	for _, instance := range instances {
+		if credential, ok := ready(instance); ok && (credential.Origin == Saved || credential.Origin == External) {
+			signedIn, found = instance, true
 			break
 		}
 	}
-	for _, spec := range specs {
+	for _, instance := range instances {
+		spec := instance.Spec
 		if spec.Auth != provider.AuthAPIKey || spec.AmbientCredentials || spec.Local {
 			continue
 		}
@@ -69,41 +48,33 @@ func (r *Registry) First(cfg *config.Config, providers *provider.Registry, wires
 		if variable == "" {
 			continue
 		}
-		instance, said, ok := take(spec)
-		if !ok {
+		if _, ok := ready(instance); !ok {
 			continue
 		}
-		if found && signedIn.Spec.Name != spec.Name {
+		if found && signedIn.ID != instance.ID {
 			log.Warn().Str("variable", variable).Str("provider", instance.ID).Str("signed_in", signedIn.ID).
 				Msg("A key in the profile's environment selected the new session's provider over a signed-in provider")
 		}
-		return instance, said, nil
+		return instance, "", nil
 	}
 	if found {
 		return signedIn, "", nil
 	}
-	// A provider the profile has whose credential comes from somewhere else, such as a key file a variable names
-	for _, spec := range specs {
-		for _, instance := range instances {
-			if instance.Spec.Name != spec.Name {
-				continue
-			}
-			if _, ok := ready(instance); ok {
-				return instance, "", nil
-			}
+	// Any ready configured provider (including local or custom endpoints) in profile order
+	for _, instance := range instances {
+		if _, ok := ready(instance); ok {
+			return instance, "", nil
 		}
 	}
-	for _, spec := range specs {
-		for _, instance := range instances {
-			if instance.Spec.Name != spec.Name || instance.Spec.Local || instance.Spec.Auth == provider.AuthNone {
-				continue
-			}
-			if _, err := r.View(instance, "", "", wires); err != nil {
-				return provider.Instance{}, "", fmt.Errorf("None of your providers is ready. %w", err)
-			}
+	for _, instance := range instances {
+		if instance.Spec.Local || instance.Spec.Auth == provider.AuthNone {
+			continue
+		}
+		if _, err := r.View(instance, "", "", wires); err != nil {
+			return provider.Instance{}, "", fmt.Errorf("None of your providers is ready. %w", err)
 		}
 	}
-	return provider.Instance{}, "", errors.New("icebath is not connected to any provider yet. Add a provider in /providers, such as a server on this computer.")
+	return provider.Instance{}, "", errors.New("icebath is not connected to any provider yet. Add a provider in /providers.")
 }
 
 // Variable of the kind's keys the profile's own environment sets with a usable key, empty when it sets none

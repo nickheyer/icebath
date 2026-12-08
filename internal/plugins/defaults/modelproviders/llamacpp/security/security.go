@@ -77,7 +77,7 @@ func (c checks) listen(ctx context.Context, cfg *config.Config) ([]security.Find
 				Title: "The local model server takes connections from other computers",
 				About: fmt.Sprintf("It answers at %s, so anyone on that network may use the models of this computer and see what they write.",
 					address),
-				Fix:     "Stop the server in /local and start it again, which listens on this computer alone.",
+				Fix:     "Stop the server in /llamacpp and start it again, which listens on this computer alone.",
 				Repairs: "Stops the local model server and starts it again on this computer alone.",
 				Repair: func(ctx context.Context) (string, error) {
 					c.engine.Stop(cfg)
@@ -90,7 +90,6 @@ func (c checks) listen(ctx context.Context, cfg *config.Config) ([]security.Find
 		}
 	}
 	for _, s := range c.engine.Servers(ctx, cfg) {
-		// An Ollama OLLAMA_HOST names on another computer is that computer's to guard
 		if s.Host != "" {
 			continue
 		}
@@ -100,17 +99,8 @@ func (c checks) listen(ctx context.Context, cfg *config.Config) ([]security.Find
 		}
 		finding := security.Finding{Key: "other:" + strconv.Itoa(s.Port), Severity: security.Medium,
 			Title: fmt.Sprintf("%s on port %d takes connections from other computers", s.Kind, s.Port),
-			About: fmt.Sprintf("It answers at %s, so anyone on that network may use its models and see what they write.", address)}
-		switch s.Kind {
-		case engine.Ollama:
-			finding.Fix = "Set OLLAMA_HOST to 127.0.0.1 where Ollama starts, then start it again."
-		case engine.LMStudio:
-			finding.Fix = "Turn off Serve on Local Network in the Developer page of LM Studio."
-		case engine.VLLM:
-			finding.Fix = "Start vLLM with --host 127.0.0.1."
-		default:
-			finding.Fix = "Start llama-server with --host 127.0.0.1."
-		}
+			About: fmt.Sprintf("It answers at %s, so anyone on that network may use its models and see what they write.", address),
+			Fix:   "Start llama-server with --host 127.0.0.1."}
 		if s.Keyed {
 			finding.Severity = security.Low
 			finding.About = fmt.Sprintf("It answers at %s, though it asks for a key, so only those who have it may use its models.", address)

@@ -6808,7 +6808,13 @@ type LiveSession struct {
 	// Id of a subagent in its parent's subagents, empty for a session of its own
 	SubagentId string `protobuf:"bytes,18,opt,name=subagent_id,json=subagentId,proto3" json:"subagent_id,omitempty"`
 	// Goal of a subagent, or the standing goal of a session
-	Goal          string `protobuf:"bytes,19,opt,name=goal,proto3" json:"goal,omitempty"`
+	Goal string `protobuf:"bytes,19,opt,name=goal,proto3" json:"goal,omitempty"`
+	// Working directory of the session
+	Directory string `protobuf:"bytes,20,opt,name=directory,proto3" json:"directory,omitempty"`
+	// Named project title if the directory matches one
+	Project string `protobuf:"bytes,21,opt,name=project,proto3" json:"project,omitempty"`
+	// Active git branch when inside a repository
+	GitBranch     string `protobuf:"bytes,22,opt,name=git_branch,json=gitBranch,proto3" json:"git_branch,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -6972,6 +6978,27 @@ func (x *LiveSession) GetSubagentId() string {
 func (x *LiveSession) GetGoal() string {
 	if x != nil {
 		return x.Goal
+	}
+	return ""
+}
+
+func (x *LiveSession) GetDirectory() string {
+	if x != nil {
+		return x.Directory
+	}
+	return ""
+}
+
+func (x *LiveSession) GetProject() string {
+	if x != nil {
+		return x.Project
+	}
+	return ""
+}
+
+func (x *LiveSession) GetGitBranch() string {
+	if x != nil {
+		return x.GitBranch
 	}
 	return ""
 }
@@ -9554,7 +9581,7 @@ const file_icebath_plugins_agent_v1_agent_proto_rawDesc = "" +
 	"\x0eprovider_title\x18\n" +
 	" \x01(\tR\rproviderTitle\"'\n" +
 	"\vLiveRequest\x12\x18\n" +
-	"\aprofile\x18\x01 \x01(\tR\aprofile\"\xaa\x04\n" +
+	"\aprofile\x18\x01 \x01(\tR\aprofile\"\x81\x05\n" +
 	"\vLiveSession\x12\x1d\n" +
 	"\n" +
 	"session_id\x18\x01 \x01(\tR\tsessionId\x12\x12\n" +
@@ -9577,7 +9604,11 @@ const file_icebath_plugins_agent_v1_agent_proto_rawDesc = "" +
 	"\x0fconversation_id\x18\x11 \x01(\tR\x0econversationId\x12\x1f\n" +
 	"\vsubagent_id\x18\x12 \x01(\tR\n" +
 	"subagentId\x12\x12\n" +
-	"\x04goal\x18\x13 \x01(\tR\x04goal\"Q\n" +
+	"\x04goal\x18\x13 \x01(\tR\x04goal\x12\x1c\n" +
+	"\tdirectory\x18\x14 \x01(\tR\tdirectory\x12\x18\n" +
+	"\aproject\x18\x15 \x01(\tR\aproject\x12\x1d\n" +
+	"\n" +
+	"git_branch\x18\x16 \x01(\tR\tgitBranch\"Q\n" +
 	"\fLiveResponse\x12A\n" +
 	"\bsessions\x18\x01 \x03(\v2%.icebath.plugins.agent.v1.LiveSessionR\bsessions\"Z\n" +
 	"\vShutRequest\x12\x1d\n" +

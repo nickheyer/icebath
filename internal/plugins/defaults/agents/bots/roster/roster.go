@@ -109,7 +109,7 @@ func (r *Roster) Here(name string) (Bot, bool) {
 		display = ""
 	}
 	return Bot{Profile: name, Handle: handle, Name: strs.Filled(meta.BotTitle, meta.DisplayName, handle), Title: meta.BotTitle,
-		Role: Role(display, meta.BotTitle, meta.Description), Description: meta.Description,
+		Role:     Role(display, meta.BotTitle),
 		Teammate: r.config.In(name).GetBool(botsconfig.Teammates)}, true
 }
 

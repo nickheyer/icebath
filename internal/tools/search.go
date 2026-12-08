@@ -217,8 +217,7 @@ func (r *Registry) Assemble(env *Env, offered []Def) Assembly {
 	case s.Enabled == toolsconfig.SearchOff:
 		out.Off = "Tool search is turned off."
 	case out.Off == "":
-		out.Off = fmt.Sprintf("The tools search would find take about %s, under the %s that turn it on.", strs.Count(out.Tokens, "token"),
-			strs.Count(out.Threshold, "token"))
+		out.Off = fmt.Sprintf("Off: %s below %s threshold.", strs.Count(out.Tokens, "token"), strs.Count(out.Threshold, "token"))
 	}
 	scope.on = out.On
 	if !out.On {

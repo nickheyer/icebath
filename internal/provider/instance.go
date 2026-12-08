@@ -835,6 +835,10 @@ type sections struct {
 	registry *Registry
 }
 
+func (sections) Prefixes() []string {
+	return []string{providerconfig.Key}
+}
+
 func (s sections) Sections(values *config.Config) []config.Section {
 	all := providers(values)
 	var out []config.Section

@@ -652,6 +652,7 @@ func (p *Program) wireDiagnosticsAndLifecycle() {
 	p.di.Ending(p.end)
 	p.di.Telling(func(_, text string) { p.Server.Notices.Tell("", text) })
 	p.di.Shedding(p.App.Shed)
+	p.di.Shedding(p.m.Shed)
 
 	p.dg = debug.New(cfg, p.su)
 	debugrunner.Register(p.rn, p.dg)

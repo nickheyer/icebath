@@ -18,6 +18,10 @@ type settings struct {
 	host *extensions.Extensions
 }
 
+func (settings) Prefixes() []string {
+	return []string{extensionsconfig.Key}
+}
+
 func (s settings) Sections(values *config.Config) []config.Section {
 	var out []config.Section
 	for _, guest := range s.host.Running(values.Profile()) {

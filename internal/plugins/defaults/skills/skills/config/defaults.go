@@ -33,6 +33,10 @@ func Register(cfg *config.Config, registry *skills.Registry) {
 	}})
 }
 
+func (declared) Prefixes() []string {
+	return []string{skillsconfig.Values, skillsconfig.Variables}
+}
+
 func (d declared) Sections(values *config.Config) []config.Section {
 	scope := d.registry.Scope(values, "")
 	return []config.Section{

@@ -48,6 +48,7 @@ func (specs) Specs() []provider.Spec {
 		Aliases:           []string{"opencode_go", "go", "opencode-go-sub"},
 		Headers:           attribution(),
 		Aggregator:        true,
+		RefuseToolImages:  true,
 		ModelsDevID:       opencodezenconfig.GoName,
 		MetadataHostnames: []string{"opencode.ai"},
 		AccountUsage:      goUsage,

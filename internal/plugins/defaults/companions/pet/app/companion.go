@@ -279,24 +279,27 @@ func (c *companion) tick(gen int) tea.Cmd {
 	// The pace is read before the pet moves, because a move asks for the window to be drawn
 	wait := reread
 	if !c.off() {
+		vis := c.visible()
 		switch {
-		case c.sheet == nil || !c.visible():
+		case c.sheet == nil || !vis:
 			wait = idling
 		case c.state == pet.Asleep:
 			wait = dozing
 		default:
 			wait = pet.Frame
 		}
-		cmds = append(cmds, c.step(true))
+		if vis || c.sheet == nil {
+			cmds = append(cmds, c.step(true))
+		}
 	}
 	return tea.Batch(append(cmds, tui.After(c.kit.Env.Ctx, wait, func() tea.Cmd { return c.tick(gen) }))...)
 }
 
-// visible reports whether the pet's box is on the screen: the window laid the box beside its transcript the last time it was drawn, the
-// window is open on the active workspace and neither behind a zoomed window nor a hidden tab, and it was drawn since the pet last asked
-// for that.
+// visible reports whether the pet's box is on the screen: the window laid the box beside its transcript the last time it was drawn, no
+// overlay covers the stage, the window is open on the active workspace and neither behind a zoomed window nor a hidden tab, and it was
+// drawn since the pet last asked for that.
 func (c *companion) visible() bool {
-	if !c.inset.shown || c.owed {
+	if !c.inset.shown || c.owed || c.kit.WM.HasOverlay() {
 		return false
 	}
 	holder, ws := c.holder()

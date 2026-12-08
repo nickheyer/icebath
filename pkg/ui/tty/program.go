@@ -126,9 +126,18 @@ func (p *Program) Send(msg tea.Msg) {
 	p.tea.Send(msg)
 }
 
+func isVerticalWheel(msg tea.MouseWheelMsg) bool {
+	return msg.Button == tea.MouseWheelUp || msg.Button == tea.MouseWheelDown
+}
+
+func sameWheel(a, b tea.MouseWheelMsg) bool {
+	return a.Button == b.Button && a.X == b.X && a.Y == b.Y && a.Mod == b.Mod
+}
+
 // Model wrapper that hands each view to the renderer and runs exec requests on the event loop. Bubble Tea asks for the view after every
 // message, so a burst of messages, such as the events of a session read back, would compose the whole screen once each. The host composes
-// it at most once a frame instead, the last state of a burst always composed at the next frame
+// it at most once a frame instead, the last state of a burst always composed at the next frame, and batches queued same-direction vertical
+// wheel events until the frame boundary without dropping any events.
 type host struct {
 	inner tea.Model
 	p     *Program
@@ -137,6 +146,12 @@ type host struct {
 	// When the view was last composed, and whether a message is on its way to have it composed at the next frame
 	composed time.Time
 	pending  bool
+	// Coalesced same-direction vertical wheel burst waiting for the frame boundary
+	wheel struct {
+		pending bool
+		msg     tea.MouseWheelMsg
+		count   int
+	}
 }
 
 // Asks the event loop for the view again once a frame passed since the last composition, never reaching the model
@@ -159,27 +174,86 @@ func (p *Program) caught() {
 	panic(r)
 }
 
+func (h *host) fireOnMouse(msg tea.MouseMsg) {
+	if v := h.p.last.Load(); v != nil && v.OnMouse != nil {
+		if cmd := v.OnMouse(msg); cmd != nil {
+			go h.p.tea.Send(cmd())
+		}
+	}
+}
+
+func (h *host) flushWheel() tea.Cmd {
+	if !h.wheel.pending {
+		return nil
+	}
+	msg, count := h.wheel.msg, h.wheel.count
+	h.wheel.pending, h.wheel.count = false, 0
+	h.stale = true
+	var cmds []tea.Cmd
+	for range count {
+		h.fireOnMouse(msg)
+		in, cmd := h.inner.Update(msg)
+		h.inner = in
+		if cmd != nil {
+			cmds = append(cmds, cmd)
+		}
+	}
+	return tea.Batch(cmds...)
+}
+
 func (h *host) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	defer h.p.caught()
 	if _, own := msg.(composeMsg); own {
 		h.pending = false
-		return h, nil
+		return h, h.flushWheel()
 	}
+	if w, ok := msg.(tea.MouseWheelMsg); ok && isVerticalWheel(w) {
+		wait := frameInterval - time.Since(h.composed)
+		inFrame := wait > 0 && !h.p.r.awaiting()
+		if h.wheel.pending && sameWheel(h.wheel.msg, w) {
+			h.wheel.count++
+			if inFrame {
+				return h, nil
+			}
+			return h, h.flushWheel()
+		}
+		var pre tea.Cmd
+		if h.wheel.pending {
+			pre = h.flushWheel()
+		}
+		if inFrame {
+			h.wheel.pending, h.wheel.msg, h.wheel.count = true, w, 1
+			h.stale = true
+			if !h.pending {
+				h.pending = true
+				time.AfterFunc(wait, func() { h.p.Send(composeMsg{}) })
+			}
+			return h, pre
+		}
+		h.stale = true
+		h.fireOnMouse(w)
+		in, cmd := h.inner.Update(w)
+		h.inner = in
+		return h, tea.Batch(pre, cmd)
+	}
+	pre := h.flushWheel()
 	h.stale = true
 	switch req := msg.(type) {
 	case execRequest:
 		h.p.runExec(req)
-		return h, nil
+		return h, pre
 	case suspendRequest:
 		// The model hears that the window came back from the shell, as it hears a continue nobody in tty asked for
 		msg = SuspendRefusedMsg{}
 		if h.p.suspend(req.line) {
 			msg = tea.ResumeMsg{}
 		}
+	case tea.MouseWheelMsg:
+		h.fireOnMouse(req)
 	}
 	in, cmd := h.inner.Update(msg)
 	h.inner = in
-	return h, cmd
+	return h, tea.Batch(pre, cmd)
 }
 
 // Composes the view when a message reached the model since the last one and a frame has passed, or the renderer waits for a view of a new
@@ -222,6 +296,7 @@ func (h *host) compose() {
 // Composes the view once more when a message reached the model since the last composition, so the screen left at the end shows the state
 // the model ended in. Called once the event loop is over, on the goroutine that ran it
 func (h *host) settle() {
+	h.flushWheel()
 	if h.stale {
 		h.compose()
 	}
@@ -382,7 +457,7 @@ func (p *Program) filter(_ tea.Model, msg tea.Msg) tea.Msg {
 	case tea.ResumeMsg:
 		p.release()
 		p.reclaim()
-	case tea.MouseClickMsg, tea.MouseReleaseMsg, tea.MouseWheelMsg, tea.MouseMotionMsg:
+	case tea.MouseClickMsg, tea.MouseReleaseMsg, tea.MouseMotionMsg:
 		if v := p.last.Load(); v != nil && v.OnMouse != nil {
 			if cmd := v.OnMouse(m.(tea.MouseMsg)); cmd != nil {
 				go p.tea.Send(cmd())

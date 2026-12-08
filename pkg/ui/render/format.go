@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"image/color"
 	"math"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -28,47 +29,387 @@ func Wrap(s string, width int) string {
 	return strings.Join(Carry(strings.Split(wrapped, "\n")), "\n")
 }
 
-// Carry carries the styling of lines cut from one text over the breaks between them, in place. Each line opens with the style sequences in
-// force at the previous line's end, and a line that leaves a style in force ends with a reset, so every line keeps the style it had in the
-// text.
-func Carry(lines []string) []string {
-	active := ""
-	for i, line := range lines {
-		lines[i] = active + line
-		for at := 0; at < len(line); {
-			n := sequenceLen(line[at:])
-			if n == 0 {
-				at++
+type sgrMask uint16
+
+const (
+	maskFg sgrMask = 1 << iota
+	maskBg
+	maskUlColor
+	maskBold
+	maskFaint
+	maskItalic
+	maskUnderline
+	maskBlink
+	maskReverse
+	maskConceal
+	maskStrike
+	maskOverline
+	maskAll = maskFg | maskBg | maskUlColor | maskBold | maskFaint | maskItalic | maskUnderline | maskBlink | maskReverse | maskConceal | maskStrike | maskOverline
+)
+
+// sgrState tracks the currently active ANSI SGR attributes so Carry and reapplySGR handle full resets (0), compound resets (0;31, 31;0),
+// and partial resets (39, 49, 59, 22-29, 55) cleanly without accumulating stale resets across lines.
+type sgrState struct {
+	fg, bg, ulColor string
+	bold            bool
+	faint           bool
+	italic          bool
+	underline       string
+	blink           string
+	reverse         bool
+	conceal         bool
+	strike          bool
+	overline        bool
+}
+
+func (s sgrState) active() bool {
+	return s.fg != "" || s.bg != "" || s.ulColor != "" || s.bold || s.faint || s.italic ||
+		s.underline != "" || s.blink != "" || s.reverse || s.conceal || s.strike || s.overline
+}
+
+func (s sgrState) seq() string {
+	if !s.active() {
+		return ""
+	}
+	var codes [12]string
+	n := 0
+	if s.bold {
+		codes[n] = "1"
+		n++
+	}
+	if s.faint {
+		codes[n] = "2"
+		n++
+	}
+	if s.italic {
+		codes[n] = "3"
+		n++
+	}
+	if s.underline != "" {
+		codes[n] = s.underline
+		n++
+	}
+	if s.blink != "" {
+		codes[n] = s.blink
+		n++
+	}
+	if s.reverse {
+		codes[n] = "7"
+		n++
+	}
+	if s.conceal {
+		codes[n] = "8"
+		n++
+	}
+	if s.strike {
+		codes[n] = "9"
+		n++
+	}
+	if s.overline {
+		codes[n] = "53"
+		n++
+	}
+	if s.fg != "" {
+		codes[n] = s.fg
+		n++
+	}
+	if s.bg != "" {
+		codes[n] = s.bg
+		n++
+	}
+	if s.ulColor != "" {
+		codes[n] = s.ulColor
+		n++
+	}
+	return "\x1b[" + strings.Join(codes[:n], ";") + "m"
+}
+
+func (s sgrState) only(mask sgrMask) sgrState {
+	var out sgrState
+	if mask&maskFg != 0 {
+		out.fg = s.fg
+	}
+	if mask&maskBg != 0 {
+		out.bg = s.bg
+	}
+	if mask&maskUlColor != 0 {
+		out.ulColor = s.ulColor
+	}
+	if mask&maskBold != 0 {
+		out.bold = s.bold
+	}
+	if mask&maskFaint != 0 {
+		out.faint = s.faint
+	}
+	if mask&maskItalic != 0 {
+		out.italic = s.italic
+	}
+	if mask&maskUnderline != 0 {
+		out.underline = s.underline
+	}
+	if mask&maskBlink != 0 {
+		out.blink = s.blink
+	}
+	if mask&maskReverse != 0 {
+		out.reverse = s.reverse
+	}
+	if mask&maskConceal != 0 {
+		out.conceal = s.conceal
+	}
+	if mask&maskStrike != 0 {
+		out.strike = s.strike
+	}
+	if mask&maskOverline != 0 {
+		out.overline = s.overline
+	}
+	return out
+}
+
+func (s *sgrState) applyTrack(params string) sgrMask {
+	if params == "" {
+		*s = sgrState{}
+		return maskAll
+	}
+	var cleared sgrMask
+	parts := strings.Split(params, ";")
+	for i := 0; i < len(parts); i++ {
+		tok := parts[i]
+		if head, _, hasColon := strings.Cut(tok, ":"); hasColon {
+			switch head {
+			case "", "0":
+				*s = sgrState{}
+				cleared = maskAll
+			case "4":
+				if tok == "4:0" {
+					s.underline = ""
+					cleared |= maskUnderline
+				} else {
+					s.underline = tok
+					cleared &^= maskUnderline
+				}
+			case "38":
+				s.fg = tok
+				cleared &^= maskFg
+			case "48":
+				s.bg = tok
+				cleared &^= maskBg
+			case "58":
+				s.ulColor = tok
+				cleared &^= maskUlColor
+			}
+			continue
+		}
+		code := 0
+		if tok != "" {
+			n, err := strconv.Atoi(tok)
+			if err != nil {
 				continue
 			}
-			if seq := line[at : at+n]; strings.HasPrefix(seq, "\x1b[") && strings.HasSuffix(seq, "m") {
-				switch params := seq[2 : len(seq)-1]; {
-				case params == "", params == "0":
-					active = ""
-				case strings.HasPrefix(params, "0;"):
-					active = "\x1b[" + params[2:] + "m"
-				default:
-					active += seq
+			code = n
+		}
+		switch {
+		case code == 0:
+			*s = sgrState{}
+			cleared = maskAll
+		case code == 1:
+			s.bold = true
+			cleared &^= maskBold
+		case code == 2:
+			s.faint = true
+			cleared &^= maskFaint
+		case code == 3:
+			s.italic = true
+			cleared &^= maskItalic
+		case code == 4:
+			s.underline = "4"
+			cleared &^= maskUnderline
+		case code == 5 || code == 6:
+			s.blink = tok
+			cleared &^= maskBlink
+		case code == 7:
+			s.reverse = true
+			cleared &^= maskReverse
+		case code == 8:
+			s.conceal = true
+			cleared &^= maskConceal
+		case code == 9:
+			s.strike = true
+			cleared &^= maskStrike
+		case code == 21:
+			s.underline = "21"
+			cleared &^= maskUnderline
+		case code == 22:
+			s.bold, s.faint = false, false
+			cleared |= maskBold | maskFaint
+		case code == 23:
+			s.italic = false
+			cleared |= maskItalic
+		case code == 24:
+			s.underline = ""
+			cleared |= maskUnderline
+		case code == 25:
+			s.blink = ""
+			cleared |= maskBlink
+		case code == 27:
+			s.reverse = false
+			cleared |= maskReverse
+		case code == 28:
+			s.conceal = false
+			cleared |= maskConceal
+		case code == 29:
+			s.strike = false
+			cleared |= maskStrike
+		case (code >= 30 && code <= 37) || (code >= 90 && code <= 97):
+			s.fg = tok
+			cleared &^= maskFg
+		case code == 38:
+			if i+2 < len(parts) && parts[i+1] == "5" {
+				s.fg = "38;5;" + parts[i+2]
+				cleared &^= maskFg
+				i += 2
+			} else if i+4 < len(parts) && parts[i+1] == "2" {
+				s.fg = "38;2;" + parts[i+2] + ";" + parts[i+3] + ";" + parts[i+4]
+				cleared &^= maskFg
+				i += 4
+			}
+		case code == 39:
+			s.fg = ""
+			cleared |= maskFg
+		case (code >= 40 && code <= 47) || (code >= 100 && code <= 107):
+			s.bg = tok
+			cleared &^= maskBg
+		case code == 48:
+			if i+2 < len(parts) && parts[i+1] == "5" {
+				s.bg = "48;5;" + parts[i+2]
+				cleared &^= maskBg
+				i += 2
+			} else if i+4 < len(parts) && parts[i+1] == "2" {
+				s.bg = "48;2;" + parts[i+2] + ";" + parts[i+3] + ";" + parts[i+4]
+				cleared &^= maskBg
+				i += 4
+			}
+		case code == 49:
+			s.bg = ""
+			cleared |= maskBg
+		case code == 53:
+			s.overline = true
+			cleared &^= maskOverline
+		case code == 55:
+			s.overline = false
+			cleared |= maskOverline
+		case code == 58:
+			if i+2 < len(parts) && parts[i+1] == "5" {
+				s.ulColor = "58;5;" + parts[i+2]
+				cleared &^= maskUlColor
+				i += 2
+			} else if i+4 < len(parts) && parts[i+1] == "2" {
+				s.ulColor = "58;2;" + parts[i+2] + ";" + parts[i+3] + ";" + parts[i+4]
+				cleared &^= maskUlColor
+				i += 4
+			}
+		case code == 59:
+			s.ulColor = ""
+			cleared |= maskUlColor
+		}
+	}
+	return cleared
+}
+
+func (s *sgrState) feed(text string) {
+	for at := 0; at < len(text); {
+		n := sequenceLen(text[at:])
+		if n == 0 {
+			at++
+			continue
+		}
+		if seq := text[at : at+n]; strings.HasPrefix(seq, "\x1b[") && strings.HasSuffix(seq, "m") {
+			s.applyTrack(seq[2 : len(seq)-1])
+		}
+		at += n
+	}
+}
+
+// reapplySGR re-injects any attribute of base cleared by an inner SGR reset (full, compound, or partial such as 39/49/22-29).
+func reapplySGR(text string, base sgrState) string {
+	if !base.active() || !strings.Contains(text, "\x1b[") {
+		return text
+	}
+	var inner sgrState
+	var b strings.Builder
+	last := 0
+	for at := 0; at < len(text); {
+		n := sequenceLen(text[at:])
+		if n == 0 {
+			at++
+			continue
+		}
+		if seq := text[at : at+n]; strings.HasPrefix(seq, "\x1b[") && strings.HasSuffix(seq, "m") {
+			if cleared := inner.applyTrack(seq[2 : len(seq)-1]); cleared != 0 {
+				if patch := base.only(cleared).seq(); patch != "" {
+					if b.Len() == 0 {
+						b.Grow(len(text) + len(patch)*2)
+					}
+					b.WriteString(text[last : at+n])
+					b.WriteString(patch)
+					last = at + n
 				}
 			}
-			at += n
 		}
-		if active != "" {
-			lines[i] += "\x1b[m"
+		at += n
+	}
+	if last == 0 {
+		return text
+	}
+	b.WriteString(text[last:])
+	return b.String()
+}
+
+// Carry carries the styling of lines cut from one text over the breaks between them, in place. Each line opens with the minimal style
+// sequence currently in force at the previous line's end, and a line that leaves a style in force ends with a reset, so every line keeps
+// the exact style it had in the text.
+func Carry(lines []string) []string {
+	var st sgrState
+	for i, line := range lines {
+		prefix := st.seq()
+		if strings.Contains(line, "\x1b[") {
+			st.feed(line)
 		}
+		if prefix != "" {
+			line = prefix + line
+		}
+		if st.active() {
+			line += "\x1b[m"
+		}
+		lines[i] = line
 	}
 	return lines
 }
 
-// Renders text in the style, restarting the style after every reset inside the text so its background runs unbroken
+// Paint renders text in the style, restarting the style after every inner reset (including partial resets such as \x1b[39m and \x1b[49m)
+// and carrying inner styles cleanly across newlines.
 func Paint(st lipgloss.Style, text string) string {
 	probe := st.Render("x")
 	at := strings.IndexByte(probe, 'x')
 	if at <= 0 {
 		return st.Render(text)
 	}
-	text = strings.ReplaceAll(text, "\x1b[0m", "\x1b[m")
-	return st.Render(strings.ReplaceAll(text, "\x1b[m", "\x1b[m"+probe[:at]))
+	open, close := probe[:at], probe[at+1:]
+	var base sgrState
+	base.feed(open)
+	if ansi.Strip(probe) != "x" {
+		return st.Render(reapplySGR(text, base))
+	}
+	if !strings.ContainsRune(text, '\n') {
+		return open + reapplySGR(text, base) + close
+	}
+	lines := strings.Split(text, "\n")
+	if strings.Contains(text, "\x1b[") {
+		Carry(lines)
+	}
+	for i, line := range lines {
+		lines[i] = open + reapplySGR(line, base) + close
+	}
+	return strings.Join(lines, "\n")
 }
 
 // Fit pads a line with blanks to width columns. It never cuts: the caller wraps its text to the width first (Wrap), so a line wider than
@@ -92,23 +433,29 @@ var wraps sync.Map
 // tinted returns text in the foreground color, bold when asked, exactly the way a style with that color and weight renders it.
 func tinted(text string, fg color.Color, bold bool) string { return tintedOn(text, fg, nil, bold) }
 
+type wrapStyle struct {
+	open, close string
+	base        sgrState
+}
+
 // tintedOn returns text in the foreground color on the ground color, bold when asked, keeping its styling across inner resets and newlines.
 func tintedOn(text string, fg, bg color.Color, bold bool) string {
 	key := wrapKey{fg: fg, bg: bg, bold: bold}
-	var w *[2]string
+	var w *wrapStyle
 	if known, ok := wraps.Load(key); ok {
-		w = known.(*[2]string)
+		w = known.(*wrapStyle)
 	} else {
 		st := lipgloss.NewStyle().Foreground(fg).Bold(bold)
 		if bg != nil {
 			st = st.Background(bg)
 		}
 		probe := st.Render("x")
+		ws := &wrapStyle{}
 		if at := strings.IndexByte(probe, 'x'); at >= 0 {
-			w = &[2]string{probe[:at], probe[at+1:]}
-		} else {
-			w = &[2]string{}
+			ws.open, ws.close = probe[:at], probe[at+1:]
+			ws.base.feed(ws.open)
 		}
+		w = ws
 		wraps.Store(key, w)
 	}
 	if strings.ContainsRune(text, '\r') {
@@ -117,19 +464,15 @@ func tintedOn(text string, fg, bg color.Color, bold bool) string {
 	if strings.ContainsRune(text, '\t') {
 		text = Untab(text)
 	}
-	if w[0] != "" && strings.Contains(text, "\x1b[") {
-		text = strings.ReplaceAll(text, "\x1b[0m", "\x1b[m")
-		text = strings.ReplaceAll(text, "\x1b[m", "\x1b[m"+w[0])
-	}
 	if !strings.ContainsRune(text, '\n') {
-		return w[0] + text + w[1]
+		return w.open + reapplySGR(text, w.base) + w.close
 	}
 	lines := strings.Split(text, "\n")
 	if strings.Contains(text, "\x1b[") {
 		Carry(lines)
 	}
 	for i, line := range lines {
-		lines[i] = w[0] + line + w[1]
+		lines[i] = w.open + reapplySGR(line, w.base) + w.close
 	}
 	return strings.Join(lines, "\n")
 }

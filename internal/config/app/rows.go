@@ -404,14 +404,12 @@ func (s *settings) hints(shown []row, i int) []wm.Hint {
 	return hints
 }
 
-// list returns the list of one section's rows on the hub: what is set there, then each row's name and value, with the highlighted row
-// explained below.
-func (s *settings) list(title, key, about string, rows func(searching bool) []row) *cards.List {
+// list returns the list of one section's rows on the hub: each row's name and value, with the highlighted row explained below.
+func (s *settings) list(title, key, _ string, rows func(searching bool) []row) *cards.List {
 	var shown []row
 	var list *cards.List
 	// What the list drew of its rows, each kept until the settings are read again
 	kept := &drawn{make: s.cells}
-	intro := opening(about)
 	list = cards.NewList(s.kit.Env, cards.ListSpec{
 		Title:   title,
 		Glyph:   s.kit.Env.Theme.Glyphs.Settings,
@@ -419,7 +417,6 @@ func (s *settings) list(title, key, about string, rows func(searching bool) []ro
 		Context: cards.HubContext,
 		Primary: "hub.use",
 		Pick:    true,
-		Intro:   func() []string { return intro },
 		Columns: Columns,
 		Rows: func() [][]string {
 			s.sync()
@@ -560,15 +557,41 @@ func (s *settings) own(key string) (everyday, rare []row) {
 }
 
 // Sections listed as rows under the parent that hold something to change, in the order the server lists them. An area is no row of
-// the section its key sits under, a section whose settings go into an area is no row at all, and nor is one the screen of its area shows
+// the section its key sits under, a section whose settings go into an area is no row at all, and nor is one the screen of its area shows.
+// A child section with no subsections of its own and only one setting is inlined directly instead of opening a single-setting pane.
 func (s *settings) children(parent string) []row {
 	var rows []row
 	for _, section := range s.under[parent] {
-		if section.GetInto() == "" && !s.theirs(section) && s.holds(section.GetKey()) {
-			rows = append(rows, row{section: section})
+		if section.GetInto() != "" || s.theirs(section) || !s.holds(section.GetKey()) {
+			continue
 		}
+		if single, ok := s.singleSetting(section.GetKey()); ok {
+			rows = append(rows, row{setting: single})
+			continue
+		}
+		rows = append(rows, row{section: section})
 	}
 	return rows
+}
+
+// singleSetting reports whether a non-screened section has no visible subsections and exactly one visible setting.
+func (s *settings) singleSetting(key string) (*configv1.Setting, bool) {
+	if s.screened[key] {
+		return nil, false
+	}
+	for _, child := range s.under[key] {
+		if child.GetInto() == "" && !s.theirs(child) && s.holds(child.GetKey()) {
+			return nil, false
+		}
+	}
+	everyday, rare := s.own(key)
+	if len(everyday)+len(rare) != 1 {
+		return nil, false
+	}
+	if len(everyday) == 1 {
+		return everyday[0].setting, true
+	}
+	return rare[0].setting, true
 }
 
 // Every section and setting under the base, the whole tree for no base, each with the trail of the sections between the base and it.
@@ -605,6 +628,11 @@ func (s *settings) found(base string) []row {
 	for _, section := range s.sections {
 		if section.GetInto() != "" || section.GetKey() == base || s.theirs(section) || !s.holds(section.GetKey()) {
 			continue
+		}
+		if !section.GetArea() {
+			if _, inlined := s.singleSetting(section.GetKey()); inlined {
+				continue
+			}
 		}
 		if trail, ok := within(s.up(section)); ok {
 			rows = append(rows, row{section: section, trail: trail})
@@ -794,8 +822,6 @@ func (s *settings) tags(setting *configv1.Setting) []string {
 	switch setting.GetApply() {
 	case configv1.Apply_APPLY_RESTART:
 		tags = append(tags, "restart")
-	case configv1.Apply_APPLY_NEW_SESSIONS:
-		tags = append(tags, "new sessions")
 	}
 	if s.yours(setting) {
 		tags = append(tags, "changed")
@@ -822,10 +848,13 @@ func locked(setting *configv1.Setting) string {
 	return setting.GetTitle() + " can't be changed here. " + setting.GetLocked()
 }
 
-// applies returns when a setting change takes effect if no tag covers it: from the next message. Otherwise it is empty.
+// applies returns when a setting change takes effect if no tag covers it: from the next message or in new sessions. Otherwise it is empty.
 func applies(setting *configv1.Setting) string {
-	if setting.GetApply() == configv1.Apply_APPLY_NEXT_MESSAGE {
+	switch setting.GetApply() {
+	case configv1.Apply_APPLY_NEXT_MESSAGE:
 		return "Takes effect from your next message"
+	case configv1.Apply_APPLY_NEW_SESSIONS:
+		return "Takes effect in new sessions"
 	}
 	return ""
 }
@@ -840,24 +869,23 @@ func (s *settings) detail(r row) []string {
 		return nil
 	}
 	setting := r.setting
-	var body []string
+	var about, help, notes []string
 	if desc := setting.GetDescription(); desc != "" {
-		body = append(body, desc)
+		about = []string{desc}
 	}
-	if help := setting.GetHelp(); help != "" && help != setting.GetDescription() {
-		body = append(body, help)
+	if extra := setting.GetHelp(); extra != "" && extra != setting.GetDescription() {
+		help = []string{extra}
 	}
-	var notes []string
 	if skill := setting.GetSkill(); skill != "" {
 		notes = append(notes, "The "+skill+" skill prompts for this.")
 	}
 	if why := setting.GetLocked(); why != "" {
 		notes = append(notes, render.Warm(why, t))
 	}
-	return render.Blocks(body, notes)
+	return render.Blocks(about, help, notes)
 }
 
-// facts returns a setting row's labeled values for the detail pane: its default when changed, command, config keys, and variables.
+// facts returns a setting row's labeled values for the detail pane: its default when changed, command, and environment variables when set.
 func (s *settings) facts(r row) []render.Fact {
 	setting := r.setting
 	if setting == nil {
@@ -875,15 +903,20 @@ func (s *settings) facts(r row) []render.Fact {
 		keys = append(keys, each.GetKey())
 		variables = append(variables, each.GetEnv()...)
 	}
-	keyLabel, variableLabel := "Config key", "Variable"
-	if len(keys) > 1 {
-		keyLabel = "Config keys"
+	if len(variables) > 0 {
+		label := "Variable"
+		if len(variables) > 1 {
+			label = "Variables"
+		}
+		facts = append(facts, render.Fact{Label: label, Value: strings.Join(variables, ", ")})
 	}
-	if len(variables) > 1 {
-		variableLabel = "Variables"
+	if setting.GetAdvanced() && len(keys) > 0 {
+		label := "Config key"
+		if len(keys) > 1 {
+			label = "Config keys"
+		}
+		facts = append(facts, render.Fact{Label: label, Value: strings.Join(keys, ", ")})
 	}
-	facts = append(facts, render.Fact{Label: keyLabel, Value: strings.Join(keys, ", ")},
-		render.Fact{Label: variableLabel, Value: strings.Join(variables, ", ")})
 	return facts
 }
 

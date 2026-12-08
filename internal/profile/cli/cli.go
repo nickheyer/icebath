@@ -232,14 +232,14 @@ func (c *commandSet) use(cmd *cobra.Command, args []string) error {
 
 func (c *commandSet) create() *cobra.Command {
 	var clone, all, channels, syncImports, noAlias, isolated, noCredentials, noSkills bool
-	var from, description, startModel, startProvider string
+	var from, startModel, startProvider string
 	cmd := &cobra.Command{
 		Use:   "create <profile_name>",
 		Short: "Create a profile",
 		Long: "Creates a profile with its own settings, keys, sessions and skills. Unless you pass --no-credentials, the profile takes your " +
 			"API keys, sign-ins and model from the profile in use, so the profile works at once. --clone also copies your settings, and --clone-from " +
 			"copies them from another profile. A copy with --no-credentials keeps the settings without their keys and sign-ins.",
-		Example: "  icebath profile create work\n  icebath profile create review --clone-from work --description \"Code review\"",
+		Example: "  icebath profile create work\n  icebath profile create review --clone-from work",
 		Args:    cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			out := cmd.OutOrStdout()
@@ -252,7 +252,7 @@ func (c *commandSet) create() *cobra.Command {
 				return fail(out, errors.New("--model and --provider go together, because a model is set with the provider that runs it. Give both or neither."))
 			}
 			made, err := c.service.Create(cmd.Context(), &profilev1.CreateRequest{Name: name, Clone: clone, From: from, All: all, Channels: channels,
-				SyncImports: syncImports, NoSkills: noSkills, Description: description, NoCredentials: noCredentials, Model: startModel,
+				SyncImports: syncImports, NoSkills: noSkills, NoCredentials: noCredentials, Model: startModel,
 				Provider: startProvider})
 			if err != nil {
 				return fail(out, err)
@@ -322,7 +322,6 @@ func (c *commandSet) create() *cobra.Command {
 	f.BoolVar(&isolated, "isolated-auth", false, "Copy the current profile's sign-ins once (create always does this)")
 	f.BoolVar(&noCredentials, "no-credentials", false, "Do not copy API keys, sign-ins or the model from the current or source profile")
 	f.BoolVar(&noSkills, "no-skills", false, "Do not copy built-in skills into the profile")
-	f.StringVar(&description, "description", "", "Profile description")
 	return cmd
 }
 

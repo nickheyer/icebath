@@ -644,7 +644,10 @@ func (a *Agent) control(ctx context.Context, call *tools.Call, action string) st
 		shown := []string{"No subagents are working"}
 		for _, c := range a.owned(ctx, session) {
 			listed := c.listed()
-			running := time.Since(listed.GetStarted().AsTime())
+			var running time.Duration
+			if s := listed.GetStarted(); s != nil && s.GetSeconds() > 0 && s.IsValid() {
+				running = max(0, time.Since(s.AsTime()))
+			}
 			entries = append(entries, map[string]any{"subagent_id": listed.GetId(), "parent_id": strs.Nullable(listed.GetParentId()), "goal": listed.GetGoal(),
 				"model": strs.Nullable(listed.GetModel()), "status": listed.GetStatus(), "running_seconds": seconds(running),
 				"accepting_steer": listed.GetSteering(), "live_transcript": strs.Nullable(listed.GetTranscript())})

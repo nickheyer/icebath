@@ -405,7 +405,7 @@ func (s *extensions) catalog(f *tui.Flow, response *extensionsv1.CatalogResponse
 				if offer.GetProblem() != "" {
 					stands = render.Bad("Can't install", now)
 				}
-				cells = append(cells, []string{cmp.Or(offer.GetTitle(), offer.GetName()), render.Dim(offer.GetVersion(), now), stands})
+				cells = append(cells, []string{cmp.Or(offer.GetTitle(), offer.GetName()), "", stands})
 			}
 			return cells
 		},
@@ -707,16 +707,12 @@ func (s *extensions) put(f *tui.Flow, r *extensionsv1.Review, values map[string]
 	}, func(response *extensionsv1.InstallResponse) tea.Cmd {
 		delete(s.waiting, token)
 		e := response.GetExtension()
-		named := strings.TrimSpace(e.GetTitle() + " " + e.GetVersion())
-		told := "Installed and turned on " + named + "."
+		told := "Installed and enabled " + e.GetTitle() + "."
 		if !e.GetOn() {
-			told = "Installed " + named + ", which is still off."
+			told = "Installed " + e.GetTitle() + " (disabled)."
 		}
-		switch {
-		case r.GetReplaces() && e.GetVersion() != "":
-			told = e.GetTitle() + " is updated to " + e.GetVersion() + "."
-		case r.GetReplaces():
-			told = e.GetTitle() + " is updated."
+		if r.GetReplaces() {
+			told = e.GetTitle() + " updated."
 		}
 		cmds := []tea.Cmd{f.End(), s.hub.Done(told), s.read(e.GetName(), nil), s.options.Load(nil)}
 		if s.inUse() {

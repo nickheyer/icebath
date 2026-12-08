@@ -103,9 +103,10 @@ func (p *page) servicePage(name string) tea.Cmd {
 			"hub.use": func(_ *cards.List, i int) tea.Cmd {
 				switch r := shown[i]; {
 				case r.use:
-					return p.use(name)
+					return p.use(name, &opened)
 				case r.account:
 					if now := p.find(name); now != nil {
+						opened = true
 						return p.openAccount(now)
 					}
 				case r.setup:
@@ -290,10 +291,16 @@ func (p *page) serviceDetail(name string, r serviceRow) []string {
 
 // Uses the service. One that lacks its API key asks for it first, in a job of one step that keeps the key and the choice only once the key
 // is typed
-func (p *page) use(name string) tea.Cmd {
+func (p *page) use(name string, opened *bool) tea.Cmd {
 	s := p.find(name)
 	if s == nil {
 		return nil
+	}
+	if !ready(s) && s.GetKey() == "" && s.GetProviderKind() != "" {
+		if opened != nil {
+			*opened = true
+		}
+		return p.openAccount(s)
 	}
 	if ready(s) || s.GetKey() == "" {
 		return p.choose(name)

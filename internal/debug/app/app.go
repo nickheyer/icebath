@@ -113,12 +113,12 @@ func (r *report) open() tea.Cmd {
 			"hub.refresh":  func(*cards.Page) tea.Cmd { return r.collect() },
 		},
 		Hints: func(*cards.Page) []wm.Hint {
-			hints := []wm.Hint{}
+			hints := []wm.Hint{{Action: "debug.copy", Label: "copy"}}
 			if r.collected != nil && r.shared == nil {
 				hints = append(hints, wm.Hint{Action: "debug.share", Label: "share"})
 			}
-			return append(hints, wm.Hint{Action: "debug.copy", Label: "copy"}, wm.Hint{Action: "debug.pastes", Label: "pastes"},
-				wm.Hint{Action: "hub.refresh", Label: "again"})
+			return append(hints, wm.Hint{Action: "debug.pastes", Label: "pastes"},
+				wm.Hint{Action: "hub.refresh", Label: "refresh"})
 		},
 	})
 	hub, cmd := r.kit.Show(Screen, r.page)
@@ -140,6 +140,7 @@ func (r *report) collect() tea.Cmd {
 				return r.hub.Fail(tui.Reason(err))
 			}
 			r.collected = collected
+			r.hub.Quiet()
 			return nil
 		}
 	})

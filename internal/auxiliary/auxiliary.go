@@ -271,6 +271,10 @@ type sections struct {
 	providers *provider.Registry
 }
 
+func (sections) Prefixes() []string {
+	return []string{auxiliaryconfig.Key}
+}
+
 func (s sections) Sections(values *config.Config) []config.Section {
 	var out []config.Section
 	for _, task := range s.tasks.Of(values) {

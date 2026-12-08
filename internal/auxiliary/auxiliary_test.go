@@ -32,3 +32,61 @@ func TestAMissingProviderIsNamedAsWritten(t *testing.T) {
 		t.Fatalf("the task is held to %+v", held)
 	}
 }
+
+func TestFreeOnlyBlocksPaidMainModelInAutoAndExplicitFallbacks(t *testing.T) {
+	cfg := config.New(t.TempDir())
+	cfg.Register(config.Sections{{Key: auxiliaryconfig.Key, Title: "Helper models", Settings: []config.Setting{
+		{Key: auxiliaryconfig.FreeOnly, Title: "Free models only", Default: false},
+	}}})
+	if err := cfg.Load(); err != nil {
+		t.Fatal(err)
+	}
+	if err := cfg.Use("default"); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { cfg.Close() })
+	if err := cfg.Set(auxiliaryconfig.FreeOnly, true); err != nil {
+		t.Fatal(err)
+	}
+
+	providers := &provider.Registry{}
+	providers.Register(testSpecs{specs: []provider.Spec{
+		{Name: "openai", DisplayName: "OpenAI"},
+		{Name: "ollama", DisplayName: "Ollama", Local: true},
+	}})
+	tasks := &Registry{}
+	task := Task{Name: "title_generation"}
+	ctx := t.Context()
+
+	paidClient := &Client{
+		Tasks:     tasks,
+		Config:    cfg,
+		Providers: providers,
+		Main:      provider.Route{Provider: "openai", Spec: "openai", Model: "gpt-5"},
+	}
+	if got := paidClient.auto(ctx, task, ""); len(got) != 0 {
+		t.Fatalf("auto() with FreeOnly=true returned paid main model: %+v", got)
+	}
+	if got := paidClient.fallbacks(ctx, task, settings{provider: "openrouter"}, true, ""); len(got) != 0 {
+		t.Fatalf("explicit fallbacks() with FreeOnly=true returned paid main model: %+v", got)
+	}
+
+	localClient := &Client{
+		Tasks:     tasks,
+		Config:    cfg,
+		Providers: providers,
+		Main:      provider.Route{Provider: "ollama", Spec: "ollama", Model: "qwen2.5"},
+	}
+	if got := localClient.auto(ctx, task, ""); len(got) != 1 || got[0].route.Model != "qwen2.5" {
+		t.Fatalf("auto() with FreeOnly=true should still allow local main model, got %+v", got)
+	}
+	if got := localClient.fallbacks(ctx, task, settings{provider: "openrouter"}, true, ""); len(got) != 1 || got[0].route.Model != "qwen2.5" {
+		t.Fatalf("explicit fallbacks() with FreeOnly=true should still allow local main model, got %+v", got)
+	}
+}
+
+type testSpecs struct {
+	specs []provider.Spec
+}
+
+func (s testSpecs) Specs() []provider.Spec { return s.specs }

@@ -390,7 +390,7 @@ func remedy(b Backend, reason string) string {
 	lower := strings.ToLower(reason)
 	switch {
 	case strings.Contains(lower, "libcuda") || strings.Contains(lower, "nvcuda"):
-		return missing("cuda") + " Or install the Vulkan or CPU backend in /local."
+		return missing("cuda") + " Or install the Vulkan or CPU backend in /llamacpp."
 	case strings.Contains(lower, "vulkan"):
 		return missing("vulkan")
 	case strings.Contains(lower, "amdhip") || strings.Contains(lower, "rocm") || strings.Contains(lower, "hsa"):
@@ -404,5 +404,5 @@ func remedy(b Backend, reason string) string {
 	case strings.Contains(lower, "libgomp"):
 		return "The OpenMP library that came with it is missing. Choose Check on its page in /programs, which installs it again."
 	}
-	return "Choose Check on its page in /programs, which installs it again, or pick another backend in /local."
+	return "Choose Check on its page in /programs, which installs it again, or pick another backend in /llamacpp."
 }

@@ -284,5 +284,5 @@ func signsIn(instance provider.Instance, found credentials.Credential) provider.
 }
 
 // How an account signs in, in words
-var authWords = map[provider.AuthKind]string{provider.AuthAPIKey: "API key", provider.AuthOAuth: "Signed in to the provider",
+var authWords = map[provider.AuthKind]string{provider.AuthAPIKey: "API key", provider.AuthOAuth: "Account sign-in",
 	provider.AuthNone: "None needed", provider.AuthAWSSigV4: "AWS credentials", provider.AuthGCPOAuth: "Google Cloud credentials"}

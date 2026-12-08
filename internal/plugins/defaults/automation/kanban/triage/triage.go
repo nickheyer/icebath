@@ -106,12 +106,12 @@ func (t *Triage) waiting(ctx context.Context, store *board.Store, id string) (bo
 	return task, ""
 }
 
-// Profiles of this computer, the default first, each with what it is described as. And their names
+// Profiles of this computer, the default first, each with its display name when set. And their names
 func (t *Triage) roster() ([]member, map[string]bool) {
 	names := t.boards.Profiles()
 	roster, known := make([]member, 0, len(names)), make(map[string]bool, len(names))
 	for _, name := range names {
-		roster = append(roster, member{name: name, description: profile.ReadMeta(t.config.ProfileDir(name)).Description})
+		roster = append(roster, member{name: name, display: profile.ReadMeta(t.config.ProfileDir(name)).DisplayName})
 		known[name] = true
 	}
 	return roster, known

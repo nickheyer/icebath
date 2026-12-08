@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -30,6 +31,10 @@ func (s *store) selection(f *sessionsv1.Filter, keys []string) ([]string, []any)
 	if !f.GetIncludeOwned() && len(keys) > 0 {
 		where = append(where, "s.owner NOT IN ("+marks(len(keys))+")")
 		args = append(args, strings2any(keys)...)
+		if other := slices.DeleteFunc(slices.Clone(keys), func(k string) bool { return k == s.self() }); len(other) > 0 {
+			where = append(where, "s.created_by NOT IN ("+marks(len(other))+")")
+			args = append(args, strings2any(other)...)
+		}
 	}
 	if !f.GetIncludeArchived() {
 		where = append(where, "s.archived = 0")
@@ -55,7 +60,11 @@ func (s *store) candidates(ctx context.Context, q querier, where []string, args 
 		}
 		out = append(out, session)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	s.owners(out...)
+	return out, nil
 }
 
 // How many sessions the filter matches that a rule spares: those a live process runs and those pinned

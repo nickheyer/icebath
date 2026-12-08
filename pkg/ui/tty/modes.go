@@ -17,6 +17,8 @@ type modes struct {
 	title    string
 	kitty    int
 	cursor   *tea.Cursor
+	curColor color.Color
+	curStyle int
 	fg, bg   color.Color
 	progress *tea.ProgressBar
 	status   *tea.ProgramStatus
@@ -29,6 +31,8 @@ func modesOf(v *tea.View) modes {
 	if v.Cursor != nil {
 		c := *v.Cursor
 		m.cursor = &c
+		m.curColor = c.Color
+		m.curStyle = cursorStyle(&c)
 	}
 	if v.ProgressBar != nil {
 		p := *v.ProgressBar
@@ -152,19 +156,17 @@ func modeDelta(b []byte, old *modes, m *modes) []byte {
 		}
 		b = append(b, ansi.RequestKittyKeyboard...)
 	}
-	var cc, occ color.Color
-	if m.cursor != nil {
-		cc = m.cursor.Color
-	}
-	if o.cursor != nil {
-		occ = o.cursor.Color
+	if m.cursor == nil {
+		// Keep the last cursor color and style across temporary cursor hides so OSC 12 / DECSCUSR resets do not disrupt cursor blink.
+		m.curColor = o.curColor
+		m.curStyle = o.curStyle
 	}
 	for _, c := range [...]struct {
 		now, was color.Color
 		reset    string
 		set      func(string) string
 	}{
-		{cc, occ, ansi.ResetCursorColor, ansi.SetCursorColor},
+		{m.curColor, o.curColor, ansi.ResetCursorColor, ansi.SetCursorColor},
 		{m.fg, o.fg, ansi.ResetForegroundColor, ansi.SetForegroundColor},
 		{m.bg, o.bg, ansi.ResetBackgroundColor, ansi.SetBackgroundColor},
 	} {
@@ -177,8 +179,8 @@ func modeDelta(b []byte, old *modes, m *modes) []byte {
 			b = append(b, c.set(hexColor(c.now))...)
 		}
 	}
-	if cs, ocs := cursorStyle(m.cursor), cursorStyle(o.cursor); cs != ocs {
-		b = append(b, ansi.SetCursorStyle(cs)...)
+	if m.curStyle != o.curStyle {
+		b = append(b, ansi.SetCursorStyle(m.curStyle)...)
 	}
 	if (fresh && m.progress != nil && m.progress.State != tea.ProgressBarNone) || (!fresh && !samePtr(o.progress, m.progress)) {
 		b = append(b, progressSeq(m.progress)...)
@@ -210,13 +212,11 @@ func modeUndo(b []byte, m *modes) []byte {
 		b = append(b, ansi.ResetModeMouseButtonEvent+ansi.ResetModeMouseAnyEvent+ansi.ResetModeMouseExtSgr...)
 	}
 	b = titleDelta(b, m.title, "")
-	if m.cursor != nil {
-		if cursorStyle(m.cursor) > 1 {
-			b = append(b, ansi.SetCursorStyle(0)...)
-		}
-		if m.cursor.Color != nil {
-			b = append(b, ansi.ResetCursorColor...)
-		}
+	if m.curStyle > 1 {
+		b = append(b, ansi.SetCursorStyle(0)...)
+	}
+	if m.curColor != nil {
+		b = append(b, ansi.ResetCursorColor...)
 	}
 	if m.bg != nil {
 		b = append(b, ansi.ResetBackgroundColor...)

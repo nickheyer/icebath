@@ -469,30 +469,35 @@ func (p *page) cells(a *gatewayv1.App) []string {
 	return []string{a.GetTitle(), p.standing(a), render.Dim(more, t)}
 }
 
-// detail returns the lines under the list about the selected app: its note, then what its state means, otherwise what the app is.
+// detail returns the lines under the list about the selected app, cleanly separated by block.
 func (p *page) detail(a *gatewayv1.App) []string {
 	t := p.kit.Env.Theme
 	title := a.GetTitle()
-	var lines []string
+	var blocks [][]string
 	if note := a.GetNote(); note != "" && a.GetState() != gatewayv1.State_STATE_OFF {
-		lines = append(lines, note)
+		blocks = append(blocks, []string{note})
 	}
 	switch a.GetState() {
 	case gatewayv1.State_STATE_FAILED:
-		lines = append(lines, strs.Full(cmp.Or(a.GetProblem(), "The last connection attempt failed")))
+		lines := []string{strs.Full(cmp.Or(a.GetProblem(), "Last connection attempt failed"))}
 		if next := a.GetNext(); next != nil {
 			if until := time.Until(next.AsTime()); until > 0 {
 				lines = append(lines, render.Dim("Retrying in "+strs.About(until)+".", t))
 			}
 		}
+		blocks = append(blocks, lines)
 	case gatewayv1.State_STATE_INCOMPLETE:
-		lines = append(lines, title+" needs more settings to connect.")
+		blocks = append(blocks, []string{title + " needs more settings to connect."})
 	case gatewayv1.State_STATE_ELSEWHERE:
-		lines = append(lines, title+" is connected through another icebath on this computer.")
+		blocks = append(blocks, []string{title + " is connected in another icebath process."})
 	default:
-		lines = append(lines, strs.Full(cmp.Or(a.GetAbout(), title)))
+		if about := strs.Full(a.GetAbout()); about != "" {
+			blocks = append(blocks, []string{about})
+		} else if len(blocks) == 0 {
+			blocks = append(blocks, []string{title})
+		}
 	}
-	return lines
+	return render.Blocks(blocks...)
 }
 
 // facts returns the labeled values about a connected app: its account and how long it has been connected.

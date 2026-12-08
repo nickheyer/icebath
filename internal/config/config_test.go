@@ -791,3 +791,92 @@ func TestTakenOutWithItsAliases(t *testing.T) {
 		t.Fatalf("the text no longer reads: %v\n%s", err, got)
 	}
 }
+
+type scopedCounted struct {
+	prefix string
+	made   *int
+}
+
+func (s scopedCounted) Prefixes() []string {
+	return []string{s.prefix}
+}
+
+func (s scopedCounted) Sections(values *config.Config) []config.Section {
+	*s.made++
+	var sections []config.Section
+	for _, name := range values.View(s.prefix).Names() {
+		sections = append(sections, config.Section{
+			Key:    s.prefix + "." + name,
+			Parent: s.prefix,
+			Title:  name,
+			Settings: []config.Setting{
+				{Key: s.prefix + "." + name + ".size", Title: "Size", Default: 3},
+			},
+		})
+	}
+	return sections
+}
+
+func TestScopedRegistrantAndSinglePassGet(t *testing.T) {
+	cfg, _ := setup(t)
+	cfg.Register(config.Sections{{Key: "items", Title: "Items"}, {Key: "other", Title: "Other"}})
+	itemsCalls, otherCalls := 0, 0
+	cfg.Register(scopedCounted{prefix: "items", made: &itemsCalls})
+	cfg.Register(scopedCounted{prefix: "other", made: &otherCalls})
+
+	if err := cfg.View("items").View("one").Set("size", 7); err != nil {
+		t.Fatal(err)
+	}
+	if err := cfg.View("other").View("one").Set("size", 9); err != nil {
+		t.Fatal(err)
+	}
+	itemsCalls, otherCalls = 0, 0
+
+	// Fixed setting calls neither scoped dynamic registrant.
+	_ = cfg.GetString("agent.model")
+	if itemsCalls != 0 || otherCalls != 0 {
+		t.Fatalf("fixed lookup called dynamic registrants: items=%d other=%d", itemsCalls, otherCalls)
+	}
+
+	// Unrelated unknown key calls neither scoped registrant.
+	if got := cfg.Get("unknown.key"); got != nil || itemsCalls != 0 || otherCalls != 0 {
+		t.Fatalf("unknown lookup: got=%v items=%d other=%d", got, itemsCalls, otherCalls)
+	}
+
+	// Single-pass Get on items calls items exactly once and other zero times.
+	if got := cfg.GetInt("items.one.size"); got != 7 || itemsCalls != 1 || otherCalls != 0 {
+		t.Fatalf("items.one.size: got=%d items=%d other=%d", got, itemsCalls, otherCalls)
+	}
+
+	// Case-insensitive Get on items calls items once and other zero times.
+	itemsCalls, otherCalls = 0, 0
+	if got := cfg.GetInt("ITEMS.ONE.SIZE"); got != 7 || itemsCalls != 1 || otherCalls != 0 {
+		t.Fatalf("ITEMS.ONE.SIZE: got=%d items=%d other=%d", got, itemsCalls, otherCalls)
+	}
+
+	// Parent key lookup calls matching scoped registrant once and other zero times.
+	itemsCalls, otherCalls = 0, 0
+	_ = cfg.Get("items")
+	if itemsCalls != 1 || otherCalls != 0 {
+		t.Fatalf("parent items lookup: items=%d other=%d", itemsCalls, otherCalls)
+	}
+
+	// Full Reading() and Sections() still evaluate both registrants once each.
+	itemsCalls, otherCalls = 0, 0
+	reading := cfg.Reading()
+	if got := reading.GetInt("items.one.size"); got != 7 {
+		t.Fatalf("reading items.one.size=%d", got)
+	}
+	if got := reading.GetInt("other.one.size"); got != 9 {
+		t.Fatalf("reading other.one.size=%d", got)
+	}
+	if itemsCalls != 1 || otherCalls != 1 {
+		t.Fatalf("Reading() calls: items=%d other=%d", itemsCalls, otherCalls)
+	}
+
+	itemsCalls, otherCalls = 0, 0
+	_ = cfg.Sections()
+	if itemsCalls != 1 || otherCalls != 1 {
+		t.Fatalf("Sections() calls: items=%d other=%d", itemsCalls, otherCalls)
+	}
+}

@@ -457,13 +457,21 @@ func (r *room) Update(msg tea.Msg) (wm.Card, tea.Cmd) {
 			return r, r.submit(msg.Text)
 		}
 	case tea.MouseWheelMsg:
-		step := 0
+		dir := 0
 		switch msg.Button {
 		case tea.MouseWheelUp:
-			step = -1
+			dir = -1
 		case tea.MouseWheelDown:
-			step = 1
+			dir = 1
 		}
+		if dir == 0 {
+			return r, nil
+		}
+		// As far as Scroll speed and how fast the wheel turns say, a row a frame with a modifier held, as a session window scrolls
+		if r.turns == nil {
+			r.turns = wheel.New()
+		}
+		step := r.turns.Step(dir, msg.Mod&(tea.ModCtrl|tea.ModShift|tea.ModAlt) != 0, time.Now())
 		if step == 0 {
 			return r, nil
 		}
@@ -473,7 +481,7 @@ func (r *room) Update(msg tea.Msg) (wm.Card, tea.Cmd) {
 				return r, cmd
 			}
 		}
-		// A turn over the band scrolls the band a row, and one over the message box scrolls its rows while it has more than it shows
+		// A turn over the band scrolls the band, and one over the message box scrolls its rows while it has more than it shows
 		if r.bandScroll.On(msg.X, msg.Y) {
 			r.bandScroll.Scroll(step)
 			return r, nil
@@ -481,11 +489,7 @@ func (r *room) Update(msg tea.Msg) (wm.Card, tea.Cmd) {
 		if msg.Y >= r.prompt && r.composer.Wheel(msg.X, msg.Y-r.prompt, step) {
 			return r, nil
 		}
-		// As far as Scroll speed and how fast the wheel turns say, a row a frame with a modifier held, as a session window scrolls
-		if r.turns == nil {
-			r.turns = wheel.New()
-		}
-		return r, r.scroll(r.turns.Step(step, msg.Mod&(tea.ModCtrl|tea.ModShift|tea.ModAlt) != 0, time.Now()))
+		return r, r.scroll(step)
 	case tea.MouseClickMsg:
 		switch {
 		case msg.Button != tea.MouseLeft:

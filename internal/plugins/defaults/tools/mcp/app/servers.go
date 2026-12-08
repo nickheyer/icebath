@@ -589,7 +589,7 @@ func (s *servers) reload(l *cards.List) tea.Cmd {
 
 // Signs in to a server, in the browser of this computer or with a code on another device
 func (s *servers) signin(server *mcpv1.Server, flow string) tea.Cmd {
-	return signin(s.kit, s.hub, s.service, &mcpv1.LoginRequest{Profile: s.profile, Name: server.GetName(), Flow: flow}, "", func(event *mcpv1.LoginEvent) tea.Cmd {
+	return signin(s.kit, s.hub, s.service, &mcpv1.LoginRequest{Profile: s.profile, Name: server.GetName(), Flow: flow}, "", true, func(event *mcpv1.LoginEvent) tea.Cmd {
 		return tea.Batch(s.signedIn(server.GetName(), event), s.load(""))
 	})
 }
@@ -599,7 +599,7 @@ func (s *servers) signinAll(names []string) tea.Cmd {
 	if len(names) == 0 {
 		return nil
 	}
-	return signin(s.kit, s.hub, s.service, &mcpv1.LoginRequest{Profile: s.profile, Name: names[0]}, "", func(event *mcpv1.LoginEvent) tea.Cmd {
+	return signin(s.kit, s.hub, s.service, &mcpv1.LoginRequest{Profile: s.profile, Name: names[0]}, "", false, func(event *mcpv1.LoginEvent) tea.Cmd {
 		note := s.signedIn(names[0], event)
 		if len(names) == 1 {
 			return tea.Batch(note, s.load(""))

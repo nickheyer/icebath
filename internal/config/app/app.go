@@ -2,6 +2,7 @@ package app
 
 import (
 	"cmp"
+	"fmt"
 	"slices"
 	"strconv"
 	"strings"
@@ -47,6 +48,30 @@ const filesGroup = string(config.GroupApp)
 
 // Id of the row of the settings files among the areas, one no section key can be
 const filesArea = ":files"
+
+// Id of the toggle row at the bottom of the Settings sidebar that expands or collapses non-core areas.
+const toggleAllArea = ":all"
+
+// coreSettingsAreas are the essential daily-driver areas shown in the Settings sidebar by default.
+// Other areas remain accessible via Search, direct commands, "More settings", or automatic promotion when changed.
+var coreSettingsAreas = map[string]bool{
+	"providers":     true,
+	"agent":         true,
+	"approvals":     true,
+	"pause":         true,
+	"tools":         true,
+	"tools.mcp":     true,
+	"skills":        true,
+	"terminal":      true,
+	"memory":        true,
+	"delegation":    true,
+	"sessions":      true,
+	"general":       true,
+	"theme":         true,
+	"agent_display": true,
+	"agent_working": true,
+	"profiles":      true,
+}
 
 var (
 	// The three columns of an option row: its name, the mark of a changed value, its value
@@ -229,6 +254,9 @@ type settings struct {
 	kept *menuRows
 	// Whether the option rows of a page were asked for before: the first asking is the page opening, answered by what is known
 	opened bool
+	// Whether all settings areas are expanded in the sidebar, and any directly opened non-core area pinned into view
+	showAll bool
+	pinned  string
 }
 
 // menuRows caches a menu's area rows between draws, each keyed by its source.
@@ -236,11 +264,13 @@ type menuRows struct {
 	// Rows of the areas and the columns they take down the left of the menu, for the revision of the settings they were listed at and
 	// whether a reading of the settings had failed
 	home struct {
-		ok     bool
-		rev    uint64
-		failed bool
-		rows   []row
-		rail   int
+		ok      bool
+		rev     uint64
+		failed  bool
+		showAll bool
+		pinned  string
+		rows    []row
+		rail    int
 	}
 	// Everything a search of the areas may find before it is ranked: the rows with the lower case title and words of each and its kind, for
 	// the revisions of the settings and of the pages they were gathered at, and the row of the settings files that ends what is found
@@ -396,6 +426,8 @@ func (s *settings) build() {
 				return s.hints(s.rows, i)
 			case i < 0:
 				return nil
+			case i < len(s.rows) && s.rows[i].act != nil && s.rows[i].act.id == toggleAllArea:
+				return []wm.Hint{{Action: "hub.use", Label: s.rows[i].act.verb}}
 			}
 			return []wm.Hint{{Action: "hub.use", Label: "open"}}
 		},
@@ -429,6 +461,8 @@ func (s *settings) areaActions() map[string]func(*cards.List, int) tea.Cmd {
 	acts["hub.use"] = func(l *cards.List, i int) tea.Cmd {
 		r := s.rows[i]
 		switch {
+		case l.Query() == "" && r.act != nil && r.act.id == toggleAllArea:
+			return r.act.run()
 		case l.Query() == "":
 			return s.menu.Go(s.idOf(r), true)
 		case r.section != nil:
@@ -451,18 +485,23 @@ func (s *settings) idOf(r row) string {
 	case r.section != nil:
 		return r.section.GetKey()
 	case r.act != nil:
+		if r.act.id != "" {
+			return r.act.id
+		}
 		return filesArea
 	}
 	return ""
 }
 
-// Area on the row of the areas in hand, none while they are searched
+// Area on the row of the areas in hand, none while they are searched or on the sidebar expand toggle
 func (s *settings) inHand() string {
 	if s.areas.Query() != "" {
 		return ""
 	}
 	if i := s.areas.Index(); i >= 0 && i < len(s.rows) {
-		return s.idOf(s.rows[i])
+		if id := s.idOf(s.rows[i]); id != toggleAllArea {
+			return id
+		}
 	}
 	return ""
 }
@@ -562,6 +601,11 @@ func (s *settings) open(target string) tea.Cmd {
 // shows at once, the page of a section with the settings known and its rows as they are read again
 func (s *settings) area(id, argument string) tea.Cmd {
 	s.build()
+	if id != "" && id != s.pinned {
+		s.pinned = id
+		s.kept.home.ok = false
+		s.areas.Refresh()
+	}
 	var drop tea.Cmd
 	if _, rest := profile.Split(argument); rest != "" {
 		s.args[id] = argument
@@ -961,6 +1005,13 @@ func (s *settings) reach(target string) tea.Cmd {
 	if area == nil {
 		return s.menu.Search(target)
 	}
+	if area.GetKey() != s.pinned {
+		s.pinned = area.GetKey()
+		s.kept.home.ok = false
+		if s.areas != nil {
+			s.areas.Refresh()
+		}
+	}
 	cmds := []tea.Cmd{s.menu.Go(area.GetKey(), true)}
 	page := s.menu.Page(area.GetKey())
 	if page == nil || s.mounted(area.GetKey()) {
@@ -1087,7 +1138,7 @@ func (s *settings) take(response *configv1.ListResponse) {
 // Tells the kit the areas of the menu when they are other areas than it was last told, which the palette lists
 func (s *settings) tell() {
 	var areas []tui.Area
-	for _, r := range s.home(false) {
+	for _, r := range s.allListed() {
 		about := ""
 		switch {
 		case r.section != nil:
@@ -1115,16 +1166,16 @@ func (s *settings) home(searching bool) []row {
 		return s.search(query)
 	}
 	k := &s.kept.home
-	if failed := s.err != nil; !k.ok || k.rev != s.rev || k.failed != failed {
-		k.ok, k.rev, k.failed = true, s.rev, failed
+	if failed := s.err != nil; !k.ok || k.rev != s.rev || k.failed != failed || k.showAll != s.showAll || k.pinned != s.pinned {
+		k.ok, k.rev, k.failed, k.showAll, k.pinned = true, s.rev, failed, s.showAll, s.pinned
 		k.rows = s.listed()
 		k.rail = s.railOf(k.rows)
 	}
 	return k.rows
 }
 
-// The areas as the settings last read list them
-func (s *settings) listed() []row {
+// allListed returns every visible area row in group order with the settings files row, excluding sidebar toggle controls.
+func (s *settings) allListed() []row {
 	// Before any section is known the menu lists nothing and says it reads them, so no row is in hand whose page would show meanwhile
 	if len(s.sections) == 0 && s.err == nil {
 		return nil
@@ -1144,6 +1195,58 @@ func (s *settings) listed() []row {
 	return slices.Insert(rows, at, row{act: s.filesAction()})
 }
 
+// listed returns the visible area rows for the sidebar: core areas plus any modified or pinned areas when collapsed, or all areas when expanded.
+func (s *settings) listed() []row {
+	all := s.allListed()
+	if len(all) == 0 {
+		return nil
+	}
+	var rows []row
+	hidden, nonCore := 0, 0
+	for _, r := range all {
+		if r.section == nil {
+			rows = append(rows, r)
+			continue
+		}
+		key := r.section.GetKey()
+		if !coreSettingsAreas[key] {
+			nonCore++
+		}
+		if s.showAll || coreSettingsAreas[key] || s.changed(key) > 0 || key == s.pinned {
+			rows = append(rows, r)
+		} else {
+			hidden++
+		}
+	}
+	if !s.showAll && hidden > 0 {
+		rows = append(rows, row{act: s.toggleAllAction(false, hidden)})
+	} else if s.showAll && nonCore > 0 {
+		rows = append(rows, row{act: s.toggleAllAction(true, nonCore)})
+	}
+	return rows
+}
+
+func (s *settings) toggleAllAction(expanded bool, count int) *action {
+	title, about, verb := "More settings", fmt.Sprintf("Show %d more areas", count), "show"
+	if expanded {
+		title, about, verb = "Fewer settings", "Show essential settings only", "hide"
+	}
+	return &action{
+		id:    toggleAllArea,
+		title: title,
+		about: about,
+		verb:  verb,
+		run: func() tea.Cmd {
+			s.showAll = !s.showAll
+			s.kept.home.ok = false
+			if s.areas != nil {
+				s.areas.Refresh()
+			}
+			return nil
+		},
+	}
+}
+
 // Row of the settings files, which opens their page
 func (s *settings) filesAction() *action {
 	return &action{title: "Settings files", about: "Edit settings and API keys", verb: "open",
@@ -1153,8 +1256,11 @@ func (s *settings) filesAction() *action {
 // Heading of the group a row of the areas is listed under
 func (s *settings) groupOf(r row) string {
 	id := filesGroup
-	if r.section != nil {
+	switch {
+	case r.section != nil:
 		id = r.section.GetGroup()
+	case r.act != nil && r.act.id == toggleAllArea:
+		id = string(config.GroupMore)
 	}
 	for _, group := range s.groups {
 		if group.GetId() == id {

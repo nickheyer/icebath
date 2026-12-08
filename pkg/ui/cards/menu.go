@@ -635,6 +635,19 @@ func (m *Menu) View(w, h int) string {
 	if page != nil {
 		right = page.View(w-m.split, h)
 	}
+	lefts, rights := strings.Split(left, "\n"), strings.Split(right, "\n")
+	need := max(h, len(lefts), len(rights))
+	// When either pane overflows h, align the shorter pane to need so both panes' hit-test regions match the outer scrolled coordinates.
+	if need > h {
+		if len(lefts) < need {
+			left = m.areas.View(rail, need)
+			lefts = strings.Split(left, "\n")
+		}
+		if page != nil && len(rights) < need {
+			right = page.View(w-m.split, need)
+			rights = strings.Split(right, "\n")
+		}
+	}
 	// Unchanged panes draw nothing, and a pane that changed in one row, such as its note's spinner, composes only that row
 	s := &m.sides
 	if s.ok && s.w == w && s.h == h && s.rail == rail && s.split == m.split && s.look == look && s.left == left && s.right == right {
@@ -645,10 +658,8 @@ func (m *Menu) View(w, h int) string {
 	}
 	blank := strings.Repeat(" ", inset)
 	rule := blank + lipgloss.NewStyle().Foreground(t.Steel).Render(t.Glyphs.Sep) + blank
-	// A pane that draws more rows than the menu has makes the menu as tall as that pane, and the window around the menu scrolls it
-	lefts, rights := strings.Split(left, "\n"), strings.Split(right, "\n")
-	rows := make(map[[2]string]string, h)
-	lines := make([]string, max(h, len(lefts), len(rights)))
+	rows := make(map[[2]string]string, need)
+	lines := make([]string, max(need, len(lefts), len(rights)))
 	for i := range lines {
 		var pair [2]string
 		if i < len(lefts) {

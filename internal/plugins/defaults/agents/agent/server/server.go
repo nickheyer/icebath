@@ -294,7 +294,7 @@ func (s *service) mayEnd(ctx context.Context, id string) bool {
 }
 
 func (s *service) Observe(ctx context.Context, request *agentv1.ObserveRequest) (*agentv1.ObserveResponse, error) {
-	if err := s.agent.scoped(ctx, request.GetProfile(), request.GetSessionId()); err != nil {
+	if _, err := s.agent.gate(ctx, request.GetProfile(), request.GetSessionId()); err != nil {
 		return nil, err
 	}
 	s.agent.precommand(ctx, request.GetSessionId(), request.GetCommand(), strings.ToLower(request.GetAlias()), request.GetArgs())

@@ -69,12 +69,20 @@ func (d Driver) Drive(ctx context.Context, job *runs.Run) (runs.Reply, error) {
 	if err != nil {
 		return reply, err
 	}
-	// A session a session started is held by the window that holds the session that started it
-	if parent := a.here(job.Parent); made && parent != nil && parent != r {
-		holder := parent.heldBy()
-		r.mu.Lock()
-		r.holder = holder
-		r.mu.Unlock()
+	// A session started or forked from another session inherits the window holder of that parent or source session
+	// so it immediately appears on that terminal's hotbar.
+	if made {
+		parent := a.here(job.Parent)
+		if parent == nil && job.From != "" {
+			parent = a.here(job.From)
+		}
+		if parent != nil && parent != r {
+			holder := parent.heldBy()
+			r.mu.Lock()
+			r.holder = holder
+			r.mu.Unlock()
+			a.stir()
+		}
 	}
 	// A run whose reply waits for the work it leaves going has its turns keep that work inside them, as a query's client waiting alone does
 	if job.Finite {

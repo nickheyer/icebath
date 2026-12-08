@@ -19,6 +19,10 @@ type sections struct {
 	host *Extensions
 }
 
+func (sections) Prefixes() []string {
+	return []string{extensionsconfig.Key}
+}
+
 func (s sections) Sections(values *config.Config) []config.Section {
 	var out []config.Section
 	// Whether each is on is not read, as reading it would make these sections again

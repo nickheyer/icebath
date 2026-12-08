@@ -97,32 +97,36 @@ func regionOf(f Box, x, y int) region {
 	return rContent
 }
 
-func isCopyShortcut(msg tea.KeyPressMsg) bool {
-	return msg.Mod&tea.ModSuper != 0 && msg.Mod&(tea.ModCtrl|tea.ModAlt) == 0 && (msg.Code == 'c' || msg.Code == 'C')
-}
-
 // handleKey fires the action the keymap binds to the key in the overlay's or the focused card's contexts, and otherwise sends the key on
 // as text.
 func (m *Model) handleKey(msg tea.KeyPressMsg) tea.Cmd {
-	// Copying via interrupt or Cmd+C preserves and copies an active mouse sweep without wiping it on bare modifier presses.
-	if keys.IsModifier(msg) {
-		m.unmoved = true
-		return nil
-	}
-	if m.sel != nil && m.sel.moved && (isCopyShortcut(msg) || slices.Contains(m.keys.Lookup([]string{keys.Global}, msg), "interrupt")) {
-		return m.endSelection()
-	}
-	m.sel = nil
-	if isCopyShortcut(msg) {
-		if cmd, copied := m.CopySelection(); copied {
-			return cmd
-		}
-		return nil
-	}
 	target := m.overlay
 	if target == nil {
 		target = m.focused()
 	}
+	// Bare modifier presses never clear an active mouse sweep; raw cards (embedded terminals, key recorders) still receive them.
+	if keys.IsModifier(msg) {
+		if m.leader.on || target == nil || !raw(target.card) {
+			m.unmoved = true
+			return nil
+		}
+		if target == m.overlay {
+			if held, tick := m.overlayHeld(target); held {
+				return tick
+			}
+		} else if s := m.sheetLive(target); s != nil && m.armed(s) {
+			if !raw(s.card) {
+				m.unmoved = true
+				return nil
+			}
+			target = s
+		}
+		return m.send(target, msg)
+	}
+	if m.sel != nil && m.sel.moved && slices.Contains(m.keys.Lookup([]string{keys.Global}, msg), "interrupt") {
+		return m.endSelection()
+	}
+	m.sel = nil
 	if m.leader.on {
 		return m.leaderKey(target, msg)
 	}
@@ -137,13 +141,13 @@ func (m *Model) handleKey(msg tea.KeyPressMsg) tea.Cmd {
 			return cmd
 		}
 	}
-	// The palette key pressed again in an empty palette is meant for the window under it, a program in a terminal that uses the key itself
+	// The palette key pressed again in an empty palette closes it cleanly; forward only to raw terminal cards that bind it themselves.
 	if p, open := m.Overlay().(*Palette); open && p.Query() == "" && slices.Contains(m.keys.Lookup([]string{keys.Global}, msg), "palette") {
 		under := m.focused()
-		if under == nil {
-			return m.Dismiss()
+		if under != nil && raw(under.card) {
+			return tea.Batch(m.Dismiss(), m.send(under, msg))
 		}
-		return tea.Batch(m.Dismiss(), m.send(under, msg))
+		return m.Dismiss()
 	}
 	if target == nil {
 		if cmd, ok := m.dispatch(&entry{card: blank{}}, msg); ok {
@@ -298,13 +302,40 @@ func (m *Model) routeMouse(msg tea.MouseMsg) tea.Cmd {
 		return m.release(msg, sx, sy)
 	case tea.MouseWheelMsg:
 		if mo.Y < barHeight {
+			spot := m.barAt(mo.X)
+			if len(m.spaces) <= 1 || (spot.kind != barChip && spot.kind != barNew && spot.kind != barClose) {
+				return nil
+			}
+			dir := 0
 			switch msg.Button {
 			case tea.MouseWheelDown, tea.MouseWheelRight:
-				return m.Switch(min(m.active+1, len(m.spaces)-1))
+				dir = 1
 			case tea.MouseWheelUp, tea.MouseWheelLeft:
-				return m.Switch(max(m.active-1, 0))
+				dir = -1
+			default:
+				return nil
 			}
-			return nil
+			now := m.now()
+			if dir != m.barWheel.dir {
+				if now.Sub(m.barWheel.last) > 40*time.Millisecond {
+					m.barWheel.switched = time.Time{}
+				}
+				m.barWheel.dir = dir
+				m.barWheel.acc = 0
+			} else if now.Sub(m.barWheel.last) > 250*time.Millisecond {
+				m.barWheel.acc = 0
+			}
+			m.barWheel.last = now
+			if !m.barWheel.switched.IsZero() && now.Sub(m.barWheel.switched) < 180*time.Millisecond {
+				return nil
+			}
+			m.barWheel.acc++
+			if m.barWheel.acc < 2 && !m.barWheel.switched.IsZero() && now.Sub(m.barWheel.switched) < 350*time.Millisecond {
+				return nil
+			}
+			m.barWheel.acc = 0
+			m.barWheel.switched = now
+			return m.Switch(min(max(m.active+dir, 0), len(m.spaces)-1))
 		}
 		if ws := m.Active(); ws != nil {
 			if e := ws.at(sx, sy); e != nil {
@@ -674,8 +705,8 @@ func (m *Model) pressOn(ws *Workspace, e *entry, msg tea.MouseClickMsg, sx, sy i
 	if reg == rTitle && mo.Button == tea.MouseLeft && e.lineAction != "" && sx >= e.lineX0 && sx < e.lineX1 {
 		return tea.Batch(m.focusEntry(e), m.fireAt(e, e.lineAction))
 	}
-	// A middle click anywhere on the window's frame or a left click on its close mark closes the window
-	if mo.Button == tea.MouseMiddle || reg == rClose && mo.Button == tea.MouseLeft {
+	// A left click on its close mark closes the window (never middle-click, which pastes on Linux)
+	if reg == rClose && mo.Button == tea.MouseLeft {
 		if !closable(e.card) {
 			return m.nudge()
 		}
@@ -1009,6 +1040,9 @@ func (m *Model) Dismiss() tea.Cmd {
 	m.veil.Set(0)
 	if m.motion == 0 {
 		m.veil.Snap()
+	}
+	if focused := m.focused(); focused != nil {
+		cmds = append(cmds, m.send(focused, FocusMsg{Focused: true}))
 	}
 	return tea.Batch(cmds...)
 }

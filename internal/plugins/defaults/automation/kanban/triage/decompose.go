@@ -20,7 +20,7 @@ import (
 const childLimit = 20
 
 // Decompose makes the task-splitting helper model break the triage task into a small graph of tasks, each assigned to the profile with
-// the best-matching description. The triage task waits in todo until the new tasks are done, then wakes its owner as the plan. A task
+// the best-matching profile. The triage task waits in todo until the new tasks are done, then wakes its owner as the plan. A task
 // that is a single piece of work is written up the same way as Specify, and assigned to the model's chosen profile when it has no
 // assignee. The helper session runs as the planner profile from the settings, otherwise as the default profile, which is also the author
 // when no author is given. The owner is the planner profile when the settings set a planner, otherwise the task's assignee, otherwise the

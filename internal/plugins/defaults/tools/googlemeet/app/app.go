@@ -443,8 +443,7 @@ func (p *page) join() tea.Cmd {
 func (p *page) joinForm(read map[string]string) tea.Cmd {
 	form := cards.NewForm(p.kit.Env, cards.FormSpec{
 		Title: "Join a call",
-		Intro: []string{"The bot joins under its name and transcribes the call from its captions. When it is admitted it " +
-			"introduces itself in the call's chat, unless that is off in the settings. Tell the people in the call either way."},
+		Intro: []string{"Joins the call and transcribes from captions."},
 		Fields: []cards.Field{
 			{ID: "url", Label: "Address", Required: true, Help: "The full Google Meet call address."},
 			{ID: "mode", Label: "Mode", Kind: cards.FieldChoice, Value: read[meetconfig.Mode], Choices: []cards.Choice{

@@ -128,15 +128,24 @@ func TestChatsTakeMessagesBack(t *testing.T) {
 			// One the agent read keeps its place and says it was taken back, which the windows of the session are told
 			watching, stop := context.WithCancel(ctx)
 			defer stop()
+			ready := make(chan struct{})
+			var once sync.Once
 			changed := make(chan *sessionsv1.Message, 4)
 			go agent.Watch(watching, id, "window", func(event *agentv1.WatchResponse) error {
+				if event.GetState() != nil {
+					once.Do(func() { close(ready) })
+				}
 				if message := event.GetChanged(); message != nil {
 					changed <- message
 				}
 				return nil
 			})
 			// The window is among those told once it was sent how the session stands
-			time.Sleep(200 * time.Millisecond)
+			select {
+			case <-ready:
+			case <-time.After(10 * time.Second):
+				t.Fatal("the window never received the initial session state")
+			}
 			if err := chats.Retract(ctx, id, "p1", map[string]string{"third": "3rd"}); err != nil {
 				t.Fatal(err)
 			}

@@ -3,7 +3,6 @@ package lmstudio
 
 import (
 	"github.com/nickheyer/icebath/v2/internal/plugins"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/lmstudio/config"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/lmstudio/doctor"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/lmstudio/loader"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/lmstudio/models"
@@ -12,8 +11,7 @@ import (
 )
 
 func Register(registries *plugins.Registries) {
-	config.Register(registries.Config)
-	l := loader.New()
+	l := loader.New(registries.Provider)
 	provider.Register(registries.Provider, l)
 	registerCredentials(registries.Credentials)
 	models.Register(registries.Models)

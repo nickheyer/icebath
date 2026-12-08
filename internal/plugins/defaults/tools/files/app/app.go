@@ -51,7 +51,7 @@ func inline(call toolsapp.Call) bool {
 	return err != nil || held == nil || on
 }
 
-// The path, and the lines asked for when the read starts past the first
+// The path, and the lines asked for or read when the read starts past the first
 func readLine(call toolsapp.Call) string {
 	args := arguments(call)
 	path, _ := args["path"].(string)
@@ -59,8 +59,38 @@ func readLine(call toolsapp.Call) string {
 	if !ok || offset <= 0 {
 		return path
 	}
-	if limit, ok := config.Whole(args["limit"]); ok && limit > 1 {
-		return fmt.Sprintf("%s, lines %d to %d", path, offset, offset+limit-1)
+	var total, next int
+	if !call.Failed && call.Result != "" {
+		var r struct {
+			TotalLines int  `json:"total_lines"`
+			NextOffset int  `json:"next_offset"`
+			HexView    bool `json:"hex_view"`
+		}
+		if call.Decode(&r) && !r.HexView {
+			total, next = r.TotalLines, r.NextOffset
+		}
+	}
+	if limit, ok := config.Whole(args["limit"]); ok && limit > 0 {
+		end := offset + limit - 1
+		switch {
+		case next > offset:
+			end = min(end, next-1)
+		case total > 0 && offset <= total:
+			end = min(end, total)
+		}
+		if end <= offset {
+			return fmt.Sprintf("%s, line %d", path, offset)
+		}
+		return fmt.Sprintf("%s, lines %d to %d", path, offset, end)
+	}
+	if next > offset {
+		if next-1 == offset {
+			return fmt.Sprintf("%s, line %d", path, offset)
+		}
+		return fmt.Sprintf("%s, lines %d to %d", path, offset, next-1)
+	}
+	if total > 0 && offset == total {
+		return fmt.Sprintf("%s, line %d", path, offset)
 	}
 	return fmt.Sprintf("%s from line %d", path, offset)
 }

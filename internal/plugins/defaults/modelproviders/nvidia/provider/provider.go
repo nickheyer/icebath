@@ -27,6 +27,7 @@ func (specs) Specs() []provider.Spec {
 		KeyEnv:             []string{nvidiaconfig.APIKeyEnv},
 		Aliases:            []string{"nvidia-nim", "nim", "build-nvidia"},
 		VisionToolMessages: true,
+		ForwardMaxTokens:   true,
 		DefaultMaxTokens:   16384,
 		ModelsDevID:        nvidiaconfig.Name,
 		Billing:            []provider.Billing{{Label: "NVIDIA", URL: "https://build.nvidia.com/settings/billing"}},

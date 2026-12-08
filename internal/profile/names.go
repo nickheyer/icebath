@@ -22,7 +22,7 @@ var reserved = map[string]bool{"icebath": true, "default": true, "test": true, "
 // Top level commands of icebath an alias must not shadow
 var subcommands = map[string]bool{"chat": true, "model": true, "gateway": true, "whatsapp": true, "login": true, "logout": true, "status": true,
 	"cron": true, "doctor": true, "dump": true, "config": true, "pairing": true, "skills": true, "tools": true, "mcp": true, "sessions": true,
-	"insights": true, "version": true, "update": true, "uninstall": true, "profile": true, "plugins": true, "acp": true}
+	"insights": true, "version": true, "update": true, "uninstall": true, "profile": true, "profiles": true, "plugins": true, "acp": true}
 
 const rule = "A name is up to 64 lower case letters, digits, dashes and underscores, and starts with a letter or digit"
 

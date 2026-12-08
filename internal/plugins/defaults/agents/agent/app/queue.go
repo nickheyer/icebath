@@ -326,13 +326,13 @@ func (b *queueBoard) rows() []pageRow {
 		rows = append(rows, row)
 	}
 	if holds(b.waiting) {
-		rows = append(rows, pageRow{group: "Actions", cells: []string{"Send", "", ""}, detail: []string{"Send the held messages now, in their order."},
+		rows = append(rows, pageRow{group: "Actions", cells: []string{"Send", "", ""}, detail: []string{"Send queued messages now, in order."},
 			hints: []wm.Hint{{Action: "hub.use", Label: "send"}}, use: func(*cards.List) tea.Cmd { return release() }})
 	}
 	if len(b.waiting) > 1 {
-		rows = append(rows, pageRow{group: "Actions", cells: []string{"Clear", "", ""}, detail: []string{"Take every waiting message out."},
+		rows = append(rows, pageRow{group: "Actions", cells: []string{"Clear", "", ""}, detail: []string{"Remove all queued messages."},
 			hints: []wm.Hint{{Action: "hub.use", Label: "clear"}}, use: func(l *cards.List) tea.Cmd {
-				l.Confirm(cards.Question{Text: "Take every waiting message out?", Verb: "Clear", Deletes: true}, func() tea.Cmd {
+				l.Confirm(cards.Question{Text: "Clear all queued messages?", Verb: "Clear", Deletes: true}, func() tea.Cmd {
 					return b.change(func() (queueChange, error) {
 						response, err := agents.ClearQueue(ctx, &agentv1.ClearQueueRequest{SessionId: id, Profile: on})
 						return queueChange{said: response.GetSaid()}, err

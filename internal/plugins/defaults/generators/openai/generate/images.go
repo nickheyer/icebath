@@ -47,7 +47,7 @@ func (s *Services) view(cfg *config.Config) provider.Route {
 	return openAIRoute(route)
 }
 
-// ready reports whether OpenAI images can be made now, for the page that shows it, read as everything is kept: nothing renewed or added.
+// ready reports whether OpenAI images can be made now via API key.
 func (s *Services) ready(cfg *config.Config) bool {
 	if name := strings.TrimSpace(cfg.GetString(openaiconfig.Provider)); name != "" {
 		if instance, ok := s.providers.Instance(cfg, name); ok {
@@ -57,6 +57,19 @@ func (s *Services) ready(cfg *config.Config) bool {
 		}
 	}
 	return s.creds.OffersAuth(s.providers, cfg, openaiprovider.Name, provider.AuthAPIKey)
+}
+
+// anyReady reports whether OpenAI images can be made via API key or ChatGPT OAuth.
+func (s *Services) anyReady(cfg *config.Config) bool {
+	return s.ready(cfg) || s.creds.OffersAuth(s.providers, cfg, openaiprovider.Name, provider.AuthOAuth)
+}
+
+// generate routes image requests through ChatGPT OAuth or the OpenAI Images API.
+func (s *Services) generate(ctx context.Context, job *generation.Job, request generation.ImageRequest) generation.Result {
+	if s.usingOAuth(job.Config) {
+		return s.drawCodex(ctx, job, request)
+	}
+	return s.draw(ctx, job, request)
 }
 
 // openAIRoute returns the route, with OpenAI's own address when the route has no address.

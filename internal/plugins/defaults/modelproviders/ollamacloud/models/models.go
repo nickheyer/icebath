@@ -2,7 +2,9 @@ package models
 
 import (
 	"context"
+	"encoding/json"
 	"maps"
+	"net/http"
 	"slices"
 	"strings"
 	"sync"
@@ -10,6 +12,7 @@ import (
 
 	"github.com/rs/zerolog/log"
 
+	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/models"
 	ollamacloudconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/ollamacloud/config"
 	"github.com/nickheyer/icebath/v2/internal/provider"
@@ -45,6 +48,31 @@ type listing struct{}
 
 func Register(registry *models.Registry) {
 	registry.Register(listing{})
+}
+
+// ProbeServer detects whether an unclaimed local endpoint speaks Ollama's API.
+func (listing) ProbeServer(ctx context.Context, cfg *config.Config, base, key string) (string, bool, bool) {
+	status, body, _, err := models.ProbeGet(ctx, cfg, models.ServerRoot(base)+"/api/tags", models.Bearer(key), 2*time.Second, false)
+	if err != nil {
+		return "", false, models.ConnectTimeout(err)
+	}
+	if status == http.StatusOK {
+		var payload map[string]any
+		if json.Unmarshal(body, &payload) == nil {
+			if _, ok := payload["models"]; ok {
+				return "ollama", true, false
+			}
+		}
+	}
+	return "", false, false
+}
+
+// ProbeModel reads model facts from an Ollama server via /api/show.
+func (listing) ProbeModel(ctx context.Context, env *models.Env, serverKind string) (provider.Facts, bool) {
+	if serverKind != "ollama" {
+		return provider.Facts{}, false
+	}
+	return env.Host.OllamaShow(ctx, env.Config, env.Route)
 }
 
 // List returns every model Ollama Cloud lists, in its order, with every fact that its listings and each model's show reply state.

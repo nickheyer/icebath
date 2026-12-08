@@ -20,7 +20,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-const columns = `s.id, s.profile, s.source, s.surface, s.owner, s.owner_since, s.relation, s.conversation_id, COALESCE(s.subagent_id, ''),
+const columns = `s.id, s.profile, s.source, s.surface, s.owner, s.owner_since, s.created_by, s.relation, s.conversation_id, COALESCE(s.subagent_id, ''),
 	COALESCE(s.transcript_path, ''), s.account, s.effort, s.speed, s.route_from, COALESCE(s.user_id, ''), COALESCE(s.session_key, ''),
 	COALESCE(s.chat_id, ''), COALESCE(s.chat_type, ''), COALESCE(s.thread_id, ''), COALESCE(s.display_name, ''), COALESCE(s.origin_json, ''), COALESCE(s.model, ''),
 	COALESCE(s.model_config, ''), COALESCE(s.parent_session_id, ''), s.started_at, s.ended_at, COALESCE(s.end_reason, ''), s.message_count,
@@ -54,9 +54,9 @@ func scan(row scanner, extra ...any) (*sessionsv1.Session, error) {
 	s := &sessionsv1.Session{Peer: &sessionsv1.Peer{}, Usage: &sessionsv1.Usage{}}
 	var started, active float64
 	var ended, read, since sql.NullFloat64
-	var owner string
+	var owner, createdBy string
 	var archived, autoArchived, pinned, hidden, yolo int
-	dest := []any{&s.Id, &s.Profile, &s.Source, &s.Surface, &owner, &since, &s.Relation, &s.ConversationId, &s.SubagentId, &s.TranscriptPath,
+	dest := []any{&s.Id, &s.Profile, &s.Source, &s.Surface, &owner, &since, &createdBy, &s.Relation, &s.ConversationId, &s.SubagentId, &s.TranscriptPath,
 		&s.Account, &s.Effort, &s.Speed, &s.RouteFrom, &s.Peer.UserId, &s.Peer.SessionKey, &s.Peer.ChatId, &s.Peer.ChatType, &s.Peer.ThreadId,
 		&s.Peer.DisplayName, &s.Peer.Origin, &s.Model, &s.ModelConfig, &s.ParentId, &started, &ended, &s.EndReason, &s.Messages, &s.ToolCalls, &s.Usage.ApiCalls, &s.Usage.Input, &s.Usage.Output,
 		&s.Usage.CacheRead, &s.Usage.CacheWrite, &s.Usage.Reasoning, &s.Directory, &s.GitBranch, &s.GitRoot, &s.Provider, &s.BaseUrl,
@@ -76,7 +76,11 @@ func scan(row scanner, extra ...any) (*sessionsv1.Session, error) {
 		s.Owner = &sessionsv1.Owner{Process: owner}
 		if since.Valid {
 			s.Owner.Since = timestamppb.New(fromSeconds(since.Float64))
+		} else {
+			s.Owner.Since = timestamppb.New(fromSeconds(started))
 		}
+	} else if createdBy != "" {
+		s.Owner = &sessionsv1.Owner{Process: createdBy}
 	}
 	s.Archived, s.AutoArchived, s.Pinned, s.Hidden, s.Yolo = archived != 0, autoArchived != 0, pinned != 0, hidden != 0, yolo != 0
 	return s, nil
@@ -124,12 +128,12 @@ func (s *store) Create(ctx context.Context, session *sessionsv1.Session, list ..
 		surface = surfaceName(session.GetSurface())
 	}
 	err = s.writeWithin(ctx, transcriptPatience, func(tx *sql.Tx) error {
-		if _, err := tx.ExecContext(ctx, `INSERT INTO sessions (id, profile, source, surface, relation, conversation_id, subagent_id, transcript_path,
+		if _, err := tx.ExecContext(ctx, `INSERT INTO sessions (id, profile, source, surface, created_by, relation, conversation_id, subagent_id, transcript_path,
 			user_id, session_key, chat_id, chat_type, thread_id, display_name, origin_json, model, model_config, parent_session_id, started_at, cwd,
 			git_branch, git_repo_root, billing_provider, billing_base_url, hidden, yolo, account)
-			VALUES (?, ?, ?, ?, ?, ?, NULLIF(?, ''), NULLIF(?, ''), NULLIF(?, ''), NULLIF(?, ''), NULLIF(?, ''), NULLIF(?, ''), NULLIF(?, ''), NULLIF(?, ''),
+			VALUES (?, ?, ?, ?, ?, ?, ?, NULLIF(?, ''), NULLIF(?, ''), NULLIF(?, ''), NULLIF(?, ''), NULLIF(?, ''), NULLIF(?, ''), NULLIF(?, ''), NULLIF(?, ''),
 			NULLIF(?, ''), NULLIF(?, ''), NULLIF(?, ''), NULLIF(?, ''), ?, NULLIF(?, ''), NULLIF(?, ''), NULLIF(?, ''), NULLIF(?, ''), NULLIF(?, ''), ?, ?, ?)`,
-			id, session.GetProfile(), source, surface, relation, id, session.GetSubagentId(), session.GetTranscriptPath(),
+			id, session.GetProfile(), source, surface, s.self(), relation, id, session.GetSubagentId(), session.GetTranscriptPath(),
 			peer.GetUserId(), peer.GetSessionKey(), peer.GetChatId(), peer.GetChatType(), peer.GetThreadId(), peer.GetDisplayName(), peer.GetOrigin(),
 			session.GetModel(), session.GetModelConfig(), parent, started, session.GetDirectory(), session.GetGitBranch(), session.GetGitRoot(),
 			session.GetProvider(), session.GetBaseUrl(), boolInt(session.GetHidden()), boolInt(session.GetYolo()), session.GetAccount()); err != nil {
@@ -1224,12 +1228,12 @@ func (s *store) Branch(ctx context.Context, branch *sessionsv1.BranchRequest) (*
 		// not its goal, which stays with the session that set it. Nor the accounts the source is on, so it is on none and counts on none
 		// until it runs and its own choice gives it one
 		made := surfaceName(branch.GetSource())
-		if _, err := tx.ExecContext(ctx, `INSERT INTO sessions (id, profile, source, surface, relation, conversation_id, model, model_config,
+		if _, err := tx.ExecContext(ctx, `INSERT INTO sessions (id, profile, source, surface, created_by, relation, conversation_id, model, model_config,
 			system_prompt_hash, tool_names, parent_session_id, started_at, cwd, git_branch, git_repo_root, billing_provider, billing_base_url, effort,
 			speed, yolo)
-			SELECT ?, profile, ?, ?, ?, ?, model, CASE WHEN json_valid(model_config) THEN json_remove(model_config, '$.`+goalKey+`',
+			SELECT ?, profile, ?, ?, ?, ?, ?, model, CASE WHEN json_valid(model_config) THEN json_remove(model_config, '$.`+goalKey+`',
 			'$.`+sessions.SeatsKey+`', '$.`+sessions.ClientKey+`') ELSE NULL END, system_prompt_hash, tool_names, id, ?, cwd, git_branch, git_repo_root,
-			billing_provider, billing_base_url, effort, speed, yolo FROM sessions WHERE id = ?`, child, made, made, sessions.RelationBranch, child, now(),
+			billing_provider, billing_base_url, effort, speed, yolo FROM sessions WHERE id = ?`, child, made, made, s.self(), sessions.RelationBranch, child, now(),
 			parent.GetId()); err != nil {
 			return err
 		}

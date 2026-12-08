@@ -16,12 +16,14 @@ func Register(registry *provider.Registry) {
 func (specs) Specs() []provider.Spec {
 	return []provider.Spec{{
 		Name:               bedrockconfig.Name,
+		SignIn:             true,
 		DisplayName:        bedrockconfig.Title,
 		Description:        "Models on AWS, with AWS credentials or a Bedrock key",
 		BaseURL:            bedrockconfig.BaseURL,
 		BaseURLEnv:         bedrockconfig.BaseURLEnv,
 		Mode:               provider.ModeBedrockConverse,
 		Auth:               provider.AuthAWSSigV4,
+		KeyEnv:             []string{bedrockconfig.APIKeyEnv},
 		Aliases:            []string{"aws", "aws-bedrock", "amazon-bedrock", "amazon"},
 		VisionToolMessages: true,
 		ModelsDevID:        "amazon-bedrock",
@@ -57,11 +59,12 @@ func (specs) Specs() []provider.Spec {
 					config.Option{Value: "enabled", Title: "On", About: "Report why the guardrail acted"},
 					config.Option{Value: "enabled_full", Title: "Full", About: "Report why the guardrail acted, in full detail"})},
 		},
-		// An account is a Bedrock key or an AWS settings profile, so two AWS identities are two accounts in one provider
+		// An account is a Bedrock key, an AWS credentials file, or a scanned AWS profile
 		Account: []config.Setting{providerconfig.APIKey(),
-			{Key: bedrockconfig.Profile, Title: "AWS profile", About: "AWS settings profile for this account's sign-in.",
-				Help: "Profiles come from the files in AWS_CONFIG_FILE and AWS_SHARED_CREDENTIALS_FILE, by default ~/.aws/config and " +
-					"~/.aws/credentials. Leave empty to follow AWS_PROFILE, then the default profile.", Default: "", Empty: true,
-				Custom: true, OptionsOf: profiles}},
+			{Key: bedrockconfig.Profile, Title: "AWS profile", About: "AWS profile for signing Bedrock requests.",
+				Help: "Leave empty to use AWS_PROFILE or the default profile.", Default: "", Empty: true,
+				Custom: true, OptionsOf: profiles},
+			bedrockconfig.KeyFile,
+			{Key: bedrockconfig.Source, Title: "AWS source", About: "How this AWS account was connected.", Default: "", Internal: true}},
 	}}
 }

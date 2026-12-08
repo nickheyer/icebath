@@ -688,8 +688,11 @@ func (a *Agent) elsewhere(id string) error {
 	if owner == nil || owner.GetHere() {
 		return nil
 	}
-	return &sessions.Elsewhere{Session: id, Owner: running.Process{Key: owner.GetProcess(), PID: int(owner.GetPid()), Purpose: owner.GetPurpose(),
-		Host: owner.GetHost()}}
+	process := running.Process{Key: owner.GetProcess(), PID: int(owner.GetPid()), Purpose: owner.GetPurpose(), Host: owner.GetHost()}
+	if owner.GetSince() != nil {
+		process.Started = owner.GetSince().AsTime()
+	}
+	return &sessions.Elsewhere{Session: id, Owner: process}
 }
 
 // Watch shows the session to a caller in this process, such as a code editor's window, until the caller or icebath stops: the run's

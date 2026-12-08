@@ -76,14 +76,20 @@ func oauthClient(agent string) codeassist.Client {
 	return client
 }
 
-func signInAgent(settings map[string]string) string {
-	agent := strings.TrimSpace(settings[antigravityconfig.UserAgent])
-	// Front ends pass setting values as YAML, including quoted strings and flow-style tables.
-	var decoded string
-	if yaml.Unmarshal([]byte(agent), &decoded) == nil {
-		agent = strings.TrimSpace(decoded)
+func signInString(settings map[string]string, key string) string {
+	raw := strings.TrimSpace(settings[key])
+	if raw == "" {
+		return ""
 	}
-	if agent != "" {
+	var decoded string
+	if yaml.Unmarshal([]byte(raw), &decoded) == nil {
+		return strings.TrimSpace(decoded)
+	}
+	return raw
+}
+
+func signInAgent(settings map[string]string) string {
+	if agent := signInString(settings, antigravityconfig.UserAgent); agent != "" {
 		return agent
 	}
 	var extra map[string]string
@@ -117,6 +123,10 @@ var kind = codeassist.Kind{Client: Client, Rules: rules,
 			return map[string]string{"User-Agent": agent}
 		}
 		return nil
+	},
+	ForSignIn: func(p *credentials.Prompter) (codeassist.Client, codeassist.API, string) {
+		agent := signInAgent(p.Settings)
+		return oauthClient(agent), API(signInString(p.Settings, providerconfig.BaseURL), agent), signInString(p.Settings, antigravityconfig.Project)
 	}}
 
 // The accounts that use the sign-in Antigravity keeps on this computer
@@ -136,8 +146,9 @@ var SignIn = credentials.SignIn{Spec: antigravityconfig.Name, Title: "Google acc
 		agent := signInAgent(p.Settings)
 		signin := kind
 		signin.Client = oauthClient(agent)
-		return signin.SignIn(p, p.Settings[antigravityconfig.SignInFlow], API(p.Settings[providerconfig.BaseURL], agent),
-			strings.TrimSpace(p.Settings[antigravityconfig.Project]))
+		return signin.SignIn(p, signInString(p.Settings, antigravityconfig.SignInFlow),
+			API(signInString(p.Settings, providerconfig.BaseURL), agent),
+			signInString(p.Settings, antigravityconfig.Project))
 	}}
 
 // Borrowed uses the sign-in Antigravity keeps on this computer, which icebath reads and renews on its own and never changes

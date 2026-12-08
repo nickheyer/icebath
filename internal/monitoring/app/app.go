@@ -40,6 +40,8 @@ var monitoringKeys = []keys.Action{
 		Default: []string{"c"}},
 	{ID: "monitoring.settings", Context: monitoringContext, Label: "settings", Doc: "Open the settings of monitoring",
 		Default: []string{"s"}},
+	{ID: "monitoring.details", Context: monitoringContext, Label: "show all", Doc: "Show or hide individual metrics and recent events",
+		Default: []string{"tab"}},
 }
 
 type screens struct{}
@@ -81,8 +83,9 @@ type page struct {
 	kit     *tui.Kit
 	service monitoringv1connect.MonitoringServiceClient
 	// What the page was opened on: measures or events puts the cursor there
-	start string
-	hub   *cards.Hub
+	start    string
+	detailed bool
+	hub      *cards.Hub
 	list  *cards.List
 	// What was read last
 	overview *monitoringv1.OverviewResponse
@@ -103,6 +106,7 @@ type page struct {
 
 func (p *page) open() tea.Cmd {
 	t := p.kit.Env.Theme
+	p.detailed = p.start == "measures" || p.start == "events"
 	p.list = cards.NewList(p.kit.Env, cards.ListSpec{
 		Title:   "Monitoring",
 		Glyph:   t.Glyphs.Metrics,
@@ -141,10 +145,14 @@ func (p *page) open() tea.Cmd {
 		Status:  p.status,
 		Empty:   func() string { return tui.Waiting(p.loaded, p.err, "No measures yet.") },
 		OnFocus: func(*cards.List) tea.Cmd { return p.watch() },
-		Free:    map[string]bool{"hub.refresh": true, "monitoring.test": true, "monitoring.token": true, "monitoring.settings": true},
+		Free:    map[string]bool{"hub.refresh": true, "monitoring.test": true, "monitoring.token": true, "monitoring.settings": true, "monitoring.details": true},
 		Hints: func(*cards.List, int) []wm.Hint {
+			details := "show all"
+			if p.detailed {
+				details = "overview"
+			}
 			return []wm.Hint{{Action: "monitoring.test", Label: "test"}, {Action: "monitoring.token", Label: "token"},
-				{Action: "monitoring.settings", Label: "settings"}}
+				{Action: "monitoring.settings", Label: "settings"}, {Action: "monitoring.details", Label: details}}
 		},
 		Actions: map[string]func(*cards.List, int) tea.Cmd{
 			"monitoring.test": func(l *cards.List, _ int) tea.Cmd {
@@ -158,6 +166,14 @@ func (p *page) open() tea.Cmd {
 			"monitoring.token": func(*cards.List, int) tea.Cmd { return p.token() },
 			"monitoring.settings": func(*cards.List, int) tea.Cmd {
 				return tea.Batch(p.hub.Leave(), p.kit.Open(configapp.Settings, monitoringconfig.ExportKey))
+			},
+			"monitoring.details": func(*cards.List, int) tea.Cmd {
+				p.detailed = !p.detailed
+				if p.overview != nil {
+					p.made()
+					p.list.Refresh()
+				}
+				return nil
 			},
 			"hub.refresh": func(*cards.List, int) tea.Cmd {
 				p.reading = p.hub.Busy("Reading monitoring...")
@@ -368,34 +384,50 @@ func (p *page) made() {
 	for _, unsent := range o.GetUnsent() {
 		lines = append(lines, line{group: "Labels on every request", cells: []string{"Not sent", render.Warm(unsent, t)}})
 	}
+	totalPoints := 0
 	for _, measure := range p.measures {
-		for _, point := range measure.GetPoints() {
-			name := measure.GetName() + labels(point.GetLabels())
-			lines = append(lines, line{group: "Measures", cells: []string{name, valued(point.GetValue(), measure.GetUnit())},
-				detail: []string{render.Dim(strs.Full(measure.GetAbout())+" A "+measure.GetKind()+".", t)}, words: measure.GetAbout()})
-		}
+		totalPoints += len(measure.GetPoints())
 	}
-	shown := 0
-	for i := len(p.events) - 1; i >= 0 && shown < eventsShown; i-- {
-		event := p.events[i]
-		shown++
-		said := event.GetName() + labels(event.GetLabels())
-		if event.GetCause() != "" {
-			said += ", " + event.GetCause()
+	if !p.detailed {
+		if totalPoints > 0 || len(p.events) > 0 {
+			hint := []string{render.Dim("Press Tab to inspect every metric and recent event.", t)}
+			lines = append(lines,
+				line{group: "Activity", cells: []string{"Metrics", strs.Count(totalPoints, "metric") + " recorded"}, detail: hint,
+					words: "metrics measures"},
+				line{group: "Activity", cells: []string{"Recent events", strs.Count(len(p.events), "event")}, detail: hint,
+					words: "recent events"},
+			)
 		}
-		cell := render.Dim(said, t)
-		switch event.GetSeverity() {
-		case "warning":
-			cell = render.Warm(said, t)
-		case "error":
-			cell = render.Bad(said, t)
+	} else {
+		for _, measure := range p.measures {
+			for _, point := range measure.GetPoints() {
+				name := measure.GetName() + labels(point.GetLabels())
+				lines = append(lines, line{group: "Measures", cells: []string{name, valued(point.GetValue(), measure.GetUnit())},
+					detail: []string{render.Dim(strs.Full(measure.GetAbout())+" A "+measure.GetKind()+".", t)}, words: measure.GetAbout()})
+			}
 		}
-		var values []render.Fact
-		for _, value := range event.GetValues() {
-			values = append(values, render.Fact{Label: value.GetName(), Value: strs.Number(value.GetValue())})
+		shown := 0
+		for i := len(p.events) - 1; i >= 0 && shown < eventsShown; i-- {
+			event := p.events[i]
+			shown++
+			said := event.GetName() + labels(event.GetLabels())
+			if event.GetCause() != "" {
+				said += ", " + event.GetCause()
+			}
+			cell := render.Dim(said, t)
+			switch event.GetSeverity() {
+			case "warning":
+				cell = render.Warm(said, t)
+			case "error":
+				cell = render.Bad(said, t)
+			}
+			var values []render.Fact
+			for _, value := range event.GetValues() {
+				values = append(values, render.Fact{Label: value.GetName(), Value: strs.Number(value.GetValue())})
+			}
+			lines = append(lines, line{group: "Events, the newest first", cells: []string{event.GetAt().AsTime().Local().Format(time.TimeOnly), cell},
+				facts: values, words: event.GetName()})
 		}
-		lines = append(lines, line{group: "Events, the newest first", cells: []string{event.GetAt().AsTime().Local().Format(time.TimeOnly), cell},
-			facts: values, words: event.GetName()})
 	}
 	p.lines = lines
 	p.rows = make([][]string, len(lines))

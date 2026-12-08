@@ -41,15 +41,15 @@ func LowerContextLimit(message string, current int) (int, bool) {
 }
 
 var (
-	completionSplit = regexp.MustCompile(`\((\d+)\s+(?:tokens\s+)?in (?:the messages|your prompt|the prompt)\s*[;,]\s*(\d+)\s+(?:tokens\s+)?(?:in|for) the completion\)`)
-	maximumIs       = regexp.MustCompile(`maximum context length is (\d+)`)
-	maximumTokens   = regexp.MustCompile(`maximum context length is (\d+)\s*token`)
-	outputParts     = regexp.MustCompile(`\((\d+)\s+of text input,\s*(\d+)\s+of tool input,\s*(\d+)\s+in the output\)`)
-	promptChars     = regexp.MustCompile(`prompt contains (\d+)\s*character`)
-	vllmInput       = regexp.MustCompile(`prompt contains (?:at least )?(\d+)\s*input tokens`)
-	requestedOutput = regexp.MustCompile(`requested (\d+)\s*output tokens`)
-	sglangWindow    = regexp.MustCompile(`maximum context length of (\d+)\s*token`)
-	sglangInput     = regexp.MustCompile(`(\d+)\s*tokens from the input messages`)
+	completionSplit     = regexp.MustCompile(`\((\d+)\s+(?:tokens\s+)?in (?:the messages|your prompt|the prompt)\s*[;,]\s*(\d+)\s+(?:tokens\s+)?(?:in|for) the completion\)`)
+	maximumIs           = regexp.MustCompile(`maximum context length is (\d+)`)
+	maximumTokens       = regexp.MustCompile(`maximum context length is (\d+)\s*token`)
+	outputParts         = regexp.MustCompile(`\((\d+)\s+of text input,\s*(\d+)\s+of tool input,\s*(\d+)\s+in the output\)`)
+	promptChars         = regexp.MustCompile(`prompt contains (\d+)\s*character`)
+	promptTokensInput   = regexp.MustCompile(`prompt contains (?:at least )?(\d+)\s*input tokens`)
+	requestedOutput     = regexp.MustCompile(`requested (\d+)\s*output tokens`)
+	contextOfTokens     = regexp.MustCompile(`maximum context length of (\d+)\s*token`)
+	inputMessagesTokens = regexp.MustCompile(`(\d+)\s*tokens from the input messages`)
 )
 
 // Ways a refusal of too many output tokens states how many there may be
@@ -107,9 +107,9 @@ func splitBudget(lower string) (int, bool) {
 	return total - prompt, total-prompt >= 1
 }
 
-// Window and input of SGLang's wording
-func sglang(lower string) (int, int, bool) {
-	window, input := sglangWindow.FindStringSubmatch(lower), sglangInput.FindStringSubmatch(lower)
+// Window and input from servers reporting "maximum context length of N tokens" with "M tokens from the input messages"
+func contextAndInput(lower string) (int, int, bool) {
+	window, input := contextOfTokens.FindStringSubmatch(lower), inputMessagesTokens.FindStringSubmatch(lower)
 	if window == nil || input == nil {
 		return 0, 0, false
 	}
@@ -150,10 +150,10 @@ func OutputBudget(message string) (int, bool) {
 			return left, true
 		}
 	}
-	if total, input, ok := sglang(lower); ok && total-input >= 1 {
+	if total, input, ok := contextAndInput(lower); ok && total-input >= 1 {
 		return total - input, true
 	}
-	if input := vllmInput.FindStringSubmatch(lower); window != nil && input != nil {
+	if input := promptTokensInput.FindStringSubmatch(lower); window != nil && input != nil {
 		total, _ := strconv.Atoi(window[1])
 		used, _ := strconv.Atoi(input[1])
 		left := total - used
@@ -176,7 +176,7 @@ func OutputCapError(message string) bool {
 	if _, ok := splitBudget(lower); ok {
 		return true
 	}
-	total, input, isSGLang := sglang(lower)
+	total, input, hasContextSplit := contextAndInput(lower)
 	capped := false
 	for _, phrase := range []string{"max_tokens", "max_output_tokens", "max_completion_tokens", "tokens for the completion"} {
 		capped = capped || strings.Contains(lower, phrase)
@@ -189,5 +189,5 @@ func OutputCapError(message string) bool {
 			return false
 		}
 	}
-	return !(isSGLang && input >= total)
+	return !(hasContextSplit && input >= total)
 }

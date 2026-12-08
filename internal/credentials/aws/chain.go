@@ -132,6 +132,9 @@ func (r *refreshing) Retrieve(ctx context.Context) (Keys, error) {
 type Options struct {
 	// Profile of the shared config, AWS_PROFILE and then default when empty. Naming one turns the environment's keys off
 	Profile string
+	// Explicit shared credentials and config files, overriding AWS_SHARED_CREDENTIALS_FILE / AWS_CONFIG_FILE and turning env keys off
+	CredentialsFile string
+	ConfigFile      string
 	// Leaves the instance metadata service out
 	NoIMDS bool
 	// Asks for an MFA code a role names, nil to refuse one as NoMFA does
@@ -218,7 +221,7 @@ func (c *Chain) Planned() (string, bool) {
 		return name, false
 	}
 	s := c.s
-	useEnv := s.opts.Profile == ""
+	useEnv := s.opts.Profile == "" && s.opts.CredentialsFile == "" && s.opts.ConfigFile == ""
 	profile := s.profileName()
 	f, err := s.shared()
 	if err != nil {
@@ -301,10 +304,18 @@ func (s *session) profileName() string {
 	return "default"
 }
 
+func (s *session) configOverride() string {
+	return cmp.Or(strings.TrimSpace(s.opts.ConfigFile), s.env("AWS_CONFIG_FILE"))
+}
+
+func (s *session) credentialsOverride() string {
+	return cmp.Or(strings.TrimSpace(s.opts.CredentialsFile), s.env("AWS_SHARED_CREDENTIALS_FILE"))
+}
+
 func (s *session) shared() (*files, error) {
 	s.once.Do(func() {
 		s.read, s.settled = s.changed()
-		s.files, s.failed = load(s.env("AWS_CONFIG_FILE"), s.env("AWS_SHARED_CREDENTIALS_FILE"), s.env)
+		s.files, s.failed = load(s.configOverride(), s.credentialsOverride(), s.env)
 	})
 	return s.files, s.failed
 }
@@ -314,7 +325,7 @@ func (s *session) shared() (*files, error) {
 func (s *session) changed() (string, bool) {
 	var out strings.Builder
 	all := true
-	for _, path := range []string{file(s.env("AWS_CONFIG_FILE"), "config", s.env), file(s.env("AWS_SHARED_CREDENTIALS_FILE"), "credentials", s.env)} {
+	for _, path := range []string{file(s.configOverride(), "config", s.env), file(s.credentialsOverride(), "credentials", s.env)} {
 		version, settled := fsx.Settled(path)
 		out.WriteString(version + ";")
 		all = all && settled
@@ -731,7 +742,7 @@ type link struct {
 // Walks the chain: the environment's keys, an assumed role, web identity, SSO, the credentials file, credential_process, the config
 // file, the container's role and the instance's role. The source that answered and its name
 func resolve(ctx context.Context, s *session) (Provider, string, error) {
-	useEnv := s.opts.Profile == ""
+	useEnv := s.opts.Profile == "" && s.opts.CredentialsFile == "" && s.opts.ConfigFile == ""
 	profile := s.profileName()
 	if _, err := s.profile(profile); err != nil {
 		return nil, "", err
@@ -1919,4 +1930,19 @@ func SharedProfiles(getenv func(string) string) []string {
 		return nil
 	}
 	return slices.Sorted(maps.Keys(shared.merged))
+}
+
+// ProfilesInFile reads an explicit AWS credentials file and returns the profile names defined in it.
+func ProfilesInFile(path string, getenv func(string) string) ([]string, error) {
+	ini, err := readINI(expand(path, getenv))
+	if err != nil {
+		return nil, err
+	}
+	var names []string
+	for _, name := range ini.order {
+		if strings.TrimSpace(name) != "" {
+			names = append(names, name)
+		}
+	}
+	return names, nil
 }

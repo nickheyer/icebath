@@ -131,11 +131,43 @@ func Spread(cols []Column, natural []int, width int) Layout {
 		}
 		return cmp.Compare(b, a)
 	})
+	const minFlexWidth = 12
+	cappedSpan := func() int {
+		capped := slices.Clone(lay.Widths)
+		for j, c := range cols {
+			if in[j] && c.Flex > 0 && capped[j] > minFlexWidth {
+				capped[j] = minFlexWidth
+			}
+		}
+		return span(cols, capped, in)
+	}
 	for _, i := range order {
 		if span(cols, lay.Widths, in) <= width {
 			break
 		}
+		if cols[i].Flex > 0 && cappedSpan() <= width {
+			break
+		}
 		in[i], lay.Left[i] = false, lay.Widths[i] > 0
+	}
+	// First narrow Flex columns down toward minFlexWidth so Stays label columns are not crushed by one wide value cell.
+	for over := span(cols, lay.Widths, in) - width; over > 0; over = span(cols, lay.Widths, in) - width {
+		at := -1
+		for i, w := range lay.Widths {
+			if in[i] && cols[i].Flex > 0 && w > minFlexWidth && (at < 0 || w >= lay.Widths[at]) {
+				at = i
+			}
+		}
+		if at < 0 {
+			break
+		}
+		next := minFlexWidth
+		for i, w := range lay.Widths {
+			if in[i] && cols[i].Flex > 0 && w < lay.Widths[at] && w > minFlexWidth {
+				next = max(next, w)
+			}
+		}
+		lay.Widths[at] -= max(min(over, lay.Widths[at]-next), 1)
 	}
 	// The staying columns narrow until they fit, the widest first and each down to the next widest at most, so the width goes from the
 	// columns with the most to spare
@@ -276,6 +308,7 @@ type ink struct {
 	gap   string
 	open  string
 	close string
+	base  sgrState
 }
 
 // inkOf renders the style's lead, gap and line sequences once. The lead serves every line of a row until a mark gives the first line its
@@ -285,18 +318,18 @@ func inkOf(st lipgloss.Style, lead, gap string) ink {
 	probe := st.Render("x")
 	if at := strings.IndexByte(probe, 'x'); at > 0 {
 		in.open, in.close = probe[:at], probe[at+1:]
+		in.base.feed(in.open)
 	}
 	return in
 }
 
 // paint returns text in the ink exactly the way Paint paints it. One line of text, which every cell is, goes between the sequences that open
-// and close a line in the style, and each reset inside it opens the style again. Paint paints any other text.
+// and close a line in the style, and each full or partial reset inside it restores the ink. Paint paints any other text.
 func (in ink) paint(text string) string {
 	if in.open == "" || strings.ContainsAny(text, "\n\r\t") {
 		return Paint(in.style, text)
 	}
-	text = strings.ReplaceAll(text, "\x1b[0m", "\x1b[m")
-	return in.open + strings.ReplaceAll(text, "\x1b[m", "\x1b[m"+in.open) + in.close
+	return in.open + reapplySGR(text, in.base) + in.close
 }
 
 // Grid is a table at column widths laid out beforehand, which paints each row on its own in styles made once. A long table paints only
@@ -541,7 +574,6 @@ func (g *Grid) lines(cells []string, in ink, ed *Edit) []string {
 // line returns a row's line k: the row's lead, which has the row's mark on the first line only, then each shown cell's part on that line,
 // padded to its column, and the edit's box over a typed cell. The line is padded to the grid's width in the ink.
 func (g *Grid) line(parts [][]string, k int, in ink, widths []int, last, editAt int, ed *Edit, box typed) string {
-	t := g.t
 	first := slices.IndexFunc(widths, func(w int) bool { return w > 0 })
 	var sb strings.Builder
 	switch {
@@ -570,15 +602,6 @@ func (g *Grid) line(parts [][]string, k int, in ink, widths []int, last, editAt 
 			}
 			text := box.lines[k]
 			pad := widths[i] - ansi.StringWidth(text)
-			if !chosen && k == box.row {
-				runes := []rune(text)
-				split := 0
-				for used := 0; split < len(runes) && used < box.col; split++ {
-					used += ansi.StringWidth(string(runes[split]))
-				}
-				text = string(runes[:split]) + t.Glyphs.Caret + string(runes[split:])
-				pad -= ansi.StringWidth(t.Glyphs.Caret)
-			}
 			sb.WriteString(look.Render(text + strings.Repeat(" ", max(pad, 0)+editPad)))
 			opened = true
 		} else {

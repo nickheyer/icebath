@@ -18,26 +18,12 @@ func Register(cfg *config.Config, providers *provider.Registry, qualities func(v
 		About:  "Image generation and editing through OpenAI",
 		Order:  10,
 		Settings: []config.Setting{
-			{Key: Model, Title: "Model", About: "OpenAI image model.", Help: "Leave empty to use the first image model that OpenAI lists.",
+			{Key: Model, Title: "Model", About: "OpenAI image model.", Help: "Leave empty to use OpenAI's default image model.",
 				Default: "", Empty: true, Env: []string{"OPENAI_IMAGE_MODEL"}, Picks: generationconfig.ImageModelOf(Name)},
 			{Key: Quality, Title: "Quality", About: "Image quality to request.", Help: "Leave empty to use the model's default quality.",
 				Default: "", Empty: true, NamesOf: func(values *config.Config) []config.Option { return qualities(values, Name) }},
 			{Key: Provider, Title: "Provider", About: "Provider for image requests.", Help: "Leave empty to send image requests to OpenAI.",
 				Default: "", Empty: true, OptionsOf: endpoints, Advanced: true},
-		},
-	}})
-	cfg.Register(config.Sections{{
-		Key:    CodexKey,
-		Parent: generationconfig.ImageKey,
-		Title:  "OpenAI via ChatGPT",
-		About:  "Image generation through your ChatGPT account",
-		Order:  20,
-		Settings: []config.Setting{
-			{Key: CodexModel, Title: "Model", About: "Image model for ChatGPT generation.",
-				Help: "Leave empty to use the model that the ChatGPT images endpoint chooses.", Default: "", Empty: true,
-				Picks: generationconfig.ImageModelOf(Codex)},
-			{Key: CodexQuality, Title: "Quality", About: "Image quality to request.", Help: "Leave empty to use the model's default quality.",
-				Default: "", Empty: true, NamesOf: func(values *config.Config) []config.Option { return qualities(values, Codex) }},
 		},
 	}})
 }

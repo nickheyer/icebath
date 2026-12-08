@@ -54,10 +54,10 @@ func (r report) Sections(ctx context.Context, ask status.Ask) []status.Section {
 		return []status.Section{{Name: status.Models, Rows: []status.Row{server}}}
 	}
 	rows := []status.Row{server}
-	engineRow := status.Row{Label: "Local model engine", Value: "None installed", Mark: status.Warn,
-		Notes: []string{"Install a compatible engine in /local."}}
+	engineRow := status.Row{Label: "llama.cpp engine", Value: "None installed", Mark: status.Warn,
+		Notes: []string{"Install a compatible engine in /llamacpp."}}
 	if o.Picked {
-		engineRow = status.Row{Label: "Local model engine", Value: fmt.Sprintf("%s, build %s", o.Pick.Backend.Title, o.Pick.Version),
+		engineRow = status.Row{Label: "llama.cpp engine", Value: fmt.Sprintf("%s, build %s", o.Pick.Backend.Title, o.Pick.Version),
 			Mark: status.Good}
 	}
 	if o.Running {
@@ -73,7 +73,7 @@ func (r report) Sections(ctx context.Context, ask status.Ask) []status.Section {
 		}
 	}
 	rows = append(rows, engineRow)
-	models := status.Row{Label: "Local models", Value: fmt.Sprintf("%s, %s", strs.Count(len(o.Models), "model"), engine.Size(o.FolderSize))}
+	models := status.Row{Label: "llama.cpp models", Value: fmt.Sprintf("%s, %s", strs.Count(len(o.Models), "model"), engine.Size(o.FolderSize))}
 	for _, m := range o.Models {
 		row := status.Row{Label: m.ID, Value: engine.Size(m.Size)}
 		if m.Problem != "" {

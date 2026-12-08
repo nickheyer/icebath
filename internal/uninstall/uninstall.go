@@ -13,6 +13,7 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	uninstallconfig "github.com/nickheyer/icebath/v2/internal/uninstall/config"
+	"github.com/nickheyer/icebath/v2/pkg/registry"
 )
 
 // DefaultProfile is the built-in profile name that cannot be deleted.
@@ -90,13 +91,13 @@ func (l Leftovers) Leftovers(context.Context, *config.Config) []Leftover { retur
 
 // Registry collects registrants. A plugin registry is nested in the host's registry.
 type Registry struct {
-	registrants []Registrant
+	registrants registry.List[Registrant]
 	// host is the uninstall that contains this nested registry. It is nil when this is the host's own registry.
 	host *Uninstall
 }
 
 func (r *Registry) Register(registrant Registrant) {
-	r.registrants = append(r.registrants, registrant)
+	r.registrants.Register(registrant)
 }
 
 // Host returns the uninstall that contains this registry, which plugins use to reach this process's uninstall.
@@ -134,7 +135,7 @@ func (r *Registry) told(scope Scope) []string {
 // all returns every registrant, with each nested registry's registrants in its place.
 func (r *Registry) all() []Registrant {
 	var out []Registrant
-	for _, registrant := range r.registrants {
+	for _, registrant := range r.registrants.All() {
 		if nested, ok := registrant.(*Registry); ok {
 			out = append(out, nested.all()...)
 			continue

@@ -7,6 +7,7 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
@@ -17,6 +18,10 @@ import (
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 	"github.com/nickheyer/icebath/v2/pkg/tui"
+	"github.com/nickheyer/icebath/v2/pkg/ui/render"
+	"github.com/nickheyer/icebath/v2/pkg/ui/space"
+	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
+	"github.com/nickheyer/icebath/v2/pkg/ui/wheel"
 )
 
 // How the last reply of a session went, in a word
@@ -47,7 +52,7 @@ func addBrowse(parent *cobra.Command, at func(*cobra.Command) *run) {
 			var chosen string
 			width, height, sizeErr := term.GetSize(os.Stdout.Fd())
 			if term.IsTerminal(os.Stdin.Fd()) && term.IsTerminal(os.Stdout.Fd()) && sizeErr == nil {
-				list := &picker{rows: rows, all: rows, width: width, height: height, delete: func(session *sessionsv1.Session) error {
+				list := &picker{rows: rows, all: rows, width: width, height: height, reveal: true, theme: theme.Blackwall(), delete: func(session *sessionsv1.Session) error {
 					_, err := r.service.Delete(r.ctx(), &sessionsv1.DeleteRequest{Id: session.GetId(), Profile: session.GetProfile()})
 					return err
 				}}
@@ -111,10 +116,11 @@ func (r *run) fallback(rows []*sessionsv1.Session) string {
 	}
 }
 
-// Full screen list of the sessions: arrows move, typing filters, enter picks, d deletes after a yes
+// Full screen list of the sessions: arrows move, wheel scrolls, typing filters, enter picks, d deletes after a yes
 type picker struct {
 	all, rows     []*sessionsv1.Session
 	cursor, top   int
+	reveal        bool
 	filter        string
 	filtering     bool
 	confirming    bool
@@ -122,6 +128,28 @@ type picker struct {
 	width, height int
 	chosen        string
 	delete        func(session *sessionsv1.Session) error
+	turns         *wheel.Wheel
+	grip          render.Grip
+	side          render.Scrolled
+	theme         theme.Theme
+}
+
+const browseListTop = 3
+
+func (p *picker) visible() int { return max(p.height-5, 1) }
+
+func (p *picker) railed() bool {
+	return p.width >= render.ScrollbarWidth && len(p.rows) > p.visible()
+}
+
+func (p *picker) rail() render.Scrollbar {
+	vis := p.visible()
+	return p.grip.On(render.Scrollbar{Height: vis, Total: len(p.rows), Offset: p.top, Visible: vis})
+}
+
+func (p *picker) scrollTo(top int) {
+	p.top = min(max(top, 0), max(len(p.rows)-p.visible(), 0))
+	p.reveal = false
 }
 
 func (p *picker) Init() tea.Cmd { return nil }
@@ -136,6 +164,7 @@ func (p *picker) refilter() {
 		}
 	}
 	p.cursor = min(p.cursor, max(len(p.rows)-1, 0))
+	p.reveal = true
 }
 
 // How a delete the picker asked for ended
@@ -159,6 +188,62 @@ func (p *picker) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if len(p.all) == 0 {
 			return p, tea.Quit
 		}
+	case tea.MouseWheelMsg:
+		dir := 0
+		switch msg.Button {
+		case tea.MouseWheelUp:
+			dir = -1
+		case tea.MouseWheelDown:
+			dir = 1
+		}
+		if dir == 0 {
+			return p, nil
+		}
+		if p.turns == nil {
+			p.turns = wheel.New()
+		}
+		if step := p.turns.Step(dir, msg.Mod&(tea.ModCtrl|tea.ModShift|tea.ModAlt) != 0, time.Now()); step != 0 {
+			p.scrollTo(p.top + step)
+		}
+	case tea.MouseClickMsg:
+		if msg.Button != tea.MouseLeft {
+			break
+		}
+		vis := p.visible()
+		row := msg.Y - browseListTop
+		if p.railed() && msg.X >= p.width-space.Rail && row >= 0 && row < vis {
+			switch hit, top := p.grip.Press(p.rail(), row); hit {
+			case render.ScrollPageUp:
+				p.scrollTo(p.top - max(vis-1, 1))
+			case render.ScrollPageDown:
+				p.scrollTo(p.top + max(vis-1, 1))
+			case render.ScrollJump:
+				p.scrollTo(top)
+			}
+			break
+		}
+		if row >= 0 && row < vis {
+			idx := p.top + row
+			if idx >= 0 && idx < len(p.rows) {
+				if idx == p.cursor {
+					p.chosen = p.rows[p.cursor].GetId()
+					return p, tea.Quit
+				}
+				p.cursor = idx
+				p.reveal = true
+			}
+		}
+	case tea.MouseMotionMsg:
+		vis := p.visible()
+		row := msg.Y - browseListTop
+		if top, held := p.grip.Drag(p.rail(), row, msg.Button == tea.MouseLeft); held {
+			p.scrollTo(top)
+			break
+		}
+		on := p.railed() && msg.X >= p.width-space.Rail && row >= 0 && row < vis
+		p.grip.Hover(p.rail(), row, on)
+	case tea.MouseReleaseMsg:
+		p.grip.Release()
 	case tea.KeyPressMsg:
 		key := msg.String()
 		p.flash = ""
@@ -175,10 +260,22 @@ func (p *picker) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case key == "up":
 			if len(p.rows) > 0 {
 				p.cursor = (p.cursor - 1 + len(p.rows)) % len(p.rows)
+				p.reveal = true
 			}
 		case key == "down":
 			if len(p.rows) > 0 {
 				p.cursor = (p.cursor + 1) % len(p.rows)
+				p.reveal = true
+			}
+		case key == "pgup":
+			if len(p.rows) > 0 {
+				p.cursor = max(p.cursor-max(p.visible()-1, 1), 0)
+				p.reveal = true
+			}
+		case key == "pgdown":
+			if len(p.rows) > 0 {
+				p.cursor = min(p.cursor+max(p.visible()-1, 1), len(p.rows)-1)
+				p.reveal = true
 			}
 		case key == "enter":
 			if len(p.rows) > 0 {
@@ -217,27 +314,39 @@ func (p *picker) View() tea.View {
 	if p.width < 40 || p.height < 5 {
 		view := tea.NewView("The terminal is too small to show the list. Make it larger.")
 		view.AltScreen = true
+		view.MouseMode = tea.MouseModeCellMotion
 		return view
 	}
 
+	visible := p.visible()
+	railed := p.railed()
+	contentW := p.width
+	if railed {
+		contentW = p.width - space.Rail
+	} else {
+		p.grip.Drop()
+	}
 	var lines []string
 	if p.filtering {
 		lines = append(lines, cli.Painted("  Your sessions, searching for: "+p.filter+"█", cli.Bold, cli.Cyan))
 	} else {
 		lines = append(lines, cli.Painted("  Your sessions. Type to search.", cli.Bold, cli.Yellow))
 	}
-	name := max(20, p.width-66)
+	name := max(20, contentW-66)
 	lines = append(lines, cli.Painted("   "+cli.Pad("Title", name)+"  "+cli.Pad("Status", 7)+"  "+padLeft("Messages", 8)+"  "+cli.Pad("Last used", 14)+"  "+
 		cli.Pad("Source", 6)+" ID", cli.Dim), "")
-	visible := p.height - 5
-	if p.cursor < p.top {
-		p.top = p.cursor
+	if p.reveal {
+		if p.cursor < p.top {
+			p.top = p.cursor
+		}
+		if p.cursor >= p.top+visible {
+			p.top = p.cursor - visible + 1
+		}
 	}
-	if p.cursor >= p.top+visible {
-		p.top = p.cursor - visible + 1
-	}
+	p.top = min(max(p.top, 0), max(len(p.rows)-visible, 0))
+	var body []string
 	if len(p.rows) == 0 {
-		lines = append(lines, "  No session matches “"+p.filter+"”. Esc clears the search.")
+		body = append(body, "  No session matches “"+p.filter+"”. Esc clears the search.")
 	}
 	colors := map[string]string{"Done": cli.Green, "Stopped": cli.Yellow, "Failed": cli.Red, "Empty": cli.Gray}
 	for i := p.top; i < min(len(p.rows), p.top+visible); i++ {
@@ -247,11 +356,25 @@ func (p *picker) View() tea.View {
 		tail := "  " + padLeft(messageCount(s), 8) + "  " + cli.Pad(ago(updated(s)), 14) + "  " + cli.Pad(strs.Clip(s.GetSource(), 3), 6) + " " +
 			strs.Head(s.GetId(), 18)
 		if i == p.cursor {
-			lines = append(lines, cli.Painted(" ▍ "+cells+cli.Pad(tag, 7)+tail, cli.Bold, cli.Green))
+			body = append(body, cli.Painted(" ▍ "+cells+cli.Pad(tag, 7)+tail, cli.Bold, cli.Green))
 		} else {
-			lines = append(lines, "   "+cells+cli.Painted(cli.Pad(tag, 7), cmp.Or(colors[tag], cli.Reset))+tail)
+			body = append(body, "   "+cells+cli.Painted(cli.Pad(tag, 7), cmp.Or(colors[tag], cli.Reset))+tail)
 		}
 	}
+	for len(body) < visible {
+		body = append(body, "")
+	}
+	if railed {
+		for i, line := range body {
+			body[i] = ansi.Truncate(line, contentW, "")
+		}
+		t := p.theme
+		if t.Name == "" {
+			t = theme.Blackwall()
+		}
+		body = p.side.Lay(p.rail(), body, p.width, t)
+	}
+	lines = append(lines, body...)
 	for len(lines) < p.height-1 {
 		lines = append(lines, "")
 	}
@@ -276,5 +399,6 @@ func (p *picker) View() tea.View {
 	}
 	view := tea.NewView(strings.Join(lines, "\n"))
 	view.AltScreen = true
+	view.MouseMode = tea.MouseModeCellMotion
 	return view
 }

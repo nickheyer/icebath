@@ -165,6 +165,10 @@ type sections struct {
 	managers managers
 }
 
+func (sections) Prefixes() []string {
+	return []string{vaultconfig.Key}
+}
+
 func (s sections) Sections(values *config.Config) []config.Section {
 	var out []config.Section
 	for _, o := range s.managers.offered(values.Profile()) {

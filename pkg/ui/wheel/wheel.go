@@ -1,6 +1,6 @@
-// Package wheel works out how far a step of the mouse wheel scrolls a view: the rows of one step the settings give, a step that follows
-// close on the one before scrolling further, a mechanical wheel told by its bounce scrolling by larger steps until it rests, a terminal
-// built on xterm.js, whose steps come at another pace, by a speed that decays, and a step with a modifier held one row a frame
+// Package wheel works out how far a step of the mouse wheel scrolls a view: the rows of one step the settings give, smooth 1:1 tracking
+// on native terminals (so macOS trackpad bursts that already carry OS momentum are not amplified), a decaying step pace on xterm.js
+// terminals, and one row a frame while a modifier is held.
 package wheel
 
 import (
@@ -10,24 +10,13 @@ import (
 	"time"
 )
 
-// Pacing of the wheel, in milliseconds and rows: the windows steps are told apart by and the caps the rows of one step grow to
+// Pacing of the wheel, in milliseconds and rows
 const (
-	accelWindow    = 40
 	accelStep      = 0.3
-	accelMost      = 6
-	bounceGapMost  = 200
-	modeStep       = 15
-	modeCap        = 15
-	modeRamp       = 3
-	modeIdle       = 1500
 	decayHalfLife  = 150
-	decayStep      = 5
 	burst          = 5
-	decayGap       = 80
 	decayCapSlow   = 3
-	decayCapFast   = 6
 	decayIdle      = 500
-	burstSteps     = 5
 	fineFrame      = 16
 	fineStickiness = 80
 )
@@ -62,11 +51,6 @@ type Wheel struct {
 	frac  float64
 	// Rows of one step this wheel was last set to, the speed of the settings as it was
 	base float64
-	// A turn of direction held back until the next step tells a turn from a bounce of the wheel
-	turning bool
-	// A mechanical wheel told by its bounce, scrolling by larger steps until it rests, and the steps of a burst so far
-	mechanical bool
-	bursts     int
 	// The wheel turned with a modifier held, one row a frame, and when it last moved
 	fine              bool
 	fineDir           int
@@ -92,11 +76,10 @@ func New() *Wheel {
 // Back to the rows of one step, as the settings give them now
 func (w *Wheel) rest() {
 	w.base = Speed()
-	w.mult, w.frac, w.mechanical, w.bursts = w.base, 0, false, 0
+	w.mult, w.frac = w.base, 0
 }
 
-// Rows a step scrolls in its direction, down for a positive dir, now. With a modifier held one row a frame. Zero while a turn of direction
-// waits to be told from a bounce
+// Rows a step scrolls in its direction, down for a positive dir, now. With a modifier held one row a frame.
 func (w *Wheel) Step(dir int, modifier bool, now time.Time) int {
 	at := float64(now.UnixMicro()) / 1000
 	if !w.xterm && xtermTold.Load() {
@@ -129,16 +112,15 @@ func (w *Wheel) fineStep(dir int, modifier bool, at float64) (int, bool) {
 	return 1, true
 }
 
-// Step on a native terminal: responsive on reversals and smoothly ramped on rapid trackpad bursts without jumping 15 lines
+// Step on a native terminal: smooth 1:1 tracking with w.base so macOS trackpad bursts (which already carry OS momentum and acceleration)
+// are never multiplied into sudden jumps.
 func (w *Wheel) nativeStep(dir int, at float64) int {
 	gap := at - w.at
-	if dir != w.dir || gap > accelWindow {
-		w.mult, w.frac = w.base, 0
-	} else {
-		w.mult = min(max(3.0, w.base*2), w.mult+accelStep)
+	if dir != w.dir || gap > decayIdle {
+		w.frac = 0
 	}
 	w.dir, w.at = dir, at
-	return w.whole(w.mult)
+	return w.whole(w.base)
 }
 
 // Whole rows of a step of the rows given, the part of a row left carried to the next step, so a speed under one row a step still scrolls

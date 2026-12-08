@@ -1,5 +1,5 @@
-// Page of Profiles in the settings menu: the profiles with the one this terminal uses marked, a profile's own page, adding one in steps,
-// describing every profile and exporting one; /profiles with a name switches this terminal to it, and /export exports one
+// Page of Profiles in the settings menu: the profiles with the one this terminal uses marked, a profile's own page, adding one in steps
+// and exporting one; /profiles with a name switches this terminal to it, and /export exports one
 package app
 
 import (
@@ -74,7 +74,7 @@ func (screens) Screens(conn *connect.Client) []tui.Screen {
 					return pages
 				}
 				for _, row := range listed.GetProfiles() {
-					pages = append(pages, tui.Page{Title: label(row), About: "The " + row.GetName() + " profile page", Words: row.GetDescription(),
+					pages = append(pages, tui.Page{Title: label(row), About: "The " + row.GetName() + " profile page",
 						Argument: atProfile + row.GetName()})
 				}
 				return pages
@@ -84,7 +84,7 @@ func (screens) Screens(conn *connect.Client) []tui.Screen {
 			ID:    Screen + ".command",
 			Short: "Switch the terminal profile; use /profile for a single session",
 			Slash: []string{"profiles"},
-			Usage: "[name]",
+			Usage: "[<name>]",
 			// The profiles /profiles switches to, as its line is completed, each by its name with what a user calls it
 			Values: func(kit *tui.Kit, _ string, _ []string) []cards.Offer {
 				listed, err := service.List(kit.Env.Ctx, &profilev1.ListRequest{})
@@ -109,7 +109,7 @@ func (screens) Screens(conn *connect.Client) []tui.Screen {
 			ID:    ExportScreen,
 			Short: "Save a profile to a file you can share",
 			Slash: []string{"export"},
-			Usage: "[profile] [file]",
+			Usage: "[<profile>] [<file>]",
 			Open:  func(kit *tui.Kit, argument string) tea.Cmd { return exportSlash(kit, argument) },
 		},
 	}
@@ -349,16 +349,12 @@ func (p *profiles) point(name string) {
 	}
 }
 
-// details returns the lines under the row about a profile: why it can't be used, and what it is for.
+// details returns the lines under the row about a profile: why it can't be used.
 func (p *profiles) details(row *profilev1.Profile) []string {
-	var lines []string
 	if unusable := row.GetUnusable(); unusable != "" {
-		lines = append(lines, render.Warm(unusable, p.kit.Env.Theme))
+		return []string{render.Warm(unusable, p.kit.Env.Theme)}
 	}
-	if description := strings.TrimSpace(row.GetDescription()); description != "" {
-		lines = append(lines, description)
-	}
-	return lines
+	return nil
 }
 
 // listFacts returns a profile's labeled values under the list: its model, skills, folder, shell command, distribution and former names.
@@ -367,10 +363,7 @@ func (p *profiles) listFacts(row *profilev1.Profile) []render.Fact {
 	if model != "" && row.GetProvider() != "" {
 		model += " · " + row.GetProvider()
 	}
-	dist := ""
-	if row.GetDistribution() != "" {
-		dist = row.GetDistribution() + version(row.GetDistributionVersion())
-	}
+	dist := row.GetDistribution()
 	return []render.Fact{{Label: "Model", Value: model}, {Label: "Skills", Value: strs.Number(float64(row.GetSkills()))},
 		{Label: "Folder", Value: filepath.Clean(row.GetPath())}, {Label: "Shell command", Value: p.aliases[row.GetName()]},
 		{Label: "Distribution", Value: dist}, {Label: "Was called", Value: strings.Join(row.GetPreviousNames(), ", ")}}

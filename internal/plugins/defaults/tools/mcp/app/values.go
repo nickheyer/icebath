@@ -325,14 +325,21 @@ func (s *servers) tools(server *mcpv1.Server) tea.Cmd {
 				if i < 0 || i >= len(found) {
 					return nil
 				}
-				var lines []string
+				var desc, sizeLine []string
 				if !list.Shows(2) && found[i].GetDescription() != "" {
-					lines = append(lines, strs.Line(found[i].GetDescription()))
+					text := strs.Line(found[i].GetDescription())
+					if first, _, ok := strings.Cut(text, ". "); ok && first != "" {
+						text = first
+					}
+					if len(text) > 120 {
+						text = strings.TrimSpace(text[:117]) + "..."
+					}
+					desc = []string{strs.Full(text)}
 				}
 				if size := r.GetSchemaChars()[found[i].GetName()]; size > 0 {
-					lines = append(lines, render.Dim("Its description takes "+strs.Count(int(size), "character")+" of every request.", t))
+					sizeLine = []string{render.Dim("Schema size: "+strs.Count(int(size), "character")+".", t)}
 				}
-				return lines
+				return render.Blocks(desc, sizeLine)
 			},
 			Empty: func() string { return "No tools yet." },
 			Hints: func(_ *cards.List, i int) []wm.Hint {

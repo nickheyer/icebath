@@ -324,8 +324,8 @@ func (p *page) check(peer *peersv1.Peer) tea.Cmd {
 		if problem := health.GetProblem(); problem != "" {
 			return p.hub.Fail(problem)
 		}
-		said := fmt.Sprintf("%s answers in %s and takes its key: icebath %s, profile %s.", peer.GetName(),
-			strs.Span(time.Duration(health.GetTook())*time.Millisecond), strs.Filled(health.GetVersion(), "of an unknown version"),
+		said := fmt.Sprintf("%s answered in %s (profile %s).", peer.GetName(),
+			strs.Span(time.Duration(health.GetTook())*time.Millisecond),
 			strs.Filled(health.GetProfile(), "unnamed"))
 		if serves := health.GetServes(); len(serves) > 0 {
 			said += " It can " + strs.And(serves) + "."

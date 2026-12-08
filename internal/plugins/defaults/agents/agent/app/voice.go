@@ -387,10 +387,23 @@ func (v *voicing) page(name, target string) tea.Cmd {
 	return v.desk.kit.Open(speechapp.Voice, strings.TrimSpace(profile.Join(name, target)))
 }
 
+func (v *voicing) menuProfile() string {
+	if v.owner != nil && (v.mode.Recording() || v.mode.Transcribing()) {
+		return v.owner.menuProfile()
+	}
+	if c, ok := v.desk.focused(); ok {
+		return c.menuProfile()
+	}
+	if v.owner != nil {
+		return v.owner.menuProfile()
+	}
+	return ""
+}
+
 // Opens a page of Voice for the profile an argument names, otherwise the focused window's
 func (v *voicing) pageOf(argument, target string) tea.Cmd {
 	named, _ := profile.Split(argument)
-	return v.page(cmp.Or(named, v.profile()), target)
+	return v.page(cmp.Or(named, v.menuProfile()), target)
 }
 
 // Reads the settings of voice input again, one read at a time, then follows them
@@ -775,17 +788,23 @@ func (v *voicing) dial(status *wm.Status) {
 	settings := v.mode.Settings()
 	mode := settings.GetMode()
 	on := c != nil && mode.GetInput()
+	speak := c != nil && mode.GetSpeak() && settings.GetSpeaking().GetReady()
+	recording := v.mode.Recording()
+	transcribing := v.mode.Transcribing() || v.state == "transcribing"
+	if !on && !speak && !recording && !transcribing {
+		return
+	}
 	into := c != nil && c == v.owner
 	mark, style := cmp.Or(glyphs.Voice, "~"), wm.Dim
 	switch {
-	case into && v.mode.Recording():
+	case into && recording:
 		mark, style = glyphs.Live, wm.Bad
-	case into && (v.mode.Transcribing() || v.state == "transcribing"):
+	case into && transcribing:
 		style = wm.Warm
 	case on:
 		style = wm.Cool
 	}
-	if c != nil && mode.GetSpeak() && settings.GetSpeaking().GetReady() {
+	if speak {
 		mark += glyphs.Speak
 	}
 	segment := wm.Segment{Text: mark, Style: style}

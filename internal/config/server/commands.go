@@ -1,6 +1,7 @@
 package server
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -48,10 +49,8 @@ var (
 )
 
 // Credentials of the services icebath reaches that config set keeps in the .env by name, beside those shaped like one
-var credentialKeys = []string{"OPENROUTER_API_KEY", "OPENAI_API_KEY", "ANTHROPIC_API_KEY", "VOICE_TOOLS_OPENAI_KEY", "EXA_API_KEY", "PARALLEL_API_KEY",
-	"FIRECRAWL_API_KEY", "FIRECRAWL_API_URL", "TAVILY_API_KEY", "PERPLEXITY_API_KEY", "API_SERVER_KEY", "BROWSERBASE_API_KEY", "BROWSERBASE_PROJECT_ID",
-	"BROWSER_USE_API_KEY", "FAL_KEY", "TELEGRAM_BOT_TOKEN", "DISCORD_BOT_TOKEN", "TERMINAL_SSH_HOST", "TERMINAL_SSH_USER", "TERMINAL_SSH_KEY",
-	"SUDO_PASSWORD", "SLACK_BOT_TOKEN", "SLACK_APP_TOKEN", "GITHUB_TOKEN"}
+var credentialKeys = []string{"VOICE_TOOLS_OPENAI_KEY", "FIRECRAWL_API_URL", "API_SERVER_KEY", "BROWSERBASE_PROJECT_ID",
+	"FAL_KEY", "TERMINAL_SSH_HOST", "TERMINAL_SSH_USER", "TERMINAL_SSH_KEY", "SUDO_PASSWORD"}
 
 // Whether a key without dots names a credential config set keeps in the .env, which it says as typed
 func credentialKey(key string) bool {
@@ -755,8 +754,8 @@ func (s *service) Check(ctx context.Context, request *configv1.CheckRequest) (*c
 	return response, nil
 }
 
-// Credentials config show lists by the variable holding each, the Anthropic key after them
-var shownKeys = [][2]string{{"OPENROUTER_API_KEY", "OpenRouter"}, {"VOICE_TOOLS_OPENAI_KEY", "OpenAI speech"}, {"EXA_API_KEY", "Exa"},
+// Non-provider tool credentials config show lists by the variable holding each
+var shownKeys = [][2]string{{"VOICE_TOOLS_OPENAI_KEY", "OpenAI speech"}, {"EXA_API_KEY", "Exa"},
 	{"PARALLEL_API_KEY", "Parallel"}, {"FIRECRAWL_API_KEY", "Firecrawl"}, {"TAVILY_API_KEY", "Tavily"}, {"PERPLEXITY_API_KEY", "Perplexity"},
 	{"BROWSERBASE_API_KEY", "Browserbase"}, {"BROWSER_USE_API_KEY", "Browser Use"}, {"FAL_KEY", "FAL"}}
 
@@ -772,18 +771,30 @@ func (s *service) Show(ctx context.Context, request *configv1.ShowRequest) (*con
 	key := func(label, value string) *configv1.Shown {
 		return &configv1.Shown{Label: label, Value: redact.Short(value), Set: value != ""}
 	}
-	for _, row := range shownKeys {
-		response.Keys = append(response.Keys, key(row[1], cfg.Getenv(row[0])))
-	}
-	anthropic := ""
-	if spec, ok := s.providers.Spec("anthropic"); ok {
+	seenEnv := map[string]bool{}
+	for _, spec := range s.providers.Specs() {
+		if spec.Hidden || len(spec.KeyEnvNames()) == 0 {
+			continue
+		}
+		found := ""
 		for _, name := range spec.KeyEnvNames() {
-			if anthropic = cfg.Getenv(name); anthropic != "" {
+			if value := cfg.Getenv(name); value != "" {
+				found = value
 				break
 			}
 		}
+		if found == "" {
+			continue
+		}
+		label := cmp.Or(spec.DisplayName, spec.Name)
+		if !seenEnv[label] {
+			seenEnv[label] = true
+			response.Keys = append(response.Keys, key(label, found))
+		}
 	}
-	response.Keys = append(response.Keys, key("Anthropic", anthropic))
+	for _, row := range shownKeys {
+		response.Keys = append(response.Keys, key(row[1], cfg.Getenv(row[0])))
+	}
 	// Every chat app of the profile, set up once the profile has it turned on and holds what the app needs to connect
 	s.apps.Apps(cfg, func(title string, set bool) {
 		response.Platforms = append(response.Platforms, &configv1.Shown{Label: title, Set: set})

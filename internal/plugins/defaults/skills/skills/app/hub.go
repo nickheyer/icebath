@@ -296,11 +296,11 @@ func (s *screen) hubDetail(r hubRow) []string {
 		return nil
 	}
 	it := r.skill
-	lines := []string{described(it.GetDescription())}
+	var details []string
 	for _, detail := range it.GetDetails() {
-		lines = append(lines, render.Dim(detail, t))
+		details = append(details, render.Dim(detail, t))
 	}
-	return lines
+	return render.Blocks([]string{described(it.GetDescription())}, details)
 }
 
 // Searches the registries for words typed, in the registry the page shows. Nothing typed browses every skill again

@@ -19,6 +19,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/gfx"
 	"github.com/nickheyer/icebath/v2/pkg/ui/render"
 	"github.com/nickheyer/icebath/v2/pkg/ui/space"
+	"github.com/nickheyer/icebath/v2/pkg/ui/wheel"
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
@@ -56,6 +57,7 @@ type stage struct {
 	since    time.Time
 	// scroll scrolls the stage's rows beside its scrollbar while they run past the window
 	scroll toolsapp.Scroller
+	turns  *wheel.Wheel
 }
 
 // preview opens the stage for the installed pet with the name, and for the shown pet when the name is empty.
@@ -176,7 +178,7 @@ func (s *stage) tick(gen int) tea.Cmd {
 		return nil
 	}
 	next := func() tea.Cmd { return s.tick(gen) }
-	if s.kit.WM.WorkspaceOf(s) != s.kit.WM.Active() || s.kit.WM.Covered(s) {
+	if s.kit.WM.WorkspaceOf(s) != s.kit.WM.Active() || s.kit.WM.Covered(s) || s.kit.WM.HasOverlay() {
 		return tui.After(s.kit.Env.Ctx, idling, next)
 	}
 	redraw := false
@@ -206,11 +208,20 @@ func (s *stage) Update(msg tea.Msg) (wm.Card, tea.Cmd) {
 		release(s.looks)
 		s.looks = nil
 	case tea.MouseWheelMsg:
+		dir := 0
 		switch msg.Button {
 		case tea.MouseWheelUp:
-			s.scroll.Scroll(-1)
+			dir = -1
 		case tea.MouseWheelDown:
-			s.scroll.Scroll(1)
+			dir = 1
+		}
+		if dir != 0 {
+			if s.turns == nil {
+				s.turns = wheel.New()
+			}
+			if step := s.turns.Step(dir, msg.Mod&(tea.ModCtrl|tea.ModShift|tea.ModAlt) != 0, time.Now()); step != 0 {
+				s.scroll.Scroll(step)
+			}
 		}
 	case tea.MouseClickMsg:
 		if msg.Button == tea.MouseLeft {
@@ -271,7 +282,7 @@ func (s *stage) View(w, h int) string {
 		lines = append(lines, make([]string, space.Gap)...)
 	}
 	lines = append(lines, foot...)
-	if w <= space.Rail {
+	if w < render.ScrollbarWidth {
 		return strings.Join(s.scroll.Bare(lines, 0, 0, w, h), "\n")
 	}
 	return strings.Join(s.scroll.Lay(lines, 0, 0, w, h, "", "", nil, t), "\n")

@@ -157,6 +157,7 @@ type repository struct {
 	mirrors []string
 	release *termux.Release
 	get     func(rawURL string) ([]byte, error)
+	home    string
 	cache   string
 }
 
@@ -179,7 +180,7 @@ func (h *Packages) repository(target string, get func(rawURL string) ([]byte, er
 	if err != nil {
 		return nil, err
 	}
-	r := &repository{arch: arch, mirrors: termuxMirrors(), get: get, cache: filepath.Join(h.termuxCache(), arch)}
+	r := &repository{arch: arch, mirrors: termuxMirrors(), get: get, home: h.dir(), cache: filepath.Join(h.termuxCache(), arch)}
 	kept := filepath.Join(r.cache, termuxReleaseFile)
 	held, _ := os.ReadFile(kept)
 	var before *termux.Release
@@ -206,6 +207,9 @@ func (h *Packages) repository(target string, get func(rawURL string) ([]byte, er
 		}
 		if err == nil {
 			if !bytes.Equal(body, held) {
+				if err := makeHomeDir(r.home, r.cache); err != nil {
+					return nil, err
+				}
 				if err := fsx.Write(kept, body, 0o644); err != nil {
 					return nil, err
 				}
@@ -281,7 +285,7 @@ func (r *repository) file(name string) ([]byte, string, error) {
 				_ = os.Remove(file)
 			}
 		}
-		if err := os.MkdirAll(r.cache, 0o777); err != nil {
+		if err := makeHomeDir(r.home, r.cache); err != nil {
 			return nil, "", err
 		}
 		if err := fsx.Write(kept, body, 0o644); err != nil {

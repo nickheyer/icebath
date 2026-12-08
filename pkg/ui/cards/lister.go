@@ -429,10 +429,10 @@ type lister struct {
 	shot         viewShot
 	// rev is the revision of what the view shows, which moves with every message the list takes and every change in its content
 	rev uint64
-	// railed reports whether a scrollbar ran beside the rows at the last paint. railTop is its first row, and railRows is its height, which
-	// equals the number of table rows shown. railGrip is its pointer state, and side has the rows laid beside the scrollbar at the last
-	// paint.
-	railed            bool
+	// railed reports whether the rows overflowed the visible area at the last paint, and railShown reports whether the inner scrollbar was
+	// drawn (omitted when the view itself grew past its viewport so the outer window manager's scrollbar is the only one shown). railTop is
+	// its first row, railRows is its height, railGrip is its pointer state, and side has the rows laid beside the scrollbar at the last paint.
+	railed, railShown bool
 	railTop, railRows int
 	railGrip          Grip
 	side              render.Scrolled
@@ -448,7 +448,7 @@ func (l *lister) rail() Scrollbar {
 
 // onRail reports whether a cell lies on the scrollbar's rail beside the rows at the last paint.
 func (l *lister) onRail(x, y int) bool {
-	return l.railed && l.railRows > 0 && x >= l.w-space.Rail && y >= l.railTop && y < l.railTop+l.railRows
+	return l.railShown && l.railRows > 0 && x >= l.w-space.Rail && y >= l.railTop && y < l.railTop+l.railRows
 }
 
 // railTo scrolls the viewport to flow line top without forcibly moving selection or triggering panel loads.
@@ -461,20 +461,19 @@ func (l *lister) railTo(top int) {
 func (l *lister) railClick(y int) {
 	switch hit, top := l.railGrip.Press(l.rail(), y-l.railTop); hit {
 	case ScrollPageUp:
-		l.sel = listMove("list.page.up", l.sel, len(l.shown), l.railRows)
-		l.reveal = true
+		l.railTo(l.top - max(l.railRows-1, 1))
 	case ScrollPageDown:
-		l.sel = listMove("list.page.down", l.sel, len(l.shown), l.railRows)
-		l.reveal = true
+		l.railTo(l.top + max(l.railRows-1, 1))
 	case ScrollJump:
 		l.railTo(top)
 	}
 }
 
-// Wheels reports whether a wheel turn at the cell scrolls the list's own panes: its rows or the selected row's detail.
+// Wheels reports whether a wheel turn at the cell scrolls an overflowing pane of the list: its rows or the selected row's detail.
 func (l *lister) Wheels(x, y int) bool {
-	rows := l.railRows > 0 && y >= l.railTop && y < l.railTop+l.railRows
-	return y < l.sight && (rows || l.detailShown() && l.pane.covers(y))
+	rows := l.railed && l.railRows > 0 && y >= l.railTop && y < l.railTop+l.railRows
+	detail := l.detailShown() && l.pane.overflows() && l.pane.covers(y)
+	return y < l.sight && (rows || detail)
 }
 
 // Hover lights the part of a scrollbar under the pointer, beside the rows or beside the detail, and reports whether the lit part
@@ -661,7 +660,7 @@ func (l *lister) clickRuns(msg tea.MouseClickMsg) bool {
 		return false
 	}
 	at := msg.Y - l.lead - l.head
-	return at >= 0 && at < len(l.lineRows) && l.lineRows[at] >= 0 && l.lineRows[at] == l.sel
+	return at >= 0 && at < len(l.lineRows) && l.lineRows[at] >= 0 && l.lineRows[at] < len(l.shown) && l.lineRows[at] == l.sel
 }
 
 // fresh reads the rows again when they may have changed since the last read, when a second passed, because cells that show elapsed time
@@ -935,7 +934,7 @@ func (l *lister) Update(msg tea.Msg) (wm.Card, tea.Cmd) {
 			return l, nil
 		}
 		at := msg.Y - l.lead - l.head
-		if at < 0 || at >= len(l.lineRows) || l.lineRows[at] < 0 {
+		if at < 0 || at >= len(l.lineRows) || l.lineRows[at] < 0 || l.lineRows[at] >= len(l.shown) {
 			return l, nil
 		}
 		row := l.lineRows[at]
@@ -962,18 +961,11 @@ func (l *lister) Update(msg tea.Msg) (wm.Card, tea.Cmd) {
 		if step == 0 {
 			return l, nil
 		}
-		if l.detailShown() && l.pane.wheel(msg.Y, step) {
+		if l.detailShown() && l.pane.overflows() && l.pane.wheel(msg.Y, step) {
 			return l, nil
 		}
 		if l.railed {
 			l.railTo(l.top + step)
-		} else {
-			d := -1
-			if step > 0 {
-				d = 1
-			}
-			l.sel = min(max(l.sel+d, 0), max(0, len(l.shown)-1))
-			l.reveal = true
 		}
 	}
 	return l, nil
@@ -1445,6 +1437,7 @@ func (l *lister) View(w, h int) string {
 // needs more rows than the kept ones covers the body's last rows without moving any. A view too short for the head, the first rows and the
 // foot lays the list out taller than the view, and the window around the list scrolls it.
 func (l *lister) draw(w, h int, t theme.Theme, look look) string {
+	origH := h
 	l.w, l.h = w, h
 	if narrow(w) {
 		l.vacate()
@@ -1476,16 +1469,29 @@ func (l *lister) draw(w, h int, t theme.Theme, look look) string {
 	}
 	pane := l.paneRows(w, body)
 	inView := max(room(pane)-l.head, 0)
-	// A view too short for the opening rows, the field, the titles and the first rows lays the list out for the rows it needs, taller than
-	// the view, and the window around the list scrolls it, so no row is out of reach at any size
+	// A view too short for the opening rows, the field, the titles and the first rows first trims the detail pane to fit inside h, and
+	// only lays the list out taller than h when fewer than least rows fit even without the detail pane.
 	if least := min(len(flow), listLeast); len(l.shown) > 0 && inView < least {
-		h += least - inView
-		body = h - l.lead - keep
-		pane = l.paneRows(w, body)
-		inView = max(room(pane)-l.head, 0)
+		if pane > 0 {
+			maxPane := body - l.head - least - ruled
+			if maxPane > 0 {
+				pane = min(pane, maxPane)
+			} else {
+				pane = 0
+			}
+			inView = max(room(pane)-l.head, 0)
+		}
+		if inView < least {
+			h += least - inView
+			body = h - l.lead - keep
+			pane = 0
+			inView = max(body-l.head, 0)
+		}
 	}
+	l.h = h
 	l.railed = len(l.shown) > 0 && inView > 0 && len(flow) > inView
-	if !l.railed {
+	l.railShown = l.railed && h == origH
+	if !l.railShown {
 		l.railGrip.Drop()
 	}
 	if len(l.shown) == 0 {
@@ -1530,9 +1536,9 @@ func (l *lister) draw(w, h int, t theme.Theme, look look) string {
 		}
 	}
 	l.shots = next
-	// Rows that run past the room scroll beside a scrollbar capped with the paging keys
+	// Rows that run past the room scroll beside a scrollbar capped with the paging keys (unless the outer window manager is scrolling)
 	l.railTop, l.railRows = l.lead+l.head, inView
-	if l.railed {
+	if l.railShown {
 		rows = l.side.Lay(l.rail(), rows, w, t)
 	}
 	lines = append(lines, rows...)
@@ -1553,7 +1559,7 @@ func (l *lister) draw(w, h int, t theme.Theme, look look) string {
 // vacate forgets the last paint's rows, field, scrollbar, detail and foot, for a pane too narrow to show text, so no click, wheel turn,
 // grab or cursor lands on a row that is not drawn.
 func (l *lister) vacate() {
-	l.barred, l.railed = false, false
+	l.barred, l.railed, l.railShown = false, false, false
 	l.railGrip.Drop()
 	l.lineRows, l.start, l.seen, l.railRows = nil, 0, 0, 0
 	l.lead, l.head, l.sight = 0, 0, 0

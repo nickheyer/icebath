@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -34,6 +33,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/profile/v1/profilev1connect"
 	"github.com/nickheyer/icebath/v2/pkg/logx"
 	"github.com/nickheyer/icebath/v2/pkg/proc"
+	"github.com/nickheyer/icebath/v2/pkg/registry"
 	"github.com/nickheyer/icebath/v2/pkg/tui"
 	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
 	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
@@ -45,16 +45,16 @@ type Registrant interface {
 }
 
 type Registry struct {
-	registrants []Registrant
+	registrants registry.List[Registrant]
 }
 
 func (r *Registry) Register(registrant Registrant) {
-	r.registrants = append(r.registrants, registrant)
+	r.registrants.Register(registrant)
 }
 
 func (r *Registry) Screens(conn *connect.Client) []tui.Screen {
 	var screens []tui.Screen
-	for _, registrant := range r.registrants {
+	for _, registrant := range r.registrants.All() {
 		screens = append(screens, registrant.Screens(conn)...)
 	}
 	return screens
@@ -62,13 +62,7 @@ func (r *Registry) Screens(conn *connect.Client) []tui.Screen {
 
 // Lets every registrant that holds something past the screens, such as a microphone, let go of it as the app exits, the last registered first
 func (r *Registry) Close() error {
-	var errs []error
-	for _, registrant := range slices.Backward(r.registrants) {
-		if closer, ok := registrant.(io.Closer); ok {
-			errs = append(errs, closer.Close())
-		}
-	}
-	return errors.Join(errs...)
+	return r.registrants.Close()
 }
 
 type App struct {

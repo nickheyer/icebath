@@ -249,6 +249,9 @@ func pop(doc map[string]any, path Path) bool {
 }
 
 func lookup(doc map[string]any, path Path) (any, bool) {
+	if doc == nil {
+		return nil, false
+	}
 	var node any = doc
 	for _, seg := range path {
 		m, ok := node.(map[string]any)

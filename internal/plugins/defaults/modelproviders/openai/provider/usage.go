@@ -13,6 +13,7 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/models"
+	openaiconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/openai/config"
 	openaimodels "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/openai/models"
 	"github.com/nickheyer/icebath/v2/internal/provider"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
@@ -20,10 +21,14 @@ import (
 
 const exhausted = 100.0
 
-func backend(base string) (usage, resets, consume string) {
-	normalized := strings.TrimSuffix(strings.TrimRight(strings.TrimSpace(base), "/"), "/codex")
+func backend(base string, cfg *config.Config) (usage, resets, consume string) {
+	var getenv func(string) string
+	if cfg != nil {
+		getenv = cfg.Getenv
+	}
+	normalized := strings.TrimSuffix(openaiconfig.CodexBase(base, getenv), "/codex")
 	if normalized == "" {
-		normalized = "https://chatgpt.com/backend-api"
+		normalized = strings.TrimSuffix(openaiconfig.CodexBaseURL, "/codex")
 	}
 	prefix := normalized + "/api/codex"
 	if strings.Contains(normalized, "/backend-api") {
@@ -47,7 +52,7 @@ func accountUsage(ctx context.Context, cfg *config.Config, route provider.Route)
 		return nil, nil
 	}
 	route, payload, err := renewed(ctx, route, func(route provider.Route) (map[string]any, error) {
-		address, _, _ := backend(route.BaseURL)
+		address, _, _ := backend(route.BaseURL, cfg)
 		return models.Request(ctx, cfg, "GET", address, headers(route.APIKey), nil, 15*time.Second)
 	})
 	if err != nil {
@@ -131,14 +136,14 @@ func resetUsage(ctx context.Context, cfg *config.Config, route provider.Route, f
 		return "No ChatGPT account is signed in. Add your ChatGPT account to see what it may spend."
 	}
 	route, payload, err := renewed(ctx, route, func(route provider.Route) (map[string]any, error) {
-		address, _, _ := backend(route.BaseURL)
+		address, _, _ := backend(route.BaseURL, cfg)
 		return models.Request(ctx, cfg, "GET", address, headers(route.APIKey), nil, 15*time.Second)
 	})
 	if err != nil {
 		return failure(err)
 	}
 	token = route.APIKey
-	_, _, consume := backend(route.BaseURL)
+	_, _, consume := backend(route.BaseURL, cfg)
 	available := banked(payload)
 	if available <= 0 {
 		return "This account has no banked resets, so there is nothing to spend."

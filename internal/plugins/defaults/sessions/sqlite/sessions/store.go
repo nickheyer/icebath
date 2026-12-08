@@ -441,6 +441,13 @@ func (s *store) prepare(ctx context.Context, db *sql.DB, path string) error {
 			log.Info().Str("path", path).Strs("added", plan.Added).Strs("remade", remade).
 				Msg("Brought the session database into the current layout")
 		}
+		if slices.Contains(plan.Added, "sessions.created_by") {
+			// Existing sessions in a pre-migration database came from earlier processes; mark them
+			// with their live owner or "legacy" so they remain read-only until explicitly cloned.
+			if _, err := tx.ExecContext(ctx, `UPDATE sessions SET created_by = CASE WHEN owner <> '' THEN owner ELSE 'legacy' END WHERE created_by = ''`); err != nil {
+				return err
+			}
+		}
 		// Messages stored while a trigger counting them was missing, such as before this version made them, are counted again once they are made
 		var counting int
 		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM sqlite_master WHERE type = 'trigger' AND name IN (?, ?, ?)`, storedInsert, storedDelete,

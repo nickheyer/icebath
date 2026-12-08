@@ -67,7 +67,11 @@ func (lister) List(ctx context.Context, env *models.Env) ([]provider.Facts, bool
 	if route.Spec != openaiconfig.Name || (route.Auth != provider.AuthOAuth && !provider.OfficialCodex(route.BaseURL)) {
 		return nil, false
 	}
-	base := cmp.Or(strings.TrimSpace(route.BaseURL), openaiconfig.CodexBaseURL)
+	var getenv func(string) string
+	if env.Config != nil {
+		getenv = env.Config.Getenv
+	}
+	base := openaiconfig.CodexBase(route.BaseURL, getenv)
 	if probeable(route.APIKey, base) {
 		listed, err := entries(ctx, env.Config, route.APIKey, base)
 		if err != nil {

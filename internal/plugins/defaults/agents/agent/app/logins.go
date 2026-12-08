@@ -248,7 +248,7 @@ func (c *chat) exhausted(event *agentv1.AccountExhausted) tea.Cmd {
 				}
 				// The time the server set the retry for, where it differs from the reset the question named
 				if at := response.GetRetryAt(); !now && at != nil {
-					return settle("Your last message is sent again at " + at.AsTime().Local().Format("15:04") + ".")
+					return settle("Retrying last message at " + at.AsTime().Local().Format("15:04") + ".")
 				}
 				return settle(done)
 			}
@@ -256,27 +256,27 @@ func (c *chat) exhausted(event *agentv1.AccountExhausted) tea.Cmd {
 	}
 	for _, ready := range event.GetReady() {
 		account, other := ready.GetId(), cmp.Or(ready.GetName(), ready.GetId())
-		q.acts = append(q.acts, loginAction{"Switch to " + other, "use this account for this session and send your last message again", "switch",
+		q.acts = append(q.acts, loginAction{"Switch to " + other, "Use this account for this session and retry your last message", "switch",
 			func() tea.Cmd {
 				return setAccount(&agentv1.SetAccountRequest{SessionId: id, Provider: at, Account: account, Retry: true, Profile: on},
-					"Your last message is sent again.")
+					"Retrying last message.")
 			}})
 	}
 	if when != "" {
-		q.acts = append(q.acts, loginAction{"Wait until " + when, "send your last message again once the account resets", "wait", func() tea.Cmd {
-			return wait(false, "Your last message is sent again at "+when+".")
+		q.acts = append(q.acts, loginAction{"Wait until " + when, "Retry your last message once the account resets", "wait", func() tea.Cmd {
+			return wait(false, "Retrying last message at "+when+".")
 		}})
 	}
-	q.acts = append(q.acts, loginAction{"Retry now", "send your last message again with this account", "retry", func() tea.Cmd {
-		return wait(true, "Your last message is being sent again.")
+	q.acts = append(q.acts, loginAction{"Retry now", "Retry your last message with this account", "retry", func() tea.Cmd {
+		return wait(true, "Retrying last message.")
 	}})
 	if event.GetRotation() {
 		q.acts = append(q.acts,
-			loginAction{"Take turns for this session", "move this session to the next of your accounts that take turns", "rotate", func() tea.Cmd {
+			loginAction{"Rotate for this session", "Switch this session to the next rotating account", "rotate", func() tea.Cmd {
 				return setAccount(&agentv1.SetAccountRequest{SessionId: id, Provider: at, OnExhausted: providerconfig.Rotate, Retry: true, Profile: on},
-					"Your last message is sent again.")
+					"Retrying last message.")
 			}},
-			loginAction{"Always move on at " + title, "switch to the next account automatically from now on, in every session for the profile", "move on",
+			loginAction{"Always auto-rotate for " + title, "Automatically switch to the next account across sessions in this profile", "move on",
 				func() tea.Cmd {
 					menu := c.menuProfile()
 					return tui.Async(func() func() tea.Cmd {
@@ -286,7 +286,7 @@ func (c *chat) exhausted(event *agentv1.AccountExhausted) tea.Cmd {
 							if err != nil {
 								return refuse(tui.Reason(err))
 							}
-							return wait(true, title+" accounts now switch automatically when one runs out. Your last message is sent again.")
+							return wait(true, title+" accounts will now auto-rotate when exhausted. Retrying last message.")
 						}
 					})
 				}})
@@ -294,7 +294,11 @@ func (c *chat) exhausted(event *agentv1.AccountExhausted) tea.Cmd {
 	q.acts = append(q.acts, loginAction{"Add an account", "sign in to another account at " + title, "add", func() tea.Cmd {
 		return tea.Batch(c.dropLimit(), kit.Open(providerapp.Screen, profile.Join(c.menuProfile(), providerapp.LoginsOf+at)))
 	}})
-	intro := "Your account " + name + " at " + title + " reached its limit."
+	shownName := name
+	if len(shownName) > 8 && strings.EqualFold(shownName[:8], "account ") {
+		shownName = shownName[8:]
+	}
+	intro := "Your account " + shownName + " at " + title + " reached its limit."
 	if reason := strings.TrimSpace(event.GetReason()); reason != "" {
 		intro += " " + reason
 	}

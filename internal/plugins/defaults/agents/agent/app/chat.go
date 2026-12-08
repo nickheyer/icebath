@@ -28,6 +28,7 @@ import (
 	agentconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/config"
 	"github.com/nickheyer/icebath/v2/internal/provider"
 	providerapp "github.com/nickheyer/icebath/v2/internal/provider/app"
+	providerconfig "github.com/nickheyer/icebath/v2/internal/provider/config"
 	terminalconfig "github.com/nickheyer/icebath/v2/internal/terminal/config"
 	"github.com/nickheyer/icebath/v2/internal/tools"
 	toolsapp "github.com/nickheyer/icebath/v2/internal/tools/app"
@@ -37,6 +38,7 @@ import (
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 	slashv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/slash/v1"
 	toolsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/tools/v1"
+	"github.com/nickheyer/icebath/v2/pkg/proc"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 	"github.com/nickheyer/icebath/v2/pkg/tui"
 	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
@@ -85,8 +87,10 @@ type chat struct {
 	// Count of the slash lines asked to complete, which an asking of the server outrun by a later key gives up on (complete.go)
 	slashed  atomic.Int64
 	markdown *render.Markdown
-	// How the steps of the mouse wheel over the transcript have come, which how far the next scrolls goes by
-	wheel *wheel.Wheel
+	// How the steps of the mouse wheel over the transcript, popup, and prompt have come, which how far the next scrolls goes by
+	wheel       *wheel.Wheel
+	popupWheel  *wheel.Wheel
+	promptWheel *wheel.Wheel
 	// Lines the user ran in the session after a mark, such as !, the one running last
 	runs    []*lineRun
 	sheet   *approval
@@ -129,6 +133,12 @@ type chat struct {
 	swapping bool
 	entering bool
 	replying bool
+	// foreign marks a window opened on a session known to belong to another process or terminal so readOnly() is true immediately before
+	// WatchResponse_State arrives and the composer never flashes editable.
+	foreign       bool
+	foreignOwner  *sessionsv1.Owner
+	foreignHolder string
+	foreignBy     string
 	// Approval prompt the words typed in the prompt deny, and what became of the last one answered while the reply runs
 	replyTo string
 	outcome string
@@ -441,6 +451,18 @@ func newChat(desk *desk, key string, session *sessionsv1.Session, profile string
 		poke:         make(chan struct{}, 1),
 		tookUp:       time.Now(),
 	}
+	if session.GetId() != "" {
+		owner := session.GetOwner()
+		live := desk.registry.of(session.GetId())
+		switch {
+		case owner != nil && owner.GetProcess() != "" && !owner.GetHere():
+			c.foreign, c.foreignOwner, c.foreignHolder = true, owner, live.GetHolder()
+			c.foreignBy = runBy(owner, c.foreignHolder, desk.host)
+		case live != nil && !live.GetMine():
+			c.foreign, c.foreignOwner, c.foreignHolder = true, owner, live.GetHolder()
+			c.foreignBy = runBy(owner, c.foreignHolder, desk.host)
+		}
+	}
 	// The prompt's history tells this window's lines apart by its key
 	c.composer.SessionID = c.Key()
 	c.composer.Literal = true
@@ -502,6 +524,16 @@ func (c *chat) readHint() tea.Cmd {
 // terminal's tab always show a name.
 func (c *chat) Title() string { return c.nameWith("") }
 
+// Titles returns the window's title forms, longest first: its full title, then a shorter whole-word form when the title runs past
+// nameWidth, so a narrower frame keeps a title beside its status line instead of dropping the title altogether.
+func (c *chat) Titles() []string {
+	full := c.Title()
+	if short := firstWords(full, nameWidth); short != "" && short != full {
+		return []string{full, short}
+	}
+	return []string{full}
+}
+
 // nameWith returns what this terminal calls the window's session (sessionTitle): its title, the title asked for with /new, the title
 // given (the server's title before the window hears it), its first message's first words, or the window's plain name "Session N".
 func (c *chat) nameWith(title string) string {
@@ -539,19 +571,20 @@ func (c *chat) live() *agentv1.LiveSession {
 	if _, known := knownTime(started); !known {
 		started = timestamppb.New(c.tookUp)
 	}
-	return &agentv1.LiveSession{SessionId: c.id, Busy: c.log.busy, Waiting: len(c.log.approvals) > 0 || c.log.questions != nil,
+	return &agentv1.LiveSession{SessionId: cmp.Or(c.id, c.Key()), Busy: c.log.busy, Waiting: len(c.log.approvals) > 0 || c.log.questions != nil,
 		Holder: state.GetHolder(), Mine: !c.readOnly(), ParentId: state.GetParentId(), Relation: state.GetRelation(), Title: c.title,
 		Started: started, Profile: c.on(), Model: state.GetModel(), ProviderTitle: state.GetProviderTitle(), Failed: c.failedLast(),
-		Activity: c.log.activity, ConversationId: c.conversation}
+		Activity: c.log.activity, ConversationId: c.conversation,
+		Directory: cmp.Or(state.GetDirectory(), c.folder, c.kit.Env.WorkDir()), Project: state.GetProject()}
 }
 
 // failedLast reports whether the session's last reply failed by the window's stream, while no reply runs.
 func (c *chat) failedLast() bool { return !c.log.busy && c.did.failed.After(c.did.began) }
 
-// knownTime returns a timestamp's moment and whether the timestamp is set. The server sends an unset timestamp when it does not know the
-// moment.
+// knownTime returns a timestamp's moment and whether the timestamp is set. The server sends an unset or zero timestamp when it does not
+// know the moment.
 func knownTime(stamp *timestamppb.Timestamp) (time.Time, bool) {
-	if stamp == nil || stamp.GetSeconds() == 0 && stamp.GetNanos() == 0 || !stamp.IsValid() {
+	if stamp == nil || stamp.GetSeconds() <= 0 || !stamp.IsValid() {
 		return time.Time{}, false
 	}
 	return stamp.AsTime(), true
@@ -581,22 +614,71 @@ func (c *chat) Glyph() string       { return c.kit.Env.Theme.Glyphs.Session }
 func (c *chat) Selectable() bool    { return true }
 func (c *chat) MinSize() (int, int) { return 40, 10 }
 
-// Whether this window may not write its session, as its state says: another terminal or the server runs it
-func (c *chat) readOnly() bool { return c.log.state != nil && !c.log.state.GetMine() }
-
-// Hints returns the palette's button while the prompt is empty, since the palette lists every command.
-func (c *chat) Hints() []wm.Hint {
-	if c.readOnly() || !c.composer.Empty() {
-		return nil
+// SpaceLabel returns a short project or folder name for the workspace chip on the top bar.
+func (c *chat) SpaceLabel() string {
+	if proj := strings.TrimSpace(c.log.state.GetProject()); proj != "" {
+		return proj
 	}
-	return []wm.Hint{{Action: "palette"}}
+	dir := cmp.Or(c.log.state.GetDirectory(), c.folder)
+	if dir == "" && c.kit != nil {
+		dir = c.kit.Env.WorkDir()
+	}
+	base := filepath.Base(strings.TrimSpace(dir))
+	if base == "" || base == "." || base == string(filepath.Separator) {
+		return ""
+	}
+	return base
 }
 
-// What a window keeps between runs: the session it shows, its conversation and the profile it runs on
+// Whether this window may not write its session, as its state says (or before state arrives, as its initial foreign ownership says):
+// another process, terminal, or the server runs or owns it.
+func (c *chat) readOnly() bool {
+	if c.log.state != nil {
+		return !c.log.state.GetMine()
+	}
+	return c.foreign
+}
+
+// Hints returns no bottom-bar buttons because ctrl+g is already shown in the top bar.
+func (c *chat) Hints() []wm.Hint {
+	return nil
+}
+
+// What a window keeps between runs: the session it shows, its conversation, the profile it runs on, and the process that saved it
 type chatState struct {
 	Session      string `json:"session,omitempty"`
 	Profile      string `json:"profile,omitempty"`
 	Conversation string `json:"conversation,omitempty"`
+	Process      string `json:"process,omitempty"`
+	PID          int    `json:"pid,omitempty"`
+	Start        int64  `json:"start,omitempty"`
+	Host         string `json:"host,omitempty"`
+}
+
+// heldByAnotherLiveProcess reports whether a saved chat card belongs to another terminal process that is still running on this host.
+func (d *desk) heldByAnotherLiveProcess(st chatState) bool {
+	if st.Process == "" || st.Process == d.processID {
+		return false
+	}
+	if st.Host != "" && d.host != "" && st.Host != d.host {
+		return false
+	}
+	pid := st.PID
+	if pid <= 0 {
+		if head, _, ok := strings.Cut(st.Process, "-"); ok {
+			pid, _ = strconv.Atoi(head)
+		}
+	}
+	if pid <= 0 || pid == os.Getpid() {
+		return false
+	}
+	if st.Start > 0 {
+		runs, told := proc.Fares(pid, st.Start)
+		if told {
+			return runs
+		}
+	}
+	return proc.Running(pid)
 }
 
 // Session the window shows for the next run, none while it shows no session, which no window is made again for
@@ -604,7 +686,8 @@ func (c *chat) State() any {
 	if c.id == "" {
 		return nil
 	}
-	return chatState{Session: c.id, Profile: c.on(), Conversation: c.conversation}
+	return chatState{Session: c.id, Profile: c.on(), Conversation: c.conversation, Process: c.desk.processID, PID: os.Getpid(),
+		Start: c.desk.processStart, Host: c.desk.host}
 }
 
 // Shows the session a saved state names from the window's start, before the window starts
@@ -982,14 +1065,14 @@ func contextDial(state *agentv1.State, share, tokens bool) (string, wm.SegmentSt
 	case full >= 0.5:
 		style = wm.Warm
 	}
-	size := mark + compactNumber(float64(used)) + " of " + compactNumber(float64(limit))
+	size := mark + compactNumber(float64(used)) + "/" + compactNumber(float64(limit))
 	switch {
 	case !tokens:
-		return fmt.Sprintf("%d%% of context", int(full*100+0.5)), style
+		return fmt.Sprintf("%d%% ctx", int(full*100+0.5)), style
 	case !share:
-		return "context " + size, style
+		return size + " ctx", style
 	}
-	return fmt.Sprintf("%d%% of context, %s", int(full*100+0.5), size), style
+	return fmt.Sprintf("%d%% (%s)", int(full*100+0.5), size), style
 }
 
 // Number in a few characters: thousands as k and millions as M with a decimal when it says something
@@ -1045,11 +1128,24 @@ func (c *chat) Update(msg tea.Msg) (wm.Card, tea.Cmd) {
 		return c, c.desk.closed(c)
 	case wm.FocusMsg:
 		if !msg.Focused {
-			return c, c.composer.SetFocus(false)
+			var cmds []tea.Cmd
+			cmds = append(cmds, c.composer.SetFocus(false))
+			if c.desk.front == c {
+				c.desk.front = nil
+				c.desk.terminal()
+				c.desk.restatus()
+				if c.desk.display.at == toggle.StatusTop {
+					cmds = append(cmds, c.factsChanged())
+				}
+			}
+			return c, tea.Batch(cmds...)
 		}
 		was := c.desk.front
 		c.unseen, c.desk.front = false, c
 		delete(c.desk.fresh, c.id)
+		if was != c {
+			c.desk.unhide(c.id, c.conversation)
+		}
 		c.desk.terminal()
 		c.desk.restatus()
 		cmds := []tea.Cmd{c.composer.SetFocus(true), c.desk.voice.focused(c), c.relocated(), c.desk.remember(c)}
@@ -1088,47 +1184,79 @@ func (c *chat) Update(msg tea.Msg) (wm.Card, tea.Cmd) {
 		c.pathsFrom = ""
 		return c, nil
 	case tea.MouseWheelMsg:
-		// A turn over the completion popup moves its highlight
-		if c.onPopup(msg.Y) && (msg.Button == tea.MouseWheelUp || msg.Button == tea.MouseWheelDown) {
-			step := 1
-			if msg.Button == tea.MouseWheelUp {
-				step = -1
+		dir := wheelStep(msg.Button)
+		fine := msg.Mod&(tea.ModCtrl|tea.ModShift|tea.ModAlt) != 0
+		now := time.Now()
+		// A turn over the completion popup moves its highlight or scrolls the stash panel
+		if dir != 0 && c.onPopup(msg.Y) {
+			if c.popupWheel == nil {
+				c.popupWheel = wheel.New()
 			}
-			if cmd, took := c.composer.PopupWheel(step); took {
+			step := c.popupWheel.Step(dir, fine, now)
+			if step == 0 {
+				return c, nil
+			}
+			if c.composer.Completing() {
+				var cmds []tea.Cmd
+				took := false
+				count := step
+				if count < 0 {
+					count = -count
+				}
+				for range count {
+					cmd, ok := c.composer.PopupWheel(dir)
+					if !ok {
+						break
+					}
+					took = true
+					if cmd != nil {
+						cmds = append(cmds, cmd)
+					}
+				}
+				if took {
+					return c, tea.Batch(cmds...)
+				}
+			} else if cmd, took := c.composer.PopupWheel(step); took {
 				return c, cmd
 			}
 		}
 		// A turn over the prompt scrolls its rows while it has more than it shows
-		if step := wheelStep(msg.Button); step != 0 && !c.readOnly() && msg.Y >= c.prompt && c.composer.Wheel(msg.X, msg.Y-c.prompt, step) {
-			return c, nil
+		if dir != 0 && !c.readOnly() && msg.Y >= c.prompt {
+			if c.promptWheel == nil {
+				c.promptWheel = wheel.New()
+			}
+			if step := c.promptWheel.Step(dir, fine, now); c.composer.Wheel(msg.X, msg.Y-c.prompt, step) {
+				return c, nil
+			}
 		}
-		// A turn over what plugins show around the transcript goes to it, and a turn over a dock or over the boxes beside the transcript
-		// scrolls them a row
+		// A turn over what plugins show around the transcript goes to it
 		if c.aroundMouse(msg) {
 			return c, nil
 		}
+		// Ignore horizontal wheel events cleanly instead of scrolling vertically
+		if dir == 0 {
+			return c, nil
+		}
+		// A turn over a dock or over the boxes beside the transcript scrolls them via the shared wheel curve
 		var under *toolsapp.Scroller
+		var underWheel **wheel.Wheel
 		if p := c.dockAt(msg.X, msg.Y); p != nil {
-			under = &p.scroll
+			under, underWheel = &p.scroll, &p.wheel
 		} else if c.flanked.scroll.On(msg.X, msg.Y) {
-			under = &c.flanked.scroll
+			under, underWheel = &c.flanked.scroll, &c.flanked.wheel
 		}
 		if under != nil {
-			switch msg.Button {
-			case tea.MouseWheelUp:
-				under.Scroll(-1)
-			case tea.MouseWheelDown:
-				under.Scroll(1)
+			if *underWheel == nil {
+				*underWheel = wheel.New()
+			}
+			if step := (*underWheel).Step(dir, fine, now); step != 0 {
+				under.Scroll(step)
 			}
 			return c, nil
 		}
 		// As far as Scroll speed and how fast the wheel turns say, a row a frame with a modifier held
-		fine := msg.Mod&(tea.ModCtrl|tea.ModShift|tea.ModAlt) != 0
-		switch msg.Button {
-		case tea.MouseWheelUp:
-			c.scroll(c.wheel.Step(-1, fine, time.Now()))
-		case tea.MouseWheelDown:
-			c.scroll(c.wheel.Step(1, fine, time.Now()))
+		if step := c.wheel.Step(dir, fine, now); step != 0 {
+			c.scroll(step)
 		}
 	case tea.MouseClickMsg:
 		switch y := msg.Y - c.above; {
@@ -1225,6 +1353,10 @@ func (c *chat) Update(msg tea.Msg) (wm.Card, tea.Cmd) {
 		case agentconfig.QuickCommands:
 			// The commands the window lists and completes hold the quick commands of its profile
 			return c, c.reload()
+		case providerconfig.Key:
+			if c.id == "" || c.stranded != "" {
+				return c, c.check()
+			}
 		}
 	case cards.SubmitMsg:
 		// A message for a session this window may not write, such as one spoken or sent from a list, is not sent, and the window says who
@@ -1769,6 +1901,7 @@ func (c *chat) post(request *agentv1.SendRequest) tea.Cmd {
 				if c.named != "" {
 					c.title, c.named = c.named, ""
 				}
+				c.desk.migrateFamily(c.key, cmp.Or(conversation, id))
 				c.rekeyed()
 				c.desk.restatus()
 				// The session was made through the store, which may have something to tell, such as a database it set aside as it opened
@@ -1833,8 +1966,11 @@ func failed(what string, err error) string {
 	return "**" + what + "** " + strs.Sentence(tui.Reason(err))
 }
 
-// Who runs the session of a window that may not write it
+// Who runs or created the session of a window that may not write it
 func (c *chat) runBy() string {
+	if c.log.state == nil && c.foreignBy != "" {
+		return c.foreignBy
+	}
 	return runBy(c.log.state.GetOwner(), c.log.state.GetHolder(), c.desk.host)
 }
 
@@ -1872,6 +2008,12 @@ func (c *chat) clone(title string, before int64, text string) tea.Cmd {
 			if err != nil {
 				c.log.note("**The session was not cloned.** " + strs.Sentence(tui.Reason(err)))
 				return nil
+			}
+			if cloned := response.GetSession(); cloned != nil && cloned.GetId() != "" {
+				c.desk.owned[cloned.GetId()] = true
+				if conv := cloned.GetConversationId(); conv != "" {
+					c.desk.owned[conv] = true
+				}
 			}
 			return c.desk.swap(c, response.GetSession(), text)
 		}
@@ -2058,6 +2200,10 @@ func (c *chat) received(epoch int, response *agentv1.WatchResponse, replay, open
 		}
 		if tree := c.spawn.apply(event); tree != nil {
 			cmds = append(cmds, c.saveTree(tree))
+		} else if !c.log.busy {
+			if tree := c.spawn.maybeFinish(c.id); tree != nil {
+				cmds = append(cmds, c.saveTree(tree))
+			}
 		}
 		c.tree.refresh()
 		cmds = append(cmds, c.ticking())
@@ -2068,6 +2214,9 @@ func (c *chat) received(epoch int, response *agentv1.WatchResponse, replay, open
 	if taken != "" && c.composer.Empty() {
 		cmds = append(cmds, c.composer.SetValue(taken))
 	}
+	if !busy && c.log.busy {
+		c.spawn.closing = false
+	}
 	if busy != c.log.busy {
 		c.working.Store(c.log.busy)
 		c.nudge()
@@ -2077,7 +2226,7 @@ func (c *chat) received(epoch int, response *agentv1.WatchResponse, replay, open
 		c.unseen, c.answered = c.kit.Focused() != wm.Card(c), time.Now()
 		// The commands are listed again, as the turn may have started the code of an extension of the session's project that brings some
 		cmds = append(cmds, c.desk.remember(c), c.reload())
-		// The subagents of the turn that ended are kept for /replay, on disk as well
+		// The subagents of the turn that ended are kept for /replay, on disk as well, once every one has finished
 		if tree := c.spawn.finish(c.id); tree != nil {
 			cmds = append(cmds, c.saveTree(tree))
 			c.tree.refresh()
@@ -2086,6 +2235,9 @@ func (c *chat) received(epoch int, response *agentv1.WatchResponse, replay, open
 	// The bar follows the window's name and whether it waits on the user, and the terminal's title and status follow what the session in
 	// front does
 	waits := len(c.log.approvals) > 0 || c.log.questions != nil
+	if !waited && waits {
+		c.desk.unhide(c.id, c.conversation)
+	}
 	named := c.Title() != name
 	if waited != waits || named {
 		c.desk.restatus()
@@ -2096,8 +2248,7 @@ func (c *chat) received(epoch int, response *agentv1.WatchResponse, replay, open
 	// A window that may no longer write its session lets go of what it was answering, and of the prompt
 	if mine != !c.readOnly() {
 		if c.readOnly() {
-			delete(c.desk.owned, c.id)
-			delete(c.desk.kept, c.id)
+			c.desk.forget(c.id, c.conversation)
 		}
 		c.desk.restatus()
 		if c.readOnly() {

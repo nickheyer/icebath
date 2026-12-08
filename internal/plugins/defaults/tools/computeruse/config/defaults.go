@@ -37,7 +37,7 @@ func Register(cfg *config.Config) {
 				config.Option{Value: Cua, Title: "cua-driver", About: "Built-in driver that works without taking over your cursor"},
 			), Advanced: true},
 			{Key: CapabilityManifest, Title: "Capabilities", About: "File defining permitted driver actions.",
-				Help: "Required for Bounded access. Version 3 files also apply when approvals are bypassed.", Default: "", Empty: true, Advanced: true,
+				Help: "Required for Bounded access.", Default: "", Empty: true, Advanced: true,
 				Path: &config.Path{Kind: config.PathFile, Exists: true}},
 			{Key: DriverCommand, Title: "Custom driver", About: "Custom driver executable to use.",
 				Help: "Leave empty to use the installed driver.", Default: "", Empty: true, Env: []string{DriverCommandEnv}, Advanced: true,

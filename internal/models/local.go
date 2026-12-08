@@ -160,8 +160,7 @@ type verdict struct {
 	at   time.Time
 }
 
-// ServerType identifies an unclaimed local server using registered ServerProber plugins first,
-// falling back to standard OpenAI-compatible runtime checks (ollama, vllm).
+// ServerType identifies an unclaimed local server using registered ServerProber plugins.
 func (m *Models) ServerType(ctx context.Context, cfg *config.Config, base, key string) string {
 	normalized := ipv4(strings.TrimRight(strings.TrimSpace(base), "/"))
 	if normalized == "" || m.Kind(normalized) != "" {
@@ -185,49 +184,15 @@ func (m *Models) ServerType(ctx context.Context, cfg *config.Config, base, key s
 		return found
 	}
 	found := ""
-	timedOut := false
 	for _, prober := range m.Registry.serverProbers() {
 		kind, hit, to := prober.ProbeServer(ctx, cfg, normalized, key)
 		if to {
 			s.blackhole(root)
-			timedOut = true
 			break
 		}
 		if hit {
 			found = kind
 			break
-		}
-	}
-	if found == "" && !timedOut {
-		legs := []struct {
-			kind    string
-			targets []string
-			check   func(*answer) bool
-		}{
-			{"ollama", []string{root + "/api/tags"}, func(a *answer) bool { _, ok := a.object()["models"]; return ok }},
-			{"vllm", []string{root + "/version"}, func(a *answer) bool { _, ok := a.object()["version"]; return ok }},
-		}
-	probing:
-		for _, leg := range legs {
-			var last *answer
-			for _, target := range leg.targets {
-				reply, err := send(ctx, cfg.Getenv, "GET", target, bearer(key), nil, 2*time.Second, false)
-				if err != nil {
-					if connectTimeout(err) {
-						s.blackhole(root)
-						break probing
-					}
-					last = nil
-					break
-				}
-				if last = reply; reply.status == 200 {
-					break
-				}
-			}
-			if last != nil && last.status == 200 && leg.check(last) {
-				found = leg.kind
-				break
-			}
 		}
 	}
 	s.mu.Lock()
@@ -353,8 +318,13 @@ func (m *Models) Served(ctx context.Context, cfg *config.Config, route provider.
 		return provider.Facts{}, false
 	}
 	kind := m.ServerType(ctx, cfg, base, route.APIKey)
-	if kind == "ollama" {
-		return m.OllamaShow(ctx, cfg, route)
+	if kind != "" {
+		env := m.env(cfg, route, false)
+		for _, prober := range m.Registry.modelProbers() {
+			if facts, ok := prober.ProbeModel(ctx, env, kind); ok {
+				return facts, true
+			}
+		}
 	}
 	if kind == "" && !local {
 		return provider.Facts{}, false

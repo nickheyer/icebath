@@ -26,8 +26,8 @@ func (tending) Sources() []runner.Source {
 }
 
 func (tending) Service() runner.Service {
-	return runner.Service{Name: "memory-trim", Title: "Memory given back",
-		About: "Gives the memory icebath no longer uses back to the system once nothing has run for a while"}
+	return runner.Service{Name: "memory-trim", Title: "Memory trim",
+		About: "Reclaims unused Go heap memory back to the OS when idle"}
 }
 
 func (t tending) Start(ctx context.Context, _ *runner.Runner) error {

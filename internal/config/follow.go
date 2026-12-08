@@ -128,10 +128,10 @@ func (c *core) freshened(profile string) {
 // folder
 func (c *core) profileOfFile(path string) string {
 	dir := filepath.Dir(path)
-	if dir == c.dir {
-		return ""
+	if filepath.Dir(dir) == filepath.Join(c.dir, profiles) {
+		return filepath.Base(dir)
 	}
-	return filepath.Base(dir)
+	return ""
 }
 
 // What a look found of a file the settings come from: its version, whether it was settled then (fsx.Settled), and the sum of what it held,
@@ -303,7 +303,11 @@ func heldSum(path, version string) string {
 func (c *Config) stamp(looked map[string]string) string {
 	shared, own := c.Files()
 	env := c.EnvPath()
-	paths := []string{shared, own, env, filepath.Join(filepath.Dir(env), opFile), programEnv()}
+	op := ""
+	if env != "" {
+		op = filepath.Join(filepath.Dir(env), opFile)
+	}
+	paths := []string{shared, own, env, op, programEnv()}
 	if dir := ManagedDir(); dir != "" {
 		paths = append(paths, filepath.Join(dir, "config.yaml"), filepath.Join(dir, ".env"), filepath.Join(dir, declaredFile))
 	}
@@ -320,15 +324,23 @@ func (c *Config) stamp(looked map[string]string) string {
 			seen = c.follows.look(path)
 			looked[path] = seen
 		}
-		b.WriteString(path + "=" + seen + "|")
+		b.WriteString(path)
+		b.WriteString("=")
+		b.WriteString(seen)
+		b.WriteString("|")
 	}
 	name := c.Profile()
 	c.mu.RLock()
 	registered, held := c.registered, c.profiles[name]
 	c.mu.RUnlock()
-	b.WriteString(name + "|" + strconv.Itoa(registered) + "|" + strconv.FormatInt(c.follows.told.Load(), 10))
+	b.WriteString(name)
+	b.WriteString("|")
+	b.WriteString(strconv.Itoa(registered))
+	b.WriteString("|")
+	b.WriteString(strconv.FormatInt(c.follows.told.Load(), 10))
 	if remote, ok := held.(*remoteLayer); ok {
-		b.WriteString("|" + strconv.Itoa(remote.profile.Installed()))
+		b.WriteString("|")
+		b.WriteString(strconv.Itoa(remote.profile.Installed()))
 	}
 	return b.String()
 }

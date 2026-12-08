@@ -1748,9 +1748,10 @@ func (f *Form) Hover(x, y int) bool {
 	return false
 }
 
-// Wheels reports whether a wheel turn at the cell scrolls the form's own panes: its fields, through which the wheel moves the cursor, or
-// the help pane.
-func (f *Form) Wheels(x, y int) bool { return y >= 0 && y < f.h || f.pane.covers(y) }
+// Wheels reports whether a wheel turn at the cell scrolls an overflowing pane of the form: its fields or its help pane.
+func (f *Form) Wheels(x, y int) bool {
+	return f.railed && y >= 0 && y < f.h || f.pane.overflows() && f.pane.covers(y)
+}
 
 // railClick pages the lines for a click on a scrollbar cap and grabs the thumb for a click on its track.
 func (f *Form) railClick(y int) tea.Cmd {

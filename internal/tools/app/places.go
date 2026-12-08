@@ -79,20 +79,29 @@ func changed(place *toolsv1.Place) bool {
 // placeDetail returns the concise detail and problems for a place.
 func (c *catalog) placeDetail(place *toolsv1.Place) []string {
 	t := c.kit.Env.Theme
-	var about, problems []string
+	var blocks [][]string
 	if text := strs.Full(place.GetAbout()); text != "" {
-		about = []string{text}
+		blocks = append(blocks, []string{text})
 	}
 	for _, problem := range place.GetProblems() {
-		problems = append(problems, render.Warm(problem, t))
+		blocks = append(blocks, []string{render.Warm(problem, t)})
 	}
-	return render.Blocks(about, problems)
+	return render.Blocks(blocks...)
 }
 
-// placeFacts returns a place's labeled values: its starting toolset, and the toolsets turned on and off there.
+// placeFacts returns a place's labeled values: its starting toolset, and any toolsets explicitly turned on or off.
 func placeFacts(place *toolsv1.Place) []render.Fact {
-	return []render.Fact{{Label: "Starts from", Value: place.GetBase()}, {Label: "Turned on", Value: strings.Join(place.GetOn(), ", ")},
-		{Label: "Turned off", Value: strings.Join(place.GetOff(), ", ")}}
+	var facts []render.Fact
+	if base := place.GetBase(); base != "" {
+		facts = append(facts, render.Fact{Label: "Starts from", Value: base})
+	}
+	if on := place.GetOn(); len(on) > 0 {
+		facts = append(facts, render.Fact{Label: "Turned on", Value: strings.Join(on, ", ")})
+	}
+	if off := place.GetOff(); len(off) > 0 {
+		facts = append(facts, render.Fact{Label: "Turned off", Value: strings.Join(off, ", ")})
+	}
+	return facts
 }
 
 // Cells of a toolset's row: its name, and how many tools it comes to or what is wrong with it
@@ -111,14 +120,14 @@ func (c *catalog) setCells(set *toolsv1.Set) []string {
 // setDetail returns concise toolset details and problems.
 func (c *catalog) setDetail(set *toolsv1.Set) []string {
 	t := c.kit.Env.Theme
-	var about, problems []string
+	var blocks [][]string
 	if text := strs.Full(set.GetAbout()); text != "" {
-		about = []string{text}
+		blocks = append(blocks, []string{text})
 	}
 	for _, problem := range set.GetProblems() {
-		problems = append(problems, render.Warm(problem, t))
+		blocks = append(blocks, []string{render.Warm(problem, t)})
 	}
-	return render.Blocks(about, problems)
+	return render.Blocks(blocks...)
 }
 
 // Opens the settings that hold the user's own toolsets, where one is made, changed or removed

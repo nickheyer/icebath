@@ -5,8 +5,10 @@ import (
 	"connectrpc.com/connect/v2"
 
 	packagesapp "github.com/nickheyer/icebath/v2/internal/packages/app"
+	codexappapp "github.com/nickheyer/icebath/v2/internal/plugins/defaults/transports/codexappserver/app"
 	codexappconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/transports/codexappserver/config"
 	"github.com/nickheyer/icebath/v2/internal/profile"
+	providerapp "github.com/nickheyer/icebath/v2/internal/provider/app"
 )
 
 type programs struct{}
@@ -17,9 +19,9 @@ func registerPrograms(registry *packagesapp.Registry) {
 }
 
 func (programs) Programs(*connect.Client) []packagesapp.Program {
-	return []packagesapp.Program{{Name: codexappconfig.Name, Actions: []packagesapp.Action{{Title: "Codex app",
-		About: "Open the Codex app, which has Codex do the agent's work for the providers you set to it", Verb: "open",
+	return []packagesapp.Program{{Name: codexappconfig.Name, Actions: []packagesapp.Action{{Title: codexappapp.PageTitle,
+		About: "Open Codex app settings under OpenAI in Providers", Verb: "open",
 		Run: func(p *packagesapp.Page) tea.Cmd {
-			return p.Kit.Open(codexappconfig.Screen, profile.Join(p.Profile, ""))
+			return p.Kit.Open(providerapp.Screen, profile.Join(p.Profile, providerapp.PageOf+"openai:"+codexappapp.PageTitle))
 		}}}}}
 }

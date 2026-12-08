@@ -16,14 +16,14 @@ import (
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
-// Live returns what the running sessions on the profile are doing, or on every profile for an empty profile, sorted by id, as this
+// Live returns what the running sessions on the profile are doing, or on every profile for an empty profile, sorted by start time, as this
 // process's own window sees them.
 func (a *Agent) Live(profile string) []*agentv1.LiveSession {
 	live, _ := a.liveIn(a.ctx, profile, "", true)
 	return live
 }
 
-// liveIn returns what the running sessions on the profile are doing, or on every profile for an empty profile, sorted by id. Mine in each
+// liveIn returns what the running sessions on the profile are doing, or on every profile for an empty profile, sorted by start time. Mine in each
 // says whether the window asking may write that session.
 //
 // I1: every running session is listed with every detail filled, however long it has run or sat idle. Its record is read by its id,
@@ -103,6 +103,8 @@ func (a *Agent) liveIn(ctx context.Context, profile, window string, own bool) ([
 		}
 		live.ParentId, live.Relation, live.Title = session.GetParentId(), session.GetRelation(), sessions.Named(session)
 		live.ConversationId = session.GetConversationId()
+		live.Directory, live.Project = a.locatedIn(session)
+		live.GitBranch = session.GetGitBranch()
 		live.Model = cmp.Or(session.GetModel(), live.GetModel())
 		if title := a.providerTitle(a.config.In(session.GetProfile()), session.GetProvider()); session.GetProvider() != "" && title != "" {
 			live.ProviderTitle = title
@@ -123,7 +125,23 @@ func (a *Agent) liveIn(ctx context.Context, profile, window string, own bool) ([
 		}
 		out = append(out, live)
 	}
-	slices.SortFunc(out, func(x, y *agentv1.LiveSession) int { return strings.Compare(x.GetSessionId(), y.GetSessionId()) })
+	slices.SortFunc(out, func(x, y *agentv1.LiveSession) int {
+		xs, ys := x.GetStarted(), y.GetStarted()
+		xKnown := xs != nil && xs.GetSeconds() > 0 && xs.IsValid()
+		yKnown := ys != nil && ys.GetSeconds() > 0 && ys.IsValid()
+		switch {
+		case xKnown && yKnown:
+			if c := xs.AsTime().Compare(ys.AsTime()); c != 0 {
+				return c
+			}
+		case xKnown != yKnown:
+			if xKnown {
+				return -1
+			}
+			return 1
+		}
+		return strings.Compare(x.GetSessionId(), y.GetSessionId())
+	})
 	return out, missing
 }
 

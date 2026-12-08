@@ -32,9 +32,6 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/tui"
 )
 
-// Names auth commands take for a kind besides those its spec lists
-var aliases = map[string]string{"or": "openrouter", "open-router": "openrouter"}
-
 // Kinds that sign in with OAuth through a sibling kind, which stores the account
 var siblings = map[string]string{"minimax": "minimax-oauth", "minimax-cn": "minimax-oauth", "gemini": "gemini-cli"}
 
@@ -225,10 +222,9 @@ func (a *auth) state() ([]*providerv1.Provider, []*providerv1.Spec, error) {
 	return listed.GetProviders(), specs.GetSpecs(), nil
 }
 
-// Kind the name means: its own, an alias of it, or one of the names auth takes for it
+// Kind the name means: its own or an alias its spec lists
 func kind(specs []*providerv1.Spec, name string) *providerv1.Spec {
 	name = strings.ReplaceAll(strings.ToLower(strings.TrimSpace(name)), " ", "-")
-	name = cmp.Or(aliases[name], name)
 	for _, spec := range specs {
 		if spec.GetName() == name {
 			return spec
@@ -264,20 +260,6 @@ func (a *auth) find(name string) (*providerv1.Provider, *providerv1.Spec, []*pro
 		}
 	}
 	return nil, spec, specs, nil
-}
-
-// Whether OpenRouter takes its key from OPENROUTER_API_KEY in the profile's environment, as the server finds it: for the profile's
-// OpenRouter provider, otherwise for the kind found ready on the computer the server runs on
-func (a *auth) openRouterKey() bool {
-	const variable = "OPENROUTER_API_KEY"
-	found, spec, _, err := a.find("openrouter")
-	switch {
-	case err != nil:
-		return false
-	case found != nil:
-		return found.GetOutsideSource() == variable
-	}
-	return spec != nil && spec.GetDetectedSource() == variable
 }
 
 // Refusal of a name that is no provider of the profile nor a kind it can add, with the closest names
@@ -588,8 +570,8 @@ func (a *auth) oauthKinds() []string {
 func noSignIn(kind string, oauth []string) string {
 	switch kind {
 	case "bedrock":
-		return "Bedrock signs in through AWS. Run `aws sso login` or `aws configure`, or set AWS_PROFILE, " +
-			"or add a Bedrock API key with `icebath auth add bedrock --type api-key`."
+		return "Bedrock connects through a manual AWS scan, an AWS credentials file, or a Bedrock API key. " +
+			"Run `icebath auth add bedrock` to scan AWS credentials or specify a credentials file, or add a key with `icebath auth add bedrock --type api-key`."
 	case "vertex":
 		return "Vertex signs in through Google. Run `gcloud auth application-default login`, or add a " +
 			"service account file with `icebath auth add vertex`."
@@ -1277,8 +1259,6 @@ func (a *auth) logout(name string, all bool) error {
 	switch {
 	case !reset:
 		a.say("The provider that new sessions use is unchanged.")
-	case a.openRouterKey():
-		a.say("icebath now uses OpenRouter, because OPENROUTER_API_KEY is set.")
 	default:
 		a.say("Connect another provider with `icebath auth add <provider>`.")
 	}

@@ -193,11 +193,23 @@ func (c *chat) fresh(argument string) (tea.Cmd, bool) {
 // or may not write its session, starts over without ending anything.
 func (c *chat) clear(argument string) (tea.Cmd, bool) {
 	return c.begin("/clear", argument, func(next *chat) tea.Cmd {
-		id, on := c.id, c.on()
+		id, conv, on := c.id, c.conversation, c.on()
 		if id == "" || c.readOnly() {
 			next.left = c.left
 			return c.kit.WM.Replace(c, next)
 		}
+		// Immediately forget the ending session from hotbar state and guard against Ongoing
+		// re-inserting it while the async End RPC settles.
+		ids := append([]string{id, conv}, c.lineage...)
+		c.desk.forget(ids...)
+		if c.desk.ending == nil {
+			c.desk.ending = map[string]bool{}
+		}
+		c.desk.ending[id] = true
+		if conv != "" {
+			c.desk.ending[conv] = true
+		}
+		c.desk.restatus()
 		// The new session names the session it replaces with its first message, so on_session_reset hears of both
 		next.left = id
 		ctx, agents := c.kit.Env.Ctx, c.desk.agents
@@ -205,8 +217,15 @@ func (c *chat) clear(argument string) (tea.Cmd, bool) {
 			response, err := agents.End(ctx, &agentv1.EndRequest{SessionId: id, Profile: on})
 			return func() tea.Cmd {
 				if err != nil {
+					delete(c.desk.ending, id)
+					delete(c.desk.ending, conv)
+					c.desk.restatus()
 					next.log.note("The previous session was not ended. " + tui.Reason(err))
 					return nil
+				}
+				if c.desk.registry.of(id) == nil {
+					delete(c.desk.ending, id)
+					delete(c.desk.ending, conv)
 				}
 				for _, message := range response.GetMessages() {
 					next.log.note(message)
@@ -409,7 +428,7 @@ func (c *chat) copy(number string) (tea.Cmd, bool) {
 	echo := strings.TrimSpace("/copy " + number)
 	// With no number, what the mouse swept is copied, unless a reply ended here since
 	if swept, at := c.kit.WM.Selected(); number == "" && swept != "" && !at.Before(c.answered) {
-		c.say(echo, "Copied "+strs.Count(utf8.RuneCountInString(swept), "character")+" the mouse swept.")
+		c.say(echo, "Copied "+strs.Count(utf8.RuneCountInString(swept), "character")+" from selection.")
 		return clip.Copy(swept), true
 	}
 	if number != "" {

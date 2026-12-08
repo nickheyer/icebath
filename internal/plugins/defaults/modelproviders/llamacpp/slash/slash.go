@@ -32,7 +32,7 @@ func Register(registry *slash.Registry, e *engine.Engine) {
 }
 
 func (c commands) Commands(*config.Config) []slash.Command {
-	return []slash.Command{{Name: "local", Usage: usage, Help: "See and run this computer's models", Run: c.local}}
+	return []slash.Command{{Name: "llamacpp", Usage: usage, Help: "Manage llama.cpp server and models", Run: c.local}}
 }
 
 // Runs the words after /local on the local models as the profile of the session: what stands and what fits are read by anyone, while a
@@ -47,7 +47,7 @@ func (c commands) local(ctx context.Context, call *slash.Call) (string, error) {
 		return guide, nil
 	}
 	if call.Commands != nil && !slices.Contains(reading, verb) {
-		return "", fmt.Errorf("Only the command admins can run /local %s here, because it uses this computer. You can run %s.", verb,
+		return "", fmt.Errorf("Only the command admins can run /llamacpp %s here, because it uses this computer. You can run %s.", verb,
 			strs.And(prefixed(reading)))
 	}
 	cfg := call.Config
@@ -64,19 +64,19 @@ func (c commands) local(ctx context.Context, call *slash.Call) (string, error) {
 		return c.jobs(), nil
 	case "use", "download", "load", "unload", "delete", "check":
 		if rest == "" {
-			return slash.Answered("", slash.Wrong("local", verb+" <model>", "Give the model after "+verb+"."))
+			return slash.Answered("", slash.Wrong("llamacpp", verb+" <model>", "Give the model after "+verb+"."))
 		}
 	case "pause":
 		if rest == "" {
-			return slash.Answered("", slash.Wrong("local", "pause <job>", "Give the job after pause, from the /local jobs list."))
+			return slash.Answered("", slash.Wrong("llamacpp", "pause <job>", "Give the job after pause, from the /llamacpp jobs list."))
 		}
 	case "add":
 		if _, err := strconv.Atoi(rest); err != nil {
-			return slash.Answered("", slash.Wrong("local", "add <port>", "Give the server's port after add, from the /local servers list."))
+			return slash.Answered("", slash.Wrong("llamacpp", "add <port>", "Give the server's port after add, from the /llamacpp servers list."))
 		}
 	case "start", "stop", "install":
 	default:
-		return slash.Answered("", slash.Wrong("local", usage, fmt.Sprintf("%s is not a /local verb.", strs.Typed(verb))))
+		return slash.Answered("", slash.Wrong("llamacpp", usage, fmt.Sprintf("%s is not a /llamacpp verb.", strs.Typed(verb))))
 	}
 	return c.act(ctx, cfg, verb, rest)
 }
@@ -84,7 +84,7 @@ func (c commands) local(ctx context.Context, call *slash.Call) (string, error) {
 // Runs a verb that changes something: a job started, whose progress /local jobs tells, or an action done at once
 func (c commands) act(ctx context.Context, cfg *config.Config, verb, rest string) (string, error) {
 	started := func(j engine.Job) (string, error) {
-		return fmt.Sprintf("%s: %s. /local jobs shows its progress.", strs.Sentence(j.Title), strs.Lower(strs.Filled(j.Phase, "started"))), nil
+		return fmt.Sprintf("%s: %s. /llamacpp jobs shows its progress.", strs.Sentence(j.Title), strs.Lower(strs.Filled(j.Phase, "started"))), nil
 	}
 	switch verb {
 	case "use":
@@ -124,7 +124,7 @@ func (c commands) act(ctx context.Context, cfg *config.Config, verb, rest string
 		return "The local model server stopped, and its models' memory is free.", nil
 	case "pause":
 		if !c.engine.Pause(rest) {
-			return "", errors.New("That job is not running. /local jobs lists the jobs.")
+			return "", errors.New("That job is not running. /llamacpp jobs lists the jobs.")
 		}
 		return "The job stops, and a download keeps what came down.", nil
 	}
@@ -136,14 +136,14 @@ func (c commands) act(ctx context.Context, cfg *config.Config, verb, rest string
 		}
 		return fmt.Sprintf("%s is now a provider in the profile, named %s. Pick its models with /model.", s.Kind, instance.ID), nil
 	}
-	return "", fmt.Errorf("No model server answers on this computer's port %d or at OLLAMA_HOST.", port)
+	return "", fmt.Errorf("No llama.cpp server answers on port %d of this computer.", port)
 }
 
 // The reading verbs as a user types them
 func prefixed(verbs []string) []string {
 	out := make([]string, len(verbs))
 	for i, verb := range verbs {
-		out[i] = "/local " + verb
+		out[i] = "/llamacpp " + verb
 	}
 	return out
 }
@@ -155,15 +155,15 @@ func (c commands) status(ctx context.Context, cfg *config.Config) string {
 	if o.Picked {
 		lines = append(lines, fmt.Sprintf("Engine: %s, build %s.", o.Pick.Backend.Title, o.Pick.Version))
 	} else {
-		lines = append(lines, "Engine: none installed. /local install brings the one for this computer.")
+		lines = append(lines, "Engine: none installed. /llamacpp install brings the one for this computer.")
 	}
 	switch {
 	case o.Running:
 		lines = append(lines, fmt.Sprintf("Server: running on port %d since %s.", o.Server.Port, o.Server.Since.Format(time.Kitchen)))
 	case o.Enabled:
-		lines = append(lines, "Server: stopped, and it starts when a session asks for a local model.")
+		lines = append(lines, "Server: stopped, and it starts when a session asks for a llama.cpp model.")
 	default:
-		lines = append(lines, "Server: stopped. /local start starts it.")
+		lines = append(lines, "Server: stopped. /llamacpp start starts it.")
 	}
 	for _, l := range o.Loaded {
 		line := fmt.Sprintf("Loaded: %s, %s, a window of %dK", l.ID, engine.Size(l.Memory), max(l.Granted, l.Window)/1024)
@@ -192,7 +192,7 @@ func (c commands) status(ctx context.Context, cfg *config.Config) string {
 func (c commands) models() string {
 	all := c.engine.Models()
 	if len(all) == 0 {
-		return "There is no local model on this computer. /local catalog lists those that fit it."
+		return "There is no llama.cpp model on this computer. /llamacpp catalog lists those that fit it."
 	}
 	b := c.engine.Budget(true)
 	var lines []string
@@ -234,16 +234,16 @@ func (c commands) catalog(ctx context.Context, cfg *config.Config) string {
 		lines = append(lines, line)
 	}
 	if len(lines) == 0 {
-		return "Hugging Face's GGUF models could not be read. Check the connection, then run /local catalog again."
+		return "Hugging Face's GGUF models could not be read. Check the connection, then run /llamacpp catalog again."
 	}
-	return strings.Join(lines, "\n") + "\n/local use <repository> downloads the build that fits and makes it the model of new sessions."
+	return strings.Join(lines, "\n") + "\n/llamacpp use <repository> downloads the build that fits and makes it the model of new sessions."
 }
 
-// Other servers of models on this computer, and the Ollama OLLAMA_HOST names on another
+// Other llama.cpp servers on this computer
 func (c commands) servers(ctx context.Context, cfg *config.Config) string {
 	found := c.engine.Servers(ctx, cfg)
 	if len(found) == 0 {
-		return "No other model server answers on this computer or at OLLAMA_HOST."
+		return "No other llama.cpp server answers on this computer."
 	}
 	var lines []string
 	for _, s := range found {
@@ -257,7 +257,7 @@ func (c commands) servers(ctx context.Context, cfg *config.Config) string {
 		if s.Provider != "" {
 			line += ", the provider " + s.Provider
 		} else {
-			line += fmt.Sprintf(". /local add %d makes it a provider", s.Port)
+			line += fmt.Sprintf(". /llamacpp add %d makes it a provider", s.Port)
 		}
 		lines = append(lines, line+".")
 	}
@@ -294,14 +294,14 @@ func jobLine(j engine.Job) string {
 	return line
 }
 
-const guide = `/local runs models on this computer with llama.cpp.
-/local status: show the engine, server, loaded models and active jobs.
-/local models: list downloaded models and their context windows.
-/local catalog: browse the most downloaded models on Hugging Face and see how well they fit this computer.
-/local servers: find other local model servers, such as LM Studio or Ollama.
-/local jobs: show download and installation progress.
-/local use <model or repository>: download a model if needed and make it the default for new sessions.
-/local download <repository>, load <model>, unload <model>, delete <model>, check <model>: manage a model.
-/local install, start, stop: manage the engine and server.
-/local pause <job>: pause a download without losing progress.
-/local add <port>: add a local model server as a provider for this profile.`
+const guide = `/llamacpp manages llama.cpp on this computer.
+/llamacpp status: show the engine, server, loaded models and active jobs.
+/llamacpp models: list downloaded models and their context windows.
+/llamacpp catalog: browse GGUF models on Hugging Face and see how well they fit.
+/llamacpp servers: find other llama.cpp servers running on this computer.
+/llamacpp jobs: show download and installation progress.
+/llamacpp use <model or repository>: download a model if needed and make it the default for new sessions.
+/llamacpp download <repository>, load <model>, unload <model>, delete <model>, check <model>: manage a model.
+/llamacpp install, start, stop: manage the engine and server.
+/llamacpp pause <job>: pause a download without losing progress.
+/llamacpp add <port>: add a llama.cpp server as a provider for this profile.`

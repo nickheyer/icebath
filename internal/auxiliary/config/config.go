@@ -11,7 +11,6 @@ import (
 const (
 	Key              = "auxiliary"
 	FreeOnly         = Key + ".free_only"
-	OpenRouterModel  = Key + ".openrouter_model"
 	TransientRetries = Key + ".transient_retries"
 )
 

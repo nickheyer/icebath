@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"math"
 	"slices"
+	"strconv"
+	"strings"
 	"time"
 
 	"google.golang.org/protobuf/types/known/timestamppb"
@@ -43,19 +45,36 @@ func (s *store) living() []string {
 	return keys
 }
 
-// Refusal of a write to the session the live process of the key runs
+// keyPID parses the leading PID from a running process key ("<pid>-..."), returning 0 when absent.
+func keyPID(key string) int {
+	head, _, ok := strings.Cut(key, "-")
+	if !ok {
+		return 0
+	}
+	pid, err := strconv.Atoi(head)
+	if err != nil || pid <= 0 {
+		return 0
+	}
+	return pid
+}
+
+// Refusal of a write to a session owned or created by another process
 func (s *store) elsewhere(id, key string) error {
-	process, _ := running.Find(s.config.Dir(), key)
+	process, found := running.Find(s.config.Dir(), key)
 	process.Key = cmp.Or(process.Key, key)
+	if !found && process.PID == 0 {
+		process.PID = keyPID(key)
+	}
 	return &sessions.Elsewhere{Session: id, Owner: process}
 }
 
-// Owner check of a write to the session, run inside its transaction. Another live process's session is refused with *Elsewhere. A dead
-// owner is let go of, its turns cut short marked lost. And a write only the process running the session makes is refused with ErrNotOwned
-// when this process does not run it
+// Owner check of a write to the session, run inside its transaction. A session owned or created by another live process is refused with
+// *Elsewhere, except during an explicit in-progress handoff. Once a previous owner or creator process exits, its dead lock is released so
+// interrupted turns are marked lost and this process may reclaim or clean up the session. A write only the process running the session makes
+// is refused with ErrNotOwned when this process does not run it.
 func (s *store) check(ctx context.Context, tx *sql.Tx, id string, mine bool) error {
-	var owner string
-	err := tx.QueryRowContext(ctx, `SELECT owner FROM sessions WHERE id = ?`, id).Scan(&owner)
+	var owner, createdBy, handoff string
+	err := tx.QueryRowContext(ctx, `SELECT owner, created_by, COALESCE(handoff_state, '') FROM sessions WHERE id = ?`, id).Scan(&owner, &createdBy, &handoff)
 	if errors.Is(err, sql.ErrNoRows) {
 		return sessions.ErrNotFound
 	}
@@ -76,6 +95,12 @@ func (s *store) check(ctx context.Context, tx *sql.Tx, id string, mine bool) err
 		if err := release(ctx, tx, id, owner); err != nil {
 			return err
 		}
+	}
+	if createdBy != "" && createdBy != self && s.alive(createdBy) && handoff != "running" {
+		if mine {
+			s.lost.Store(true)
+		}
+		return s.elsewhere(id, createdBy)
 	}
 	if mine {
 		s.lost.Store(true)
@@ -135,8 +160,8 @@ func (s *store) Own(ctx context.Context, id string) error {
 		return sessions.ErrNoProcess
 	}
 	err := s.write(ctx, func(tx *sql.Tx) error {
-		var owner string
-		err := tx.QueryRowContext(ctx, `SELECT owner FROM sessions WHERE id = ?`, id).Scan(&owner)
+		var owner, createdBy, handoff string
+		err := tx.QueryRowContext(ctx, `SELECT owner, created_by, COALESCE(handoff_state, '') FROM sessions WHERE id = ?`, id).Scan(&owner, &createdBy, &handoff)
 		if errors.Is(err, sql.ErrNoRows) {
 			return sessions.ErrNotFound
 		}
@@ -153,7 +178,13 @@ func (s *store) Own(ctx context.Context, id string) error {
 				return err
 			}
 		}
-		if _, err := tx.ExecContext(ctx, `UPDATE sessions SET owner = ?, owner_since = ? WHERE id = ?`, self, now(), id); err != nil {
+		// Sessions created by another live process stay isolated from this process until that process exits
+		// or an explicit user handoff transfers the session here.
+		if createdBy != "" && createdBy != self && s.alive(createdBy) && handoff != "running" {
+			return s.elsewhere(id, createdBy)
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE sessions SET owner = ?, owner_since = ?, created_by = ? WHERE id = ?`,
+			self, now(), self, id); err != nil {
 			return err
 		}
 		// What another process left waiting for the session is this process's to run now
@@ -243,7 +274,8 @@ func (s *store) OwnedElsewhere(ctx context.Context, profile string, top bool) (i
 	return count, err
 }
 
-// Fills the owner of each session as its process stands now: a dead one's left out, a live one's described
+// Fills the owner of each session as its process stands now: live owners and live foreign creators are described with their process details,
+// idle sessions created by this process have Owner cleared, and dead owners/creators are cleared so sessions can be reclaimed or cleaned up.
 func (s *store) owners(list ...*sessionsv1.Session) {
 	self := s.self()
 	for _, session := range list {
@@ -253,6 +285,10 @@ func (s *store) owners(list ...*sessionsv1.Session) {
 			continue
 		}
 		if owner.GetProcess() == self {
+			if owner.GetSince() == nil {
+				session.Owner = nil
+				continue
+			}
 			owner.Here = true
 			if me := s.registry.Self(); me != nil {
 				p := me.Process()
@@ -265,6 +301,7 @@ func (s *store) owners(list ...*sessionsv1.Session) {
 			session.Owner = nil
 			continue
 		}
+		owner.Here = false
 		owner.Pid, owner.Purpose, owner.Host = int32(process.PID), process.Purpose, process.Host
 	}
 }
@@ -596,16 +633,16 @@ func (s *store) Continue(ctx context.Context, id string, revision int64, child *
 			return err
 		}
 		// The continuation counts every earlier compression in the conversation, and the compression that made it
-		if _, err := tx.ExecContext(ctx, `INSERT INTO sessions (id, profile, source, surface, owner, owner_since, relation, conversation_id, subagent_id,
+		if _, err := tx.ExecContext(ctx, `INSERT INTO sessions (id, profile, source, surface, owner, owner_since, created_by, relation, conversation_id, subagent_id,
 			transcript_path, account, effort, speed, route_from, user_id, session_key, chat_id, chat_type, thread_id, display_name, origin_json, model,
 			model_config, system_prompt_hash, tool_names, parent_session_id, started_at, cwd, git_branch, git_repo_root, billing_provider, billing_base_url,
 			pinned, hidden, archived, yolo, last_read_at, compressions)
-			SELECT ?, profile, source, surface, ?, ?, ?, conversation_id, subagent_id, transcript_path, account, effort, speed, route_from, user_id,
+			SELECT ?, profile, source, surface, ?, ?, COALESCE(NULLIF(created_by, ''), ?), ?, conversation_id, subagent_id, transcript_path, account, effort, speed, route_from, user_id,
 			session_key, chat_id, chat_type, thread_id, display_name, origin_json, COALESCE(NULLIF(?, ''), model), model_config, system_prompt_hash,
 			tool_names, id, ?, cwd, git_branch, git_repo_root, billing_provider, billing_base_url, pinned, hidden, archived, yolo, last_read_at,
 			compressions + 1
 			FROM sessions WHERE id = ?`,
-			childID, s.self(), at, sessions.RelationContinuation, child.GetModel(), at, id); err != nil {
+			childID, s.self(), at, s.self(), sessions.RelationContinuation, child.GetModel(), at, id); err != nil {
 			return err
 		}
 		// What waited for the session waits for its continuation

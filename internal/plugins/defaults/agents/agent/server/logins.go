@@ -22,6 +22,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/sessions"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	agentv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/agent/v1"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // How long a retry armed for an account's reset waits again when it finds its session busy
@@ -58,6 +59,14 @@ func exhaustedKey(id string) string {
 // Name a user knows an account of the provider by: its title, its own name when it has none
 func accountTitle(instance provider.Instance, account string) string {
 	return instance.AccountTitle(account)
+}
+
+// bareAccount strips a leading "account " prefix when prose already says "account".
+func bareAccount(title string) string {
+	if len(title) > 8 && strings.EqualFold(title[:8], "account ") {
+		return title[8:]
+	}
+	return title
 }
 
 // Provider of the session the text names, as a user typed it: its id, otherwise the first provider of the kind it names. The provider the
@@ -191,7 +200,24 @@ func accountChoice(instance provider.Instance, account string) string {
 	if account == "" {
 		return "the account " + instance.Label() + " chooses"
 	}
-	return "the account " + accountTitle(instance, account)
+	return "the account " + bareAccount(accountTitle(instance, account))
+}
+
+// authFailure reports whether the account status reflects an authentication, sign-in, or entitlement refusal
+// rather than a rate or usage limit exhaustion.
+func authFailure(state string, status credentials.Status) bool {
+	if state == credentials.NeedsSignIn || state == credentials.Gone || status.State == credentials.Dead {
+		return true
+	}
+	if status.Code == 401 || status.Code == 403 {
+		return true
+	}
+	switch strings.ToLower(status.Reason) {
+	case "auth", "invalid_grant", "token_expired", "token_revoked", "account_deactivated", "unauthorized", "forbidden", "entitlement",
+		"missing_scopes", "insufficient_permissions":
+		return true
+	}
+	return false
 }
 
 // Tells the session's windows once that every account its provider's choice allows is at its limit, when the turn failed on it: the
@@ -210,18 +236,40 @@ func (a *Agent) exhaustedAccount(r *run) {
 	if held == "" && instance.Pinned {
 		held = instance.Account
 	}
-	status := a.credentials.Status(credentials.Of(instance, held))
+	account := credentials.Of(instance, held)
+	status := a.credentials.Status(account)
+	state, _ := a.credentials.State(account)
+	if authFailure(state, status) {
+		return
+	}
+	// When no single account is pinned/held yet, only treat the provider as rate-limited if at least one account
+	// is actually rate- or usage-limited rather than down for auth/entitlement failures.
+	if held == "" && len(instance.Accounts) > 0 {
+		rateLimited := false
+		for _, name := range instance.Accounts {
+			acc := credentials.Of(instance, name)
+			st := a.credentials.Status(acc)
+			s, _ := a.credentials.State(acc)
+			if s == credentials.Limited && !authFailure(s, st) {
+				rateLimited = true
+				break
+			}
+		}
+		if !rateLimited {
+			return
+		}
+	}
 	key := fmt.Sprintf("%s:%s:%d", instance.ID, held, frees.Unix())
 	r.mu.Lock()
 	told := r.exhausted == key
 	r.exhausted = key
-	r.hold(fmt.Sprintf("your account %s at %s can't be used", accountTitle(instance, held), instance.Label()), instance.ID)
+	r.hold(fmt.Sprintf("your account %s at %s can't be used", bareAccount(accountTitle(instance, held)), instance.Label()), instance.ID)
 	r.mu.Unlock()
 	if told {
 		return
 	}
 	event := &agentv1.AccountExhausted{SessionId: r.sessionID(), Provider: instance.ID, ProviderTitle: instance.Label(), Kind: instance.Spec.Name,
-		Account: &agentv1.Account{Id: held, Name: accountTitle(instance, held)}, Reason: cmp.Or(status.Reason, status.Message),
+		Account: &agentv1.Account{Id: held, Name: accountTitle(instance, held)}, Reason: strs.Sentence(status.Message),
 		OnExhausted: cmp.Or(instance.Settings.WrittenString(providerconfig.OnExhausted), providerconfig.Fail), Resets: timestamppb.New(frees)}
 	for _, other := range instance.Accounts {
 		if other == held {
@@ -232,7 +280,7 @@ func (a *Agent) exhaustedAccount(r *run) {
 		}
 		event.Rotation = event.Rotation || instance.AccountFields(other).GetBool(providerconfig.InRotation)
 	}
-	text := fmt.Sprintf("Your account %s at %s can't be used until %s.", event.Account.Name, instance.Label(), frees.Local().Format("15:04"))
+	text := fmt.Sprintf("Your account %s at %s can't be used until %s.", bareAccount(event.Account.Name), instance.Label(), frees.Local().Format("15:04"))
 	if len(event.Ready) > 0 {
 		text += fmt.Sprintf(" %s is ready.", event.Ready[0].Name)
 	}

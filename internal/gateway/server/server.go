@@ -42,7 +42,7 @@ func (s *service) Mount(services *connect.Server) {
 // How a connection stands as the screens name it
 func state(cfg *config.Config, status gateway.Status) gatewayv1.State {
 	switch {
-	case !cfg.GetBool(gatewayconfig.Enabled(status.Platform.Name)):
+	case !status.Wanted && !cfg.GetBool(gatewayconfig.Enabled(status.Platform.Name)):
 		return gatewayv1.State_STATE_OFF
 	case !status.Wanted:
 		return gatewayv1.State_STATE_INCOMPLETE

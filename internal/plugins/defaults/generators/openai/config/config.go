@@ -10,14 +10,10 @@ const (
 	Quality = Key + ".quality"
 	// Provider is the setting for the profile's provider that gives the requests their address and key.
 	Provider = Key + ".provider"
-
-	CodexKey     = generationconfig.ImageKey + ".openai-codex"
-	CodexModel   = CodexKey + ".model"
-	CodexQuality = CodexKey + ".quality"
 )
 
-// Names of the two services
+// Name is the OpenAI image generation service name, and CodexAlias is its former separate name.
 const (
-	Name  = "openai"
-	Codex = "openai-codex"
+	Name       = "openai"
+	CodexAlias = "openai-codex"
 )

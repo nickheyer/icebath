@@ -1,6 +1,7 @@
 package credentials
 
 import (
+	"cmp"
 	"context"
 	"crypto/tls"
 	"crypto/x509"
@@ -16,6 +17,8 @@ import (
 	"sync/atomic"
 	"syscall"
 	"time"
+
+	"go.yaml.in/yaml/v3"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/credentials"
@@ -37,10 +40,22 @@ const (
 // SignIn runs the ChatGPT OAuth flow (device code or browser) for the unified openai provider.
 var SignIn = credentials.SignIn{Spec: openaiconfig.Name, Title: "ChatGPT account", Type: credentials.OAuth, Run: signIn}
 
+func settingString(raw string) string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return ""
+	}
+	var decoded string
+	if yaml.Unmarshal([]byte(raw), &decoded) == nil {
+		return strings.TrimSpace(decoded)
+	}
+	return raw
+}
+
 func signIn(p *credentials.Prompter) (credentials.Signed, error) {
 	var tokens Tokens
 	var err error
-	if p.Option("browser") == "true" || p.Settings[openaiconfig.LoginFlow] == openaiconfig.Browser {
+	if p.Option("browser") == "true" || strings.EqualFold(settingString(p.Settings[openaiconfig.LoginFlow]), openaiconfig.Browser) {
 		tokens, err = browser(p)
 		if failure, ok := errors.AsType[*credentials.AuthError](err); ok && failure.Code == portBusy {
 			p.Say("Port %d is busy, perhaps with a Codex CLI sign-in, and OpenAI sends the browser back only to that port. Signing in with a code "+
@@ -55,7 +70,7 @@ func signIn(p *credentials.Prompter) (credentials.Signed, error) {
 	if err != nil {
 		return credentials.Signed{}, err
 	}
-	return credentials.Signed{Identity: Identity(tokens.Access), Fields: map[string]any{openaiconfig.AccessToken: tokens.Access,
+	return credentials.Signed{Identity: cmp.Or(Identity(tokens.ID), Identity(tokens.Access)), Fields: map[string]any{openaiconfig.AccessToken: tokens.Access,
 		openaiconfig.RefreshToken: tokens.Refresh, openaiconfig.LastRefresh: tokens.Refreshed}}, nil
 }
 
@@ -189,7 +204,7 @@ func exchange(ctx context.Context, env httpx.Env, form url.Values) (Tokens, erro
 		return Tokens{}, err
 	}
 	tokens := Tokens{Access: credentials.Text(payload["access_token"]), Refresh: credentials.Text(payload["refresh_token"]),
-		Refreshed: time.Now().UTC().Format("2006-01-02T15:04:05.000000Z")}
+		ID: credentials.Text(payload["id_token"]), Refreshed: time.Now().UTC().Format("2006-01-02T15:04:05.000000Z")}
 	if tokens.Access == "" {
 		return Tokens{}, failed("OpenAI finished the sign-in without sending a token. Start the sign-in again.", "token_exchange_no_access_token", false)
 	}

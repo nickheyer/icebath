@@ -116,7 +116,7 @@ func (r report) app(cfg *config.Config, app gateway.Status) status.Row {
 	name := app.Platform.Name
 	row := status.Row{Label: app.Platform.Title}
 	switch {
-	case !cfg.GetBool(gatewayconfig.Enabled(name)):
+	case !app.Wanted && !cfg.GetBool(gatewayconfig.Enabled(name)):
 		row.Value, row.Mark = "Turned off", status.Off
 		return row
 	case !app.Wanted:

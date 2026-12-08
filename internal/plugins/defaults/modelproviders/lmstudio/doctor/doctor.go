@@ -81,10 +81,10 @@ func (c checks) server(ctx context.Context, cfg *config.Config) ([]doctor.Findin
 		case !listed:
 			out = append(out, doctor.Finding{Status: doctor.Warn, Text: "LM Studio has no model " + model + ", the model of new sessions",
 				Key: instance.ID + ":model", Fix: "Download " + model + " in LM Studio, or pick one it has as the model of new sessions in /model."})
-		case most > 0 && cfg.GetInt(lmstudioconfig.Context) > most:
+		case most > 0 && instance.Settings.GetInt(lmstudioconfig.Context) > most:
 			out = append(out, doctor.Finding{Status: doctor.Note, Text: fmt.Sprintf("%s takes at most %s tokens, fewer than Context size asks", model,
 				strs.Thousands(most)), Key: instance.ID + ":context",
-				Fix: "It is loaded with " + strs.Thousands(most) + " tokens. Lower Context size in /settings lmstudio to say so yourself."})
+				Fix: "It is loaded with " + strs.Thousands(most) + " tokens. Lower Context size on the LM Studio provider in /providers."})
 		}
 	}
 	if asked > 0 && !slices.ContainsFunc(out, doctor.Finding.Wrong) {

@@ -581,12 +581,18 @@ func (k *Kit) Mount(area, argument string) (*cards.Hub, tea.Cmd, bool) {
 
 // Tells the kit the areas of the settings menu, which the palette then lists in place of the screens that are their pages
 func (k *Kit) Areas(areas []Area) {
+	if k == nil || k.shared == nil {
+		return
+	}
 	k.areas = slices.Clone(areas)
 	k.changes++
 }
 
 // Screen of the settings menu, false while there is none
 func (k *Kit) menu() (Screen, bool) {
+	if k == nil || k.shared == nil {
+		return Screen{}, false
+	}
 	for _, screen := range k.screens {
 		if screen.Menu != nil {
 			return screen, true
@@ -596,12 +602,20 @@ func (k *Kit) menu() (Screen, bool) {
 }
 
 func (k *Kit) Screens() []Screen {
+	if k == nil || k.shared == nil {
+		return nil
+	}
 	return slices.Clone(k.screens)
 }
 
 // Count of the changes to the screens and the areas so far, so what is worked out of the screens, such as which areas have a page or which
 // settings a picker keeps together, is worked out again only once it moved
-func (k *Kit) Changes() uint64 { return k.changes }
+func (k *Kit) Changes() uint64 {
+	if k == nil || k.shared == nil {
+		return 0
+	}
+	return k.changes
+}
 
 // Adds screens while the app runs, such as the widgets of plugins, after those the app started with so a slash command of theirs wins;
 // one with the ID of an added screen takes its place. Each is readied as a screen the app starts with is: its keys, the keys saved for
@@ -1560,20 +1574,12 @@ func (m *model) list() []wm.Command {
 	commands := []wm.Command{
 		{ID: "interrupt", Run: m.interrupt},
 	}
-	// Screens under their headings, in the order of the headings and then their own, each heading's areas of the settings menu after its
-	// screens. An area is listed once, by the trail to it: the screen that is its page is not listed beside it
+	// Screens under their headings, in the order of the headings and then their own. Obscure settings-only areas live in Settings search instead of flooding the palette.
 	screens := slices.Clone(m.kit.screens)
 	slices.SortStableFunc(screens, func(a, b Screen) int {
 		return cmp.Or(cmp.Compare(place(a.Group), place(b.Group)), cmp.Compare(a.Order, b.Order))
 	})
 	menu, menued := m.kit.menu()
-	areas := m.kit.areas
-	if !menued {
-		areas = nil
-	}
-	listed := func(screen Screen) bool {
-		return screen.Area != "" && slices.ContainsFunc(areas, func(area Area) bool { return area.ID == screen.Area })
-	}
 	for at, group := range groups {
 		for _, screen := range screens {
 			if screen.Title == "" || place(screen.Group) != at {
@@ -1585,21 +1591,10 @@ func (m *model) list() []wm.Command {
 			}
 			command := wm.Command{ID: commandOf(screen), Title: screen.Title, Detail: screen.Short, Group: group, When: ready,
 				Run: func() tea.Cmd { return m.kit.open(screen, "") }}
-			switch {
-			// Kept untitled, so the screen's own keys still open it without a second row for its area
-			case listed(screen):
-				command.Title, command.Detail = "", ""
-			// The page of an area the menu has not listed yet opens inside the menu all the same
-			case menued && screen.Area != "":
+			if menued && screen.Area != "" {
 				command = m.inside(menu, command)
 			}
 			commands = append(commands, command)
-		}
-		for _, area := range areas {
-			if place(area.Group) == at {
-				commands = append(commands, m.inside(menu, wm.Command{ID: "area." + area.ID, Title: area.Title, Detail: area.About, Group: group,
-					Run: func() tea.Cmd { return menu.Menu(m.kit, area.ID, "") }}))
-			}
 		}
 	}
 	return append(commands,

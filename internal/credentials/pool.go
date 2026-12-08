@@ -48,9 +48,13 @@ const (
 	renewWait = 25 * time.Second
 )
 
-// Reasons an OAuth refusal names that mean the credential is gone for good
+// Reasons an auth refusal names that mean the credential is gone for good
 var terminal = map[string]bool{"token_invalidated": true, "token_revoked": true, "invalid_token": true, "invalid_grant": true,
-	"unauthorized_client": true, "refresh_token_reused": true}
+	"unauthorized_client": true, "refresh_token_reused": true, "invalid_api_key": true, "authentication_error": true,
+	"account_deactivated": true}
+
+// Sentinel when a run of refusals already renewed an account maxRenewals times and the provider still refuses it
+var errRenewalsExhausted = errors.New("account renewals exhausted")
 
 // Codex refuses a model its ChatGPT plan doesn't include with this
 const entitlementMarker = "model is not supported when using codex with a chatgpt account"
@@ -601,7 +605,7 @@ func refusal(instance provider.Instance, stopped []blocked, reason string) error
 		return &Unready{Text: fmt.Sprintf("%s is not connected. Add an account or an API key to it.", label), Short: added}
 	}
 	why := func(b blocked) string {
-		return cmp.Or(b.status.Reason, b.status.Message, statusText(b.status.Code))
+		return cmp.Or(b.status.Message, statusText(b.status.Code))
 	}
 	if len(stopped) == 1 && instance.Pinned {
 		b := stopped[0]
@@ -853,16 +857,28 @@ func (r *Registry) routed(ctx context.Context, instance provider.Instance, route
 		}
 		route.Headers = headers
 	}
-	route.Mode = r.mode(ctx, instance, route)
+	base := route
 	if instance.Spec.Route != nil {
 		route = instance.Spec.Route(route, instance.Settings)
+	}
+	if mode := r.mode(ctx, instance, route); mode != route.Mode {
+		if instance.Spec.Route != nil {
+			base.Mode = mode
+			route = instance.Spec.Route(base, instance.Settings)
+		} else {
+			route.Mode = mode
+		}
 	}
 	if route.BaseURL == "" {
 		return route, fmt.Errorf("%s needs a server address.", instance.Label())
 	}
 	// What the provider adds to every request of the route, its kind's variables and its own Headers, over the kind's headers and under the
 	// credential's. One that can't be sent refuses the route in words
-	additions, err := instance.Spec.Additional(instance.Settings, route.BaseURL, credential.APIKey != "" || credential.Sign != nil, credential.Sign != nil)
+	spec := instance.Spec
+	if route.Resolved != nil {
+		spec = *route.Resolved
+	}
+	additions, err := spec.AdditionalForAuth(instance.Settings, route.BaseURL, route.Auth, credential.APIKey != "" || credential.Sign != nil, credential.Sign != nil)
 	if err != nil {
 		return route, err
 	}
@@ -944,7 +960,7 @@ func (r *Registry) recover(ctx context.Context, instance provider.Instance, mode
 		if !*failure.Rotate || account.Name == "" {
 			return provider.Route{}, false
 		}
-		r.exhaust(instance, account, failure)
+		r.exhaust(instance, account, failure, false)
 		return r.next(ctx, instance, model, account, seat, ep)
 	}
 	switch {
@@ -952,21 +968,39 @@ func (r *Registry) recover(ctx context.Context, instance provider.Instance, mode
 		if entitlement(instance, status, text) {
 			log.Info().Str("provider", instance.ID).Int("status", status).
 				Msg("An entitlement refusal can't be fixed by renewing the sign-in")
+			if account.Name != "" {
+				if nextRoute, moved := r.next(ctx, instance, model, account, seat, ep); moved {
+					if model != "" && !accountWideEntitlement(text) {
+						r.cool(account, model, time.Now().Add(ttlEntitlement))
+					} else {
+						r.exhaust(instance, account, failure, false)
+					}
+					return nextRoute, true
+				}
+			}
 			return provider.Route{}, false
 		}
-		if route, ok := r.renewed(ctx, instance, model, account, used, seat, ep); ok {
+		route, ok, renewErr := r.renewed(ctx, instance, model, account, used, seat, ep)
+		if ok {
 			return route, true
 		}
 		if account.Name == "" {
 			return provider.Route{}, false
 		}
-		r.exhaust(instance, account, failure)
+		if kept := r.Status(account); kept.State == Dead {
+			r.benched(instance, account, kept)
+			return r.next(ctx, instance, model, account, seat, ep)
+		}
+		var authErr *AuthError
+		relogin := errors.As(renewErr, &authErr) && authErr.Relogin
+		dead := status == 401 && (errors.Is(renewErr, ErrNotRenewable) || errors.Is(renewErr, errRenewalsExhausted) || relogin)
+		r.exhaust(instance, account, failure, dead)
 		return r.next(ctx, instance, model, account, seat, ep)
 	case status == 402:
 		if account.Name == "" {
 			return provider.Route{}, false
 		}
-		r.exhaust(instance, account, failure)
+		r.exhaust(instance, account, failure, false)
 		return r.next(ctx, instance, model, account, seat, ep)
 	case status == 400 && strings.Contains(text, entitlementMarker):
 		if account.Name == "" || model == "" {
@@ -998,35 +1032,36 @@ func (r *Registry) recover(ctx context.Context, instance provider.Instance, mode
 			ep.retried = true
 			return provider.Route{}, false
 		}
-		r.exhaust(instance, account, failure)
+		r.exhaust(instance, account, failure, false)
 		return r.next(ctx, instance, model, account, seat, ep)
 	case r.Stale(account, failure):
-		return r.renewed(ctx, instance, model, account, used, seat, ep)
+		route, ok, _ := r.renewed(ctx, instance, model, account, used, seat, ep)
+		return route, ok
 	}
 	return provider.Route{}, false
 }
 
 // The account's route with its credential renewed, at most twice in a run of refusals
 func (r *Registry) renewed(ctx context.Context, instance provider.Instance, model string, account Account, used string, seat *Seat,
-	ep *episode) (provider.Route, bool) {
+	ep *episode) (provider.Route, bool, error) {
 	if ep.renewals[account.Name] >= maxRenewals {
 		log.Warn().Str("provider", instance.ID).Str("account", account.Name).
 			Msg("A sign-in is still refused after renewing it, so the failure is left to the fallbacks")
-		return provider.Route{}, false
+		return provider.Route{}, false, errRenewalsExhausted
 	}
 	ep.renewals[account.Name]++
 	if err := r.refresh(ctx, account, true, used); err != nil {
 		if !errors.Is(err, ErrNotRenewable) {
 			log.Warn().Str("provider", instance.ID).Str("account", account.Name).Err(err).Msg("A refused sign-in could not be renewed")
 		}
-		return provider.Route{}, false
+		return provider.Route{}, false, err
 	}
 	credential, ok := r.Credential(account)
 	if !ok {
-		return provider.Route{}, false
+		return provider.Route{}, false, nil
 	}
 	route, err := r.routed(ctx, instance, r.base(instance, model), account, credential, seat, ep)
-	return route, err == nil
+	return route, err == nil, err
 }
 
 // Route with the next account the provider may take for the model, leaving out the one that failed. The seat moves to it
@@ -1053,12 +1088,27 @@ func entitlement(instance provider.Instance, status int, text string) bool {
 		(strings.Contains(text, "out of available resources") || strings.Contains(text, "does not have permission")) {
 		return true
 	}
+	if (status == 401 || status == 403) && (strings.Contains(text, "missing scopes:") || strings.Contains(text, "insufficient permissions")) {
+		return true
+	}
 	if status != 403 {
 		return false
 	}
 	return strings.Contains(text, "oauth authentication is currently not allowed for this organization") ||
-		strings.Contains(text, "missing scopes:") ||
-		instance.Spec.Mode == provider.ModeAnthropicMessages && instance.Spec.Name == "anthropic" || instance.Spec.Name == "xai"
+		strings.Contains(text, "not allowed for this organization") ||
+		strings.Contains(text, "organization has been disabled") ||
+		strings.Contains(text, "insufficient_scope") ||
+		strings.Contains(text, "entitlement") ||
+		strings.Contains(text, "policy") && (strings.Contains(text, "denied") || strings.Contains(text, "blocked") || strings.Contains(text, "violation")) ||
+		strings.Contains(text, "subscription") && (strings.Contains(text, "required") || strings.Contains(text, "does not include"))
+}
+
+// accountWideEntitlement reports whether an entitlement refusal disables the whole account or organization rather than just the requested model.
+func accountWideEntitlement(text string) bool {
+	return strings.Contains(text, "organization has been disabled") ||
+		strings.Contains(text, "oauth authentication is currently not allowed for this organization") ||
+		strings.Contains(text, "not allowed for this organization") ||
+		strings.Contains(text, "do not have an active") && strings.Contains(text, "subscription")
 }
 
 // When a refusal says its limit lifts, otherwise the fallback
@@ -1095,9 +1145,9 @@ func Delay(message string) (time.Duration, bool) {
 }
 
 // Benches the account after a refusal: dead when the refusal is for good, otherwise exhausted until its limit lifts
-func (r *Registry) exhaust(instance provider.Instance, account Account, failure *provider.APIError) {
+func (r *Registry) exhaust(instance provider.Instance, account Account, failure *provider.APIError, forceDead bool) {
 	reason := reasonOf(failure)
-	dead := failure.StatusCode == 401 && terminal[reason]
+	dead := forceDead || failure.StatusCode == 401 && terminal[reason]
 	var kept Status
 	err := r.save(account, func(status *Status) {
 		status.State, status.At, status.Code, status.Reason, status.Message = Exhausted, time.Now(), failure.StatusCode, reason, failure.Message

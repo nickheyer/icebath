@@ -273,7 +273,7 @@ func (e *Engine) Start(ctx context.Context, cfg *config.Config, tell func(string
 	}
 	e.forget()
 	if e.battery() == llamacppconfig.BatteryPause {
-		return Record{}, errors.New("This computer runs on battery, and local models wait until it is plugged in, as On battery in /local says.")
+		return Record{}, errors.New("This computer runs on battery, and llama.cpp waits until it is plugged in, as On battery in /llamacpp says.")
 	}
 	var reasons []string
 	for _, step := range e.Ladder() {
@@ -298,10 +298,10 @@ func (e *Engine) Start(ctx context.Context, cfg *config.Config, tell func(string
 		tell(fmt.Sprintf("The %s engine did not start. Trying the next one.", pick.Backend.Title))
 	}
 	if len(reasons) > 0 {
-		return Record{}, fmt.Errorf("No installed engine of llama.cpp starts on this computer. %s Install another engine in /local.",
+		return Record{}, fmt.Errorf("No installed engine of llama.cpp starts on this computer. %s Install another engine in /llamacpp.",
 			strings.Join(reasons, " "))
 	}
-	return Record{}, errors.New("No engine of llama.cpp is installed to run local models. Install an engine in /local, which picks the right " +
+	return Record{}, errors.New("No engine of llama.cpp is installed. Install an engine in /llamacpp, which picks the right " +
 		"build for this computer.")
 }
 
